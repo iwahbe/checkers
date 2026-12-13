@@ -5,7 +5,7 @@ module call_in_type_after_condition
 fn pos k -> r : k~Int, k > 0, r~Int
     k
 
-record At n : n~ghost Int
+record At n : n~Int
     v~Int, v == n
 
 fn in_result k -> r : k~Int, k > 0, r~At (pos k)

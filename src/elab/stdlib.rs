@@ -10,7 +10,7 @@ use super::Elab;
 use crate::syntax::ast::{DeclKind, Export, Expr, ExprKind, Module};
 use crate::diag::Diagnostic;
 use crate::source::SourceFile;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
@@ -202,6 +202,19 @@ pub fn modules_for(pkg: &str) -> Vec<String> {
     all.into_iter().filter(|m| std_sibling(m).is_some_and(|module| gives_others(&module, &std_sibling))).collect()
 }
 
+/// The standard-library modules named `last` wherever they sit
+/// (`list` is `std.collection.list`, `string` is `std.string`) that
+/// package `pkg` can import (§6 rule 11), the shortest path first.
+pub fn modules_named(last: &str, pkg: &str) -> Vec<String> {
+    let mut ms: Vec<String> = modules()
+        .into_iter()
+        .filter(|m| m.rsplit('.').next() == Some(last))
+        .filter(|m| pkg == "std" || std_sibling(m).is_some_and(|module| gives_others(&module, &std_sibling)))
+        .collect();
+    ms.sort_by_key(|m| m.matches('.').count());
+    ms
+}
+
 /// Every standard-library module, sorted by name.
 pub fn modules() -> Vec<String> {
     fn walk(base: &std::path::Path, d: &std::path::Path, out: &mut Vec<String>) {
@@ -343,4 +356,26 @@ impl Elab {
     pub fn stdlib_error(&mut self, name: &str, d: Diagnostic) {
         self.diags.push((name.to_string(), d));
     }
+}
+
+/// Does standard-library module `from` import module `to`, directly or
+/// through the modules it imports, as their sources say? (Whether `to` can
+/// import `from` without a cycle, whether or not either is loaded.)
+pub fn imports(from: &str, to: &str) -> bool {
+    let mut seen: HashSet<String> = HashSet::from([from.to_string()]);
+    let mut todo = vec![from.to_string()];
+    while let Some(m) = todo.pop() {
+        let Some(text) = source(&m) else { continue };
+        let (module, _) = crate::syntax::parse_module(&text);
+        for imp in &module.imports {
+            let path = imp.path.dotted();
+            if path == to {
+                return true;
+            }
+            if path.starts_with("std.") && seen.insert(path.clone()) {
+                todo.push(path);
+            }
+        }
+    }
+    false
 }

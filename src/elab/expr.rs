@@ -74,9 +74,12 @@ impl Elab {
                 }
                 _ => {
                     if let Some((callee, span)) = inst {
+                        let mut at = None;
                         if !args.is_empty() {
+                            at = Some(self.insts.len());
                             self.insts.push(Inst { caller: self.cur_fn, callee, args, lvl: cx.lvl(), names: cx.names(), described: cx.described.to_vec(), span });
                         }
+                        self.app_use = Some((callee, span, at));
                     }
                     return (t, ty);
                 }
@@ -213,30 +216,28 @@ impl Elab {
                 let (m, a, c, once) = (*m, (**a).clone(), c.clone(), *once);
                 self.lambda_against(cx, e.span, pats, ArmBody::Expr(body), (m, &a, &c, once), &exp, tail)
             }
+            // `if c then a else b` is `match c` with `True -> a` and
+            // `False -> b` (§9.2), its condition checked to be a `Bool`
+            // first, so that an error says so.
             (ExprKind::If(c, t, f), _) => {
                 let b = self.bool_ty();
                 let ct = self.check(cx, c, &b, false);
-                let cv = self.fact(cx, &ct);
-                let saved = cx.facts.len();
-                cx.assume(self.is_bool(cv.clone(), true));
-                self.probe(cx, c.span, ProbeKind::Then, t.span, saved);
+                let arms = vec![
+                    (pattern::bool_pattern(true, t.span), None, ArmBody::Expr(t)),
+                    (pattern::bool_pattern(false, f.span), None, ArmBody::Expr(f)),
+                ];
                 let through = self.once_through.len();
                 self.once_through.extend([(t.span, e.span), (f.span, e.span)]);
-                let tt = self.check(cx, t, expected, tail);
-                cx.facts.truncate(saved);
-                cx.assume(self.is_bool(cv, false));
-                self.probe(cx, c.span, ProbeKind::Else, f.span, saved);
-                let ft = self.check(cx, f, expected, tail);
+                let scrut = pattern::Scrut::If { cond: ct, span: c.span, then: t.span };
+                let tm = self.elab_match(cx, scrut, arms, Some(expected), tail, e.span).0;
                 self.once_through.truncate(through);
-                cx.facts.truncate(saved);
-                // Where each branch is, for the usage check (§8.4).
-                self.if_tm_at(ct, tt, ft, vec![vec![f.span], vec![t.span]])
+                tm
             }
             (ExprKind::Match(s, arms), _) => {
                 let arms_in = arms.iter().map(|a| (a.pat.clone(), a.guard.as_ref(), ArmBody::Expr(&a.body))).collect();
                 let through = self.once_through.len();
                 self.once_through.extend(arms.iter().map(|a| (a.body.span, e.span)));
-                let t = self.elab_match(cx, s, arms_in, Some(expected), tail, e.span).0;
+                let t = self.elab_match(cx, pattern::Scrut::Expr(s), arms_in, Some(expected), tail, e.span).0;
                 self.once_through.truncate(through);
                 t
             }
@@ -552,8 +553,13 @@ impl Elab {
         let poly = std::mem::take(&mut self.poly_use);
         let head = std::mem::take(&mut self.in_app_head);
         self.in_app_head = head && named;
-        let (t, ty) = self.infer_expr(cx, e);
+        let (t, mut ty) = self.infer_expr(cx, e);
         self.in_app_head = head;
+        // Its type as computed with the values known here (§5.2): `x` of
+        // type `pick b` is an `Int` in the `then` branch of `if b`.
+        if let Some(k) = self.known_type(cx, &ty) {
+            ty = k;
+        }
         // A function's or constructor's type equations at a use of its name
         // as a value, whatever its arity (§9.3); an application's head is
         // asked them at the application, a polymorphic value at its calls.
@@ -664,6 +670,9 @@ impl Elab {
                     ts.push(t);
                 }
                 self.join_args(cx, &joined, joins, &[]);
+                if !self.literal_in_scope(LitKind::List, e.span) {
+                    return (Tm::Error, Val::Error);
+                }
                 let t = self.list_tm(cx, &elem, ts);
                 (t, self.ty_val(self.g.well_known.list, vec![elem]))
             }
@@ -999,16 +1008,13 @@ impl Elab {
                     self.err(Diagnostic::error("E0213", format!("`{n}` is a module, not a value"), span).with_help(help));
                 } else if let Some(h) = class_help {
                     self.err(Diagnostic::error("E0204", format!("unknown name `{n}`"), span).with_label("not found").with_help(h));
-                } else if crate::elab::stdlib::source(&format!("std.{n}")).is_some() {
-                    self.err(
-                        Diagnostic::error("E0204", format!("unknown name `{n}`"), span)
-                            .with_help(format!("`{n}` is a standard library module; add `import std.{n}`")),
-                    );
                 } else {
+                    // A value is wanted: a declaration of that name before
+                    // a module.
                     let mut d = Diagnostic::error("E0204", format!("unknown name `{n}`"), span).with_label("not found");
                     if let Some(m) = self.private_in_imports(n) {
                         d = self.private_help(d, &self.cur, &m, n);
-                    } else if let Some(h) = self.std_export_help(n) {
+                    } else if let Some(h) = self.std_export_help(n).or_else(|| self.std_module_help(n)) {
                         d = d.with_help(h);
                     }
                     self.err(d);
@@ -1135,10 +1141,10 @@ impl Elab {
                 });
                 (t, mv)
             }
-            ast::Lit::Byte(b) => (Tm::Lit(Lit::Num(*b as i128)), self.u8_ty()),
-            ast::Lit::Char(c) => (Tm::Lit(Lit::Num(*c as i128)), self.char_ty()),
-            ast::Lit::Str(s) => (Tm::Lit(Lit::Str(Rc::from(s.as_str()))), self.string()),
-            ast::Lit::Bytes(b) => (Tm::Lit(Lit::Bytes(Rc::from(b.as_slice()))), self.bytes()),
+            ast::Lit::Byte(b) => (Tm::Lit(Lit::Num(*b as i128)), self.lit_ty(LitKind::Byte, span)),
+            ast::Lit::Char(c) => (Tm::Lit(Lit::Num(*c as i128)), self.lit_ty(LitKind::Char, span)),
+            ast::Lit::Str(s) => (Tm::Lit(Lit::Str(Rc::from(s.as_str()))), self.lit_ty(LitKind::Str, span)),
+            ast::Lit::Bytes(b) => (Tm::Lit(Lit::Bytes(Rc::from(b.as_slice()))), self.lit_ty(LitKind::Bytes, span)),
         }
     }
 
@@ -1205,7 +1211,11 @@ impl Elab {
         let checked = want.is_some();
         let saved_checks = std::mem::replace(&mut self.head_checks_aliases, false);
         let start = self.once_lifted.len();
+        let saved_use = self.app_use.take();
         let r = self.elab_app_inner(cx, e, want);
+        if let Some(head_use) = std::mem::replace(&mut self.app_use, saved_use) {
+            self.explicit_type_args(cx, &r.0, head_use);
+        }
         self.head_checks_aliases = saved_checks;
         let (t, ty) = self.action_holding(cx, r);
         // An argument given `own` under a type parameter of the callee
@@ -1220,6 +1230,23 @@ impl Elab {
             }
         }
         (t, ty)
+    }
+
+    /// A generic function's explicit type arguments in `t`, its
+    /// application (`shown (pick b) x`): added to the use of it `insert`
+    /// recorded, so they need descriptors as its implicit ones do (§9.11).
+    fn explicit_type_args(&mut self, cx: &Cx, t: &Tm, (callee, span, at): (DefId, Span, Option<usize>)) {
+        let (Tm::Def(d), spine) = t.spine() else { return };
+        if *d != callee {
+            return;
+        }
+        let given = self.type_former_binders(callee).into_iter().filter(|(k, _, implicit)| !implicit && *k < spine.len()).map(|(k, _, _)| k).max();
+        let Some(last) = given else { return };
+        let args: Vec<Val> = spine[..=last].iter().map(|a| self.eval(cx, a)).collect();
+        match at {
+            Some(i) => self.insts[i].args = args,
+            None => self.insts.push(Inst { caller: self.cur_fn, callee, args, lvl: cx.lvl(), names: cx.names(), described: cx.described.to_vec(), span }),
+        }
     }
 
     /// `ty`, the type of `t`, a use of class function `f` given its
@@ -2901,7 +2928,7 @@ impl Elab {
 
     /// The type of `a`, if it can be read without elaborating `a`: a local,
     /// or a call of a global function whose result type doesn't depend on
-    /// its arguments (`string.chars s` is a `List Char`). `look_ahead` uses
+    /// its arguments (`string.from_utf8 b` is an `Option String`). `look_ahead` uses
     /// it so a lambda before `a` sees `a`'s type, refinement included.
     fn shallow_type(&self, cx: &Cx, a: &Expr) -> Option<Val> {
         let mut head = a;
@@ -3724,13 +3751,14 @@ impl Elab {
                             self.insert(cx, t, ty)
                         }
                         None => {
-                            let mut d = Diagnostic::error(
-                                "E0206",
-                                format!("module `{m}` has no export named `{}`", name.name),
-                                name.span,
-                            );
+                            let written = self.mark_written(&self.cur, &name.name, cx.type_pos, &[]);
+                            let mut d = Diagnostic::error("E0206", format!("module `{m}` has no export named `{written}`"), name.span);
                             if self.declares_privately(&m, &name.name) {
                                 d = self.private_help(d, &self.cur, &m, &name.name);
+                            } else if let Some(s) = self.resolve(&name.name, cx.type_pos) {
+                                // In scope without the module's name: the
+                                // prelude's, or imported.
+                                d = d.with_help(format!("`{}` is in scope here without a module's name", self.named_sym(s)));
                             }
                             self.err(d);
                             (Tm::Error, Val::Error)
@@ -3740,12 +3768,12 @@ impl Elab {
                 if self.resolve(q, false).is_none() && self.module().failed_imports.contains(q.as_str()) {
                     return (Tm::Error, Val::Error);
                 }
-                if self.resolve(q, false).is_none() && crate::elab::stdlib::source(&format!("std.{q}")).is_some() {
-                    self.err(
-                        Diagnostic::error("E0204", format!("unknown name `{q}`"), x.span)
-                            .with_help(format!("`{q}` is a standard library module; add `import std.{q}`")),
-                    );
-                    return (Tm::Error, Val::Error);
+                // A qualifier: a module of that name before a declaration.
+                if self.resolve(q, false).is_none() {
+                    if let Some(h) = self.std_module_help(q) {
+                        self.err(Diagnostic::error("E0204", format!("unknown name `{q}`"), x.span).with_label("not found").with_help(h));
+                        return (Tm::Error, Val::Error);
+                    }
                 }
             }
         }
@@ -3867,7 +3895,7 @@ impl Elab {
                     }
                     _ => {
                         let arms = vec![(pat.clone(), None, ArmBody::Rest(rest, result))];
-                        self.elab_match(cx, rhs, arms, Some(expected), tail, pat.span).0
+                        self.elab_match(cx, pattern::Scrut::Expr(rhs), arms, Some(expected), tail, pat.span).0
                     }
                 }
             }
@@ -4068,7 +4096,7 @@ impl Elab {
         } else {
             let scrut = mk(ExprKind::Var(name.clone()), p.span);
             let arm = vec![(p.clone(), None, rest)];
-            self.elab_match(cx, &scrut, arm, Some(&body_ty), true, p.span).0
+            self.elab_match(cx, pattern::Scrut::Expr(&scrut), arm, Some(&body_ty), true, p.span).0
         };
         self.lam_body = saved_lam;
         // Its result's type with `own` wherever a result has it, in the

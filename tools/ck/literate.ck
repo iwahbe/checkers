@@ -455,11 +455,16 @@ internal partial fn is_checkers info : info~String
         []        -> True
 
 partial fn has_attr info a : info~String, a~Bytes
-    contains (list.drop 1 (info_parts info)) a
+    match info_parts info
+        _ :: attrs -> contains attrs a
+        []         -> False
 
 # The error code `compile_fail` names, if any (`E0450`).
 partial fn expected_error info -> r : info~String, r~Bytes
-    match list.head (list.reverse (list.drop 1 (info_parts info)))
+    let last = match info_parts info
+        _ :: attrs -> list.head (list.reverse attrs)
+        []         -> None
+    match last
         Some a -> if len a == 5 and a[0] == 'E' then a else b""
         None   -> b""
 
@@ -658,7 +663,8 @@ partial fn diagnostics s lines -> r : s~Sample, lines~List Bytes, r~List Warning
                         let (line, col) = match rpc.at ["start"] j
                             Some (Arr [a, b]) -> (nat_of a, nat_of b)
                             _                 -> (0, 0)
-                        let at = match list.head (list.drop line s.lines)
+                        let entry = if at_least line s.lines then list.head (drop line s.lines) else None
+                        let at = match entry
                             Some (_, a) -> a + col
                             None        -> 0
                         let code = match rpc.str_at ["code"] j

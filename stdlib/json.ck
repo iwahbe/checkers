@@ -53,9 +53,10 @@ export enum ErrorKind
     TooDeep
     TrailingInput
 
-# An error always points into the input it came from. `src` is ghost: it
-# exists only in the type, so Error costs one Nat and one tag at runtime.
-export record Error src : src~ghost Bytes
+# An error always points into the input it came from. `src`, a parameter of
+# the type, exists only in the type, so an `Error` holds only its kind and
+# its offset at run time.
+export record Error src : src~Bytes
     pos~Nat, pos <= len src
     kind~ErrorKind
 
@@ -933,12 +934,12 @@ lemma string_token_render s post : s~String, post~Bytes
     let xs = utf8.encode (quote s) ++ post
     ensures read_token xs == Ok (StringToken s, post)
     proof
-        let body = utf8.encode (escaped (string.chars s) ++ "\"") ++ post
+        let body = utf8.encode (escaped (list.from s) ++ "\"") ++ post
         have string.concat_map_chars escape_char s
-        have string.from_chars_chars s
+        have string.from_chars_from s
         have xs == b"\"" ++ body
         have uncons_one b"\"" body
-        have chars_render (string.chars s) [] post
+        have chars_render (list.from s) [] post
 
 # ── Objects' text ────────────────────────────────────────────────────────────
 

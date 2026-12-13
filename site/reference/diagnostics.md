@@ -57,6 +57,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0205` | too many arguments: applying something that isn't a function |
 | `E0206` | a module or class has no export or member of that name |
 | `E0207` | a record has no field of that name, or the value isn't a record |
+| `E0208` | a literal in a standard-library module whose type's module that module doesn't import (never reported outside the standard library) |
 | `E0210` | an operator applied to a type it doesn't work on |
 | `E0212` | `auto` or `admit` outside a proof |
 | `E0213` | a module used as a value |
@@ -156,6 +157,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0406` | reading a field would drop a resource in another field |
 | `E0407` | indexing an array of resources |
 | `E0408` | a `match` guard that uses a resource |
+| `E0410` | `ghost` or `own` where it does nothing: on a type's parameter, a function's result, a lemma's parameter that takes no type, or an alias's binder |
 
 ## Proofs
 

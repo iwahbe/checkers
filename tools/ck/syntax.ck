@@ -39,7 +39,7 @@ internal record SyntaxError
     message~String
 
 # A scanned token: its kind and where it stops (`i < stop <= e`).
-record Scan i e : i~ghost Nat, e~ghost Nat
+record Scan i e : i~Nat, e~Nat
     kind~Kind
     stop~Nat, i < stop, stop <= e
 
@@ -560,7 +560,7 @@ fn opens_block toks -> b : toks~List Tok, b~Bool
     let first = match toks
         t :: _ -> t.text
         []     -> b""
-    let decl = any_head (list.take 4 ws)
+    let decl = any_head (if at_least 4 ws then take 4 ws else ws)
     if last == b"->" or last == b"<-" or last == b"=" or last == b"do"
         True
     else if decl and not (contains ws b"=" and first == b"type")

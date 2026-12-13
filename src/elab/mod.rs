@@ -295,6 +295,10 @@ pub struct Local {
     /// What it is known to be at compile time, once asked
     /// (`Elab::known_local`).
     pub known: std::cell::OnceCell<Option<Rc<Tm>>>,
+    /// An `if`'s condition, which the `match` it is takes apart: its
+    /// value is used where it is, never named by this local (to the
+    /// prover, or in a type).
+    pub in_place: bool,
 }
 
 /// A type application whose conditions on its parameters are asked later
@@ -351,6 +355,11 @@ pub struct Cx {
     /// its own, §9.8), in order: each call passes their descriptors (§9.11),
     /// as it does a function's type parameters.
     pub described: PVec<usize>,
+    /// Values known to be a constructor here, for computing types (§5.2):
+    /// an `if`'s condition is `True` in its `then` branch and `False` in
+    /// its `else` branch, as a `match`'s arm sees the value matched as its
+    /// constructor. Each value, then what it is.
+    pub known_as: PVec<(Val, Val)>,
 }
 
 impl Scope for Cx {
@@ -393,17 +402,22 @@ impl Cx {
         self.bound.push(l);
         self.name_more(name, l);
         self.names.push(Rc::from(name));
-        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: true, param: None, sub: None, sub_cond: None, span: None, refined: None, def: None, part_of: None, known: Default::default() });
+        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: true, param: None, sub: None, sub_cond: None, span: None, refined: None, def: None, part_of: None, known: Default::default(), in_place: false });
         l
     }
     pub fn define(&mut self, name: &str, ty: Val, val: Val, mult: Mult) -> usize {
+        self.define_holding(name, ty, val, mult, true)
+    }
+    /// `define`; where not `holds`, the value isn't quoted as this local
+    /// (`held`): an `if`'s condition, which no name holds.
+    pub fn define_holding(&mut self, name: &str, ty: Val, val: Val, mult: Mult, holds: bool) -> usize {
         let l = self.lvl();
-        if let Some(k) = crate::core::shared_node(&val) {
+        if let Some(k) = crate::core::shared_node(&val).filter(|_| holds) {
             let mut ls = self.holding.get(&k).cloned().unwrap_or_default();
             ls.push(l);
             self.holding.insert(k, ls);
         }
-        if let Some(k) = crate::core::app_key(&val) {
+        if let Some(k) = crate::core::app_key(&val).filter(|_| holds) {
             let mut ls = self.holding_apps.get(&k).cloned().unwrap_or_default();
             ls.push(l);
             self.holding_apps.insert(k, ls);
@@ -411,7 +425,7 @@ impl Cx {
         self.env.push(val);
         self.name_more(name, l);
         self.names.push(Rc::from(name));
-        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: false, param: None, sub: None, sub_cond: None, span: None, refined: None, def: None, part_of: None, known: Default::default() });
+        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: false, param: None, sub: None, sub_cond: None, span: None, refined: None, def: None, part_of: None, known: Default::default(), in_place: false });
         l
     }
     /// `define`, by term `def` (over the locals before it) whose value is `val`.
@@ -464,7 +478,9 @@ impl Cx {
             }
             if let Some(k) = crate::core::shared_node(&self.env[l]) {
                 let mut ls = self.holding.get(&k).cloned().unwrap_or_default();
-                ls.pop();
+                if ls.last() == Some(&l) {
+                    ls.pop();
+                }
                 if ls.is_empty() {
                     self.holding.remove(&k);
                 } else {
@@ -473,7 +489,9 @@ impl Cx {
             }
             if let Some(k) = crate::core::app_key(&self.env[l]) {
                 let mut ls = self.holding_apps.get(&k).cloned().unwrap_or_default();
-                ls.pop();
+                if ls.last() == Some(&l) {
+                    ls.pop();
+                }
                 if ls.is_empty() {
                     self.holding_apps.remove(&k);
                 } else {
@@ -613,7 +631,9 @@ pub enum OpClass {
 pub struct Inst {
     pub caller: Option<DefId>,
     pub callee: DefId,
-    /// The arguments of the callee's leading implicit binders, by position.
+    /// The arguments of the callee's leading binders, by position: its
+    /// leading implicit ones, and, where it is applied, those up to its
+    /// last explicit type parameter given (`shown (pick b) x`).
     pub args: Vec<Val>,
     pub lvl: usize,
     pub names: Names,
@@ -1377,6 +1397,11 @@ pub struct Elab {
     pub pending_bounds: Vec<PendingBounds>,
     /// The last definition `sym_term` gave, for `insert` to record its use.
     pub pending_inst: Option<(DefId, Span)>,
+    /// The use `insert` recorded of an application's head: its definition,
+    /// where it is written, and its entry in `insts` if its implicit
+    /// arguments made one. The application adds its explicit type
+    /// arguments (`elab_app`).
+    pub app_use: Option<(DefId, Span, Option<usize>)>,
     /// Elaborating the head of an application: a bare function name gets its
     /// refined type only as a value (#579).
     pub in_app_head: bool,
@@ -1594,6 +1619,10 @@ pub struct Elab {
     /// In the signature of an instance's function: its implied clauses
     /// are bound before its parameters (§9.8).
     pub inst_fn_sig: bool,
+    /// Elaborating a lemma's signature: its parameters exist only for
+    /// proofs, so `ghost` on one does nothing (E0410), nor `own` on one that
+    /// takes no function.
+    pub sig_lemma: bool,
     /// Each instance's dictionary's implied clauses (#385), the types of
     /// its implicit parameters after its context's: found as its context is.
     pub inst_implied: HashMap<DefId, Vec<Tm>>,
@@ -1852,6 +1881,7 @@ impl Elab {
             elem_pending: Vec::new(),
             pending_bounds: Vec::new(),
             pending_inst: None,
+            app_use: None,
             in_app_head: false,
             poly_use: false,
             proof_goal: None,
@@ -1917,6 +1947,7 @@ impl Elab {
             sig_inst: None,
             instance_sig: None,
             inst_fn_sig: false,
+            sig_lemma: false,
             inst_implied: HashMap::new(),
             waiting: Vec::new(),
             waiting_late: Vec::new(),
@@ -2027,8 +2058,10 @@ impl Elab {
 
     /// A value for a diagnostic: its globals marked, to be shown as the
     /// module refers to them when the diagnostic is filed (`qualify`).
+    /// A class's type at a known instance is shown as the instance's
+    /// (`Char` for `Seq.Elem String`).
     pub fn show_val(&self, cx: &Cx, v: &Val) -> String {
-        let t = quote(&self.g, cx.lvl(), v);
+        let t = self.reduce_assoc(cx.lvl(), &quote(&self.g, cx.lvl(), v));
         show_marked(&self.g, cx, &t)
     }
 
@@ -2370,6 +2403,16 @@ impl Elab {
         if r.is_err() && !self.givens.is_empty() {
             let (e, a) = (self.rep_deep(cx.lvl(), expected), self.rep_deep(cx.lvl(), actual));
             r = unify(&self.g, cx.lvl(), &e, &a);
+        }
+        // With the values known here as what they are (§5.2): `x~pick b` is
+        // an `Int` in the `then` branch of `if b`.
+        if r.is_err() && !cx.known_as.is_empty() {
+            let (e, a) = (self.known_type(cx, expected), self.known_type(cx, actual));
+            if e.is_some() || a.is_some() {
+                let e = e.unwrap_or_else(|| expected.clone());
+                let a = a.unwrap_or_else(|| actual.clone());
+                r = unify(&self.g, cx.lvl(), &e, &a);
+            }
         }
         if r.is_err() {
             if let Some((e, a)) = self.moot_own(cx, expected, actual) {
@@ -3299,16 +3342,49 @@ impl Elab {
     /// function type it makes a function used exactly once (`f~own (Unit ->
     /// a)` has the type `own (Unit -> a)`, §8.4); elsewhere `check_own`.
     pub fn own_type(&mut self, cx: &Cx, ty: Tm, span: Span) -> Tm {
+        self.own_type_at(cx, ty, span, None)
+    }
+
+    /// `own_type`, where `own` on a type that is neither a function nor an
+    /// action does nothing, even on a generic one (a result, a lemma's
+    /// parameter: `place`): E0410 at the keyword `kw` where `check_own` has
+    /// nothing to say.
+    pub fn own_type_at(&mut self, cx: &Cx, ty: Tm, span: Span, place: Option<(Span, &str)>) -> Tm {
         if let Some(a) = self.action_type(cx, &ty) {
             return a;
         }
         match self.fn_type(cx, &ty) {
             Some(f) => f,
             None => {
-                self.check_own(cx, &ty, span);
+                if !self.check_own(cx, &ty, span) {
+                    if let Some((kw, place)) = place {
+                        let tyv = self.eval(cx, &ty);
+                        let shown = self.show_val(cx, &tyv);
+                        let why = format!("`own` makes a function or an action one to use exactly once; `{shown}` is neither");
+                        self.no_effect(ast::Mult::Own, kw, place, &why, None);
+                    }
+                }
                 ty
             }
         }
+    }
+
+    /// E0410: `ghost` or `own` written where it does nothing (`place`, such
+    /// as "a type's parameter"; `why`, the reason, as the label).
+    pub fn no_effect(&mut self, mult: ast::Mult, kw: Span, place: &str, why: &str, help: Option<&str>) {
+        let word = match mult {
+            ast::Mult::Ghost => "ghost",
+            ast::Mult::Own => "own",
+            ast::Mult::Many => return,
+        };
+        if kw.start >= SYNTHETIC || kw.start == kw.end {
+            return;
+        }
+        self.err(
+            Diagnostic::error("E0410", format!("`{word}` does nothing on {place}"), kw)
+                .with_label(why)
+                .with_help(help.map_or_else(|| format!("remove `{word}`"), str::to_string)),
+        );
     }
 
     /// Whether `ty` is an action, `Io a` or `own (Io a)`.
@@ -3344,15 +3420,16 @@ impl Elab {
     /// #545: `own` belongs on generic parameters and functions. On a linear
     /// type it is implied (W010); on a type without type variables that isn't
     /// a function it means nothing useful (E0358).
-    pub fn check_own(&mut self, cx: &Cx, ty: &Tm, span: Span) {
+    /// Whether it had something to say, or nothing should be said there.
+    pub fn check_own(&mut self, cx: &Cx, ty: &Tm, span: Span) -> bool {
         // A class function's `own`, at an instance's type: not written there.
         if span.start >= SYNTHETIC || self.inst_heads.contains(&(self.cur.clone(), span.start)) {
-            return;
+            return true;
         }
         // The class's signature at an instance's type: its `own` is the
         // class's, whatever the instance's type holds.
         if self.instance_sig.is_some() && self.class_types_at_inst.contains(&(self.cur.clone(), span.start)) {
-            return;
+            return true;
         }
         if self.type_linear(ty) {
             let tyv = self.eval(cx, ty);
@@ -3366,6 +3443,7 @@ impl Elab {
                     .with_label("this `own` can go")
                     .with_help("remove `own`; a resource is used exactly once anyway"),
             );
+            true
         } else if !matches!(ty, Tm::Pi(..)) && !self.mentions_type_var(cx, ty, 0) {
             let tyv = self.eval(cx, ty);
             let shown = self.show_val(cx, &tyv);
@@ -3374,6 +3452,9 @@ impl Elab {
                     .with_label("`own` has no use here")
                     .with_help("`own` is for generic parameters that may receive a resource, as in `v~own a`; remove it"),
             );
+            true
+        } else {
+            false
         }
     }
 
@@ -3990,7 +4071,7 @@ impl Elab {
                 name: cx.locals[l].name.clone(),
                 ty: rep(l, &cx.locals[l].ty),
                 refined: cx.locals[l].refined.as_ref().map(|r| rep(cx.lvl(), r)),
-                def: if cx.locals[l].bound { None } else { Some(rep(l, &cx.env[l])) },
+                def: if cx.locals[l].bound || cx.locals[l].in_place { None } else { Some(rep(l, &cx.env[l])) },
                 at: cx.at(l),
             })
             .collect();
@@ -4401,6 +4482,84 @@ impl Elab {
     pub fn string(&self) -> Val {
         self.ty_val(self.g.well_known.string, vec![])
     }
+
+    /// Is the type of a literal of kind `kind` at `span` in scope (§6 rule
+    /// 13)? Outside the standard library, always: the literal is of `std`'s
+    /// type, whatever the module declares or imports, and one not loaded is
+    /// a bug in checkers. Within it, only where the module declares the type
+    /// or imports its module, directly or through the modules it imports.
+    /// Else E0208 at the literal, and the literal's type is an error.
+    pub fn literal_in_scope(&mut self, kind: LitKind, span: Span) -> bool {
+        let (what, ty, home) = kind.parts();
+        let declared = match kind {
+            LitKind::Str => self.g.well_known.string.is_some(),
+            LitKind::Bytes => self.g.well_known.bytes.is_some(),
+            LitKind::List => self.g.well_known.list.is_some(),
+            LitKind::Char | LitKind::Byte => self.g.defs.iter().any(|i| &*i.module == home && &*i.name == ty),
+        };
+        let cur = self.cur.clone();
+        if self.package_of(&cur) != "std" {
+            if !declared {
+                self.err(
+                    Diagnostic::error("internal", format!("the type of {what}, `{ty}` of module `{home}`, isn't loaded"), span)
+                        .with_note("this is a bug in checkers: every module outside the standard library has it"),
+                );
+            }
+            return declared;
+        }
+        if declared && self.imports_reach(&cur, home) {
+            return true;
+        }
+        let shown = self.std_named(home, ty);
+        let mut d = Diagnostic::error("E0208", format!("`{shown}`, the type of {what}, is declared in module `{home}`, which this module doesn't import"), span)
+            .with_label(format!("a `{shown}`"));
+        // Where that module imports this one, importing it would be a cycle.
+        d = if stdlib::imports(home, &cur) {
+            d.with_note(format!("module `{home}` imports this module, so this module can't import it"))
+        } else {
+            d.with_help(format!("add `import {home} ({ty})`"))
+        };
+        self.err(d);
+        false
+    }
+
+    /// The type of a literal of kind `kind` at `span`, not a list (whose
+    /// type its elements give): an error, reported, where it isn't in scope
+    /// (`literal_in_scope`).
+    pub fn lit_ty(&mut self, kind: LitKind, span: Span) -> Val {
+        if !self.literal_in_scope(kind, span) {
+            return Val::Error;
+        }
+        match kind {
+            LitKind::Str => self.string(),
+            LitKind::Bytes => self.bytes(),
+            LitKind::Char => self.char_ty(),
+            LitKind::Byte => self.u8_ty(),
+            LitKind::List => unreachable!("a list literal's type is its elements'"),
+        }
+    }
+
+    /// Does module `from` import module `to`, directly or through the
+    /// modules it imports (or is it `to`)?
+    pub fn imports_reach(&self, from: &str, to: &str) -> bool {
+        if from == to {
+            return true;
+        }
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut todo = vec![from];
+        while let Some(m) = todo.pop() {
+            for d in self.module_deps.get(m).into_iter().flatten() {
+                if d == to {
+                    return true;
+                }
+                if seen.insert(d.as_str()) {
+                    todo.push(d.as_str());
+                }
+            }
+        }
+        false
+    }
+
     /// `Bytes`, the alias of `Array U8` (#624).
     pub fn bytes(&self) -> Val {
         match self.g.well_known.bytes {
@@ -4961,12 +5120,35 @@ impl Elab {
     /// and `check`s of declarations with errors, and those that mention a
     /// definition or type with errors (or one that uses such, transitively).
     /// `extra` adds errors not in `diags`: the checked file's syntax errors.
-    pub fn set_aside_broken(&mut self, extra: &[(String, Span)]) {
+    /// Where none is reported, code with a type error anyway (an error term,
+    /// `Tm::Error`) is a checkers bug: it is set aside the same way, never
+    /// run, and each definition or `check` holding it is returned as an
+    /// internal error, by module, so that the program isn't run either.
+    pub fn set_aside_broken(&mut self, extra: &[(String, Span)]) -> Vec<(String, Diagnostic)> {
         let mut errs: Vec<(String, Span)> =
             self.diags.iter().filter(|(_, d)| d.is_error()).map(|(m, d)| (m.clone(), d.span)).collect();
         errs.extend_from_slice(extra);
+        let mut unreported = Vec::new();
         if errs.is_empty() {
-            return;
+            let has_error = |t: &Tm| has_type_error(&self.g, t);
+            let bug = |what: &str, span: Span| {
+                Diagnostic::error("internal", format!("{what} has a type error that no error reports"), span).with_note("this is a bug in checkers: this code is not run")
+            };
+            for (k, info) in self.g.defs.iter().enumerate() {
+                if has_error(&info.ty) || info.body.as_ref().is_some_and(has_error) {
+                    let d = Sym::Def(DefId(k as u32));
+                    let at = self.decl_spans.get(&*info.module).and_then(|v| v.iter().find(|(_, s)| *s == Some(d)).map(|(sp, _)| *sp));
+                    unreported.push((info.module.to_string(), bug(&format!("`{}`", self.named_def(DefId(k as u32))), at.unwrap_or_default())));
+                }
+            }
+            for (m, at, t) in &self.checks {
+                if has_error(t) {
+                    unreported.push((m.clone(), bug("this `check`", *at)));
+                }
+            }
+            if unreported.is_empty() {
+                return unreported;
+            }
         }
         let mut spans: HashMap<String, Vec<Span>> = HashMap::new();
         let mut defs: HashSet<DefId> = HashSet::new();
@@ -5024,11 +5206,18 @@ impl Elab {
                 || o.only_if_nat.as_ref().is_some_and(bad)
                 || o.ctx.iter().any(|l| bad(&l.ty) || l.def.as_ref().is_some_and(bad)))
         });
+        unreported
     }
 }
 
 /// A level above every variable of a value, to quote it for `touches`.
 const ANY_LEVEL: usize = usize::MAX / 2;
+
+/// Whether `t` holds code with a type error: an error term, but for a
+/// `match`'s case left out.
+pub fn has_type_error(g: &Globals, t: &Tm) -> bool {
+    touches(t, g, &HashSet::new(), &HashSet::new())
+}
 
 /// Whether `t` mentions an error, one of `defs`, or one of `tys` or their constructors.
 fn touches(t: &Tm, g: &Globals, defs: &HashSet<DefId>, tys: &HashSet<TyId>) -> bool {
@@ -5215,5 +5404,33 @@ fn part_of_plain_param(cx: &Cx, t: &Tm, at: usize) -> bool {
         }
         Tm::Field(x, ..) | Tm::Proj(x, ..) => part_of_plain_param(cx, x, at),
         _ => false,
+    }
+}
+
+/// A literal whose type a module of the standard library declares (§6 rule 13).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LitKind {
+    /// `"…"`: `std.string`'s `String`.
+    Str,
+    /// `b"…"`: `std.collection.array`'s `Bytes`.
+    Bytes,
+    /// `[…]`: `std.collection.list`'s `List`.
+    List,
+    /// `c'…'`: `std.core`'s `Char`.
+    Char,
+    /// `'…'`: `std.core`'s `U8`.
+    Byte,
+}
+
+impl LitKind {
+    /// What it is, as a diagnostic says it; its type's name; the module declaring it.
+    pub fn parts(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            LitKind::Str => ("a string literal", "String", "std.string"),
+            LitKind::Bytes => ("a byte-string literal", "Bytes", "std.collection.array"),
+            LitKind::List => ("a list literal", "List", "std.collection.list"),
+            LitKind::Char => ("a character literal", "Char", "std.core"),
+            LitKind::Byte => ("a byte literal", "U8", "std.core"),
+        }
     }
 }
