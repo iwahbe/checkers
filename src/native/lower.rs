@@ -893,6 +893,10 @@ impl<'a, 'g> Lowerer<'a, 'g> {
     /// reach that isn't erased yet; their functions are made when code
     /// refers to them.
     fn erase(&mut self, roots: &[u32]) {
+        crate::phase::time("erasure", || self.erase_now(roots))
+    }
+
+    fn erase_now(&mut self, roots: &[u32]) {
         let g = self.g;
         let ndefs = g.defs.len();
         // Compile every new reachable definition.
@@ -1022,24 +1026,29 @@ impl<'a, 'g> Lowerer<'a, 'g> {
     fn lower_wanted(&mut self) {
         while let Some(d) = self.p.wanted.pop() {
             let ir = self.inline_def(d);
-            let (func, n) = match self.p.defs[&d] {
-                DefShape::Fn { func, arity } => (func, arity),
-                DefShape::Caf { func } => (func, 0),
-                _ => continue,
-            };
-            self.owner = self.p.specs.borrow().owner(d).map_or(NO_OWNER, |o| o.0);
-            self.next = 0;
-            let body = under_lams(&ir, n);
-            let params: Vec<V> = (0..n).map(|_| self.fresh()).collect();
-            let bounds = self.param_bounds(d, &params);
-            let mut ctx: Vec<V> = params.clone();
-            let body = self.expr(body, &mut ctx, true);
-            let f = &mut self.p.funcs[func as usize];
-            f.params = params;
-            f.body = body;
-            f.nvars = self.next;
-            f.bounds = bounds;
+            crate::phase::time("closure conversion", || self.lower_one(d, &ir));
         }
+    }
+
+    /// Closure-convert definition `d`'s code `ir` into its function.
+    fn lower_one(&mut self, d: u32, ir: &Ir) {
+        let (func, n) = match self.p.defs[&d] {
+            DefShape::Fn { func, arity } => (func, arity),
+            DefShape::Caf { func } => (func, 0),
+            _ => return,
+        };
+        self.owner = self.p.specs.borrow().owner(d).map_or(NO_OWNER, |o| o.0);
+        self.next = 0;
+        let body = under_lams(ir, n);
+        let params: Vec<V> = (0..n).map(|_| self.fresh()).collect();
+        let bounds = self.param_bounds(d, &params);
+        let mut ctx: Vec<V> = params.clone();
+        let body = self.expr(body, &mut ctx, true);
+        let f = &mut self.p.funcs[func as usize];
+        f.params = params;
+        f.body = body;
+        f.nvars = self.next;
+        f.bounds = bounds;
     }
 
     /// The bounds of the parameters of definition `d`'s code (or of the
@@ -1128,14 +1137,14 @@ pub fn show_table(g: &Globals) -> Option<Ir> {
 impl Lowerer<'_, '_> {
     /// `ir`, the code of `owner`, with small functions inlined (`inline`).
     fn inline(&mut self, ir: &Ir, owner: Option<DefId>) -> Ir {
-        let ir = self.inliner(|i| i.program(ir, owner));
+        let ir = crate::phase::time("inlining", || self.inliner(|i| i.program(ir, owner)));
         self.float_in(&ir)
     }
 
     /// Definition `d`'s code, with small functions inlined (`inline`).
     fn inline_def(&mut self, d: u32) -> Arc<Ir> {
-        let ir = self.inliner(|i| i.definition(d)).expect("a definition with code");
-        let ir = self.fold(d, ir);
+        let ir = crate::phase::time("inlining", || self.inliner(|i| i.definition(d))).expect("a definition with code");
+        let ir = crate::phase::time("folding", || self.fold(d, ir));
         let ir = Arc::new(self.float_in(&ir));
         if let Some(shown) = &mut self.p.shown {
             shown.push((d, ir.clone()));
@@ -1302,7 +1311,7 @@ impl Lowerer<'_, '_> {
         let pure_call = |d: DefId, n: usize| {
             matches!(defs.get(&d.0), Some(DefShape::Builtin { sym, keep, .. }) if keep.len() == n && checkers_rt::builtins::PURE.contains(sym))
         };
-        crate::native::inline::float_in(ir, &pure_call)
+        crate::phase::time("inlining", || crate::native::inline::float_in(ir, &pure_call))
     }
 
     /// Whether definition `d`'s value is its function, whose closure is
