@@ -2034,6 +2034,10 @@ fn one_test(e: &Elab, t: &Tm) -> Option<(Tm, crate::core::ConId, usize)> {
     (is_con(b, wk.true_con) && ct.lits.is_empty() && ct.default.as_ref().is_none_or(|d| is_con(d, wk.false_con))).then(|| ((**s).clone(), *c, *n))
 }
 
+/// The later test of a field no local is (`nested_pattern`): its fact's
+/// number, marked taken.
+type NestedTest<'a> = dyn Fn(&Tm, crate::core::ConId, usize, &mut Vec<bool>) -> Option<usize> + 'a;
+
 /// The pattern `one_test` of `scrut` tests, over the context with `_` in
 /// it (`lvl` locals): each field the local that holds it, the pattern of
 /// a later test of it (`nested`), or `_`.
@@ -2046,7 +2050,7 @@ fn nested_pattern(
     n: usize,
     lvl: usize,
     held: &dyn Fn(&Tm, crate::core::ConId, usize) -> Option<usize>,
-    nested: &dyn Fn(&Tm, crate::core::ConId, usize, &mut Vec<bool>) -> Option<usize>,
+    nested: &NestedTest,
     taken: &mut Vec<bool>,
 ) -> Tm {
     let np = e.g.arity_ty(e.g.cons[c.0 as usize].ty);
