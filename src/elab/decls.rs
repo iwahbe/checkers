@@ -1250,9 +1250,36 @@ impl Elab {
 
     fn typed_constraint<'a>(cs: &'a [Constraint], name: &str) -> Option<(&'a Expr, ast::Mult)> {
         cs.iter().find_map(|c| match c {
-            Constraint::Typed { name: n, mult, ty } if n.name == name => Some((ty, *mult)),
+            Constraint::Typed { name: n, mult, ty, .. } if n.name == name => Some((ty, *mult)),
             _ => None,
         })
+    }
+
+    /// `typed_constraint`, with where its multiplicity's keyword is.
+    fn typed_constraint_kw<'a>(cs: &'a [Constraint], name: &str) -> Option<(&'a Expr, ast::Mult, Span)> {
+        cs.iter().find_map(|c| match c {
+            Constraint::Typed { name: n, mult, kw, ty } if n.name == name => Some((ty, *mult, *kw)),
+            _ => None,
+        })
+    }
+
+    /// `own` on a parameter of type `ty`: a lemma's does something only
+    /// on a function or an action (E0410 otherwise).
+    fn own_param(&mut self, cx: &Cx, ty: Tm, span: Span, kw: Span) -> Tm {
+        if self.sig_lemma {
+            self.own_type_at(cx, ty, span, Some((kw, "a lemma's parameter")))
+        } else {
+            self.own_type(cx, ty, span)
+        }
+    }
+
+    /// `ghost` on a lemma's parameter `x~ghost T` does nothing (E0410):
+    /// a lemma exists only for proofs. On a type parameter (`t~ghost Type`)
+    /// it says the lemma takes a type, as a function's does (§9.8).
+    fn ghost_param(&mut self, m: ast::Mult, kw: Span, ty: &Expr) {
+        if self.sig_lemma && m == ast::Mult::Ghost && !is_kind(ty) {
+            self.no_effect(m, kw, "a lemma's parameter", "a lemma's parameters exist only for proofs", None);
+        }
     }
 
     pub fn mult_of(m: ast::Mult) -> Mult {
@@ -1341,6 +1368,13 @@ impl Elab {
                 let v = self.eval(&cx, &ty);
                 cx.bind(&p.name.name, v, Mult::Zero);
                 out.push((Rc::from(p.name.name.as_str()), ty));
+            }
+            // A type's parameters are erased (§2): `ghost` and `own` do
+            // nothing there.
+            for c in cs {
+                if let Constraint::Typed { mult, kw, .. } = c {
+                    self.no_effect(*mult, *kw, "a type's parameter", "a type's parameters exist only in types", None);
+                }
             }
             let declared = |n: &str| params.iter().any(|p| p.name.name == n);
             let shown = self.mark_written(&self.cur.clone(), &tname.name, true, &[]);
@@ -1505,9 +1539,14 @@ impl Elab {
                 cx.bind(&p.name, mv, Mult::Zero);
                 ptys.push(mt);
             }
-            let Some(Constraint::Typed { name, ty, .. }) = constraints.first() else {
+            let Some(Constraint::Typed { name, ty, mult, kw }) = constraints.first() else {
                 continue; // reported by the parser
             };
+            // `x~own (A -> B)` means the type `A -> B`; `own (A -> B)` is
+            // written in it.
+            let help = (*mult == ast::Mult::Own && matches!(ty.kind, ExprKind::Arrow(..)))
+                .then_some("remove `own`; an alias of a function to call exactly once writes it in the type, in parentheses: `(own (…))`");
+            self.no_effect(*mult, *kw, "a type alias's binder", "its binder names the alias's values in its predicates", help);
             self.iface = self.iface_of(k, d, *id, super::exposed::Part::Definition);
             let t = self.elab_type(&mut cx, ty);
             let tv = self.eval(&cx, &t);
@@ -1589,6 +1628,7 @@ impl Elab {
                         .map(|f| Constraint::Typed {
                             name: f.name.clone(),
                             mult: f.mult,
+                            kw: Span::empty_at(f.ty.span.start),
                             ty: f.ty.clone(),
                         })
                         .collect();
@@ -2944,21 +2984,23 @@ impl Elab {
             if let Some((e, _)) = Self::typed_constraint(cs, &p.name) {
                 self.bind_implied(&mut cx, &mut binders, &mut inner, e);
             }
-            let (ty, mult, ct) = match Self::typed_constraint(cs, &p.name) {
-                Some((e, m)) if params[k + 1..].iter().any(|q| q.name != p.name && mentions_free(e, &q.name)) => {
+            let (ty, mult, ct) = match Self::typed_constraint_kw(cs, &p.name) {
+                Some((e, m, kw)) if params[k + 1..].iter().any(|q| q.name != p.name && mentions_free(e, &q.name)) => {
                     late_exprs.push((binders.len(), e));
                     // Its names are indexed when it is elaborated in full.
                     let saved = (self.index_of.take(), self.index_all.take());
                     let ty = self.elab_type(&mut cx, &strip_refinements(e));
                     (self.index_of, self.index_all) = saved;
                     let mult = Self::mult_of(m);
-                    let ty = if mult == Mult::One { self.own_type(&cx, ty, e.span) } else { ty };
+                    let ty = if mult == Mult::One { self.own_param(&cx, ty, e.span, kw) } else { ty };
+                    self.ghost_param(m, kw, e);
                     (ty, mult, m == ast::Mult::Comptime)
                 }
-                Some((e, m)) => {
+                Some((e, m, kw)) => {
                     let ty = self.elab_type(&mut cx, e);
                     let mult = Self::mult_of(m);
-                    let ty = if mult == Mult::One { self.own_type(&cx, ty, e.span) } else { ty };
+                    let ty = if mult == Mult::One { self.own_param(&cx, ty, e.span, kw) } else { ty };
+                    self.ghost_param(m, kw, e);
                     (ty, mult, m == ast::Mult::Comptime)
                 }
                 None => (self.fresh_meta(&cx), Mult::Many, false),
@@ -2998,12 +3040,16 @@ impl Elab {
         if let Some((e, _)) = result.and_then(|r| Self::typed_constraint(cs, &r.name)) {
             self.bind_implied(&mut cx, &mut binders, &mut inner, e);
         }
-        let result_ty = match result.and_then(|r| Self::typed_constraint(cs, &r.name)) {
-            Some((e, m)) => {
+        let result_ty = match result.and_then(|r| Self::typed_constraint_kw(cs, &r.name)) {
+            Some((e, m, kw)) => {
                 let ty = self.elab_type(&mut cx, e);
+                // A result is never erased.
+                if m == ast::Mult::Ghost {
+                    self.no_effect(m, kw, "a function's result", "a call's result is its value, never erased", None);
+                }
                 // A result declared `own`: a function the caller uses
-                // exactly once (§8.4).
-                if Self::mult_of(m) == Mult::One { self.own_type(&cx, ty, e.span) } else { ty }
+                // exactly once (§8.4); on another type it does nothing.
+                if Self::mult_of(m) == Mult::One { self.own_type_at(&cx, ty, e.span, Some((kw, "a function's result"))) } else { ty }
             }
             // Not written: the same type at every call, so it may mention the
             // type parameters but not the values (`fib (x - 1) + fib (x - 2)`).
@@ -3428,7 +3474,9 @@ impl Elab {
                         self.sig_vacuity = Some((VacuityKind::Pre { params: explicit, lemma: true }, name.name.clone(), name.span));
                     }
                     self.iface = self.iface_of(k, d, *id, super::exposed::Part::Statement);
+                    self.sig_lemma = true;
                     let sig = self.signature(params, None, constraints);
+                    self.sig_lemma = false;
                     self.iface = None;
                     self.fn_meta.insert(
                         *did,
@@ -4122,7 +4170,7 @@ fn is_type_con(e: &Expr) -> bool {
 /// one (#161): `Type`, `Type -> Type`, and so on.
 pub(crate) fn ghost_kind<'c>(cs: &'c [Constraint], name: &str) -> Option<&'c Expr> {
     cs.iter().find_map(|c| match c {
-        Constraint::Typed { name: n, mult: ast::Mult::Ghost, ty } if n.name == name && is_kind(ty) => Some(ty),
+        Constraint::Typed { name: n, mult: ast::Mult::Ghost, ty, .. } if n.name == name && is_kind(ty) => Some(ty),
         _ => None,
     })
 }

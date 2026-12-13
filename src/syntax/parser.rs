@@ -582,11 +582,13 @@ impl Parser {
             };
             self.bump(); // ~
             self.mark(PlaceKind::Type { start: true, field: false });
+            let kw = self.span();
             let mult = self.mult();
+            let kw = if mult == Mult::Many { Span::empty_at(kw.start) } else { kw };
             self.in_type += 1;
             let ty = self.expr();
             self.in_type -= 1;
-            Ok(Constraint::Typed { name, mult, ty: ty? })
+            Ok(Constraint::Typed { name, mult, kw, ty: ty? })
         } else {
             Ok(Constraint::Pred(self.expr()?))
         }

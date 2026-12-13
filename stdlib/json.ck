@@ -53,9 +53,10 @@ export enum ErrorKind
     TooDeep
     TrailingInput
 
-# An error always points into the input it came from. `src` is ghost: it
-# exists only in the type, so Error costs one Nat and one tag at runtime.
-export record Error src : src~ghost Bytes
+# An error always points into the input it came from. `src`, a parameter of
+# the type, exists only in the type, so an `Error` holds only its kind and
+# its offset at run time.
+export record Error src : src~Bytes
     pos~Nat, pos <= len src
     kind~ErrorKind
 
