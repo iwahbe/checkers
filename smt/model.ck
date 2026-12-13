@@ -2384,6 +2384,8 @@ lemma structure_value low mode c m env senv t : low~Lower, mode~Mode, c~Context,
                             have disj_not_ok low mode c m env senv binds ps
                     NotOf a       -> have let_value low mode c m env senv binds a
                     ImpliesOf a b ->
+                        have implies_value low mode c m inner sorts a b
+                        have implies_value low mode c m env senv (Let binds a) (Let binds b)
                         have let_value low mode c m env senv binds a
                         have let_value low mode c m env senv binds b
                     IteOf p a b   ->
@@ -7387,7 +7389,11 @@ export lemma normal_sum_total c m s a b : c~Context, m~Model, s~Sort, a~Nat, b~N
                                     have index_of (Arr ix Int) == Some ix
                                     have normal_sum sig dom (Arr ix Int) a b == numbered (normalize sig dom ix (Integer (x + y)) st)
                                     match normalize sig dom ix (Integer (x + y)) st
-                                        Some h -> have normal_sum_in sig dom ix a b (code h)
+                                        Some h ->
+                                            have normal_sum sig dom (Arr ix Int) a b == Some (code h)
+                                            have normal_sum_in sig dom ix a b (code h)
+                                            have n.sum s a b == Some (code h)
+                                            have n.array_in s (code h)
                 else
                     auto
             _          -> auto
