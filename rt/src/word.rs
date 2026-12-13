@@ -23,6 +23,32 @@ pub static LIVE: AtomicI64 = AtomicI64::new(0);
 /// or grown, to measure how a program's work grows without its time.
 pub static COUNT_ALLOCATED: AtomicBool = AtomicBool::new(false);
 pub static ALLOCATED: AtomicU64 = AtomicU64::new(0);
+/// `CHECKERS_RC_ATOMICS=1`: count the atomic updates of reference counts,
+/// compiled code's (`ck_rc_atomic`, called where it was compiled with the
+/// variable set) and the runtime's, to measure that work without its time.
+pub static COUNT_ATOMICS: AtomicBool = AtomicBool::new(false);
+pub static ATOMICS: AtomicU64 = AtomicU64::new(0);
+
+/// An atomic update of a reference count, counted if `CHECKERS_RC_ATOMICS=1`
+/// asks.
+#[inline(always)]
+fn atomic_update() {
+    if COUNT_ATOMICS.load(Ordering::Relaxed) {
+        ATOMICS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Compiled code's atomic update of a reference count, where it was compiled
+/// to count them.
+/// The runtime's own, elsewhere: counted if asked.
+pub fn ck_rc_atomic_counted() {
+    atomic_update()
+}
+
+#[no_mangle]
+pub extern "C" fn ck_rc_atomic() {
+    ATOMICS.fetch_add(1, Ordering::Relaxed);
+}
 
 /// `n` bytes given to an object, counted if `CHECKERS_ALLOCATED=1` asks.
 #[inline(always)]
@@ -43,8 +69,9 @@ pub const WORLD: W = UNIT;
 pub const UNSET: W = 6;
 
 /// Reference count of objects in the program's data (literals, global
-/// closures): never reaches zero.
-pub const STATIC_RC: i64 = 1 << 60;
+/// closures, the strings of ASCII characters): negative, which no other
+/// object's is, and never changed (`counted`).
+pub const STATIC_RC: i64 = -(1 << 62);
 
 pub const K_CON: u64 = 1;
 pub const K_TUPLE: u64 = 2;
@@ -356,7 +383,8 @@ pub fn is_kind(w: W, k: u64) -> bool {
 
 #[inline]
 pub fn dup(w: W) -> W {
-    if is_ptr(w) {
+    if is_ptr(w) && counted(w) {
+        atomic_update();
         hdr(w).rc.fetch_add(1, Ordering::Relaxed);
     }
     w
@@ -364,10 +392,37 @@ pub fn dup(w: W) -> W {
 
 #[inline]
 pub fn drop_w(w: W) {
-    if is_ptr(w) && hdr(w).rc.fetch_sub(1, Ordering::Release) == 1 {
-        fence(Ordering::Acquire);
+    if is_ptr(w) && released(w) {
         free(w);
     }
+}
+
+/// One reference to the object `w` given up: whether it was the last. The
+/// only reference (no other thread can make another) is given up with no
+/// atomic operation, and static data's count is never changed.
+#[inline]
+fn released(w: W) -> bool {
+    let rc = hdr(w).rc.load(Ordering::Acquire);
+    if rc == 1 {
+        return true;
+    }
+    if rc < 0 {
+        return false;
+    }
+    atomic_update();
+    if hdr(w).rc.fetch_sub(1, Ordering::Release) == 1 {
+        fence(Ordering::Acquire);
+        return true;
+    }
+    false
+}
+
+/// Whether the object `w` is counted: static data's count, `STATIC_RC`, is
+/// never changed, so that objects every thread shares (literals, the
+/// strings of ASCII characters) are only read.
+#[inline]
+pub fn counted(w: W) -> bool {
+    hdr(w).rc.load(Ordering::Relaxed) >= 0
 }
 
 #[no_mangle]
@@ -408,8 +463,7 @@ fn free_held(w: W) {
     while let Some(w) = next.take().or_else(|| todo.pop()) {
         let n = nfields(w);
         let mut release = |c: W| {
-            if is_ptr(c) && hdr(c).rc.fetch_sub(1, Ordering::Release) == 1 {
-                fence(Ordering::Acquire);
+            if is_ptr(c) && released(c) {
                 // The top of the stack is `next`.
                 if let Some(p) = next.replace(c) {
                     todo.push(p);

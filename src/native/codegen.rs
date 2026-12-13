@@ -29,6 +29,7 @@ use std::collections::{HashMap, HashSet};
 const RUNTIME: &[(&str, usize, bool)] = &[
     ("ck_alloc", 2, true),
     ("ck_tick", 0, false),
+    ("ck_rc_atomic", 0, false),
     ("ck_free", 1, false),
     ("ck_add", 2, true),
     ("ck_sub", 2, true),
@@ -180,6 +181,11 @@ struct St {
     /// What the headers of a loop's arrays say (`loop_arrays`), read once
     /// before it, by the loop's value of each.
     arrays: HashMap<Value, ArrayFacts>,
+    /// The bounds of the values passed so far to a block that joins
+    /// branches' one value (`Mode::Val`): the hull of each's.
+    joined: HashMap<ir::Block, Range>,
+    /// The fields a `match` arm read: each one's object and position.
+    fields: HashMap<Value, (Value, usize)>,
 }
 
 /// An array's header (or any value's, when it isn't one), read once.
@@ -213,6 +219,8 @@ impl St {
             this: None,
             pairs,
             quots: HashMap::new(),
+            joined: HashMap::new(),
+            fields: HashMap::new(),
             arrays: HashMap::new(),
         }
     }
@@ -1345,15 +1353,31 @@ impl<'p, M: Module> Gen<'p, M> {
         if st.imm.contains(&x) || Self::const_word(b, x).is_some() || Self::small(b, st, x) {
             return;
         }
+        let obj = b.create_block();
         let inc = b.create_block();
         let done = b.create_block();
         let c = Self::is_ptr(b, x);
-        b.ins().brif(c, inc, &[], done, &[]);
+        b.ins().brif(c, obj, &[], done, &[]);
+        b.switch_to_block(obj);
+        let counted = Self::counted(b, x);
+        b.ins().brif(counted, inc, &[], done, &[]);
         b.switch_to_block(inc);
+        if rc_atomics() {
+            self.rt_call(b, st, "ck_rc_atomic", &[]);
+        }
         let one = b.ins().iconst(I64, 1);
         b.ins().atomic_rmw(I64, flags(), AtomicRmwOp::Add, x, one);
         b.ins().jump(done, &[]);
         b.switch_to_block(done);
+    }
+
+    /// Whether the object `x` is counted: not static data, whose count
+    /// (`w::STATIC_RC`, negative) is never changed, so that objects every
+    /// thread shares (literals, the strings of ASCII characters) are only
+    /// read.
+    fn counted(b: &mut FunctionBuilder, x: Value) -> Value {
+        let rc = b.ins().load(I64, flags(), x, 0);
+        b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, rc, 0)
     }
 
     fn drop_v(&mut self, b: &mut FunctionBuilder, st: &mut St, x: Value) {
@@ -1362,12 +1386,26 @@ impl<'p, M: Module> Gen<'p, M> {
         if st.imm.contains(&x) || Self::const_word(b, x).is_some() || Self::small(b, st, x) {
             return;
         }
+        let obj = b.create_block();
+        let shared = b.create_block();
         let dec = b.create_block();
         let free = b.create_block();
         let done = b.create_block();
         let c = Self::is_ptr(b, x);
-        b.ins().brif(c, dec, &[], done, &[]);
+        b.ins().brif(c, obj, &[], done, &[]);
+        // The only reference (no other thread can make another): freed
+        // with no atomic operation. Static data's count is never changed.
+        b.switch_to_block(obj);
+        let rc = b.ins().atomic_load(I64, flags(), x);
+        let only = b.ins().icmp_imm_s(IntCC::Equal, rc, 1);
+        b.ins().brif(only, free, &[], shared, &[]);
+        b.switch_to_block(shared);
+        let counted = b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, rc, 0);
+        b.ins().brif(counted, dec, &[], done, &[]);
         b.switch_to_block(dec);
+        if rc_atomics() {
+            self.rt_call(b, st, "ck_rc_atomic", &[]);
+        }
         let one = b.ins().iconst(I64, 1);
         let old = b.ins().atomic_rmw(I64, flags(), AtomicRmwOp::Sub, x, one);
         let last = b.ins().icmp_imm_s(IntCC::Equal, old, 1);
@@ -1407,6 +1445,12 @@ impl<'p, M: Module> Gen<'p, M> {
                 b.ins().return_(xs);
             }
             Mode::Val(k) => {
+                if let [x] = xs {
+                    let r = Self::range(b, st, *x);
+                    let r = if Self::small(b, st, *x) { r.meet(SMALL) } else { r };
+                    let all = st.joined.get(k).map_or(r, |j| j.hull(r));
+                    st.joined.insert(*k, all);
+                }
                 let args: Vec<BlockArg> = xs.iter().map(|x| BlockArg::Value(*x)).collect();
                 b.ins().jump(*k, &args);
             }
@@ -1674,6 +1718,9 @@ impl<'p, M: Module> Gen<'p, M> {
                 v
             }
             E::Dup(v, body) => {
+                if let Some(rest) = self.dups_dropping(b, st, e) {
+                    return self.val(b, st, rest);
+                }
                 let x = self.var(b, st, *v);
                 self.dup(b, st, x);
                 self.val(b, st, body)
@@ -1694,6 +1741,10 @@ impl<'p, M: Module> Gen<'p, M> {
                 let r = b.append_block_param(k, I64);
                 self.emit(b, st, e, Mode::Val(k));
                 b.switch_to_block(k);
+                // The bounds every branch's value has.
+                if let Some(j) = st.joined.remove(&k).filter(|j| *j != Range::ANY) {
+                    st.bounds.insert(r, j);
+                }
                 r
             }
         }
@@ -1835,6 +1886,9 @@ impl<'p, M: Module> Gen<'p, M> {
                 self.finish(b, st, &mode, x)
             }
             E::Dup(v, body) => {
+                if let Some(rest) = self.dups_dropping(b, st, e) {
+                    return self.emit(b, st, rest, mode);
+                }
                 let x = self.var(b, st, *v);
                 self.dup(b, st, x);
                 self.emit(b, st, body, mode)
@@ -2037,6 +2091,91 @@ impl<'p, M: Module> Gen<'p, M> {
             b.ins().store(flags(), *v, x, (w::HDR + 8 * k) as i32);
         }
         x
+    }
+
+    /// `dup f1 … dup fk` followed by `drop x` or `x' = drop_reuse x`, where
+    /// the `f`s are fields `x`'s `match` read (Perceus's drop
+    /// specialization): when `x` is the only reference, its references to
+    /// them become theirs, so they are neither counted up nor down; the
+    /// rest of its fields are dropped and its memory freed or reused. Else
+    /// each is counted up and `x` down. The code after, if `e` is that.
+    fn dups_dropping<'e>(&mut self, b: &mut FunctionBuilder, st: &mut St, e: &'e E) -> Option<&'e E> {
+        let mut dups = Vec::new();
+        let mut rest = e;
+        while let E::Dup(v, body) = rest {
+            dups.push(self.var(b, st, *v));
+            rest = body;
+        }
+        let (x, reuse, n, after) = match rest {
+            E::Drop(v, body) => (*v, None, None, &**body),
+            E::DropReuse(v, tok, n, body) => (*v, Some(*tok), Some(*n), &**body),
+            _ => return None,
+        };
+        let xv = self.var(b, st, x);
+        // Which fields' references go to the variables: one each.
+        let mut taken: Vec<usize> = Vec::new();
+        let mut moved = Vec::new();
+        let mut others = Vec::new();
+        for d in dups {
+            match st.fields.get(&d) {
+                Some(&(o, k)) if o == xv && !taken.contains(&k) => {
+                    taken.push(k);
+                    moved.push(d);
+                }
+                _ => others.push(d),
+            }
+        }
+        if taken.is_empty() {
+            return None;
+        }
+        for d in &others {
+            self.dup(b, st, *d);
+        }
+        let mine = b.create_block();
+        let shared = b.create_block();
+        let done = b.create_block();
+        let r = b.append_block_param(done, I64);
+        // `x` is a constructor with fields: an object, whose count is
+        // static data's (negative) or one at least.
+        let rc = b.ins().atomic_load(I64, flags(), xv);
+        let one = b.ins().icmp_imm_s(IntCC::Equal, rc, 1);
+        b.ins().brif(one, mine, &[], shared, &[]);
+        b.switch_to_block(mine);
+        let zero = b.ins().iconst(I64, 0);
+        match n {
+            // Reused: the fields not taken dropped, each cleared.
+            Some(n) => {
+                for k in 0..n {
+                    if !taken.contains(&k) {
+                        let f = b.ins().load(I64, flags(), xv, (w::HDR + 8 * k) as i32);
+                        self.drop_v(b, st, f);
+                    }
+                    b.ins().store(flags(), zero, xv, (w::HDR + 8 * k) as i32);
+                }
+                b.ins().jump(done, &[BlockArg::Value(xv)]);
+            }
+            // Freed, with the fields taken cleared so freeing doesn't drop
+            // them.
+            None => {
+                for k in &taken {
+                    b.ins().store(flags(), zero, xv, (w::HDR + 8 * k) as i32);
+                }
+                self.rt_call(b, st, "ck_free", &[xv]);
+                b.ins().jump(done, &[BlockArg::Value(zero)]);
+            }
+        }
+        b.switch_to_block(shared);
+        for d in moved {
+            self.dup(b, st, d);
+        }
+        self.drop_v(b, st, xv);
+        let z = b.ins().iconst(I64, 0);
+        b.ins().jump(done, &[BlockArg::Value(z)]);
+        b.switch_to_block(done);
+        if let Some(tok) = reuse {
+            st.vars[tok as usize] = Some(r);
+        }
+        Some(after)
     }
 
     /// Drop `x` (`n` fields); its memory if it was the only reference, else 0.
@@ -2616,8 +2755,12 @@ impl<'p, M: Module> Gen<'p, M> {
         let ry = Self::range(b, st, y);
         // A proved program's divisor isn't zero (§13.3).
         let nonzero = self.g.proved || ry.lo.is_some_and(|l| l > 0) || ry.hi.is_some_and(|h| h < 0);
+        // Neither negative, the divisor not zero: the quotient and remainder
+        // are unsigned division's, and the quotient is at most `x`.
+        let unsigned = Self::range(b, st, x).lo.is_some_and(|l| l >= 0) && ry.lo.is_some_and(|l| l > 0);
+        let fits = fits || unsigned;
         if Self::small(b, st, x) && Self::small(b, st, y) && nonzero && (rem || fits) {
-            let (v, o) = Self::divide_small(b, rem, x, y, None, other);
+            let (v, o) = Self::divide_small(b, rem, x, y, None, other, unsigned);
             return (v, o);
         }
         let slow = b.create_block();
@@ -2642,7 +2785,7 @@ impl<'p, M: Module> Gen<'p, M> {
             b.ins().brif(nonzero, fast, &[], slow, &[]);
         }
         b.switch_to_block(fast);
-        let (v, o) = Self::divide_small(b, rem, x, y, (!fits).then_some(slow), other);
+        let (v, o) = Self::divide_small(b, rem, x, y, (!fits).then_some(slow), other, unsigned);
         jump_done(b, v, o);
         // Within 128 bits, one division gives both results.
         b.switch_to_block(slow);
@@ -2663,11 +2806,30 @@ impl<'p, M: Module> Gen<'p, M> {
     /// `x / y` or `x % y` of small integers, `y` not zero, and with
     /// `other` the other result as a small integer's word, or 0 (`Quot`); a
     /// quotient that leaves the small integers goes to `overflow`, if given
-    /// (else it is known not to).
-    fn divide_small(b: &mut FunctionBuilder, rem: bool, x: Value, y: Value, overflow: Option<ir::Block>, other: bool) -> (Value, Option<Value>) {
+    /// (else it is known not to). With `unsigned`, `x` is known not to be
+    /// negative and `y` to be positive: unsigned division gives both, with
+    /// nothing to correct (and by a constant, no division at all).
+    #[allow(clippy::too_many_arguments)]
+    fn divide_small(b: &mut FunctionBuilder, rem: bool, x: Value, y: Value, overflow: Option<ir::Block>, other: bool, unsigned: bool) -> (Value, Option<Value>) {
         // Small integers have 63 bits, so neither division overflows i64.
         let n = b.ins().sshr_imm_s(x, 1);
         let d = b.ins().sshr_imm_s(y, 1);
+        if unsigned {
+            let word = |b: &mut FunctionBuilder, v: Value| {
+                let v2 = b.ins().iadd(v, v);
+                b.ins().iadd_imm_s(v2, 1)
+            };
+            let q = b.ins().udiv(n, d);
+            let (v, o) = if rem || other {
+                let qd = b.ins().imul(q, d);
+                let m = b.ins().isub(n, qd);
+                if rem { (m, Some(q)) } else { (q, Some(m)) }
+            } else {
+                (q, None)
+            };
+            let v = word(b, v);
+            return (v, if other { o.map(|o| word(b, o)) } else { None });
+        }
         let q = b.ins().sdiv(n, d);
         // One division: the remainder from the quotient.
         let qd = b.ins().imul(q, d);
@@ -2763,7 +2925,34 @@ impl<'p, M: Module> Gen<'p, M> {
         b.ins().jump(done, &[BlockArg::Value(c)]);
         // `Wide::Eq` gives 1 for equal, `Wide::Cmp` the order's sign.
         b.switch_to_block(slow);
-        let c2 = if eq {
+        // A small integer and an integer that isn't one, which the bounds
+        // put on one side of every small integer (the runtime keeps every
+        // integer that fits in a word as a small one): the order is known.
+        let past = |v: Value| {
+            let r = Self::range(b, st, v);
+            if r.lo.is_some_and(|l| l >= 0) {
+                Some(true)
+            } else if r.hi.is_some_and(|h| h < 0) {
+                Some(false)
+            } else {
+                None
+            }
+        };
+        let side = if eq {
+            None
+        } else if sy {
+            past(x)
+        } else if sx {
+            past(y).map(|above| !above)
+        } else {
+            None
+        };
+        let c2 = if let Some(x_above) = side {
+            // Where `x` isn't small (`sy`), or `y` isn't (`sx`): `x` above
+            // `y` or below it.
+            let holds = matches!(p, Op::Gt | Op::Ge) == x_above;
+            b.ins().iconst(I8, holds as i64)
+        } else if eq {
             let e = self.call_wide(b, st, Wide::Eq, &[x, y, owner])[0];
             b.ins().icmp_imm_s(if p == Op::Eq { IntCC::NotEqual } else { IntCC::Equal }, e, 0)
         } else {
@@ -2823,6 +3012,14 @@ impl<'p, M: Module> Gen<'p, M> {
             }
             // The string of an ASCII character is the runtime's, shared:
             // its address, inline.
+            BOp::Builtin("ckb_from_char") if a.len() == 1 && Range { lo: Some(0), hi: Some(127) }.holds(Self::range(b, st, a[0])) => {
+                // Known to be ASCII.
+                let c = b.ins().ushr_imm_s(a[0], 1);
+                let off = b.ins().imul_imm_s(c, checkers_rt::word::ASCII_STRIDE as i64);
+                let d = self.ascii;
+                let base = self.addr(b, st, d);
+                b.ins().iadd(base, off)
+            }
             BOp::Builtin("ckb_from_char") if a.len() == 1 => {
                 let fast = b.create_block();
                 let slow = b.create_block();
@@ -3211,6 +3408,7 @@ impl<'p, M: Module> Gen<'p, M> {
                     if let Some(v) = f {
                         let fv = b.ins().load(I64, flags(), x, (w::HDR + 8 * k) as i32);
                         st.vars[*v as usize] = Some(fv);
+                        st.fields.insert(fv, (x, k));
                     }
                 }
                 self.emit(b, st, &a.body, mode.again());
@@ -3462,6 +3660,13 @@ impl Mode<'_> {
 
 /// The integers a word holds inline: 63 bits.
 const SMALL: Range = Range { lo: Some(-(1 << 62)), hi: Some((1 << 62) - 1) };
+
+/// `CHECKERS_RC_ATOMICS=1`: code that counts its atomic updates of reference
+/// counts (`checkers_rt::word::ck_rc_atomic`), which the runtime prints.
+fn rc_atomics() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("CHECKERS_RC_ATOMICS").is_some())
+}
 
 /// `CHECKERS_CODE_SIZE=1`: each function's size as Cranelift gets it, in
 /// instructions (`code size: N name`), to find what makes code large.
