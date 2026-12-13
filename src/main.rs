@@ -204,6 +204,11 @@ fn cli(os_args: &[std::ffi::OsString]) -> u8 {
     }
     checkers::elab::stdlib::set_packages(pkgs);
     let args = kept;
+    // What a build reads, from the standard library's place on, is kept
+    // with the program it builds (`build_cache`).
+    if matches!(args.first().map(String::as_str), Some("run" | "build")) {
+        checkers::overlay::record();
+    }
     let args = &args[..];
     let needs_std = !matches!(args.first().map(String::as_str), None | Some("--version" | "--help" | "-h"));
     if needs_std {
@@ -305,9 +310,75 @@ fn run(args: &[String], bytes: &[Vec<u8>]) -> u8 {
     use_cache(path);
     // Options are taken from the front, so the program's are the last.
     let program = &bytes[bytes.len() - (args.len() - 1)..];
-    let ran = checkers::run(path, &text, &checkers::dir_of(path), program, threads);
+    let start = std::time::Instant::now();
+    let cache = build_cache(path, false);
+    if let Some(hit) = cache.as_ref().and_then(|c| c.lookup()) {
+        eprint!("{}", hit.report);
+        reused(path, start);
+        // Only if the program kept can't be started: built again below.
+        let _ = exec(&hit.program, program, threads);
+    }
+    let mut ready = match checkers::prepare(path, &text, &checkers::dir_of(path), false) {
+        Ok(r) => r,
+        Err(ran) => {
+            eprint!("{}", ran.report);
+            return ran.code;
+        }
+    };
+    // Kept as an executable, so running it again compiles nothing; in
+    // memory without a runtime library or C compiler to link with.
+    if let Some(c) = &cache {
+        let exe = c.new_program();
+        match ready.write(&exe) {
+            Ok(report) => {
+                eprint!("{report}");
+                c.store(&exe, &report, &checkers::overlay::recorded());
+                let _ = exec(&exe, program, threads);
+                // It couldn't be started: run in memory, its warnings shown.
+                let ran = ready.run(program, threads);
+                eprint!("{}", ran.report);
+                return ran.code;
+            }
+            Err(checkers::NotWritten::Program(ran)) => {
+                let _ = std::fs::remove_file(&exe);
+                eprint!("{}", ran.report);
+                return ran.code;
+            }
+            Err(checkers::NotWritten::Tool(_)) => {
+                let _ = std::fs::remove_file(&exe);
+            }
+        }
+    }
+    let ran = ready.run(program, threads);
     eprint!("{}", ran.report);
     ran.code
+}
+
+/// The cache of this build (`build_cache`), unless caching is off.
+fn build_cache(path: &str, release: bool) -> Option<checkers::build_cache::Cache> {
+    let off = NO_CACHE.load(std::sync::atomic::Ordering::Relaxed) || std::env::var_os("CHECKERS_NO_CACHE").is_some();
+    if off {
+        return None;
+    }
+    checkers::build_cache::Cache::new(checkers::dir_of(path).join(".checkers"), path, release)
+}
+
+/// `CHECKERS_PHASE_TIME`: a build found unchanged, and how long that took.
+fn reused(path: &str, start: std::time::Instant) {
+    if checkers::phase::on() {
+        eprintln!("{path}: unchanged {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
+    }
+}
+
+/// Run `exe` in place of `ckc` (the same process) with the program's
+/// arguments and threads; returns only if it can't be started.
+fn exec(exe: &std::path::Path, args: &[Vec<u8>], threads: usize) -> std::io::Error {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::process::CommandExt;
+    std::process::Command::new(exe)
+        .args(args.iter().map(|a| std::ffi::OsStr::from_bytes(a)))
+        .env("CHECKERS_THREADS", threads.to_string())
+        .exec()
 }
 
 fn build(args: &[String]) -> u8 {
@@ -339,9 +410,59 @@ fn build(args: &[String]) -> u8 {
         Err(_) => return 2,
     };
     use_cache(&path);
-    let ran = checkers::build(&path, &text, &checkers::dir_of(&path), std::path::Path::new(&out), release);
-    eprint!("{}", ran.report);
-    ran.code
+    let out = std::path::Path::new(&out);
+    let start = std::time::Instant::now();
+    let Some(cache) = build_cache(&path, release) else {
+        let ran = checkers::build(&path, &text, &checkers::dir_of(&path), out, release);
+        eprint!("{}", ran.report);
+        return ran.code;
+    };
+    if let Some(hit) = cache.lookup() {
+        match cache.place(&hit.program, out) {
+            Ok(()) => {
+                eprint!("{}", hit.report);
+                reused(&path, start);
+                return 0;
+            }
+            Err(e) if hit.program.is_file() => {
+                eprint!("{}", hit.report);
+                eprintln!("error: {e}");
+                return 2;
+            }
+            // Removed by another build meanwhile: built again below.
+            Err(_) => {}
+        }
+    }
+    let mut ready = match checkers::prepare(&path, &text, &checkers::dir_of(&path), release) {
+        Ok(r) => r,
+        Err(ran) => {
+            eprint!("{}", ran.report);
+            return ran.code;
+        }
+    };
+    let exe = cache.new_program();
+    let report = match ready.write(&exe) {
+        Ok(report) => report,
+        Err(e) => {
+            let _ = std::fs::remove_file(&exe);
+            match e {
+                checkers::NotWritten::Program(ran) => eprint!("{}", ran.report),
+                checkers::NotWritten::Tool(msg) => eprintln!("{}error: {msg}", ready.report()),
+            }
+            return 2;
+        }
+    };
+    eprint!("{report}");
+    // Copied before it is kept: once kept, another build may replace it.
+    let placed = cache.place(&exe, out);
+    cache.store(&exe, &report, &checkers::overlay::recorded());
+    match placed {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("error: {e}");
+            2
+        }
+    }
 }
 
 fn read(path: &str) -> Result<String, ExitCode> {
