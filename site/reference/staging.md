@@ -32,7 +32,7 @@ fn count src -> n : src~Bytes, n~Nat
 
 ## Failures
 
-An operation found to fail while compiling (a division by zero, say, its values known) is an error, E0273, at the operation, with the error it would give when the program runs. `ckc check`, `ckc run` and `ckc build` all report it. Only a program whose proofs use an `admit` can have one, since every operation that could fail is otherwise proved not to ([Execution](execution.md)).
+An operation found to fail while compiling (a division by zero, say, its values known) is an error, E0273, at the operation, with the error it would give when the program runs. `ckc check` and `ckc build` (so `checkers run`) both report it. Only a program whose proofs use an `admit` can have one, since every operation that could fail is otherwise proved not to ([Execution](execution.md)).
 
 ## Proofs
 

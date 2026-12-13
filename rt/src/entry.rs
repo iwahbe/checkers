@@ -122,6 +122,10 @@ pub unsafe extern "C" fn ck_aot_main(
     main: W,
     owner: u64,
 ) -> i32 {
+    // Writing to a pipe whose reader is gone fails with an error the
+    // program is given (`EPIPE`), as in any Rust program, rather than
+    // ending it with `SIGPIPE`. A child process starts with the default.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
     let args: Vec<Vec<u8>> = (1..argc.max(1) as usize)
         .map(|i| unsafe {
             let p = *argv.add(i);

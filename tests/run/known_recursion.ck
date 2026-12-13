@@ -1,6 +1,6 @@
 module known_recursion
 
-# In a development build (`ckc run`), recursion on a known value makes one
+# In a development build (`ckc build`), recursion on a known value makes one
 # copy, not one per step (SPEC §8.9): the copy for `n == 3` calls the
 # general `down` with `2`. A release build unrolls it.
 

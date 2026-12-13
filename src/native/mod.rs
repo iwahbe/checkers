@@ -1,7 +1,7 @@
 //! Native code (M8, #555, SPEC §14): erasure (`ir`), closure conversion
 //! (`lower`), reference counting (`rc`), Cranelift (`codegen`), run in
-//! memory (`run`; compile-time evaluation, `eval`) or written as an
-//! executable (`build`). The runtime is the `checkers_rt` crate.
+//! memory (compile-time evaluation, `eval`) or written as an executable
+//! (`build`). The runtime is the `checkers_rt` crate.
 
 pub mod codegen;
 pub mod eval;
@@ -432,12 +432,10 @@ fn dump(e: &lower::E, d: usize) -> String {
     }
 }
 
-/// Compile in memory and run `main` (`checkers run`): the exit code.
-/// `name`: the program's file, for `CHECKERS_PHASE_TIME`.
-pub fn run(g: &Globals, main: DefId, args: &[Vec<u8>], threads: usize, name: &str) -> Result<i32, Vec<fold::Failed>> {
-    run_in(jit_module(), g, main, args, threads, name)
-}
-
+/// Compile `main` in `module` (in memory) and run it: the exit code. Only
+/// this crate's tests run a whole program in memory; `ckc` writes programs
+/// out (`build`). `name`: the program's file, for `CHECKERS_PHASE_TIME`.
+#[cfg(test)]
 fn run_in(module: cranelift_jit::JITModule, g: &Globals, main: DefId, args: &[Vec<u8>], threads: usize, name: &str) -> Result<i32, Vec<fold::Failed>> {
     let p = prepare(g, main, host_return_words());
     // An operation found to fail when it runs is an error (§8.9), in a
@@ -559,10 +557,14 @@ pub fn build(g: &Globals, main: DefId, out: &std::path::Path, code: Option<crate
     let lib = runtime_library().ok_or_else(|| {
         "the runtime library (libcheckers_rt.a) was not found next to `ckc`; set CHECKERS_RT_LIB to its path".to_string()
     })?;
+    // Linked beside `out`, then renamed: `out` may be running, or written
+    // by another build at once (two `checkers run`s of one program).
+    let name = out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let linked = out.with_file_name(format!(".{name}.{}", crate::known_cache::unique()));
     let status = crate::phase::time("linking", || {
         std::process::Command::new(std::env::var("CC").unwrap_or_else(|_| "cc".into()))
             .arg("-o")
-            .arg(out)
+            .arg(&linked)
             .arg(&obj)
             .arg(&lib)
             .args(SYSTEM_LIBS)
@@ -571,8 +573,13 @@ pub fn build(g: &Globals, main: DefId, out: &std::path::Path, code: Option<crate
     .map_err(|e| format!("running the C compiler to link: {e}"))?;
     let _ = std::fs::remove_dir_all(&dir);
     if !status.success() {
+        let _ = std::fs::remove_file(&linked);
         return Err(format!("linking failed ({status})").into());
     }
+    std::fs::rename(&linked, out).map_err(|e| {
+        let _ = std::fs::remove_file(&linked);
+        format!("cannot write `{}`: {e}", out.display())
+    })?;
     Ok(())
 }
 

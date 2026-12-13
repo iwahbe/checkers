@@ -2,7 +2,7 @@ module known_fails_check
 
 # A known value whose computation fails when compiling, in a program that
 # relies on an `admit` (SPEC §8.9): `ckc check` reports the error at the
-# operation, as `ckc run` and `ckc build` do.
+# operation, as `ckc build` does.
 
 import std.system (System, ExitCode)
 import std.io (Io)

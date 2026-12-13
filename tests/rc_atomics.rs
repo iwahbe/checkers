@@ -60,12 +60,13 @@ fn atomics(dir: &Path, name: &str, body: &str, call: &str) -> (u64, String) {
     let file = format!("{name}.ck");
     std::fs::write(dir.join(&file), program(name, body, call)).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_ckc"))
-        .args(["run", "--no-cache", &file])
+        .args(["build", "--no-cache", &file, "-o", name])
         .current_dir(dir)
         .env("CHECKERS_RC_ATOMICS", "1")
-        .env("CHECKERS_THREADS", "1")
         .output()
         .expect("run ckc");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let out = Command::new(dir.join(name)).env("CHECKERS_RC_ATOMICS", "1").env("CHECKERS_THREADS", "1").output().expect("run the program");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{err}");
     let n = err
