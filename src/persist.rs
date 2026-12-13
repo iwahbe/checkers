@@ -22,6 +22,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 /// Bytes being written.
+#[derive(Default)]
 pub struct W {
     pub buf: Vec<u8>,
     /// Each `Rc` or `Arc` written, by address: its number.
@@ -29,12 +30,6 @@ pub struct W {
     next: u32,
     /// Why the value can't be written, if it can't.
     pub refused: Option<String>,
-}
-
-impl Default for W {
-    fn default() -> W {
-        W { buf: Vec::new(), shared: Default::default(), next: 0, refused: None }
-    }
 }
 
 impl W {
@@ -130,14 +125,14 @@ impl<'a> R<'a> {
         }
     }
 
-    pub fn len(&mut self) -> Option<usize> {
+    fn count(&mut self) -> Option<usize> {
         let n = self.u64()? as usize;
         // A length can't be more than the bytes left: every element takes one.
         (n <= self.buf.len() - self.pos).then_some(n)
     }
 
     pub fn bytes(&mut self) -> Option<&'a [u8]> {
-        let n = self.len()?;
+        let n = self.count()?;
         let b = &self.buf[self.pos..self.pos + n];
         self.pos += n;
         Some(b)
@@ -339,7 +334,7 @@ impl<T: Persist> Persist for Vec<T> {
         }
     }
     fn get(r: &mut R) -> Option<Vec<T>> {
-        let n = r.len()?;
+        let n = r.count()?;
         let mut v = Vec::with_capacity(n);
         for _ in 0..n {
             v.push(T::get(r)?)
@@ -378,7 +373,7 @@ impl<K: Persist + Eq + Hash, V: Persist, S: BuildHasher + Default> Persist for H
         }
     }
     fn get(r: &mut R) -> Option<HashMap<K, V, S>> {
-        let n = r.len()?;
+        let n = r.count()?;
         let mut m = HashMap::with_capacity_and_hasher(n, S::default());
         for _ in 0..n {
             let k = K::get(r)?;
@@ -396,7 +391,7 @@ impl<K: Persist + Eq + Hash, S: BuildHasher + Default> Persist for HashSet<K, S>
         }
     }
     fn get(r: &mut R) -> Option<HashSet<K, S>> {
-        let n = r.len()?;
+        let n = r.count()?;
         let mut m = HashSet::with_capacity_and_hasher(n, S::default());
         for _ in 0..n {
             m.insert(K::get(r)?);
@@ -414,7 +409,7 @@ impl<K: Persist + Ord, V: Persist> Persist for BTreeMap<K, V> {
         }
     }
     fn get(r: &mut R) -> Option<BTreeMap<K, V>> {
-        let n = r.len()?;
+        let n = r.count()?;
         let mut m = BTreeMap::new();
         for _ in 0..n {
             let k = K::get(r)?;
@@ -432,7 +427,7 @@ impl<K: Persist + Ord> Persist for BTreeSet<K> {
         }
     }
     fn get(r: &mut R) -> Option<BTreeSet<K>> {
-        let n = r.len()?;
+        let n = r.count()?;
         let mut m = BTreeSet::new();
         for _ in 0..n {
             m.insert(K::get(r)?);

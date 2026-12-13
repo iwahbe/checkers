@@ -161,6 +161,35 @@ fn merge<K: Clone, V: Clone>(a: Link<K, V>, b: Link<K, V>) -> Link<K, V> {
     }
 }
 
+/// Written and read back with its nodes shared as they are
+/// (`crate::persist`).
+impl<K: crate::persist::Persist + 'static, V: crate::persist::Persist + 'static> crate::persist::Persist for Node<K, V> {
+    fn put(&self, w: &mut crate::persist::W) {
+        let Node { key, val, pri, left, right } = self;
+        key.put(w);
+        val.put(w);
+        pri.put(w);
+        left.put(w);
+        right.put(w);
+    }
+    fn get(r: &mut crate::persist::R) -> Option<Node<K, V>> {
+        use crate::persist::Persist;
+        Some(Node { key: Persist::get(r)?, val: Persist::get(r)?, pri: Persist::get(r)?, left: Persist::get(r)?, right: Persist::get(r)? })
+    }
+}
+
+impl<K: crate::persist::Persist + 'static, V: crate::persist::Persist + 'static> crate::persist::Persist for PMap<K, V> {
+    fn put(&self, w: &mut crate::persist::W) {
+        let PMap { root, len } = self;
+        root.put(w);
+        len.put(w);
+    }
+    fn get(r: &mut crate::persist::R) -> Option<PMap<K, V>> {
+        use crate::persist::Persist;
+        Some(PMap { root: Persist::get(r)?, len: Persist::get(r)? })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,34 +218,5 @@ mod tests {
                 assert_eq!(m.get(&k), b.get(&k));
             }
         }
-    }
-}
-
-/// Written and read back with its nodes shared as they are
-/// (`crate::persist`).
-impl<K: crate::persist::Persist + 'static, V: crate::persist::Persist + 'static> crate::persist::Persist for Node<K, V> {
-    fn put(&self, w: &mut crate::persist::W) {
-        let Node { key, val, pri, left, right } = self;
-        key.put(w);
-        val.put(w);
-        pri.put(w);
-        left.put(w);
-        right.put(w);
-    }
-    fn get(r: &mut crate::persist::R) -> Option<Node<K, V>> {
-        use crate::persist::Persist;
-        Some(Node { key: Persist::get(r)?, val: Persist::get(r)?, pri: Persist::get(r)?, left: Persist::get(r)?, right: Persist::get(r)? })
-    }
-}
-
-impl<K: crate::persist::Persist + 'static, V: crate::persist::Persist + 'static> crate::persist::Persist for PMap<K, V> {
-    fn put(&self, w: &mut crate::persist::W) {
-        let PMap { root, len } = self;
-        root.put(w);
-        len.put(w);
-    }
-    fn get(r: &mut crate::persist::R) -> Option<PMap<K, V>> {
-        use crate::persist::Persist;
-        Some(PMap { root: Persist::get(r)?, len: Persist::get(r)? })
     }
 }
