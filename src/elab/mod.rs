@@ -4111,8 +4111,20 @@ impl Elab {
             free_levels(&quote(&self.g, lvl, v), lvl, 0, &mut out);
             out
         };
+        // That a value is its type's only constructor, which has no
+        // invariants, holds of every value: it contradicts nothing.
+        let always = |v: &Val| match v {
+            Val::Neutral(Head::Prim(Prim::Eq, args), sp) if sp.is_empty() && args.len() == 2 => match &args[1] {
+                Val::Con(c, _) => {
+                    let ty = self.g.cons[c.0 as usize].ty;
+                    self.g.tys[ty.0 as usize].ctors.len() == 1 && self.con_invs.get(c).is_none_or(|i| i.is_empty()) && self.con_teqs.get(c).is_none_or(|q| q.is_empty())
+                }
+                _ => false,
+            },
+            _ => false,
+        };
         let earlier: HashSet<usize> = cx.facts.iter().take(before).flat_map(|(_, v)| levels(v)).collect();
-        let own: Vec<usize> = cx.facts.iter().skip(before).flat_map(|(_, v)| levels(v)).collect();
+        let own: Vec<usize> = cx.facts.iter().skip(before).filter(|(_, v)| !always(v)).flat_map(|(_, v)| levels(v)).collect();
         own.iter().any(|l| earlier.contains(l) || cx.locals.get(*l).is_some_and(|x| !x.bound || self.refined_ty(&x.ty)))
     }
 

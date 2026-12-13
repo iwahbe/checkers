@@ -1300,7 +1300,7 @@ impl Elab {
             self.pm.frames.push((occ, Frame::Ctor(c, explicit.clone())));
             // In this arm the value is this constructor, and its invariants hold (§7.1).
             let saved = cx.facts.len();
-            let fvals: Vec<Val> = lvls.iter().map(|l| Val::var(*l)).collect();
+            let fvals: Vec<Val> = lvls.iter().map(|l| cx.env[*l].clone()).collect();
             let all: Rc<[Val]> = params.iter().cloned().chain(fvals).collect();
             let occ_val = cx.env[occ].clone();
             cx.assume(Self::prim_val(Prim::Eq, vec![occ_val.clone(), Val::Con(c, all.clone())]));

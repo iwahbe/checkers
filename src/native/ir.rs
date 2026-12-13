@@ -524,8 +524,7 @@ impl<'g> Compiler<'g> {
         // is used besides being matched.
         let mut levels: Vec<bool> = Vec::new();
         let mut inner = body;
-        loop {
-            let Tm::Case(x, c) = inner else { break };
+        while let Tm::Case(x, c) = inner {
             let ([(con, 2, b)], true, None) = (&c.branches[..], c.lits.is_empty(), &c.default) else { break };
             if Some(*con) != pair || !matches!(**x, Tm::Var(0)) {
                 break;
