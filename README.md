@@ -54,10 +54,10 @@ Runs on Linux (x86-64) and macOS (Apple silicon). Z3 is built from source and li
 
 ```sh
 cargo build --release
-target/release/ckc run examples/wc.ck FILE         # type-check, then run `main`
 target/release/ckc check examples/sort.ck           # type-check, run the `check`s, prove
 target/release/ckc parse examples/json.ck           # print the syntax tree
 target/release/ckc build tools/checkers.ck -o target/release/checkers
+target/release/checkers run examples/wc.ck FILE     # build (kept in .checkers/), then run `main`
 target/release/checkers fmt examples                # format; `checkers check …` etc. run `ckc`
 cd my_package && checkers run                        # with checkers.json: fetch dependencies, then run main.ck
 ```
@@ -72,7 +72,7 @@ UPDATE_GOLDEN=1 cargo test --test golden      # accept new golden output (review
 cargo test --test golden -- types/fun_eq      # the golden cases whose names contain it (--list: every case)
 ```
 
-Golden tests live in `tests/parse/` (syntax tree), `tests/check/` (parse diagnostics) and `tests/types/` (type-checker contract: accepted and rejected programs): each `NAME.ck` has a `NAME.out`. `tests/run/NAME.args` runs a program (first line) with arguments (other lines) and stdin `NAME.in`, with `ckc run --threads 1`; `NAME.out` holds its stdout, stderr and exit code (SPEC §13.6). Tests of the compiler use `ckc` directly; tests of the tools written in Checkers (`tests/fmt/`, `tests/tool/`, `tests/doc/`, `tests/lsp/`) use `checkers` (SPEC §12). Every file in `examples/` must check with no diagnostics.
+Golden tests live in `tests/parse/` (syntax tree), `tests/check/` (parse diagnostics) and `tests/types/` (type-checker contract: accepted and rejected programs): each `NAME.ck` has a `NAME.out`. `tests/run/NAME.args` runs a program (first line) with arguments (other lines) and stdin `NAME.in`, built with `ckc build` and run with `CHECKERS_THREADS=1`; `NAME.out` holds the build's output and the program's stdout, stderr and exit code (SPEC §13.6). Tests of the compiler use `ckc` directly; tests of the tools written in Checkers (`tests/fmt/`, `tests/tool/`, `tests/doc/`, `tests/lsp/`) use `checkers` (SPEC §12). Every file in `examples/` must check with no diagnostics.
 
 ## CI and releases
 

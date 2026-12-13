@@ -29,6 +29,7 @@ use std::collections::{HashMap, HashSet};
 const RUNTIME: &[(&str, usize, bool)] = &[
     ("ck_alloc", 2, true),
     ("ck_tick", 0, false),
+    ("ck_rc_atomic", 0, false),
     ("ck_free", 1, false),
     ("ck_add", 2, true),
     ("ck_sub", 2, true),
@@ -86,6 +87,8 @@ pub struct Gen<'p, M: Module> {
     closures: HashMap<u32, DataId>,
     /// Constants' slots, by definition.
     slots: HashMap<u32, DataId>,
+    /// Each runtime error owner's number, as data (`owner`).
+    owners: HashMap<u32, DataId>,
     /// String and bytes literals, by kind and content.
     lits: HashMap<(u64, Vec<u8>), DataId>,
     /// Static data objects laid out so far, for naming the next.
@@ -115,6 +118,12 @@ pub struct Gen<'p, M: Module> {
     /// running out of stack happens in compiled code, where evaluation can
     /// stop safely, and not inside a runtime call.
     pub probe: bool,
+    /// The program's machine code kept from its last build, and this
+    /// build's (`code_cache`): functions found there aren't compiled.
+    pub code: Option<crate::code_cache::Pack>,
+    /// How many functions Cranelift compiled, of how many defined in
+    /// parallel (`CHECKERS_COMPILED`).
+    pub compiled: (usize, usize),
 }
 
 /// A code generator of its own for `isa`'s machine and settings, for
@@ -180,6 +189,22 @@ struct St {
     /// What the headers of a loop's arrays say (`loop_arrays`), read once
     /// before it, by the loop's value of each.
     arrays: HashMap<Value, ArrayFacts>,
+    /// The bounds of the values passed so far to a block that joins
+    /// branches' one value (`Mode::Val`): the hull of each's.
+    joined: HashMap<ir::Block, Range>,
+    /// The fields a `match` arm read: each one's object and position.
+    fields: HashMap<Value, (Value, usize)>,
+    /// The variables whose every use is an operand of an integer operation
+    /// (`int_only`): bound to one, past a word but within 128 bits by its
+    /// bounds, such a variable is that 128-bit value (`wide`), never a word.
+    int_only: HashSet<V>,
+    /// Integers held as 128-bit values rather than words (`I128`): only
+    /// integer operations use them (`int_only`), and their bounds are in
+    /// `bounds`.
+    wide: HashSet<Value>,
+    /// Whether the integer operation emitted next is the value of a
+    /// variable of `int_only` (`bind`): its result may stay 128 bits.
+    keep_wide: bool,
 }
 
 /// An array's header (or any value's, when it isn't one), read once.
@@ -213,7 +238,12 @@ impl St {
             this: None,
             pairs,
             quots: HashMap::new(),
+            joined: HashMap::new(),
+            fields: HashMap::new(),
             arrays: HashMap::new(),
+            int_only: HashSet::new(),
+            wide: HashSet::new(),
+            keep_wide: false,
         }
     }
 }
@@ -335,6 +365,55 @@ fn div_pairs(e: &E) -> HashSet<Pair> {
     });
     divs.retain(|p| rems.contains(p));
     divs
+}
+
+/// Is `p` an operation on integers that can take 128-bit operands
+/// (`Gen::prim_wide`)?
+fn wide_op(p: Op) -> bool {
+    matches!(p, Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem | Op::Neg | Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge)
+}
+
+/// The code `e`'s value is the value of, past `let`s, `dup`s, `drop`s and
+/// `at`.
+fn last_of(mut e: &E) -> &E {
+    while let E::Let(_, _, x) | E::At(_, x) | E::Dup(_, x) | E::Drop(_, x) | E::DropReuse(_, _, _, x) = e {
+        e = x;
+    }
+    e
+}
+
+/// The variables of `e` bound to an arithmetic operation's result whose
+/// every use is an operand of an integer operation (`wide_op`), or its
+/// `dup` or `drop`: such a value may stay 128 bits (`St::wide`).
+fn int_only(e: &E) -> HashSet<V> {
+    let mut bound = HashSet::new();
+    // Each variable's uses, and those as an integer operation's operand.
+    let mut uses: HashMap<V, (usize, usize)> = HashMap::new();
+    let other = |v: V, uses: &mut HashMap<V, (usize, usize)>| uses.entry(v).or_default().0 += 1;
+    each_e(e, &mut |e| match e {
+        E::Var(v) => other(*v, &mut uses),
+        E::Let(x, a, _) => {
+            if let E::Borrow { op: BOp::Prim(p, _), .. } = last_of(a) {
+                if wide_op(*p) && !matches!(p, Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge) {
+                    bound.insert(*x);
+                }
+            }
+        }
+        E::Borrow { op: BOp::Prim(p, _), args, .. } if wide_op(*p) => {
+            for a in args {
+                if let E::Var(v) = a {
+                    uses.entry(*v).or_default().1 += 1;
+                }
+            }
+        }
+        E::Case { scrut, .. } => other(*scrut, &mut uses),
+        E::MkClo { captured, .. } => captured.iter().for_each(|v| other(*v, &mut uses)),
+        E::Con { reuse: Some(t), .. } => other(*t, &mut uses),
+        E::DropReuse(v, ..) => other(*v, &mut uses),
+        _ => {}
+    });
+    bound.retain(|x| uses.get(x).is_none_or(|(all, int)| all == int));
+    bound
 }
 
 /// The parameters of function `me` (`params`) that a loop over its body
@@ -558,6 +637,7 @@ impl<'p, M: Module> Gen<'p, M> {
             ascii,
             closures: HashMap::new(),
             slots: HashMap::new(),
+            owners: HashMap::new(),
             lits: HashMap::new(),
             statics: 0,
             placed: HashMap::new(),
@@ -572,6 +652,8 @@ impl<'p, M: Module> Gen<'p, M> {
             max_arity,
             disasm: None,
             probe: false,
+            code: None,
+            compiled: (0, 0),
         }
     }
 
@@ -877,25 +959,32 @@ impl<'p, M: Module> Gen<'p, M> {
     /// the code is then defined in order, so the output is the same
     /// whatever the threads did first.
     fn compile_parallel(&mut self, fctx: &mut FunctionBuilderContext) {
+        use crate::code_cache::{normalize, Code};
         use std::sync::{mpsc, Mutex};
         let (from, to) = (self.defined, self.p.funcs.len());
         if from == to {
             return;
         }
+        /// A function's code, and the key it is kept under (with a pack):
+        /// compiled now, or found in the pack.
         struct Done {
-            bytes: Vec<u8>,
-            align: u64,
-            relocs: Vec<cranelift_module::ModuleReloc>,
+            code: Code,
+            key: Option<String>,
+            compiled: bool,
         }
         let isa = owned_isa(self.m.isa());
-        let ids: Vec<FuncId> = self.funcs.clone();
+        // Out of `self` while the functions are built, which borrows it.
+        let kept = self.code.take();
+        let pack = kept.as_ref();
         let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(to - from).max(1);
         let (job_tx, job_rx) = mpsc::sync_channel::<(usize, ir::Function)>(2 * workers);
         let job_rx = Mutex::new(job_rx);
         let (done_tx, done_rx) = mpsc::channel::<(usize, Result<Done, String>)>();
+        // Each function's names, as `normalize` numbered them.
+        let mut names: Vec<Vec<ir::UserExternalName>> = Vec::with_capacity(to - from);
         std::thread::scope(|s| {
             for _ in 0..workers {
-                let (job_rx, done_tx, isa, ids) = (&job_rx, done_tx.clone(), &isa, &ids);
+                let (job_rx, done_tx, isa) = (&job_rx, done_tx.clone(), &isa);
                 std::thread::Builder::new()
                     .stack_size(64 << 20)
                     .spawn_scoped(s, move || {
@@ -903,6 +992,13 @@ impl<'p, M: Module> Gen<'p, M> {
                         loop {
                             let job = job_rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
                             let Ok((i, func)) = job else { break };
+                            let key = pack.map(|_| func.display().to_string());
+                            if let Some(code) = key.as_deref().and_then(|k| pack?.get(k)) {
+                                if done_tx.send((i, Ok(Done { code, key, compiled: false }))).is_err() {
+                                    break;
+                                }
+                                continue;
+                            }
                             ctx.clear();
                             ctx.func = func;
                             // A panic is reported as this function's
@@ -912,11 +1008,8 @@ impl<'p, M: Module> Gen<'p, M> {
                                 match ctx.compile(&**isa, &mut cp) {
                                     Ok(_) => {
                                         let c = ctx.compiled_code().expect("compiled above");
-                                        Ok(Done {
-                                            bytes: c.code_buffer().to_vec(),
-                                            align: c.buffer.min_alignment as u64,
-                                            relocs: c.buffer.relocs().iter().map(|r| cranelift_module::ModuleReloc::from_mach_reloc(r, &ctx.func, ids[i])).collect(),
-                                        })
+                                        let code = Code::compiled(c.code_buffer().to_vec(), c.buffer.min_alignment as u64, c.buffer.relocs());
+                                        Ok(Done { code, key, compiled: true })
                                     }
                                     Err(e) => Err(format!("{:?}", e.inner)),
                                 }
@@ -942,24 +1035,35 @@ impl<'p, M: Module> Gen<'p, M> {
                 if code_size() {
                     eprintln!("code size: {} {}", func.dfg.num_insts(), self.p.funcs[i].name);
                 }
+                names.push(normalize(&mut func));
                 if job_tx.send((i, func)).is_err() {
                     break;
                 }
             }
             drop(job_tx);
         });
+        self.code = kept;
         let mut done: Vec<Option<Result<Done, String>>> = (from..to).map(|_| None).collect();
         for (i, r) in done_rx {
             done[i - from] = Some(r);
         }
+        let mut compiled = 0;
         for (k, r) in done.into_iter().enumerate() {
             let i = from + k;
-            let r = r.unwrap_or_else(|| Err("not compiled".into()));
-            let r = r.and_then(|d| self.m.define_function_bytes(self.funcs[i], d.align, &d.bytes, &d.relocs).map_err(|e| format!("{e:?}")));
+            let r = r.unwrap_or_else(|| Err("not compiled".into())).and_then(|d| {
+                compiled += d.compiled as usize;
+                if let (Some(pack), Some(key)) = (&mut self.code, &d.key) {
+                    pack.put(key, &d.code);
+                }
+                let relocs = d.code.relocs(self.funcs[i], &names[k]);
+                self.m.define_function_bytes(self.funcs[i], d.code.align, &d.code.bytes, &relocs).map_err(|e| format!("{e:?}"))
+            });
             if let Err(e) = r {
                 panic!("native code for `{}`: {e}", self.p.funcs[i].name);
             }
         }
+        self.compiled.0 += compiled;
+        self.compiled.1 += to - from;
     }
 
     /// The finished function of index `f` (after `define_new`).
@@ -982,6 +1086,7 @@ impl<'p, M: Module> Gen<'p, M> {
         let vars = vec![None; f.nvars.max(f.params.len() as u32) as usize];
         let mut st = St::new(vars, f.owner, div_pairs(&f.body));
         st.declared = f.bounds.clone();
+        st.int_only = int_only(&f.body);
         let env = params[0];
         match &f.kind {
             FnKind::Global | FnKind::Caf | FnKind::Merged { .. } => {
@@ -1316,9 +1421,29 @@ impl<'p, M: Module> Gen<'p, M> {
         self.call1(b, st, sym, &[p, n])
     }
 
-    fn owner(&self, b: &mut FunctionBuilder, st: &St) -> Value {
-        let o = if self.disasm.is_some() { 0 } else { st.owner };
-        b.ins().iconst(I64, o as i64)
+    /// The owner of runtime errors here, its definition's number: read
+    /// from a data object of its own, not written into the code, so a
+    /// function's code is the same however definitions are numbered, and
+    /// a build that numbers them anew finds it kept (`code_cache`).
+    fn owner(&mut self, b: &mut FunctionBuilder, st: &mut St) -> Value {
+        if self.disasm.is_some() {
+            return b.ins().iconst(I64, 0);
+        }
+        let o = st.owner;
+        let d = match self.owners.get(&o) {
+            Some(d) => *d,
+            None => {
+                let d = self.m.declare_data(&format!("cko_{o}"), Linkage::Local, false, false).expect("declare an owner");
+                let mut dd = DataDescription::new();
+                dd.define((o as u64).to_le_bytes().to_vec().into_boxed_slice());
+                dd.set_align(8);
+                self.m.define_data(d, &dd).expect("define an owner");
+                self.owners.insert(o, d);
+                d
+            }
+        };
+        let p = self.addr(b, st, d);
+        b.ins().load(I64, MemFlagsData::trusted().with_readonly().with_can_move(), p, 0)
     }
 
     fn message(&mut self, b: &mut FunctionBuilder, st: &mut St, m: &str) -> (Value, Value) {
@@ -1345,15 +1470,31 @@ impl<'p, M: Module> Gen<'p, M> {
         if st.imm.contains(&x) || Self::const_word(b, x).is_some() || Self::small(b, st, x) {
             return;
         }
+        let obj = b.create_block();
         let inc = b.create_block();
         let done = b.create_block();
         let c = Self::is_ptr(b, x);
-        b.ins().brif(c, inc, &[], done, &[]);
+        b.ins().brif(c, obj, &[], done, &[]);
+        b.switch_to_block(obj);
+        let counted = Self::counted(b, x);
+        b.ins().brif(counted, inc, &[], done, &[]);
         b.switch_to_block(inc);
+        if rc_atomics() {
+            self.rt_call(b, st, "ck_rc_atomic", &[]);
+        }
         let one = b.ins().iconst(I64, 1);
         b.ins().atomic_rmw(I64, flags(), AtomicRmwOp::Add, x, one);
         b.ins().jump(done, &[]);
         b.switch_to_block(done);
+    }
+
+    /// Whether the object `x` is counted: not static data, whose count
+    /// (`w::STATIC_RC`, negative) is never changed, so that objects every
+    /// thread shares (literals, the strings of ASCII characters) are only
+    /// read.
+    fn counted(b: &mut FunctionBuilder, x: Value) -> Value {
+        let rc = b.ins().load(I64, flags(), x, 0);
+        b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, rc, 0)
     }
 
     fn drop_v(&mut self, b: &mut FunctionBuilder, st: &mut St, x: Value) {
@@ -1362,12 +1503,26 @@ impl<'p, M: Module> Gen<'p, M> {
         if st.imm.contains(&x) || Self::const_word(b, x).is_some() || Self::small(b, st, x) {
             return;
         }
+        let obj = b.create_block();
+        let shared = b.create_block();
         let dec = b.create_block();
         let free = b.create_block();
         let done = b.create_block();
         let c = Self::is_ptr(b, x);
-        b.ins().brif(c, dec, &[], done, &[]);
+        b.ins().brif(c, obj, &[], done, &[]);
+        // The only reference (no other thread can make another): freed
+        // with no atomic operation. Static data's count is never changed.
+        b.switch_to_block(obj);
+        let rc = b.ins().atomic_load(I64, flags(), x);
+        let only = b.ins().icmp_imm_s(IntCC::Equal, rc, 1);
+        b.ins().brif(only, free, &[], shared, &[]);
+        b.switch_to_block(shared);
+        let counted = b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, rc, 0);
+        b.ins().brif(counted, dec, &[], done, &[]);
         b.switch_to_block(dec);
+        if rc_atomics() {
+            self.rt_call(b, st, "ck_rc_atomic", &[]);
+        }
         let one = b.ins().iconst(I64, 1);
         let old = b.ins().atomic_rmw(I64, flags(), AtomicRmwOp::Sub, x, one);
         let last = b.ins().icmp_imm_s(IntCC::Equal, old, 1);
@@ -1407,6 +1562,12 @@ impl<'p, M: Module> Gen<'p, M> {
                 b.ins().return_(xs);
             }
             Mode::Val(k) => {
+                if let [x] = xs {
+                    let r = Self::range(b, st, *x);
+                    let r = if Self::small(b, st, *x) { r.meet(SMALL) } else { r };
+                    let all = st.joined.get(k).map_or(r, |j| j.hull(r));
+                    st.joined.insert(*k, all);
+                }
                 let args: Vec<BlockArg> = xs.iter().map(|x| BlockArg::Value(*x)).collect();
                 b.ins().jump(*k, &args);
             }
@@ -1647,14 +1808,21 @@ impl<'p, M: Module> Gen<'p, M> {
                 let d = self.lit(w::K_BYTES, x);
                 self.addr(b, st, d)
             }
-            E::Static(v, id) => match self.statik(v, *id) {
-                Placed::Word(x) => b.ins().iconst(I64, x as i64),
-                Placed::Data(d, 0) => self.addr(b, st, d),
-                Placed::Data(d, o) => {
-                    let p = self.addr(b, st, d);
-                    b.ins().iadd_imm_s(p, o as i64)
+            E::Static(v, id) => {
+                let x = match self.statik(v, *id) {
+                    Placed::Word(x) => b.ins().iconst(I64, x as i64),
+                    Placed::Data(d, 0) => self.addr(b, st, d),
+                    Placed::Data(d, o) => {
+                        let p = self.addr(b, st, d);
+                        b.ins().iadd_imm_s(p, o as i64)
+                    }
+                };
+                // A number past a word within 128 bits is its own bounds.
+                if let Some(n) = v.int(*id).and_then(|n| i128::try_from(n).ok()) {
+                    st.bounds.insert(x, Range::exact(n));
                 }
-            },
+                x
+            }
             // In the current block: a comparison's `Bool` is then the value
             // a `match` on it finds in `St::conds`, and a value known to be
             // a small integer is known to be one where it is used. So is
@@ -1674,6 +1842,9 @@ impl<'p, M: Module> Gen<'p, M> {
                 v
             }
             E::Dup(v, body) => {
+                if let Some(rest) = self.dups_dropping(b, st, e) {
+                    return self.val(b, st, rest);
+                }
                 let x = self.var(b, st, *v);
                 self.dup(b, st, x);
                 self.val(b, st, body)
@@ -1694,6 +1865,10 @@ impl<'p, M: Module> Gen<'p, M> {
                 let r = b.append_block_param(k, I64);
                 self.emit(b, st, e, Mode::Val(k));
                 b.switch_to_block(k);
+                // The bounds every branch's value has.
+                if let Some(j) = st.joined.remove(&k).filter(|j| *j != Range::ANY) {
+                    st.bounds.insert(r, j);
+                }
                 r
             }
         }
@@ -1701,7 +1876,12 @@ impl<'p, M: Module> Gen<'p, M> {
 
     /// `x` bound to the value of `a`.
     fn bind(&mut self, b: &mut FunctionBuilder, st: &mut St, x: V, a: &E) {
+        // The operation `a` ends in, if it is one (a `let`'s own values set
+        // their own).
+        let keep = st.int_only.contains(&x) && matches!(last_of(a), E::Borrow { .. });
+        let outer = std::mem::replace(&mut st.keep_wide, keep);
         let v = self.val(b, st, a);
+        st.keep_wide = outer;
         if Self::immediate(a) {
             st.imm.insert(v);
         }
@@ -1835,6 +2015,9 @@ impl<'p, M: Module> Gen<'p, M> {
                 self.finish(b, st, &mode, x)
             }
             E::Dup(v, body) => {
+                if let Some(rest) = self.dups_dropping(b, st, e) {
+                    return self.emit(b, st, rest, mode);
+                }
                 let x = self.var(b, st, *v);
                 self.dup(b, st, x);
                 self.emit(b, st, body, mode)
@@ -2037,6 +2220,91 @@ impl<'p, M: Module> Gen<'p, M> {
             b.ins().store(flags(), *v, x, (w::HDR + 8 * k) as i32);
         }
         x
+    }
+
+    /// `dup f1 … dup fk` followed by `drop x` or `x' = drop_reuse x`, where
+    /// the `f`s are fields `x`'s `match` read (Perceus's drop
+    /// specialization): when `x` is the only reference, its references to
+    /// them become theirs, so they are neither counted up nor down; the
+    /// rest of its fields are dropped and its memory freed or reused. Else
+    /// each is counted up and `x` down. The code after, if `e` is that.
+    fn dups_dropping<'e>(&mut self, b: &mut FunctionBuilder, st: &mut St, e: &'e E) -> Option<&'e E> {
+        let mut dups = Vec::new();
+        let mut rest = e;
+        while let E::Dup(v, body) = rest {
+            dups.push(self.var(b, st, *v));
+            rest = body;
+        }
+        let (x, reuse, n, after) = match rest {
+            E::Drop(v, body) => (*v, None, None, &**body),
+            E::DropReuse(v, tok, n, body) => (*v, Some(*tok), Some(*n), &**body),
+            _ => return None,
+        };
+        let xv = self.var(b, st, x);
+        // Which fields' references go to the variables: one each.
+        let mut taken: Vec<usize> = Vec::new();
+        let mut moved = Vec::new();
+        let mut others = Vec::new();
+        for d in dups {
+            match st.fields.get(&d) {
+                Some(&(o, k)) if o == xv && !taken.contains(&k) => {
+                    taken.push(k);
+                    moved.push(d);
+                }
+                _ => others.push(d),
+            }
+        }
+        if taken.is_empty() {
+            return None;
+        }
+        for d in &others {
+            self.dup(b, st, *d);
+        }
+        let mine = b.create_block();
+        let shared = b.create_block();
+        let done = b.create_block();
+        let r = b.append_block_param(done, I64);
+        // `x` is a constructor with fields: an object, whose count is
+        // static data's (negative) or one at least.
+        let rc = b.ins().atomic_load(I64, flags(), xv);
+        let one = b.ins().icmp_imm_s(IntCC::Equal, rc, 1);
+        b.ins().brif(one, mine, &[], shared, &[]);
+        b.switch_to_block(mine);
+        let zero = b.ins().iconst(I64, 0);
+        match n {
+            // Reused: the fields not taken dropped, each cleared.
+            Some(n) => {
+                for k in 0..n {
+                    if !taken.contains(&k) {
+                        let f = b.ins().load(I64, flags(), xv, (w::HDR + 8 * k) as i32);
+                        self.drop_v(b, st, f);
+                    }
+                    b.ins().store(flags(), zero, xv, (w::HDR + 8 * k) as i32);
+                }
+                b.ins().jump(done, &[BlockArg::Value(xv)]);
+            }
+            // Freed, with the fields taken cleared so freeing doesn't drop
+            // them.
+            None => {
+                for k in &taken {
+                    b.ins().store(flags(), zero, xv, (w::HDR + 8 * k) as i32);
+                }
+                self.rt_call(b, st, "ck_free", &[xv]);
+                b.ins().jump(done, &[BlockArg::Value(zero)]);
+            }
+        }
+        b.switch_to_block(shared);
+        for d in moved {
+            self.dup(b, st, d);
+        }
+        self.drop_v(b, st, xv);
+        let z = b.ins().iconst(I64, 0);
+        b.ins().jump(done, &[BlockArg::Value(z)]);
+        b.switch_to_block(done);
+        if let Some(tok) = reuse {
+            st.vars[tok as usize] = Some(r);
+        }
+        Some(after)
     }
 
     /// Drop `x` (`n` fields); its memory if it was the only reference, else 0.
@@ -2616,8 +2884,12 @@ impl<'p, M: Module> Gen<'p, M> {
         let ry = Self::range(b, st, y);
         // A proved program's divisor isn't zero (§13.3).
         let nonzero = self.g.proved || ry.lo.is_some_and(|l| l > 0) || ry.hi.is_some_and(|h| h < 0);
+        // Neither negative, the divisor not zero: the quotient and remainder
+        // are unsigned division's, and the quotient is at most `x`.
+        let unsigned = Self::range(b, st, x).lo.is_some_and(|l| l >= 0) && ry.lo.is_some_and(|l| l > 0);
+        let fits = fits || unsigned;
         if Self::small(b, st, x) && Self::small(b, st, y) && nonzero && (rem || fits) {
-            let (v, o) = Self::divide_small(b, rem, x, y, None, other);
+            let (v, o) = Self::divide_small(b, rem, x, y, None, other, unsigned);
             return (v, o);
         }
         let slow = b.create_block();
@@ -2642,7 +2914,7 @@ impl<'p, M: Module> Gen<'p, M> {
             b.ins().brif(nonzero, fast, &[], slow, &[]);
         }
         b.switch_to_block(fast);
-        let (v, o) = Self::divide_small(b, rem, x, y, (!fits).then_some(slow), other);
+        let (v, o) = Self::divide_small(b, rem, x, y, (!fits).then_some(slow), other, unsigned);
         jump_done(b, v, o);
         // Within 128 bits, one division gives both results.
         b.switch_to_block(slow);
@@ -2663,11 +2935,30 @@ impl<'p, M: Module> Gen<'p, M> {
     /// `x / y` or `x % y` of small integers, `y` not zero, and with
     /// `other` the other result as a small integer's word, or 0 (`Quot`); a
     /// quotient that leaves the small integers goes to `overflow`, if given
-    /// (else it is known not to).
-    fn divide_small(b: &mut FunctionBuilder, rem: bool, x: Value, y: Value, overflow: Option<ir::Block>, other: bool) -> (Value, Option<Value>) {
+    /// (else it is known not to). With `unsigned`, `x` is known not to be
+    /// negative and `y` to be positive: unsigned division gives both, with
+    /// nothing to correct (and by a constant, no division at all).
+    #[allow(clippy::too_many_arguments)]
+    fn divide_small(b: &mut FunctionBuilder, rem: bool, x: Value, y: Value, overflow: Option<ir::Block>, other: bool, unsigned: bool) -> (Value, Option<Value>) {
         // Small integers have 63 bits, so neither division overflows i64.
         let n = b.ins().sshr_imm_s(x, 1);
         let d = b.ins().sshr_imm_s(y, 1);
+        if unsigned {
+            let word = |b: &mut FunctionBuilder, v: Value| {
+                let v2 = b.ins().iadd(v, v);
+                b.ins().iadd_imm_s(v2, 1)
+            };
+            let q = b.ins().udiv(n, d);
+            let (v, o) = if rem || other {
+                let qd = b.ins().imul(q, d);
+                let m = b.ins().isub(n, qd);
+                if rem { (m, Some(q)) } else { (q, Some(m)) }
+            } else {
+                (q, None)
+            };
+            let v = word(b, v);
+            return (v, if other { o.map(|o| word(b, o)) } else { None });
+        }
         let q = b.ins().sdiv(n, d);
         // One division: the remainder from the quotient.
         let qd = b.ins().imul(q, d);
@@ -2763,7 +3054,34 @@ impl<'p, M: Module> Gen<'p, M> {
         b.ins().jump(done, &[BlockArg::Value(c)]);
         // `Wide::Eq` gives 1 for equal, `Wide::Cmp` the order's sign.
         b.switch_to_block(slow);
-        let c2 = if eq {
+        // A small integer and an integer that isn't one, which the bounds
+        // put on one side of every small integer (the runtime keeps every
+        // integer that fits in a word as a small one): the order is known.
+        let past = |v: Value| {
+            let r = Self::range(b, st, v);
+            if r.lo.is_some_and(|l| l >= 0) {
+                Some(true)
+            } else if r.hi.is_some_and(|h| h < 0) {
+                Some(false)
+            } else {
+                None
+            }
+        };
+        let side = if eq {
+            None
+        } else if sy {
+            past(x)
+        } else if sx {
+            past(y).map(|above| !above)
+        } else {
+            None
+        };
+        let c2 = if let Some(x_above) = side {
+            // Where `x` isn't small (`sy`), or `y` isn't (`sx`): `x` above
+            // `y` or below it.
+            let holds = matches!(p, Op::Gt | Op::Ge) == x_above;
+            b.ins().iconst(I8, holds as i64)
+        } else if eq {
             let e = self.call_wide(b, st, Wide::Eq, &[x, y, owner])[0];
             b.ins().icmp_imm_s(if p == Op::Eq { IntCC::NotEqual } else { IntCC::Equal }, e, 0)
         } else {
@@ -2823,6 +3141,14 @@ impl<'p, M: Module> Gen<'p, M> {
             }
             // The string of an ASCII character is the runtime's, shared:
             // its address, inline.
+            BOp::Builtin("ckb_from_char") if a.len() == 1 && Range { lo: Some(0), hi: Some(127) }.holds(Self::range(b, st, a[0])) => {
+                // Known to be ASCII.
+                let c = b.ins().ushr_imm_s(a[0], 1);
+                let off = b.ins().imul_imm_s(c, checkers_rt::word::ASCII_STRIDE as i64);
+                let d = self.ascii;
+                let base = self.addr(b, st, d);
+                b.ins().iadd(base, off)
+            }
             BOp::Builtin("ckb_from_char") if a.len() == 1 => {
                 let fast = b.create_block();
                 let slow = b.create_block();
@@ -2859,6 +3185,24 @@ impl<'p, M: Module> Gen<'p, M> {
     /// A primitive on `a`; `drops`, among `a`, are dropped after it.
     #[allow(clippy::too_many_arguments)]
     fn prim(&mut self, b: &mut FunctionBuilder, st: &mut St, p: Op, nat: bool, a: &[Value], drops: &[Value], key: Option<Pair>) -> Value {
+        let keep = std::mem::take(&mut st.keep_wide);
+        if wide_op(p) && (keep || a.iter().any(|x| st.wide.contains(x))) {
+            if let Some(v) = self.prim_wide(b, st, p, nat, a, drops, keep) {
+                return v;
+            }
+        }
+        if a.iter().any(|x| st.wide.contains(x)) {
+            // An operand of 128 bits where this operation can't take it: as
+            // a word, an object if past one, dropped after.
+            let words: Vec<Value> = a.iter().map(|x| if st.wide.contains(x) { self.box_wide(b, st, *x) } else { *x }).collect();
+            let v = self.prim(b, st, p, nat, &words, drops, key);
+            for (x, w) in a.iter().zip(&words) {
+                if st.wide.contains(x) {
+                    self.drop_v(b, st, *w);
+                }
+            }
+            return v;
+        }
         let range = Self::op_range(b, st, p, nat, a);
         let fits = range.is_some_and(|r| SMALL.holds(r)) && a.iter().all(|x| Self::small(b, st, *x));
         let v = self.prim_on(b, st, p, nat, a, drops, fits, key);
@@ -2866,6 +3210,127 @@ impl<'p, M: Module> Gen<'p, M> {
             st.bounds.insert(v, r);
         }
         v
+    }
+
+    /// Integer operation `p` on 128 bits, where its operands and its result
+    /// are within them by their bounds, and one of its operands is a 128-bit
+    /// value (`St::wide`) or its result is to be one (`keep`): no word is
+    /// made of a value past one, so nothing is allocated. Its result is a
+    /// 128-bit value if `keep` and it is past a word; else a word, a small
+    /// integer where its bounds show it is one. `None` where the bounds
+    /// don't allow it.
+    #[allow(clippy::too_many_arguments)]
+    fn prim_wide(&mut self, b: &mut FunctionBuilder, st: &mut St, p: Op, nat: bool, a: &[Value], drops: &[Value], keep: bool) -> Option<Value> {
+        // Each operand as 128 bits: a small integer, a 128-bit value, or a
+        // word whose bounds hold it within 128 bits (a small integer or a
+        // two-word object).
+        let within = |r: Range| r.lo.is_some() && r.hi.is_some();
+        if !a.iter().all(|x| st.wide.contains(x) || Self::small(b, st, *x) || within(Self::range(b, st, *x))) {
+            return None;
+        }
+        let cmp = match p {
+            Op::Eq => Some(IntCC::Equal),
+            Op::Ne => Some(IntCC::NotEqual),
+            Op::Lt => Some(IntCC::SignedLessThan),
+            Op::Le => Some(IntCC::SignedLessThanOrEqual),
+            Op::Gt => Some(IntCC::SignedGreaterThan),
+            Op::Ge => Some(IntCC::SignedGreaterThanOrEqual),
+            _ => None,
+        };
+        let range = Self::op_range(b, st, p, nat, a);
+        if cmp.is_none() {
+            let r = range?;
+            if !within(r) || !keep && !a.iter().any(|x| st.wide.contains(x)) {
+                return None;
+            }
+            // A result within a word, of small integers alone, is the word
+            // operation's (`prim`).
+            if SMALL.holds(r) && a.iter().all(|x| !st.wide.contains(x) && Self::small(b, st, *x)) {
+                return None;
+            }
+            match p {
+                // The divisor isn't zero: proved (§13.3), or by its bounds.
+                Op::Div | Op::Rem => {
+                    let ry = Self::range(b, st, a[1]);
+                    if !(self.g.proved || ry.lo.is_some_and(|l| l > 0) || ry.hi.is_some_and(|h| h < 0)) {
+                        return None;
+                    }
+                }
+                // `x >= y`: proved, or by their bounds.
+                Op::Sub if nat => {
+                    let ok = Self::range(b, st, a[0]).lo.zip(Self::range(b, st, a[1]).hi).is_some_and(|(x, y)| x >= y);
+                    if !(self.g.proved || ok) {
+                        return None;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let ns: Vec<Value> = a.iter().map(|x| self.as_wide(b, st, *x)).collect();
+        for d in drops {
+            self.drop_v(b, st, *d);
+        }
+        if let Some(cc) = cmp {
+            let c = b.ins().icmp(cc, ns[0], ns[1]);
+            return Some(self.bool_cond(b, st, c, [Vec::new(), Vec::new()], (p, a[0], a[1])));
+        }
+        // Within 128 bits by the bounds: no operation overflows.
+        let v = match p {
+            Op::Add => b.ins().iadd(ns[0], ns[1]),
+            Op::Sub => b.ins().isub(ns[0], ns[1]),
+            Op::Mul => b.ins().imul(ns[0], ns[1]),
+            Op::Neg => b.ins().ineg(ns[0]),
+            Op::Div | Op::Rem => {
+                let (q, m, _) = wide::div_rem(b, ns[0], ns[1]);
+                if p == Op::Div { q } else { m }
+            }
+            _ => unreachable!("not an arithmetic operation"),
+        };
+        let r = range.expect("an arithmetic operation's bounds");
+        let x = if SMALL.holds(r) {
+            let (_, word) = wide::small_word(b, v);
+            st.ints.insert(word);
+            word
+        } else if keep {
+            st.wide.insert(v);
+            st.imm.insert(v);
+            v
+        } else {
+            self.box_wide(b, st, v)
+        };
+        if r != Range::ANY {
+            st.bounds.insert(x, r);
+        }
+        Some(x)
+    }
+
+    /// Integer `x` as 128 bits: a 128-bit value already (`St::wide`), a
+    /// small integer, or (by its bounds) a two-word object.
+    fn as_wide(&mut self, b: &mut FunctionBuilder, st: &mut St, x: Value) -> Value {
+        if st.wide.contains(&x) {
+            return x;
+        }
+        // A constant: static data past a word too.
+        if let Range { lo: Some(n), hi: Some(m) } = Self::range(b, st, x) {
+            if n == m {
+                let lo = b.ins().iconst(I64, n as i64);
+                let hi = b.ins().iconst(I64, (n >> 64) as i64);
+                return b.ins().iconcat(lo, hi);
+            }
+        }
+        if Self::small(b, st, x) {
+            let n = b.ins().sshr_imm_s(x, 1);
+            return wide::of_i64(b, n);
+        }
+        // Its bounds hold it within 128 bits: never another value.
+        let no = b.create_block();
+        b.set_cold_block(no);
+        let n = Self::wide_of(b, st, x, false, no);
+        let here = b.current_block().expect("a block");
+        b.switch_to_block(no);
+        b.ins().trap(ir::TrapCode::user(1).unwrap());
+        b.switch_to_block(here);
+        n
     }
 
     /// `prim`, `fits` if the operands and the result are known to be small
@@ -3211,6 +3676,7 @@ impl<'p, M: Module> Gen<'p, M> {
                     if let Some(v) = f {
                         let fv = b.ins().load(I64, flags(), x, (w::HDR + 8 * k) as i32);
                         st.vars[*v as usize] = Some(fv);
+                        st.fields.insert(fv, (x, k));
                     }
                 }
                 self.emit(b, st, &a.body, mode.again());
@@ -3462,6 +3928,13 @@ impl Mode<'_> {
 
 /// The integers a word holds inline: 63 bits.
 const SMALL: Range = Range { lo: Some(-(1 << 62)), hi: Some((1 << 62) - 1) };
+
+/// `CHECKERS_RC_ATOMICS=1`: code that counts its atomic updates of reference
+/// counts (`checkers_rt::word::ck_rc_atomic`), which the runtime prints.
+fn rc_atomics() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("CHECKERS_RC_ATOMICS").is_some())
+}
 
 /// `CHECKERS_CODE_SIZE=1`: each function's size as Cranelift gets it, in
 /// instructions (`code size: N name`), to find what makes code large.

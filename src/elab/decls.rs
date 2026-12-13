@@ -2585,23 +2585,26 @@ impl Elab {
                     group.dedup();
                     let Some(&me) = group.iter().find(|me| !self.ty_positive(t, **me)) else { continue };
                     let name = self.named_ty(me);
+                    // Where the field's type is written, and in it what
+                    // puts `me` where it isn't strictly positive.
+                    let at = field_ty_ast(d, ci, fname).map_or(d.span, |e| self.positivity_blame(e, me, &decl_locals(d)));
                     let field = if me == *tid { format!("field `{fname}`") } else { format!("field `{fname}` of `{holder}`") };
                     let diag = if let Some(a) = self.assoc_holder(t, me) {
-                        Diagnostic::error("E0354", format!("`{name}` occurs in {field} as the argument of `{a}`, a type each instance gives, which may use it in a negative position"), d.span)
+                        Diagnostic::error("E0354", format!("`{name}` occurs in {field} as the argument of `{a}`, a type each instance gives, which may use it in a negative position"), at)
                             .with_help(format!("a recursive type can't hold a class's type at itself: the instance's type isn't known while `{name}` is checked; write that type in the field"))
                     } else if let Some(f) = self.param_holder(t, me, &self.g.tys[tid.0 as usize].params.clone(), n) {
-                        Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{f}`, a parameter, which may use it in a negative position"), d.span)
+                        Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{f}`, a parameter, which may use it in a negative position"), at)
                             .with_help(format!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `{}`; `{f}` could be any type constructor, so nothing is known of how it uses its argument", self.prelude_named("List")))
                     } else if let Some(f) = self.def_holder(t, me) {
                         let f = self.named_def(f);
-                        Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{f}`, which may use it in a negative position"), d.span)
+                        Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{f}`, which may use it in a negative position"), at)
                             .with_help(format!("a recursive type may appear only where it is strictly positive; `{f}` uses that parameter to the left of an `->`"))
                     } else { match self.unmarked_holder(t, me) {
                         // Inside a type constructor that doesn't promise positivity.
                         Some(h) => {
                             let hi = &self.g.tys[h.0 as usize];
                             let hname = self.named_ty(h);
-                            let diag = Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{hname}`, which may use it in a negative position"), d.span);
+                            let diag = Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{hname}`, which may use it in a negative position"), at);
                             if !hi.is_abstract {
                                 diag.with_help(format!("a recursive type may appear only where it is strictly positive; `{hname}` uses that parameter to the left of an `->`"))
                             } else {
@@ -2613,9 +2616,9 @@ impl Elab {
                                 }
                             }
                         }
-                        None if me == *tid => Diagnostic::error("E0354", format!("`{name}` occurs in a negative position in {field}"), d.span)
+                        None if me == *tid => Diagnostic::error("E0354", format!("`{name}` occurs in a negative position in {field}"), at)
                             .with_help("a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent"),
-                        None => Diagnostic::error("E0354", format!("`{name}` occurs in a negative position in {field}"), d.span)
+                        None => Diagnostic::error("E0354", format!("`{name}` occurs in a negative position in {field}"), at)
                             .with_help(format!("`{name}` holds `{holder}`, so it may not appear to the left of `->` in `{holder}`'s constructors, as in its own; this would make the logic inconsistent")),
                     }};
                     // The field's type as written, its definitions
@@ -2779,6 +2782,109 @@ impl Elab {
                 })
             }
             Tm::Pi(_, _, _, a, b, _) if !occurs_ty(a, me) => self.unmarked_holder(b, me),
+            _ => None,
+        }
+    }
+
+    /// The span to blame in `e`, a field's type as written, for `me` not
+    /// being strictly positive in it (E0354): the occurrence of `me` to the
+    /// left of an `->`, or in the argument of a type or function that may
+    /// use it negatively, following the rules of `ty_positive`. `locals`
+    /// are the declaration's parameters and fields, which may stand for
+    /// any type. Where the text doesn't show it (an alias unfolded, an
+    /// equation), the whole type.
+    fn positivity_blame(&self, e: &Expr, me: TyId, locals: &[&str]) -> Span {
+        let blamed = self.positivity_culprit(e, me, locals).unwrap_or(e);
+        self.first_mention(blamed, me).map_or(blamed.span, |x| x.span)
+    }
+
+    /// Does `e`, a type as written, name the type constructor `me`?
+    fn names_ty(&self, e: &Expr, me: TyId) -> bool {
+        match &e.kind {
+            ExprKind::Con(n) => self.resolve(n, true) == Some(Sym::Ty(me)),
+            ExprKind::Field(q, n) => match &q.kind {
+                ExprKind::Var(q) => self.qualifier(q).and_then(|m| self.resolve_qualified(&m, &n.name, true)) == Some(Sym::Ty(me)),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// The first place `e` names `me`, in the order of the text.
+    fn first_mention<'e>(&self, e: &'e Expr, me: TyId) -> Option<&'e Expr> {
+        if self.names_ty(e, me) {
+            return Some(e);
+        }
+        // The parts that are types: not an `if`'s condition, a `match`'s
+        // scrutinee or a refinement's predicates.
+        let parts: Vec<&Expr> = match &e.kind {
+            ExprKind::Arrow(a, b) | ExprKind::App(a, b) => vec![a, b],
+            ExprKind::Refine(r) => r.types(),
+            ExprKind::Own(x) => vec![x],
+            ExprKind::Tuple(ts) | ExprKind::List(ts) => ts.iter().collect(),
+            ExprKind::If(_, a, b) => vec![a, b],
+            ExprKind::Match(_, arms) => arms.iter().map(|arm| &arm.body).collect(),
+            _ => Vec::new(),
+        };
+        parts.into_iter().find_map(|x| self.first_mention(x, me))
+    }
+
+    /// The part of `e` that puts `me` where it isn't strictly positive, if
+    /// the text shows one.
+    fn positivity_culprit<'e>(&self, e: &'e Expr, me: TyId, locals: &[&str]) -> Option<&'e Expr> {
+        self.first_mention(e, me)?;
+        match &e.kind {
+            ExprKind::Arrow(a, b) => if self.first_mention(a, me).is_some() { Some(a) } else { self.positivity_culprit(b, me, locals) },
+            ExprKind::Refine(r) => match &r.arrow {
+                Some((_, b)) if self.first_mention(&r.dom, me).is_none() => self.positivity_culprit(b, me, locals),
+                Some(_) => Some(&r.dom),
+                None => self.positivity_culprit(&r.dom, me, locals),
+            },
+            ExprKind::Own(x) => self.positivity_culprit(x, me, locals),
+            ExprKind::Tuple(ts) => ts.iter().find_map(|t| self.positivity_culprit(t, me, locals)),
+            ExprKind::If(_, a, b) => self.positivity_culprit(a, me, locals).or_else(|| self.positivity_culprit(b, me, locals)),
+            ExprKind::Match(_, arms) => arms.iter().find_map(|arm| self.positivity_culprit(&arm.body, me, locals)),
+            ExprKind::App(..) => {
+                let mut args = Vec::new();
+                let mut h = e;
+                while let ExprKind::App(f, a) = &h.kind {
+                    args.push(&**a);
+                    h = f;
+                }
+                args.reverse();
+                // Whether the head holds each argument strictly positively.
+                let positive: Vec<bool> = match &h.kind {
+                    _ if self.names_ty(h, me) => Vec::new(),
+                    ExprKind::Var(n) if locals.contains(&n.as_str()) => Vec::new(),
+                    ExprKind::Con(n) | ExprKind::Var(n) => match self.resolve(n, true) {
+                        Some(Sym::Ty(t)) => self.g.tys[t.0 as usize].positive.clone(),
+                        Some(Sym::Def(d)) => {
+                            // The explicit parameters', as the text gives them.
+                            let (pos, _) = self.def_polarity(d);
+                            let mut ty = &self.g.defs[d.0 as usize].ty;
+                            let mut out = Vec::new();
+                            let mut k = 0;
+                            while let Tm::Pi(_, _, i, _, b, _) = ty {
+                                if *i == Icit::Expl {
+                                    out.push(pos.get(k).copied().unwrap_or(false));
+                                }
+                                ty = b;
+                                k += 1;
+                            }
+                            out
+                        }
+                        _ => Vec::new(),
+                    },
+                    _ => Vec::new(),
+                };
+                args.into_iter().enumerate().find_map(|(k, a)| {
+                    if positive.get(k).copied().unwrap_or(false) {
+                        self.positivity_culprit(a, me, locals)
+                    } else {
+                        self.first_mention(a, me).map(|_| a)
+                    }
+                })
+            }
             _ => None,
         }
     }
@@ -4123,6 +4229,29 @@ struct TypeGroups {
     /// The types that reach themselves through their fields: a cycle can't
     /// leave the module that declares it.
     recursive: HashSet<TyId>,
+}
+
+/// The type written for field `fname` of constructor `ci` of the type
+/// `d` declares.
+fn field_ty_ast<'d>(d: &'d ast::Decl, ci: usize, fname: &str) -> Option<&'d Expr> {
+    match &d.kind {
+        DeclKind::Enum { ctors, .. } => ctors.get(ci)?.constraints.iter().find_map(|c| match c {
+            Constraint::Typed { name, ty, .. } if name.name == fname => Some(ty),
+            _ => None,
+        }),
+        DeclKind::Record { fields, .. } => fields.iter().find(|f| f.name.name == fname).map(|f| &f.ty),
+        _ => None,
+    }
+}
+
+/// The names a type declaration binds: its parameters, its constructors'
+/// parameters and its fields.
+fn decl_locals(d: &ast::Decl) -> Vec<&str> {
+    match &d.kind {
+        DeclKind::Enum { params, ctors, .. } => params.iter().map(|p| p.name.name.as_str()).chain(ctors.iter().flat_map(|c| c.params.iter().map(|p| p.name.as_str()))).collect(),
+        DeclKind::Record { params, fields, .. } => params.iter().map(|p| p.name.name.as_str()).chain(fields.iter().map(|f| f.name.name.as_str())).collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// The type constructors `t` mentions (each where `occurs_ty` finds it),

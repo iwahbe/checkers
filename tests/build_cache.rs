@@ -1,4 +1,4 @@
-//! Builds kept (SPEC §15.1): a `ckc build` or `ckc run` whose inputs are
+//! Builds kept (SPEC §15.1): a `ckc build` whose inputs are
 //! all unchanged does no work at all (no phase runs: `CHECKERS_PHASE_TIME`
 //! prints only `unchanged`), and reports what the build reported; any
 //! change to what it was built from (a module's text, an unsaved file's,
@@ -49,7 +49,6 @@ fn std_cache() -> PathBuf {
 
 struct Out {
     code: i32,
-    stdout: String,
     stderr: String,
 }
 
@@ -80,7 +79,7 @@ fn ckc(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Out {
         .current_dir(dir)
         .output()
         .expect("run ckc");
-    Out { code: out.status.code().unwrap_or(-1), stdout: String::from_utf8_lossy(&out.stdout).into(), stderr: String::from_utf8_lossy(&out.stderr).into() }
+    Out { code: out.status.code().unwrap_or(-1), stderr: String::from_utf8_lossy(&out.stderr).into() }
 }
 
 fn program(dir: &Path, args: &[&str]) -> (i32, String) {
@@ -104,12 +103,8 @@ fn unchanged_build_does_no_work() {
     assert_eq!(again.report(), first.report());
     assert_eq!(program(&dir, &[]), (0, "one\n".into()));
 
-    // `run` reuses the same program, with the program's arguments and
-    // exit code.
-    let run = ckc(&dir, &["run", "main.ck", "x"], &[]);
-    assert!(run.reused(), "{}", run.stderr);
-    assert_eq!((run.code, run.stdout.as_str()), (3, "one\n"));
-    assert_eq!(run.report(), first.report());
+    // The program kept gets its arguments, and gives its exit code.
+    assert_eq!(program(&dir, &["x"]), (3, "one\n".into()));
 
     // An output changed since is replaced, without building again.
     std::fs::write(dir.join("prog"), "not the program").unwrap();
@@ -136,14 +131,14 @@ fn changes_build_again() {
     assert_eq!(program(&dir, &[]), (0, "two\n".into()));
     assert!(built(&build, &[]).reused());
 
-    // An unsaved file's text, for `run`.
+    // An unsaved file's text.
     std::fs::write(dir.join("overlay.json"), r#"{"a/b.ck": "module a.b\n\nexport fn greeting -> s : s~String\n    \"three\"\n"}"#).unwrap();
-    let unsaved = built(&["run", "--overlay", "overlay.json", "main.ck"], &[]);
+    let unsaved = built(&["build", "--overlay", "overlay.json", "main.ck", "-o", "prog"], &[]);
     assert!(!unsaved.reused());
-    assert_eq!(unsaved.stdout, "three\n");
-    let saved = built(&["run", "main.ck"], &[]);
+    assert_eq!(program(&dir, &[]), (0, "three\n".into()));
+    let saved = built(&build, &[]);
     assert!(!saved.reused());
-    assert_eq!(saved.stdout, "two\n");
+    assert_eq!(program(&dir, &[]), (0, "two\n".into()));
 
     // An option, and an environment variable changing the code.
     build.insert(1, "--release");
@@ -173,4 +168,57 @@ fn nothing_kept_with_errors_or_without_cache() {
         assert!(!out.reused());
     }
     assert!(!dir.join(".checkers/programs").exists() || std::fs::read_dir(dir.join(".checkers/programs")).unwrap().next().is_none());
+}
+
+/// `CHECKERS_COMPILED`: how many functions Cranelift compiled, and of how
+/// many, summed over the build.
+fn compiled(out: &Out) -> (usize, usize) {
+    let mut n = (0, 0);
+    for l in out.stderr.lines() {
+        if let Some((a, b)) = l.strip_prefix("functions compiled: ").and_then(|l| l.split_once(" of ")) {
+            n.0 += a.parse::<usize>().unwrap();
+            n.1 += b.parse::<usize>().unwrap();
+        }
+    }
+    assert!(n.1 > 0, "no functions compiled, of none: {}", out.stderr);
+    n
+}
+
+#[test]
+fn a_change_compiles_only_the_code_it_changes() {
+    let dir = scratch("code");
+    let build = ["build", "main.ck", "-o", "prog"];
+    let counted = [("CHECKERS_COMPILED", "1")];
+    let first = ckc(&dir, &build, &counted);
+    assert_eq!(first.code, 0, "{}", first.stderr);
+    let (n, all) = compiled(&first);
+    assert_eq!(n, all, "a first build compiles every function: {}", first.stderr);
+
+    // One function's code changes: `main`'s test.
+    let main = std::fs::read_to_string(dir.join("main.ck")).unwrap();
+    std::fs::write(dir.join("main.ck"), main.replace("if args == [] then Success else Failure 3", "if args != [] then Failure 4 else Success")).unwrap();
+    let again = ckc(&dir, &build, &counted);
+    assert_eq!(again.code, 0, "{}", again.stderr);
+    let (n, all) = compiled(&again);
+    assert!((1..=2).contains(&n), "{n} of {all} functions compiled for one change: {}", again.stderr);
+    assert_eq!(program(&dir, &["x"]), (4, "one\n".into()));
+
+    // The program is the one a build keeping nothing makes, byte for byte.
+    let warm = std::fs::read(dir.join("prog")).unwrap();
+    let cold = ckc(&dir, &["build", "--no-cache", "main.ck", "-o", "prog"], &counted);
+    assert_eq!(cold.code, 0, "{}", cold.stderr);
+    assert_eq!(compiled(&cold), (all, all));
+    assert!(warm == std::fs::read(dir.join("prog")).unwrap(), "the program differs with code kept");
+
+    // A definition added before the others numbers them anew: no code
+    // changes, and none is compiled.
+    let main = std::fs::read_to_string(dir.join("main.ck")).unwrap();
+    std::fs::write(dir.join("main.ck"), main.replace("fn stray", "fn first n -> r : n~Int, r~Int\n    n + 1\n\nfn stray")).unwrap();
+    let renumbered = ckc(&dir, &build, &counted);
+    assert_eq!(renumbered.code, 0, "{}", renumbered.stderr);
+    assert_eq!(compiled(&renumbered), (0, all), "{}", renumbered.stderr);
+    assert_eq!(program(&dir, &["x"]), (4, "one\n".into()));
+
+    // Only the last build's code is kept: one pack for the program.
+    assert_eq!(std::fs::read_dir(dir.join(".checkers/code")).unwrap().count(), 1);
 }

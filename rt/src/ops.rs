@@ -258,7 +258,7 @@ fn equal_step(a: W, b: W) -> Result<Step, &'static str> {
             }
             (Some(Obj::IoErr(x)), Some(Obj::IoErr(y))) => x == y,
             (Some(Obj::File(_)), _) => return Err("files"),
-            (Some(Obj::Fs(_)), _) => return Err("capabilities"),
+            (Some(Obj::Fs(_) | Obj::Proc(_)), _) => return Err("capabilities"),
             (Some(Obj::Cown(_) | Obj::Future(_)), _) => return Err("cowns and futures"),
             (Some(Obj::Child(_) | Obj::Killer(_)), _) => return Err("process handles"),
             (Some(Obj::Listener(_) | Obj::Conn(_) | Obj::Stopper(_)), _) => return Err("sockets"),
@@ -409,7 +409,7 @@ fn order_step(a: W, b: W) -> Result<Cmp, &'static str> {
 }
 
 fn is_cap(w: W) -> bool {
-    w & 7 == 4 && w != UNIT || matches!(obj(w), Some(Obj::Fs(_)))
+    w & 7 == 4 && w != UNIT || matches!(obj(w), Some(Obj::Fs(_) | Obj::Proc(_)))
 }
 
 fn is_fn(w: W) -> bool {
@@ -1032,6 +1032,7 @@ impl<'a> Shower<'a> {
                 Some(Obj::Stopper(_)) => "<Stopper>".into(),
                 Some(Obj::IoErr(m)) => format!("<IoError: {m}>"),
                 Some(Obj::Fs(_)) => "<Fs>".into(),
+                Some(Obj::Proc(_)) => "<Proc>".into(),
                 Some(Obj::Cown(_)) => "<Cown>".into(),
                 Some(Obj::Future(_)) => "<Future>".into(),
                 None => "<?>".into(),

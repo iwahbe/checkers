@@ -54,15 +54,16 @@ fn recursion_through_other_functions_is_not_unrolled_in_a_development_build() {
     let dir = std::env::temp_dir().join(format!("checkers-code-size-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("cycle.ck"), CYCLE).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ckc"))
-        .args(["run", "--no-cache", "cycle.ck"])
+    let built = Command::new(env!("CARGO_BIN_EXE_ckc"))
+        .args(["build", "--no-cache", "cycle.ck", "-o", "cycle"])
         .current_dir(&dir)
         .env("CHECKERS_CODE_SIZE", "1")
         .output()
         .expect("run ckc");
+    let err = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{err}");
+    let out = Command::new(dir.join("cycle")).output().expect("run the program");
     let _ = std::fs::remove_dir_all(&dir);
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "{err}");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "7\n");
     // `code size: N name` for each function compiled.
     let sizes: Vec<(usize, &str)> = err

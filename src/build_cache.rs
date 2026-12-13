@@ -1,5 +1,5 @@
-//! Builds done before, not done again (§15.1): `ckc build` and `ckc run`
-//! keep each program they compile in `.checkers/programs/` beside the file,
+//! Builds done before, not done again (§15.1): `ckc build` keeps each
+//! program it compiles in `.checkers/programs/` beside the file,
 //! with what it was built from in `.checkers/builds/`: the text of every
 //! file the build read (the standard library's and packages' too), every
 //! file it looked for and didn't find, every directory it listed, and a key
@@ -27,12 +27,14 @@ const IGNORED: &[&str] = &[
     "CHECKERS_PEAK_HEAP",
     "CHECKERS_STD_CACHE",
     "CHECKERS_ELAB_ROUNDTRIP",
+    "CHECKERS_COMPILED",
 ];
 
 /// Environment variables that ask to see the compiler's work: with one of
 /// them, every build is done afresh and none is kept.
 const SHOW_WORK: &[&str] = &[
     "CHECKERS_NATIVE_DUMP",
+    "CHECKERS_RC_ATOMICS",
     "CHECKERS_SMT_DUMP",
     "CHECKERS_SMT_TIME",
     "CHECKERS_KNOWN_TRACE",
@@ -49,6 +51,9 @@ pub struct Cache {
     key: String,
     /// The build's record: `builds/` and the key's digest.
     record: PathBuf,
+    /// The pack of its functions' machine code (`code_cache`): one for
+    /// each program and mode, whatever the rest of the key.
+    code: PathBuf,
 }
 
 /// A build found unchanged.
@@ -89,7 +94,8 @@ impl Cache {
             key += &format!("env {k}={v:?}\n");
         }
         let record = dir.join("builds").join(crate::verify::digest(&key));
-        Some(Cache { dir, key, record })
+        let code = dir.join("code").join(crate::verify::digest(&format!("{:?} {release}", overlay::absolute(Path::new(name)))));
+        Some(Cache { dir, key, record, code })
     }
 
     /// The program kept for this build, if everything it was built from is
@@ -107,6 +113,12 @@ impl Cache {
         }
         let program = self.dir.join("programs").join(std::ffi::OsStr::from_bytes(r.program));
         program.is_file().then(|| Hit { program, report: String::from_utf8_lossy(r.report).into_owned() })
+    }
+
+    /// Where this build's functions' machine code is kept, and what else
+    /// it depends on: the whole key.
+    pub fn code(&self) -> crate::code_cache::Place {
+        crate::code_cache::Place { path: self.code.clone(), header: self.key.clone() }
     }
 
     /// Where to write a new program for this build.

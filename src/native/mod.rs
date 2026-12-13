@@ -1,7 +1,7 @@
 //! Native code (M8, #555, SPEC §14): erasure (`ir`), closure conversion
 //! (`lower`), reference counting (`rc`), Cranelift (`codegen`), run in
-//! memory (`run`; compile-time evaluation, `eval`) or written as an
-//! executable (`build`). The runtime is the `checkers_rt` crate.
+//! memory (compile-time evaluation, `eval`) or written as an executable
+//! (`build`). The runtime is the `checkers_rt` crate.
 
 pub mod codegen;
 pub mod eval;
@@ -434,12 +434,10 @@ fn dump(e: &lower::E, d: usize) -> String {
     }
 }
 
-/// Compile in memory and run `main` (`checkers run`): the exit code.
-/// `name`: the program's file, for `CHECKERS_PHASE_TIME`.
-pub fn run(g: &Globals, main: DefId, args: &[Vec<u8>], threads: usize, name: &str) -> Result<i32, Vec<fold::Failed>> {
-    run_in(jit_module(), g, main, args, threads, name)
-}
-
+/// Compile `main` in `module` (in memory) and run it: the exit code. Only
+/// this crate's tests run a whole program in memory; `ckc` writes programs
+/// out (`build`). `name`: the program's file, for `CHECKERS_PHASE_TIME`.
+#[cfg(test)]
 fn run_in(module: cranelift_jit::JITModule, g: &Globals, main: DefId, args: &[Vec<u8>], threads: usize, name: &str) -> Result<i32, Vec<fold::Failed>> {
     let p = prepare(g, main, host_return_words());
     // An operation found to fail when it runs is an error (§8.9), in a
@@ -508,7 +506,14 @@ impl std::fmt::Display for Stopped {
 }
 
 /// The program as an object file for `isa`, with a C `main`.
-pub fn object(g: &Globals, main: DefId, isa: std::sync::Arc<dyn cranelift_codegen::isa::TargetIsa>) -> Result<Vec<u8>, Stopped> {
+/// With `code`, the functions whose code the program's last build kept
+/// there aren't compiled again (`code_cache`), and this build's is kept.
+pub fn object(
+    g: &Globals,
+    main: DefId,
+    isa: std::sync::Arc<dyn cranelift_codegen::isa::TargetIsa>,
+    code: Option<crate::code_cache::Place>,
+) -> Result<Vec<u8>, Stopped> {
     let p = prepare(g, main, codegen::return_words(&*isa));
     if !p.failed.is_empty() && !g.proved {
         return Err(Stopped::Failed(p.failed));
@@ -517,20 +522,36 @@ pub fn object(g: &Globals, main: DefId, isa: std::sync::Arc<dyn cranelift_codege
         return Err(Stopped::Error(p.residual.join("\n")));
     }
     let desc = descriptor(g, &p);
+    // What code depends on besides its own text: the machine and
+    // Cranelift's settings.
+    let code = code.map(|mut c| {
+        c.header += &format!("machine {}\n{}", isa.triple(), isa.flags());
+        for f in isa.isa_flags() {
+            c.header += &format!("{f}\n");
+        }
+        crate::code_cache::Pack::open(c)
+    });
     let ob = cranelift_object::ObjectBuilder::new(isa, "checkers_program", cranelift_module::default_libcall_names())
         .map_err(|e| e.to_string())?;
     let module = cranelift_object::ObjectModule::new(ob);
     let mut gen = codegen::Gen::new(module, p, g);
+    gen.code = code;
     crate::phase::time("code generation", || {
         gen.define_new();
         gen.define_c_main(&desc);
     });
+    if std::env::var_os("CHECKERS_COMPILED").is_some() {
+        eprintln!("functions compiled: {} of {}", gen.compiled.0, gen.compiled.1);
+    }
+    if let Some(pack) = gen.code.take() {
+        crate::phase::time("keeping code", || pack.save());
+    }
     Ok(crate::phase::time("object file", || gen.m.finish().emit().map_err(|e| e.to_string()))?)
 }
 
 /// Write an executable (`checkers build`).
-pub fn build(g: &Globals, main: DefId, out: &std::path::Path) -> Result<(), Stopped> {
-    let bytes = object(g, main, host_isa()?)?;
+pub fn build(g: &Globals, main: DefId, out: &std::path::Path, code: Option<crate::code_cache::Place>) -> Result<(), Stopped> {
+    let bytes = object(g, main, host_isa()?, code)?;
     let dir = std::env::temp_dir().join(format!("checkers-build-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let obj = dir.join("program.o");
@@ -538,10 +559,14 @@ pub fn build(g: &Globals, main: DefId, out: &std::path::Path) -> Result<(), Stop
     let lib = runtime_library().ok_or_else(|| {
         "the runtime library (libcheckers_rt.a) was not found next to `ckc`; set CHECKERS_RT_LIB to its path".to_string()
     })?;
+    // Linked beside `out`, then renamed: `out` may be running, or written
+    // by another build at once (two `checkers run`s of one program).
+    let name = out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let linked = out.with_file_name(format!(".{name}.{}", crate::known_cache::unique()));
     let status = crate::phase::time("linking", || {
         std::process::Command::new(std::env::var("CC").unwrap_or_else(|_| "cc".into()))
             .arg("-o")
-            .arg(out)
+            .arg(&linked)
             .arg(&obj)
             .arg(&lib)
             .args(SYSTEM_LIBS)
@@ -550,8 +575,13 @@ pub fn build(g: &Globals, main: DefId, out: &std::path::Path) -> Result<(), Stop
     .map_err(|e| format!("running the C compiler to link: {e}"))?;
     let _ = std::fs::remove_dir_all(&dir);
     if !status.success() {
+        let _ = std::fs::remove_file(&linked);
         return Err(format!("linking failed ({status})").into());
     }
+    std::fs::rename(&linked, out).map_err(|e| {
+        let _ = std::fs::remove_file(&linked);
+        format!("cannot write `{}`: {e}", out.display())
+    })?;
     Ok(())
 }
 
@@ -839,7 +869,7 @@ mod tests {
                 let p = prepare(&e.g, main, n);
                 let widest = p.funcs.iter().map(|f| f.rets).max().unwrap();
                 assert_eq!(widest, n, "{triple}: the widest result");
-                object(&e.g, main, isa(triple)).unwrap_or_else(|m| panic!("{triple}: {m}"));
+                object(&e.g, main, isa(triple), None).unwrap_or_else(|m| panic!("{triple}: {m}"));
             }
         })
     }
@@ -1180,7 +1210,7 @@ mod tests {
                 let (e, main, report) = crate::ready_to_run(name, &text, dir, false).map_err(|r| r.report).unwrap();
                 assert_eq!(report, "");
                 for (triple, _) in MACHINES {
-                    object(&e.g, main, isa(triple)).unwrap_or_else(|m| panic!("{name}, {triple}: {m}"));
+                    object(&e.g, main, isa(triple), None).unwrap_or_else(|m| panic!("{name}, {triple}: {m}"));
                 }
             }
         })

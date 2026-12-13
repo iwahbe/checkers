@@ -5,19 +5,21 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// `ckc run` on `p.ck` in `dir`, with the cache on: its output, and the
-/// known values it computed rather than reused.
+/// `ckc build` on `p.ck` in `dir`, with the cache on, then the program:
+/// its output, and the known values the build computed rather than reused.
 fn run(dir: &Path) -> (String, Vec<String>) {
-    let out = Command::new(env!("CARGO_BIN_EXE_ckc"))
-        .args(["run", "p.ck"])
+    let built = Command::new(env!("CARGO_BIN_EXE_ckc"))
+        .args(["build", "p.ck", "-o", "p"])
         .current_dir(dir)
         .env_remove("CHECKERS_NO_CACHE")
         .env("CHECKERS_KNOWN_TRACE", "1")
         .output()
         .expect("run ckc");
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    assert!(out.status.success(), "{stderr}");
+    let stderr = String::from_utf8_lossy(&built.stderr).into_owned();
+    assert!(built.status.success(), "{stderr}");
     let computed = stderr.lines().filter_map(|l| l.strip_prefix("known value computed: ")).map(str::to_string).collect();
+    let out = Command::new(dir.join("p")).current_dir(dir).output().expect("run the program");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     (String::from_utf8_lossy(&out.stdout).into_owned(), computed)
 }
 

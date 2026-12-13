@@ -1,6 +1,6 @@
 # Running programs
 
-`checkers run FILE.ck ARGS…` checks a program, compiles it to native code in memory, and runs the action its `main` gives for the arguments after the file name. `checkers build FILE.ck -o PROGRAM` writes an executable instead. A program with any error, an obligation the prover couldn't prove among them, is neither run nor built (exit status 2): every program is proved before it runs.
+`checkers run FILE.ck ARGS…` checks a program, compiles it to an executable (kept in `.checkers/` beside the file, and built again only when something it was built from changed), and runs the action its `main` gives for the arguments after the file name. `checkers build FILE.ck -o PROGRAM` writes the executable where you say. Both take `--release` for a release build ([below](#release-builds)). A program with any error, an obligation the prover couldn't prove among them, is neither run nor built (exit status 2): every program is proved before it runs.
 
 ## Erasure
 
@@ -94,11 +94,11 @@ Other conditions (a postcondition, a value staying within `U8`) aren't checked a
 |---|---|
 | 0 | `main`'s action gave `Success` |
 | `n` | `main`'s action gave `Failure n` |
-| 2 | `checkers run` found errors, and didn't run the program |
+| 2 | `checkers run` found errors, and didn't run the program (the build's status) |
 | 70 | a run-time check failed |
 
 The program ends with that status once every behaviour has finished ([Concurrency](concurrency.md#ending-the-program)).
 
 ## Release builds
 
-`checkers build --release` refuses a program that relies, anywhere in what it loads, on an `admit` (E0455): an assumption no one proved ([Proofs](proofs.md#what-proofs-rest-on)).
+`checkers build --release` (and `checkers run --release`) refuses a program that relies, anywhere in what it loads, on an `admit` (E0455): an assumption no one proved ([Proofs](proofs.md#what-proofs-rest-on)).

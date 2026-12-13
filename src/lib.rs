@@ -2,9 +2,11 @@
 //!
 //! Pipeline: lex (with layout) → parse → naming lints → elaborate and
 //! type-check (with the embedded standard library) → termination and usage →
-//! run `check`s (#532). `run` then erases and interprets the program (§13).
+//! run `check`s (#532). `build` then erases the program and compiles it to
+//! native code (§13, §14).
 
 pub mod build_cache;
+pub mod code_cache;
 pub mod core;
 pub mod diag;
 pub mod doc;
@@ -876,24 +878,12 @@ fn run_checks(c: &mut Checked, e: &elab::Elab, user: &str) {
     }
 }
 
-/// The outcome of `run`.
+/// The outcome of a build that wrote no program, or of a step before it.
 pub struct Ran {
     /// Diagnostics (empty when there are none).
     pub report: String,
     /// Process exit code: the program's, 2 if it didn't type-check, 70 after a runtime error.
     pub code: u8,
-}
-
-/// Check and prove `text`, then call its exported `main` with `args` (#535,
-/// §13.4), as native code (§14). The program writes to this process's
-/// standard streams; the returned report is empty unless the program
-/// didn't run. Imported modules are looked up in `dir`; `threads`: threads
-/// for behaviours and `par` (1: the deterministic FIFO scheduler, #566).
-pub fn run(name: &str, text: &str, dir: &std::path::Path, args: &[Vec<u8>], threads: usize) -> Ran {
-    match prepare(name, text, dir, false) {
-        Ok(ready) => ready.run(args, threads),
-        Err(ran) => ran,
-    }
 }
 
 /// `checkers build`: check and prove, then write an executable.
@@ -902,7 +892,7 @@ pub fn build(name: &str, text: &str, dir: &std::path::Path, out: &std::path::Pat
         Ok(r) => r,
         Err(ran) => return ran,
     };
-    match ready.write(out) {
+    match ready.write(out, None) {
         Ok(report) => Ran { report, code: 0 },
         Err(NotWritten::Program(ran)) => ran,
         Err(NotWritten::Tool(msg)) => Ran { report: format!("{}error: {msg}\n", ready.report()), code: 2 },
@@ -932,23 +922,9 @@ impl Ready {
         shown_report(&self.c)
     }
 
-    /// Compile in memory and run `main` with `args`.
-    pub fn run(mut self, args: &[Vec<u8>], threads: usize) -> Ran {
-        match native::run(&self.e.g, self.main, args, threads, &self.name) {
-            Ok(code) => {
-                eprint!("{}", shown_report(&self.c));
-                Ran { report: String::new(), code: code as u8 }
-            }
-            Err(failed) => {
-                file_failed(&mut self.c, &self.e, &self.user, failed);
-                Ran { report: self.c.report(), code: 2 }
-            }
-        }
-    }
-
     /// Write the program as an executable at `out`: the report (warnings).
-    pub fn write(&mut self, out: &std::path::Path) -> Result<String, NotWritten> {
-        let built = native::build(&self.e.g, self.main, out);
+    pub fn write(&mut self, out: &std::path::Path, code: Option<code_cache::Place>) -> Result<String, NotWritten> {
+        let built = native::build(&self.e.g, self.main, out, code);
         phase::report(&self.name);
         match built {
             Ok(()) => Ok(shown_report(&self.c)),
