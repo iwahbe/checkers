@@ -1,6 +1,6 @@
 module mult_no_effect
 
-# `ghost` and `own` written where they do nothing: W012 at the keyword.
+# `ghost` and `own` written where they do nothing: E0410 at the keyword.
 
 # A type's parameters exist only in types.
 export record Tagged src : src~ghost Bytes

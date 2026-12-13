@@ -159,6 +159,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0406` | reading a field would drop a resource in another field |
 | `E0407` | indexing an array of resources |
 | `E0408` | a `match` guard that uses a resource |
+| `E0410` | `ghost` or `own` where it does nothing: on a type's parameter, a function's result, a lemma's parameter that takes no type, or an alias's binder |
 
 ## Proofs
 
@@ -180,7 +181,6 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `W003` | a constant name that isn't `SCREAMING_SNAKE_CASE` |
 | `W010` | `own` on a type that is a resource anyway |
 | `W011` | a `match` on `Seq.uncons xs` that `match xs` with `[]` and `x :: rest` can write |
-| `W012` | `ghost` or `own` where it does nothing: on a type's parameter, a function's result, a lemma's parameter that takes no type, or an alias's binder |
 | `W020` | a declaration nothing reachable uses |
 | `W021` | a `match` arm earlier arms already cover |
 | `W022` | an arm or branch no value reaches: the facts there contradict each other |

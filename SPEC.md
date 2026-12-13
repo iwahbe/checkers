@@ -1005,17 +1005,19 @@ fn two a b -> r : a~U8, b~U8, r~Result String Nat,
 
 A constraint is only required where inference fails; `fn is_ws b : b~U8` infers its `Bool` result.
 
-**Where `ghost` and `own` mean something (#1374).** They say how the name a typing types is used, so they mean something only where that name is used at run time, or its type is changed by `own`. Written anywhere else they do nothing, and are W012, a warning at the keyword ("`ghost` does nothing on a type's parameter", with a label saying why), with the `help:` to remove it:
+**Where `ghost` and `own` mean something (#1374).** They say how the name a typing types is used, so they mean something only where that name is used at run time, or its type is changed by `own`. Written anywhere else they do nothing, and are E0410, an error at the keyword ("`ghost` does nothing on a type's parameter", with a label saying why), with the `help:` to remove it:
 
 | Typing of | `ghost` | `own` |
 |---|---|---|
 | a function's parameter (a class's or an instance's function's too) | erased: used only in types, constraints, proofs and `ghost` arguments (§2) | used exactly once (§8.4); on a function type or an action, that type used exactly once, `own (a -> b)`, `own (Io a)` |
 | a constructor's or a record's field | a `ghost` field (§2) | as on a parameter; a field that holds an `own (…)` makes its value a resource (§8.4) |
-| a function's result | W012: a call's result is its value | on a function type or an action, `own (…)` (§8.4); on another type W012, E0358 or W010, as for a parameter of that type |
-| a lemma's parameter | on a type parameter (`t~ghost Type`, `f~ghost (Type -> Type)`), the lemma takes the type as a function does (§9.8); else W012: a lemma's parameters exist only for proofs | on a function type or an action, `own (…)`, as for a function's parameter; else W012, E0358 or W010 |
-| a type's parameter (`record Error src : src~Bytes`) | W012: a type's parameters exist only in types | W012 |
-| a type alias's binder, a class's type's (`type Item : u~Int, u < 256`) | W012: it names the type's values in its predicates | W012; an alias of a function to call exactly once writes `own` in its type, `type Once = k~(own (Unit -> Unit))` |
+| a function's result | E0410: a call's result is its value | on a function type or an action, `own (…)` (§8.4); on another type E0358 or W010, as for a parameter of that type, and E0410 on a generic one (`r~own a`) |
+| a lemma's parameter | on a type parameter (`t~ghost Type`, `f~ghost (Type -> Type)`), the lemma takes the type as a function does (§9.8); else E0410: a lemma's parameters exist only for proofs | on a function type or an action, `own (…)`, as for a function's parameter; else E0358 or W010 as for a function's parameter, and E0410 on a generic one (`x~own a`) |
+| a type's parameter (`record Error src : src~Bytes`) | E0410: a type's parameters exist only in types | E0410 |
+| a type alias's binder, a class's type's (`type Item : u~Int, u < 256`) | E0410: it names the type's values in its predicates | E0410; an alias of a function to call exactly once writes `own` in its type, `type Once = k~(own (Unit -> Unit))` |
 | a refinement's binder, a refined function type's result (`(x~T, P)`, `(a -> r~B)`) | E0123 | E0123; on a refined function type's parameter, `own (…)` (§7.5, #672 b) |
+
+E0410 and E0358 never both apply to one `own`. E0358 is about the type: `own` in a position where it means something (a parameter, a field, or a result or lemma's parameter of a concrete type), on a type that can never hold a resource. E0410 is about the position: there `own` means nothing whatever the type, or (on a result or a lemma's parameter) its type is generic, where E0358 says nothing.
 
 `comptime` is §8.9's.
 
@@ -1124,7 +1126,6 @@ Other warnings:
 |---|---|
 | W010 | `own` on a type that is already linear (#545) |
 | W011 | a `match` on `Seq.uncons e` that sequence patterns on `e` can write (§9.8, #269) |
-| W012 | `ghost` or `own` where it does nothing (§9.3, #1374) |
 | W020 | a declaration nothing used reaches (#633) |
 | W021 | a `match` arm that earlier arms already cover (#633) |
 | W022 | a branch that never runs: the facts there contradict each other (#633) |

@@ -1264,7 +1264,7 @@ impl Elab {
     }
 
     /// `own` on a parameter of type `ty`: a lemma's does something only
-    /// on a function or an action (W012 otherwise).
+    /// on a function or an action (E0410 otherwise).
     fn own_param(&mut self, cx: &Cx, ty: Tm, span: Span, kw: Span) -> Tm {
         if self.sig_lemma {
             self.own_type_at(cx, ty, span, Some((kw, "a lemma's parameter")))
@@ -1273,7 +1273,7 @@ impl Elab {
         }
     }
 
-    /// `ghost` on a lemma's parameter `x~ghost T` does nothing (W012):
+    /// `ghost` on a lemma's parameter `x~ghost T` does nothing (E0410):
     /// a lemma exists only for proofs. On a type parameter (`t~ghost Type`)
     /// it says the lemma takes a type, as a function's does (§9.8).
     fn ghost_param(&mut self, m: ast::Mult, kw: Span, ty: &Expr) {

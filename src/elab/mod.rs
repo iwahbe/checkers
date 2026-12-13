@@ -1597,7 +1597,7 @@ pub struct Elab {
     /// are bound before its parameters (§9.8).
     pub inst_fn_sig: bool,
     /// Elaborating a lemma's signature: its parameters exist only for
-    /// proofs, so `ghost` on one does nothing (W012), nor `own` on one that
+    /// proofs, so `ghost` on one does nothing (E0410), nor `own` on one that
     /// takes no function.
     pub sig_lemma: bool,
     /// Each instance's dictionary's implied clauses (#385), the types of
@@ -3225,7 +3225,7 @@ impl Elab {
 
     /// `own_type`, where `own` on a type that is neither a function nor an
     /// action does nothing, even on a generic one (a result, a lemma's
-    /// parameter: `place`): W012 at the keyword `kw` where `check_own` has
+    /// parameter: `place`): E0410 at the keyword `kw` where `check_own` has
     /// nothing to say.
     pub fn own_type_at(&mut self, cx: &Cx, ty: Tm, span: Span, place: Option<(Span, &str)>) -> Tm {
         if let Some(a) = self.action_type(cx, &ty) {
@@ -3247,7 +3247,7 @@ impl Elab {
         }
     }
 
-    /// W012: `ghost` or `own` written where it does nothing (`place`, such
+    /// E0410: `ghost` or `own` written where it does nothing (`place`, such
     /// as "a type's parameter"; `why`, the reason, as the label).
     pub fn no_effect(&mut self, mult: ast::Mult, kw: Span, place: &str, why: &str, help: Option<&str>) {
         let word = match mult {
@@ -3260,7 +3260,7 @@ impl Elab {
             return;
         }
         self.err(
-            Diagnostic::warning("W012", format!("`{word}` does nothing on {place}"), kw)
+            Diagnostic::error("E0410", format!("`{word}` does nothing on {place}"), kw)
                 .with_label(why)
                 .with_help(help.map_or_else(|| format!("remove `{word}`"), str::to_string)),
         );
