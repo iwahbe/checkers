@@ -493,12 +493,7 @@ impl<'g> Compiler<'g> {
             }
             Tm::Case(s, c) => match c.branches.first() {
                 // A tuple (§9.5), a flat object: its first part, and the rest.
-                Some((con, 2, body)) if Some(*con) == self.g.well_known.pair_con => {
-                    let ir = shift(&self.under(2).go(body), 1, 2);
-                    let ir = Ir::Let(Arc::new(Ir::Proj(Arc::new(Ir::Var(1)), 1, true)), Arc::new(ir));
-                    let ir = Ir::Let(Arc::new(Ir::Proj(Arc::new(Ir::Var(0)), 0, false)), Arc::new(ir));
-                    Ir::Let(self.compile(s), Arc::new(ir))
-                }
+                Some((con, 2, body)) if Some(*con) == self.g.well_known.pair_con => self.tuple_case(s, body),
                 // A value stored as its one kept field (#170): the arm's
                 // fields are that value and erased ones.
                 Some((con, n, body)) if self.g.unboxed_field(*con).is_some() => {
@@ -516,6 +511,46 @@ impl<'g> Compiler<'g> {
             },
             Tm::Error | Tm::Shown(_) => Ir::Fail(FAIL_MATCH),
         }
+    }
+
+    /// `match s` on a tuple, `body` under its first part and the rest; a
+    /// `match` on the rest that `body` is, in turn, and so on: each part
+    /// read from the one flat object (§14), `(a, b, c)` taking `s` apart
+    /// into `a`, `b` and `c`, not into `a` and a tuple of `b` and `c`. A
+    /// rest is taken out of `s` only where something else uses it.
+    fn tuple_case(&self, s: &Tm, body: &Tm) -> Ir {
+        let pair = self.g.well_known.pair_con;
+        // The bodies of the `match`es on the rests, and whether each rest
+        // is used besides being matched.
+        let mut levels: Vec<bool> = Vec::new();
+        let mut inner = body;
+        loop {
+            let Tm::Case(x, c) = inner else { break };
+            let ([(con, 2, b)], true, None) = (&c.branches[..], c.lits.is_empty(), &c.default) else { break };
+            if Some(*con) != pair || !matches!(**x, Tm::Var(0)) {
+                break;
+            }
+            let mut free = std::collections::BTreeSet::new();
+            crate::core::free_vars(b, 2, &mut free);
+            levels.push(free.contains(&0));
+            inner = b;
+        }
+        let k = levels.len() + 1;
+        // `s` is bound first, then each level's first part and rest:
+        // binding `m` sees `s` at index `m`.
+        let mut ir = shift(&self.under(2 * k).go(inner), 1, 2 * k);
+        for m in (0..2 * k).rev() {
+            let (j, first) = (m / 2, m % 2 == 0);
+            let part = if first {
+                Ir::Proj(Arc::new(Ir::Var(m)), j, false)
+            } else if j + 1 == k || levels[j] {
+                Ir::Proj(Arc::new(Ir::Var(m)), j + 1, true)
+            } else {
+                Ir::Erased
+            };
+            ir = Ir::Let(Arc::new(part), Arc::new(ir));
+        }
+        Ir::Let(self.compile(s), Arc::new(ir))
     }
 
     /// A pair of these parts, one flat tuple (§14): a second part that is
