@@ -5298,7 +5298,7 @@ let LE_XY = App (Prim term.Le) [CX, CY]
 let LE_YX = App (Prim term.Le) [CY, CX]
 fn arith_on ts atoms -> r : ts~List Term, atoms~List Term, r~Arith
     let n = list.length atoms
-    arithmetic [] 2 [] 0 (graph_of ts) (array.from_list atoms) (array.repeat n None) (array.repeat n True) 100000
+    arithmetic [] 2 [] 0 (graph_of ts) (array.from atoms) (array.repeat n None) (array.repeat n True) 100000
 fn implied_on ts atoms budget -> r : ts~List Term, atoms~List Term, budget~Nat, r~Probed
     match (arith_on ts atoms).probe
         Some pr -> implied pr.graph pr.marked pr.lits pr.numbered budget
@@ -5337,7 +5337,7 @@ check list.length (heads_of (graph_of [FX, FY]) 1000).groups == 1
 check (heads_of (graph_of [FX, FY]) 5).done == False
 # Keeping pairs (`kept_new`): by their sides' classes, either way round;
 # per pair a unit and the classes kept with the lower-numbered of its two.
-check kept_new [(CX, CY, 0, 1), (CY, CX, 1, 0)] (array.repeat 2 []) [] 100 == Pairs [(CX, CY)] (array.from_list [[1], []]) (100 - 1 - 2) True
+check kept_new [(CX, CY, 0, 1), (CY, CX, 1, 0)] (array.repeat 2 []) [] 100 == Pairs [(CX, CY)] (array.from [[1], []]) (100 - 1 - 2) True
 # A product is worth a pair only where arithmetic doesn't see through it.
 check worth_pairing (Prim term.Mul) (App (Prim term.Mul) [CX, CY])
 # What `worth_pairing` costs for a product: a unit, `cert.sum_of`'s walk
@@ -5349,7 +5349,7 @@ check not (worth_pairing (Prim term.Mul) (App (Prim term.Mul) [App (Num 2) [], C
 # Arithmetic on the e-graph `g` with `atoms` assigned `values`.
 fn implied_given g atoms values -> r : g~euf.Egraph, atoms~List Term, values~List Bool, r~Probed
     let n = list.length atoms
-    let a = arithmetic [] 2 [] 0 g (array.from_list atoms) (array.repeat n None) (array.from_list values) 100000
+    let a = arithmetic [] 2 [] 0 g (array.from atoms) (array.repeat n None) (array.from values) 100000
     match a.probe
         Some pr -> implied pr.graph pr.marked pr.lits pr.numbered 100000
         None    -> Probed [] (Some (Unsupported "no probe")) 0
@@ -5392,7 +5392,7 @@ let ONE_PLUS_X = App (Prim term.Add) [App (Num 1) [], CX]
 # looking it up costs a unit and the classes kept with the lower-numbered
 # one. Nodes `y` 0, `(f y)` 1, `x` 2, `(f x)` 3; `y`'s class was kept with
 # `x`'s.
-check positions (graph_of [FX, FY]) (array.repeat 4 None) (array.from_list [[2], [], [], []]) [2] [0] [] True 100
+check positions (graph_of [FX, FY]) (array.repeat 4 None) (array.from [[2], [], [], []]) [2] [0] [] True 100
       == Positions [] True (100 - (1 + 1)) True
 # Arguments in a class no literal has, cancelling: `(+ u 1)` and `(+ 1 w)`
 # with `u` and `w` merged. The class literals `u <= w`, `u >= w` connect
