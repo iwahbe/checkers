@@ -248,6 +248,7 @@ pub(crate) fn rc_new(g: &Globals, p: &mut lower::Program) {
 
 fn rc_rest(g: &Globals, p: &mut lower::Program, from: usize) {
     let fields_of = |c: u32| g.cons[c as usize].fields.len();
+    let steps = rc::steps();
     for f in &mut p.funcs[from..] {
         f.body = rc::forward_aliases(std::mem::replace(&mut f.body, lower::E::Erased));
     }
@@ -281,6 +282,9 @@ fn rc_rest(g: &Globals, p: &mut lower::Program, from: usize) {
             p.entries.insert(i, p.funcs.len() as u32);
             p.funcs.push(e);
         }
+    }
+    if std::env::var_os("CHECKERS_RC_STEPS").is_some() {
+        eprintln!("reference counting: {} steps", rc::steps() - steps);
     }
     if dumps_any() {
         for (i, f) in p.funcs.iter().enumerate().skip(from).filter(|(_, f)| dumps(&f.name)) {

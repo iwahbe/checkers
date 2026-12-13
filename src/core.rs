@@ -5,7 +5,7 @@
 //! arguments and unknown types; they are solved by pattern unification.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use num_bigint::BigInt;
 use num_traits::{Euclid, Zero};
 use std::rc::Rc;
@@ -2984,6 +2984,9 @@ struct Ns<'a, S: Scope + ?Sized> {
     inner: Vec<Name>,
     /// Mark the context's locals whose names another has (`show_marked`).
     mark_locals: bool,
+    /// The names of the globals the term shown names: no name it binds is
+    /// one of them.
+    globals: BTreeSet<Name>,
 }
 
 impl<S: Scope + ?Sized> Ns<'_, S> {
@@ -3011,7 +3014,7 @@ impl<S: Scope + ?Sized> Ns<'_, S> {
 /// Render a core term for error messages. `names` are the local variable
 /// names, innermost last.
 pub fn show<S: Scope + ?Sized>(g: &Globals, names: &S, t: &Tm) -> String {
-    let mut ns = Ns { outer: names, inner: Vec::new(), mark_locals: false };
+    let mut ns = Ns { outer: names, inner: Vec::new(), mark_locals: false, globals: global_names(g, t) };
     show_prec(g, &mut ns, t, 0)
 }
 
@@ -3131,7 +3134,7 @@ fn local<S: Scope + ?Sized>(ls: &S, level: usize, name: &Name) -> String {
 /// as `names` knows (`Scope::at`).
 pub fn show_marked<S: Scope + ?Sized>(g: &Globals, names: &S, t: &Tm) -> String {
     let was = MARKING.with(|c| c.replace(true));
-    let mut ns = Ns { outer: names, inner: Vec::new(), mark_locals: true };
+    let mut ns = Ns { outer: names, inner: Vec::new(), mark_locals: true, globals: global_names(g, t) };
     let s = show_prec(g, &mut ns, t, 0);
     MARKING.with(|c| c.set(was));
     s
@@ -3201,10 +3204,22 @@ pub fn unmark(s: &str, name: &mut dyn FnMut(Marked, &str) -> String) -> String {
     out
 }
 
+/// `text`, an expression or a type as written, with each free use of a
+/// name that `names` gives another name (or a value) replaced by it, the
+/// last entry for a name winning; what `text` binds renamed where it would
+/// take a name a replacement means (`crate::elab::subst_text`).
+pub fn rename_words(text: &str, names: &[(String, String)]) -> String {
+    if names.is_empty() {
+        return text.to_string();
+    }
+    crate::elab::subst_text(text, names, &[], &[])
+}
+
 /// `text` with each word (a name, `a.b` as one) that `names` gives
 /// another name renamed, the last entry for a name winning; strings left
-/// as they are.
-pub fn rename_words(text: &str, names: &[(String, String)]) -> String {
+/// as they are. For a text that doesn't parse: it can't tell a name `text`
+/// binds from one it uses.
+pub fn rename_each_word(text: &str, names: &[(String, String)]) -> String {
     let mut out = String::new();
     let mut word = String::new();
     let mut in_str = false;
@@ -3239,13 +3254,45 @@ pub fn rename_words(text: &str, names: &[(String, String)]) -> String {
     out
 }
 
+/// The names of the globals `t` names (an inline refinement's text
+/// aside: what it names is the arguments it is given).
+fn global_names(g: &Globals, t: &Tm) -> BTreeSet<Name> {
+    fn go(g: &Globals, t: &Tm, out: &mut BTreeSet<Name>) {
+        match t {
+            Tm::Def(d) if is_anon_alias(g, *d) => {}
+            Tm::Def(d) => {
+                out.insert(g.defs[d.0 as usize].name.clone());
+            }
+            Tm::TyCon(c) => {
+                out.insert(g.tys[c.0 as usize].name.clone());
+            }
+            Tm::Con(c) => {
+                out.insert(g.cons[c.0 as usize].name.clone());
+            }
+            _ => {
+                match t {
+                    Tm::TyConApp(c, _) => out.insert(g.tys[c.0 as usize].name.clone()),
+                    Tm::ConApp(c, _) => out.insert(g.cons[c.0 as usize].name.clone()),
+                    _ => false,
+                };
+                t.each_sub(|x, _| go(g, x, out))
+            }
+        }
+    }
+    let mut out = BTreeSet::new();
+    go(g, t, &mut out);
+    out
+}
+
+/// A name for a variable `ns`'s term binds: `x`, or `x1`, `x2`, …, one no
+/// local in scope has, nor a global the term names.
 fn fresh<S: Scope + ?Sized>(ns: &Ns<S>, x: &Name) -> Name {
     if x.as_ref() == "_" {
         return x.clone();
     }
     let mut cand = x.clone();
     let mut k = 1;
-    while ns.contains(&cand) {
+    while ns.contains(&cand) || ns.globals.contains(&cand) {
         cand = Rc::from(format!("{x}{k}"));
         k += 1;
     }
@@ -3279,10 +3326,10 @@ fn show_arrow<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm) -> String 
     let Tm::Pi(x, m, i, a, b, once) = t else { return show_prec(g, ns, t, 0) };
     let x2 = fresh(ns, x);
     let anon = head_def(a).filter(|d| is_anon_alias(g, *d));
-    let dom = match anon.and_then(|d| Some((d, g.alias_subject.get(&d)?))) {
+    let dom = match anon {
         // An inline refinement (`(k~Int, k < 0)`) binds its own variable,
         // which stands for the binder's: named as the binder is shown.
-        Some((d, subject)) if x2.as_ref() != "_" && !x2.starts_with('$') && *subject != x2 => rename_words(&g.defs[d.0 as usize].name, &[(subject.to_string(), x2.to_string())]),
+        Some(d) if x2.as_ref() != "_" && !x2.starts_with('$') => show_anon(g, ns, d, a, Some(&x2)),
         _ => show_prec(g, ns, a, 1),
     };
     ns.push(x2.clone());
@@ -3307,6 +3354,31 @@ fn show_arrow<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm) -> String 
         Icit::Expl if x.as_ref() == "_" && *m == Mult::Many => format!("{dom} -> {cod}"),
         Icit::Expl => format!("({x2}~{mul}{dom}) -> {cod}"),
     }
+}
+
+/// An inline refinement `t`, its alias `d` applied to arguments, as
+/// written (`(x~a, contains xs x)`), with its parameters shown as the
+/// arguments and its subject named `subject` (a function type's
+/// parameter's name) if given. What it binds is named apart from the
+/// locals in scope and the globals the term names, as `fresh` names them.
+fn show_anon<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, d: DefId, t: &Tm, subject: Option<&Name>) -> String {
+    let mut args = Vec::new();
+    let mut h = t;
+    while let Tm::App(f, a, ..) = h {
+        args.push(&**a);
+        h = f;
+    }
+    args.reverse();
+    let mut names = Vec::new();
+    let mut body = g.defs[d.0 as usize].body.as_ref();
+    for a in args {
+        let Some(Tm::Lam(x, _, _, b)) = body else { break };
+        names.push((x.to_string(), show_prec(g, ns, a, 2)));
+        body = Some(b);
+    }
+    let rebind: Vec<(String, String)> = subject.into_iter().filter_map(|x| Some((g.alias_subject.get(&d)?.to_string(), x.to_string()))).collect();
+    let avoid: Vec<&str> = (0..ns.outer.len()).map(|l| &**ns.outer.name(l)).chain(ns.inner.iter().map(|n| &**n)).chain(ns.globals.iter().map(|n| &**n)).collect();
+    crate::elab::subst_text(&g.defs[d.0 as usize].name, &names, &rebind, &avoid)
 }
 
 fn paren(b: bool, s: String) -> String {
@@ -3340,7 +3412,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
                 None => format!("#{i}"),
             }
         }
-        Tm::Def(d) if is_anon_alias(g, *d) => g.defs[d.0 as usize].name.to_string(),
+        Tm::Def(d) if is_anon_alias(g, *d) => show_anon(g, ns, *d, t, None),
         Tm::Def(d) => global(Marked::Def(*d), &g.defs[d.0 as usize].name),
         Tm::TyCon(t) => global(Marked::Ty(*t), &g.tys[t.0 as usize].name),
         Tm::Con(c) => global(Marked::Con(*c), &g.cons[c.0 as usize].name),
@@ -3380,7 +3452,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
             // An inline refinement (#576) prints as written.
             if let Tm::Def(d) = h {
                 if is_anon_alias(g, *d) {
-                    return g.defs[d.0 as usize].name.to_string();
+                    return show_anon(g, ns, *d, t, None);
                 }
             }
             if let Tm::Meta(m) = h {
@@ -3412,6 +3484,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
         }
         Tm::Let(x, _, _, v, b) => {
             let vs = show_prec(g, ns, v, 0);
+            let x = fresh(ns, x);
             ns.push(x.clone());
             let s = format!("let {x} = {vs}; {}", show_prec(g, ns, b, 0));
             ns.pop();

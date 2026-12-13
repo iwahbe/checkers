@@ -1,0 +1,10 @@
+error[E0450]: cannot prove that `small` can be called here
+  --> subject_names_local.ck:14:10
+   |
+14 |     call small x
+   |          ^^^^^ `call` may call this with any `(x1~Int, x1 < x)`
+   = note: it needs `n < 5`
+   = note: counterexample: x = 6, n = 5
+   = help: pass a function that accepts every `(x1~Int, x1 < x)`
+
+subject_names_local.ck: 1 error, 0 warnings
