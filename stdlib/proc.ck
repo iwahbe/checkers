@@ -15,6 +15,13 @@ import std.files (IoError, File)
 export fn exec program args p -> r : program~Bytes, args~List Bytes, p~Proc, r~Io (Result IoError Nat)
     __builtin
 
+# `p`, starting programs with the environment variables `vars` set, each a
+# name and its value, besides those they would get from `p`: this program's,
+# and any `p` sets already. Of two values for one name, the later is set.
+# Nothing runs, and nothing outside the program is touched.
+export fn with_env vars p -> r : vars~List (Bytes, Bytes), p~Proc, r~Proc
+    __builtin
+
 # What a child finished with.
 export record Output
     code~Nat

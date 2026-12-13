@@ -1,5 +1,5 @@
-//! Builds done before, not done again (§15.1): `ckc build` and `ckc run`
-//! keep each program they compile in `.checkers/programs/` beside the file,
+//! Builds done before, not done again (§15.1): `ckc build` keeps each
+//! program it compiles in `.checkers/programs/` beside the file,
 //! with what it was built from in `.checkers/builds/`: the text of every
 //! file the build read (the standard library's and packages' too), every
 //! file it looked for and didn't find, every directory it listed, and a key

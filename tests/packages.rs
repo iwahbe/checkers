@@ -500,11 +500,13 @@ fn a_runtime_error_names_the_function_the_program_called() {
         w.write("prog/p.ck", &program(elems, call));
         for specialized in [true, false] {
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_ckc"));
-            cmd.args(["run", "--package", "lib=../lib", "--uses", ".=lib", "p.ck"]).current_dir(w.root.join("prog")).env("CHECKERS_NO_CACHE", "1");
+            cmd.args(["build", "--package", "lib=../lib", "--uses", ".=lib", "p.ck", "-o", "p"]).current_dir(w.root.join("prog")).env("CHECKERS_NO_CACHE", "1");
             if !specialized {
                 cmd.env("CHECKERS_NO_SPEC", "1");
             }
-            let out = cmd.output().expect("run ckc");
+            let built = cmd.output().expect("run ckc");
+            assert!(built.status.success(), "{}", text(&built.stderr));
+            let out = Command::new(w.root.join("prog/p")).output().expect("run the program");
             assert_eq!((out.status.code(), text(&out.stderr)), (Some(70), error.to_string()), "{call}, specialized: {specialized}");
         }
     }

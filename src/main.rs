@@ -61,10 +61,7 @@ const USAGE: &str = "\
 ckc — the Checkers compiler (usually run through `checkers`, the build tool)
 
 USAGE:
-    ckc run [--threads N] [--overlay MAP] <FILE.ck> [ARG]...
-                                               check and prove, then run `main` with ARGs
-                                               (N worker threads, default: cores; 1 is deterministic)
-    ckc build [--release] <FILE.ck> -o <PROGRAM>
+    ckc build [--release] [--overlay MAP] <FILE.ck> -o <PROGRAM>
                                                check and prove, then write an executable
                                                (its threads: CHECKERS_THREADS, default: cores);
                                                --release refuses any `admit` the program relies on
@@ -73,10 +70,13 @@ USAGE:
                                                MAP is a JSON object from paths to unsaved text
                                                (`-`: read it from standard input)
 
-    check, run, build and stage reuse Z3's answers, and the elaborated imports,
-    from `.checkers/` beside the file; --no-cache (before the file) or
-    CHECKERS_NO_CACHE=1 turns that off, and CHECKERS_CACHE_STATS=1 prints how
-    many were reused, on standard error.
+    check, build and stage reuse Z3's answers, and the elaborated imports,
+    from `.checkers/` beside the file, and build reuses a program built before
+    from unchanged sources; --no-cache (before the file) or CHECKERS_NO_CACHE=1
+    turns that off, and CHECKERS_CACHE_STATS=1 prints how many were reused, on
+    standard error.
+
+    To run a program, use `checkers run` (see `checkers --help`).
 
     Before the file, packages (`checkers` passes these from checkers.json):
       --package NAME=DIR    a dependency, importable as `NAME.module`
@@ -135,19 +135,15 @@ fn not_utf8(a: &std::ffi::OsStr) -> u8 {
 }
 
 fn cli(os_args: &[std::ffi::OsString]) -> u8 {
-    // `ckc`'s own arguments are UTF-8 (checked below); a program's are
-    // given to it as bytes (§13.4), so their text here is only counted.
-    let args: Vec<String> = os_args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
-    // Options before the file (after it, arguments are the program's):
-    // `--no-cache`, and the packages of this build (#608).
-    let first_file = args.iter().position(|a| a.ends_with(".ck")).unwrap_or(args.len());
-    // Up to the file, every argument is `ckc`'s own.
-    if let Some(a) = os_args[..(first_file + 1).min(args.len())].iter().find(|a| a.to_str().is_none()) {
+    // Every argument is `ckc`'s own, and UTF-8 (§15.1).
+    if let Some(a) = os_args.iter().find(|a| a.to_str().is_none()) {
         return not_utf8(a);
     }
+    let args: Vec<String> = os_args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+    // Options before the file: `--no-cache`, and the packages of this build
+    // (#608).
+    let first_file = args.iter().position(|a| a.ends_with(".ck")).unwrap_or(args.len());
     let mut kept: Vec<String> = Vec::new();
-    // Each kept argument's bytes: a program run gets them as they are (§13.4).
-    let mut kept_bytes: Vec<Vec<u8>> = Vec::new();
     let mut pkgs = checkers::elab::stdlib::Packages::default();
     let mut uses: Vec<(String, Vec<String>)> = Vec::new();
     let mut i = 0;
@@ -184,7 +180,6 @@ fn cli(os_args: &[std::ffi::OsString]) -> u8 {
             NO_CACHE.store(true, std::sync::atomic::Ordering::Relaxed);
         } else {
             kept.push(args[i].clone());
-            kept_bytes.push(os_args[i].as_encoded_bytes().to_vec());
         }
         i += 1;
     }
@@ -197,17 +192,11 @@ fn cli(os_args: &[std::ffi::OsString]) -> u8 {
         }
         pkgs.uses.insert(k, list);
     }
-    // After the file, the arguments are the program's for `run` only.
-    if kept.first().map(String::as_str) != Some("run") {
-        if let Some(a) = os_args.iter().skip(first_file + 1).find(|a| a.to_str().is_none()) {
-            return not_utf8(a);
-        }
-    }
     checkers::elab::stdlib::set_packages(pkgs);
     let args = kept;
     // What a build reads, from the standard library's place on, is kept
     // with the program it builds (`build_cache`).
-    if matches!(args.first().map(String::as_str), Some("run" | "build")) {
+    if args.first().map(String::as_str) == Some("build") {
         checkers::overlay::record();
     }
     let args = &args[..];
@@ -219,7 +208,6 @@ fn cli(os_args: &[std::ffi::OsString]) -> u8 {
         }
     }
     let code = match args.first().map(String::as_str) {
-        Some("run") => return run(&args[1..], &kept_bytes[1..]),
         Some("build") => return build(&args[1..]),
         Some("stage") => return stage(&args[1..]),
         Some("check") => check(&args[1..]),
@@ -269,92 +257,6 @@ fn stage(args: &[String]) -> u8 {
     }
 }
 
-/// `ckc run`: `args` after the command, and the bytes of each, which the
-/// program gets after its file.
-fn run(args: &[String], bytes: &[Vec<u8>]) -> u8 {
-    let mut threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
-    let mut args = args;
-    loop {
-        match args.first().map(String::as_str) {
-            // Before the file only: what follows it is the program's.
-            Some("--overlay") => {
-                if take_overlay(&args[..args.len().min(2)]).is_err() {
-                    return 2;
-                }
-                args = &args[args.len().min(2)..];
-            }
-            Some("--threads") => {
-                match args.get(1).and_then(|n| n.parse::<usize>().ok()).filter(|n| *n >= 1) {
-                    Some(n) => threads = n,
-                    None => {
-                        eprintln!("error: `--threads` needs a number of threads, at least 1\n\n{USAGE}");
-                        return 2;
-                    }
-                }
-                args = &args[2..];
-            }
-            Some(o) if o.starts_with("--") => {
-                eprintln!("error: `run` has no option `{o}`\n\n{USAGE}");
-                return 2;
-            }
-            _ => break,
-        }
-    }
-    let Some(path) = args.first() else {
-        eprintln!("error: `run` needs a file\n\n{USAGE}");
-        return 2;
-    };
-    let text = match read(path) {
-        Ok(t) => t,
-        Err(_) => return 2,
-    };
-    use_cache(path);
-    // Options are taken from the front, so the program's are the last.
-    let program = &bytes[bytes.len() - (args.len() - 1)..];
-    let start = std::time::Instant::now();
-    let cache = build_cache(path, false);
-    if let Some(hit) = cache.as_ref().and_then(|c| c.lookup()) {
-        eprint!("{}", hit.report);
-        reused(path, start);
-        // Only if the program kept can't be started: built again below.
-        let _ = exec(&hit.program, program, threads);
-    }
-    let mut ready = match checkers::prepare(path, &text, &checkers::dir_of(path), false) {
-        Ok(r) => r,
-        Err(ran) => {
-            eprint!("{}", ran.report);
-            return ran.code;
-        }
-    };
-    // Kept as an executable, so running it again compiles nothing; in
-    // memory without a runtime library or C compiler to link with.
-    if let Some(c) = &cache {
-        let exe = c.new_program();
-        match ready.write(&exe) {
-            Ok(report) => {
-                eprint!("{report}");
-                c.store(&exe, &report, &checkers::overlay::recorded());
-                let _ = exec(&exe, program, threads);
-                // It couldn't be started: run in memory, its warnings shown.
-                let ran = ready.run(program, threads);
-                eprint!("{}", ran.report);
-                return ran.code;
-            }
-            Err(checkers::NotWritten::Program(ran)) => {
-                let _ = std::fs::remove_file(&exe);
-                eprint!("{}", ran.report);
-                return ran.code;
-            }
-            Err(checkers::NotWritten::Tool(_)) => {
-                let _ = std::fs::remove_file(&exe);
-            }
-        }
-    }
-    let ran = ready.run(program, threads);
-    eprint!("{}", ran.report);
-    ran.code
-}
-
 /// The cache of this build (`build_cache`), unless caching is off.
 fn build_cache(path: &str, release: bool) -> Option<checkers::build_cache::Cache> {
     let off = NO_CACHE.load(std::sync::atomic::Ordering::Relaxed) || std::env::var_os("CHECKERS_NO_CACHE").is_some();
@@ -371,18 +273,11 @@ fn reused(path: &str, start: std::time::Instant) {
     }
 }
 
-/// Run `exe` in place of `ckc` (the same process) with the program's
-/// arguments and threads; returns only if it can't be started.
-fn exec(exe: &std::path::Path, args: &[Vec<u8>], threads: usize) -> std::io::Error {
-    use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::process::CommandExt;
-    std::process::Command::new(exe)
-        .args(args.iter().map(|a| std::ffi::OsStr::from_bytes(a)))
-        .env("CHECKERS_THREADS", threads.to_string())
-        .exec()
-}
-
 fn build(args: &[String]) -> u8 {
+    let args = match take_overlay(args) {
+        Ok(rest) => rest,
+        Err(_) => return 2,
+    };
     let mut release = false;
     let mut out: Option<String> = None;
     let mut file: Option<String> = None;
@@ -392,7 +287,7 @@ fn build(args: &[String]) -> u8 {
             "--release" => release = true,
             "-o" => {
                 i += 1;
-                out = args.get(i).cloned();
+                out = args.get(i).map(|o| o.to_string());
             }
             o if o.starts_with("--") => {
                 eprintln!("error: `build` has no option `{o}`\n\n{USAGE}");
