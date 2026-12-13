@@ -36,6 +36,18 @@ enum Column {
 /// becomes: no program can write them, so no declaration shadows them.
 const SEQ_NONE: &str = "$None";
 const SEQ_SOME: &str = "$Some";
+/// `Bool`'s constructors, as an `if`'s branches match them: names no
+/// module can shadow.
+const BOOL_TRUE: &str = "$True";
+const BOOL_FALSE: &str = "$False";
+
+/// The value a `match` takes apart: an expression, or an `if`'s
+/// condition, already checked to be a `Bool` (its term), with the
+/// branches' probes asked at the condition (`ProbeKind::Then`, `Else`).
+pub enum Scrut<'e> {
+    Expr(&'e Expr),
+    If { cond: Tm, span: Span, then: Span },
+}
 
 /// How a value on the current decision path was taken apart.
 #[derive(Clone, Debug)]
@@ -77,6 +89,9 @@ pub struct PatState {
     bodies: Vec<Span>,
     /// The facts in scope before the `match`.
     facts_before: usize,
+    /// For an `if`, its condition and its `then` branch: the branches'
+    /// probes are at the condition (§7.1).
+    as_if: Option<(Span, Span)>,
 }
 
 /// What to do about a case a binding's pattern (`let y :: _ = l`) leaves
@@ -205,7 +220,7 @@ impl Elab {
     pub fn elab_match<'a>(
         &mut self,
         cx: &mut Cx,
-        scrut: &Expr,
+        scrut: Scrut<'_>,
         arms: Vec<(Pattern, Option<&'a Expr>, ArmBody<'a>)>,
         expected: Option<&Val>,
         tail: bool,
@@ -214,6 +229,9 @@ impl Elab {
         let saved_span = std::mem::replace(&mut self.match_span, span);
         let saved_pm = std::mem::take(&mut self.pm);
         self.pm.facts_before = cx.facts.len();
+        if let Scrut::If { span, then, .. } = &scrut {
+            self.pm.as_if = Some((*span, *then));
+        }
         let arm_spans: Vec<Span> = arms.iter().map(|(p, _, _)| p.span).collect();
         let binding = arm_spans.len() == 1 && arm_spans[0] == span;
         let saved_binding = std::mem::replace(&mut self.match_binding, binding);
@@ -313,7 +331,7 @@ impl Elab {
     fn elab_match_inner<'a>(
         &mut self,
         cx: &mut Cx,
-        scrut: &Expr,
+        scrut: Scrut<'_>,
         arms: Vec<(Pattern, Option<&'a Expr>, ArmBody<'a>)>,
         expected: Option<&Val>,
         tail: bool,
@@ -325,7 +343,7 @@ impl Elab {
         let start = cx.lvl();
         // `match (a, b)` on local variables matches the variables directly, so
         // structural recursion on either of them is still recognised.
-        if let ExprKind::Tuple(items) = &scrut.kind {
+        if let Scrut::Expr(Expr { kind: ExprKind::Tuple(items), .. }) = &scrut {
             let locals: Option<Vec<usize>> = items
                 .iter()
                 .map(|it| match &it.kind {
@@ -357,14 +375,31 @@ impl Elab {
                 return (t, expected);
             }
         }
-        let (occ, wrap) = match &scrut.kind {
-            ExprKind::Var(n) if cx.lookup(n).is_some() => (cx.lookup(n).unwrap(), None),
-            _ => {
-                let (st, sty) = self.infer(cx, scrut);
-                self.lint_uncons_match(scrut, &st, &sty, &arms);
+        let (occ, wrap) = match scrut {
+            Scrut::Expr(Expr { kind: ExprKind::Var(n), .. }) if cx.lookup(n).is_some() => (cx.lookup(n).unwrap(), None),
+            // An `if` on a local matches the local itself.
+            Scrut::If { cond: Tm::Var(i), .. } => (cx.lvl() - 1 - i, None),
+            scrut => {
+                let (st, sty) = match scrut {
+                    Scrut::Expr(e) => {
+                        let (st, sty) = self.infer(cx, e);
+                        self.lint_uncons_match(e, &st, &sty, &arms);
+                        (st, sty)
+                    }
+                    Scrut::If { cond, .. } => (cond, self.bool_ty()),
+                };
                 let v = self.eval(cx, &st);
                 let tyt = quote(&self.g, cx.lvl(), &sty);
-                let l = cx.define_by("$s", sty, v, Mult::Many, st.clone());
+                // An `if`'s condition: no local stands for it, to the
+                // prover or in a type (it is tested where it is written).
+                let l = if self.pm.as_if.is_some() {
+                    let l = cx.define_holding("$s", sty, v, Mult::Many, false);
+                    cx.say_of(l, crate::core::Of::Is(Rc::new(st.clone())));
+                    cx.locals[l].in_place = true;
+                    l
+                } else {
+                    cx.define_by("$s", sty, v, Mult::Many, st.clone())
+                };
                 (l, Some((st, tyt)))
             }
         };
@@ -383,6 +418,8 @@ impl Elab {
         self.check_unreached(cx, arms, &expected, tail);
         cx.truncate(start);
         let t = match wrap {
+            // An `if` tests its condition itself: no local holds it.
+            Some((st, _)) if self.pm.as_if.is_some() => unbind(&t, occ, &st),
             Some((st, tyt)) => Tm::Let(Rc::from("$s"), Mult::Many, Rc::new(tyt), Rc::new(st), Rc::new(t)),
             None => t,
         };
@@ -608,7 +645,14 @@ impl Elab {
             };
             let before = self.pm.facts_before;
             self.pm.leaves.push(row.span.to(region));
-            self.probe(cx, row.span, ProbeKind::Arm, row.span.to(region), before);
+            match self.pm.as_if {
+                // An `if`'s branch, at its condition (`then` before `else`).
+                Some((cond, then)) => {
+                    let kind = if row.span == then { ProbeKind::Then } else { ProbeKind::Else };
+                    self.probe(cx, cond, kind, region, before);
+                }
+                None => self.probe(cx, row.span, ProbeKind::Arm, row.span.to(region), before),
+            }
             self.check_dropped(cx, &row);
         }
         if !self.pm.bodies.contains(&row.span) {
@@ -1051,6 +1095,8 @@ impl Elab {
         match &p.kind {
             PatKind::Con(name, args) if name.name == SEQ_NONE => Some((wk.none?, Some(args.clone()))),
             PatKind::Con(name, args) if name.name == SEQ_SOME => Some((wk.some?, Some(args.clone()))),
+            PatKind::Con(name, args) if name.name == BOOL_TRUE => Some((wk.true_con?, Some(args.clone()))),
+            PatKind::Con(name, args) if name.name == BOOL_FALSE => Some((wk.false_con?, Some(args.clone()))),
             PatKind::Con(name, args) => match self.pattern_con(&name.name, hint) {
                 Some(c) => {
                     self.index_pattern(name.span, index::Target::Con(c));
@@ -1134,7 +1180,10 @@ impl Elab {
         };
         let scrut = cx.var(occ);
         let occ_static = self.local_static(cx, occ);
-        let ctors = self.g.tys[tid.0 as usize].ctors.clone();
+        let declared = self.g.tys[tid.0 as usize].ctors.clone();
+        // An `if`'s branches are checked in the order they are written:
+        // `then` first.
+        let ctors: Vec<ConId> = if self.pm.as_if.is_some() { declared.iter().rev().copied().collect() } else { declared.clone() };
         let mut branches = Vec::new();
         // Per arm, the variables that hold no resource there (#664).
         let mut moot = Vec::new();
@@ -1247,7 +1296,7 @@ impl Elab {
             let fvals: Vec<Val> = lvls.iter().map(|l| Val::var(*l)).collect();
             let all: Rc<[Val]> = params.iter().cloned().chain(fvals).collect();
             let occ_val = cx.env[occ].clone();
-            cx.assume(Self::prim_val(Prim::Eq, vec![occ_val, Val::Con(c, all.clone())]));
+            cx.assume(Self::prim_val(Prim::Eq, vec![occ_val.clone(), Val::Con(c, all.clone())]));
             for inv in self.con_invs.get(&c).cloned().unwrap_or_default() {
                 let f = self.fact_pred(&inv, all.to_vec());
                 cx.assume(f);
@@ -1288,6 +1337,12 @@ impl Elab {
             // becomes `f~format_type []` in the `[]` arm).
             // Only a type that mentions the variable, and has no unknowns
             // left (an unknown abstracts over the variable itself).
+            // Where it is another value (a field, a call), each type
+            // computed from that value sees it as this constructor.
+            let known = cx.known_as.len();
+            if !cx.locals[occ].bound && matches!(occ_val, Val::Neutral(..)) {
+                self.know_as(cx, occ_val.clone(), Val::Con(c, all.clone()));
+            }
             let refined = if cx.locals[occ].bound {
                 let tm = quote(&self.g, cx.lvl(), expected);
                 if !super::has_meta(&tm) && mentions_var(&tm, cx.lvl() - 1 - occ) {
@@ -1298,7 +1353,7 @@ impl Elab {
                     expected.clone()
                 }
             } else {
-                expected.clone()
+                self.known_type(cx, expected).unwrap_or_else(|| expected.clone())
             };
             // So do the types of the variables in scope (#664): `x~futures s a`
             // is a `Future a` in the `One` arm of `match s`, as in Agda and
@@ -1346,6 +1401,7 @@ impl Elab {
                 self.compile(cx, rs, &refined, tail)
             };
             arms.push(self.leaves_from(leaves));
+            cx.known_as.truncate(known);
             self.givens.truncate(givens_before);
             for (l, ty, refined) in retyped {
                 cx.locals[l].ty = ty;
@@ -1356,7 +1412,93 @@ impl Elab {
             cx.truncate(start);
             branches.push((c, fields.len(), body));
         }
+        // The case tree's branches in the type's order.
+        if self.pm.as_if.is_some() {
+            branches.reverse();
+            arms.reverse();
+        }
         Tm::Case(Rc::new(scrut), Rc::new(CaseTm { branches, lits: vec![], default: None, moot, arms }))
+    }
+}
+
+/// The pattern of an `if`'s branch at `span`: `True` or `False`.
+pub fn bool_pattern(b: bool, span: Span) -> Pattern {
+    let name = if b { BOOL_TRUE } else { BOOL_FALSE };
+    Pattern { kind: PatKind::Con(crate::syntax::ast::Ident { name: name.into(), span }, vec![]), span }
+}
+
+impl Elab {
+    /// In an arm where value `v` is constructor value `c`: `v` is known as
+    /// `c` (`known_as`), and so is what follows from it (§5.2). Where `v`
+    /// is a `match` (`case s of …`, unevaluated as `s` is unknown) and only
+    /// one arm, of a constructor with no fields of a type with no
+    /// parameters, can give `c` (each other
+    /// gives another constructor), `s` is that constructor and that arm's
+    /// value is `c`: `a and b` is `True` only where `a` is `True` and `b`
+    /// is, `a or b` `False` only where both are, `not a` `True` where `a`
+    /// is `False`, however nested. A call is seen through once, as its
+    /// body. Nothing is computed to find out.
+    pub fn know_as(&self, cx: &mut Cx, v: Val, c: Val) {
+        let mut work = vec![(v, c)];
+        while let Some((v, c)) = work.pop() {
+            let Val::Neutral(h, sp) = &v else { continue };
+            let Val::Con(want, _) = &c else { continue };
+            cx.known_as.push((v.clone(), c.clone()));
+            // A call: its body, once, nothing else computed (`not a` is a
+            // `match` on `a`); not a sealed or `partial` one's (§6).
+            if let Head::Def(d) = h {
+                let info = &self.g.defs[d.0 as usize];
+                if !info.opaque && !crate::core::sealed_here(&self.g, info) {
+                    if let Some(u) = crate::core::unfold_head(&self.g, &v) {
+                        if matches!(&u, Val::Neutral(_, sp) if matches!(sp.last(), Some(crate::core::Elim::Case(..)))) {
+                            work.push((u, c.clone()));
+                        }
+                    }
+                }
+                continue;
+            }
+            let Some(crate::core::Elim::Case(case, env)) = sp.last() else { continue };
+            if !case.lits.is_empty() || case.default.is_some() {
+                continue;
+            }
+            // An arm with fields may give anything (its value isn't looked at).
+            let mut can = case.branches.iter().filter(|(_, n, body)| {
+                *n > 0 || !matches!(eval(&self.g, env, body), Val::Con(k, _) if k != *want)
+            });
+            let (Some((k, 0, body)), None) = (can.next(), can.next()) else { continue };
+            // A whole value only of a type with no parameters (`Bool`).
+            if self.g.arity_ty(self.g.cons[k.0 as usize].ty) != 0 {
+                continue;
+            }
+            let scrut = Val::Neutral(h.clone(), Rc::new(sp[..sp.len() - 1].to_vec()));
+            work.push((eval(&self.g, env, body), c.clone()));
+            work.push((scrut, Val::Con(*k, Rc::new([]))));
+        }
+    }
+
+    /// Type `ty` as computed where the values `cx.known_as` holds are what
+    /// it says (§5.2): `pick b` is `Int` in the `then` branch of `if b`.
+    /// `None` where none of them is in it.
+    pub fn known_type(&self, cx: &Cx, ty: &Val) -> Option<Val> {
+        if cx.known_as.is_empty() {
+            return None;
+        }
+        let lvl = cx.lvl();
+        let mut tm = quote(&self.g, lvl, ty);
+        // A type with an unknown left isn't (the unknown may stand for
+        // the value itself), as in a `match` on a variable.
+        if super::has_meta(&tm) {
+            return None;
+        }
+        let mut changed = false;
+        for (v, c) in cx.known_as.iter() {
+            let (w, by) = (quote(&self.g, lvl, v), quote(&self.g, lvl, c));
+            if let Some(t) = replace_value(&tm, &w, &by) {
+                tm = t;
+                changed = true;
+            }
+        }
+        changed.then(|| eval(&self.g, &cx.env(), &tm))
     }
 }
 
@@ -1501,5 +1643,85 @@ fn mentions_var(t: &Tm, i: usize) -> bool {
     match t {
         Tm::Var(j) => *j == i,
         _ => t.any_sub(|x, n| mentions_var(x, i + n)),
+    }
+}
+
+/// `t` with each part that is `what` replaced by `by`: terms over the same
+/// locals, `t` at depth `k` below them (§5.2, a value known to be a
+/// constructor). `None` where `t` has no such part.
+pub(super) fn replace_value(t: &Tm, what: &Tm, by: &Tm) -> Option<Tm> {
+    fn go(t: &Tm, what: &Tm, by: &Tm, k: usize, changed: &mut bool) -> Tm {
+        if same_at(t, what, k, 0) {
+            *changed = true;
+            return shift(by, k, 0);
+        }
+        t.map_sub(|x, n| go(x, what, by, k + n, changed))
+    }
+    let mut changed = false;
+    let r = go(t, what, by, 0, &mut changed);
+    changed.then_some(r)
+}
+
+/// `t` with its locals from `cut` on `k` further out.
+fn shift(t: &Tm, k: usize, cut: usize) -> Tm {
+    match t {
+        Tm::Var(i) if *i >= cut => Tm::Var(i + k),
+        _ if k == 0 => t.clone(),
+        _ => t.map_sub(|x, n| shift(x, k, cut + n)),
+    }
+}
+
+/// Is `t` the term `w`, `k` binders further in (`w`'s locals from `cut` on
+/// are the outer ones)? Only the forms a value a type is computed from
+/// takes (a local, a field, a call); any other is never the same.
+fn same_at(t: &Tm, w: &Tm, k: usize, cut: usize) -> bool {
+    let same = |a: &Tm, b: &Tm| same_at(a, b, k, cut);
+    let all = |a: &[Tm], b: &[Tm]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same(x, y));
+    match (t, w) {
+        (Tm::Var(i), Tm::Var(j)) => *i == if *j >= cut { j + k } else { *j },
+        (Tm::Def(a), Tm::Def(b)) => a == b,
+        (Tm::TyCon(a), Tm::TyCon(b)) => a == b,
+        (Tm::Con(a), Tm::Con(b)) => a == b,
+        (Tm::Lit(a), Tm::Lit(b)) => a == b,
+        (Tm::App(f, a, i, _, _), Tm::App(g, b, j, _, _)) => i == j && same(f, g) && same(a, b),
+        (Tm::Field(x, c, i, _), Tm::Field(y, d, j, _)) => c == d && i == j && same(x, y),
+        (Tm::Proj(x, i, r), Tm::Proj(y, j, s)) => i == j && r == s && same(x, y),
+        (Tm::Tuple(a), Tm::Tuple(b)) | (Tm::TupleTy(a), Tm::TupleTy(b)) => all(a, b),
+        (Tm::ConApp(c, a), Tm::ConApp(d, b)) => c == d && all(a, b),
+        (Tm::TyConApp(c, a), Tm::TyConApp(d, b)) => c == d && all(a, b),
+        (Tm::PrimApp(p, a), Tm::PrimApp(q, b)) => p == q && all(a, b),
+        _ => false,
+    }
+}
+
+/// `t`, over the locals to `at` inclusive, with local `at` (the last) put
+/// in as `v` (a term over the ones before it). Its `match`es keep what the
+/// usage check reads of them (`CaseTm::moot`, `arms`).
+fn unbind(t: &Tm, at: usize, v: &Tm) -> Tm {
+    let lvl = |l: usize| if l > at { l - 1 } else { l };
+    let var = |i: usize, d: usize| match i {
+        0 => rebuild(v, 0, &|j, d2| Tm::Var(j + d + d2), &|l| l),
+        _ => Tm::Var(i - 1 + d),
+    };
+    rebuild(t, 0, &var, &lvl)
+}
+
+/// `t` under `depth` binders, with each free local (its index from the
+/// outside) made `var` of it and the depth, and each level a `match`
+/// keeps for the usage check made `lvl` of it.
+fn rebuild(t: &Tm, depth: usize, var: &dyn Fn(usize, usize) -> Tm, lvl: &dyn Fn(usize) -> usize) -> Tm {
+    match t {
+        Tm::Var(i) if *i >= depth => var(i - depth, depth),
+        Tm::Case(sc, c) => Tm::Case(
+            Rc::new(rebuild(sc, depth, var, lvl)),
+            Rc::new(crate::core::CaseTm {
+                branches: c.branches.iter().map(|(k, n, b)| (*k, *n, rebuild(b, depth + n, var, lvl))).collect(),
+                lits: c.lits.iter().map(|(l, b)| (l.clone(), rebuild(b, depth, var, lvl))).collect(),
+                default: c.default.as_ref().map(|b| rebuild(b, depth, var, lvl)),
+                moot: c.moot.iter().map(|(k, l)| (*k, lvl(*l))).collect(),
+                arms: c.arms.clone(),
+            }),
+        ),
+        _ => t.map_sub(|x, n| rebuild(x, depth + n, var, lvl)),
     }
 }
