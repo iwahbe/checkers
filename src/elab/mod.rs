@@ -1596,6 +1596,10 @@ pub struct Elab {
     /// In the signature of an instance's function: its implied clauses
     /// are bound before its parameters (§9.8).
     pub inst_fn_sig: bool,
+    /// Elaborating a lemma's signature: its parameters exist only for
+    /// proofs, so `ghost` on one does nothing (W012), nor `own` on one that
+    /// takes no function.
+    pub sig_lemma: bool,
     /// Each instance's dictionary's implied clauses (#385), the types of
     /// its implicit parameters after its context's: found as its context is.
     pub inst_implied: HashMap<DefId, Vec<Tm>>,
@@ -1919,6 +1923,7 @@ impl Elab {
             sig_inst: None,
             instance_sig: None,
             inst_fn_sig: false,
+            sig_lemma: false,
             inst_implied: HashMap::new(),
             waiting: Vec::new(),
             waiting_late: Vec::new(),
@@ -3215,16 +3220,50 @@ impl Elab {
     /// function type it makes a function used exactly once (`f~own (Unit ->
     /// a)` has the type `own (Unit -> a)`, §8.4); elsewhere `check_own`.
     pub fn own_type(&mut self, cx: &Cx, ty: Tm, span: Span) -> Tm {
+        self.own_type_at(cx, ty, span, None)
+    }
+
+    /// `own_type`, where `own` on a type that is neither a function nor an
+    /// action does nothing, even on a generic one (a result, a lemma's
+    /// parameter: `place`): W012 at the keyword `kw` where `check_own` has
+    /// nothing to say.
+    pub fn own_type_at(&mut self, cx: &Cx, ty: Tm, span: Span, place: Option<(Span, &str)>) -> Tm {
         if let Some(a) = self.action_type(cx, &ty) {
             return a;
         }
         match self.fn_type(cx, &ty) {
             Some(f) => f,
             None => {
-                self.check_own(cx, &ty, span);
+                if !self.check_own(cx, &ty, span) {
+                    if let Some((kw, place)) = place {
+                        let tyv = self.eval(cx, &ty);
+                        let shown = self.show_val(cx, &tyv);
+                        let why = format!("`own` makes a function or an action one to use exactly once; `{shown}` is neither");
+                        self.no_effect(ast::Mult::Own, kw, place, &why, None);
+                    }
+                }
                 ty
             }
         }
+    }
+
+    /// W012: `ghost` or `own` written where it does nothing (`place`, such
+    /// as "a type's parameter"; `why`, the reason, as the label).
+    pub fn no_effect(&mut self, mult: ast::Mult, kw: Span, place: &str, why: &str, help: Option<&str>) {
+        let word = match mult {
+            ast::Mult::Ghost => "ghost",
+            ast::Mult::Own => "own",
+            // `comptime` is another matter (§8.9).
+            ast::Mult::Many | ast::Mult::Comptime => return,
+        };
+        if kw.start >= SYNTHETIC || kw.start == kw.end {
+            return;
+        }
+        self.err(
+            Diagnostic::warning("W012", format!("`{word}` does nothing on {place}"), kw)
+                .with_label(why)
+                .with_help(help.map_or_else(|| format!("remove `{word}`"), str::to_string)),
+        );
     }
 
     /// Whether `ty` is an action, `Io a` or `own (Io a)`.
@@ -3260,15 +3299,16 @@ impl Elab {
     /// #545: `own` belongs on generic parameters and functions. On a linear
     /// type it is implied (W010); on a type without type variables that isn't
     /// a function it means nothing useful (E0358).
-    pub fn check_own(&mut self, cx: &Cx, ty: &Tm, span: Span) {
+    /// Whether it had something to say, or nothing should be said there.
+    pub fn check_own(&mut self, cx: &Cx, ty: &Tm, span: Span) -> bool {
         // A class function's `own`, at an instance's type: not written there.
         if span.start >= SYNTHETIC || self.inst_heads.contains(&(self.cur.clone(), span.start)) {
-            return;
+            return true;
         }
         // The class's signature at an instance's type: its `own` is the
         // class's, whatever the instance's type holds.
         if self.instance_sig.is_some() && self.class_types_at_inst.contains(&(self.cur.clone(), span.start)) {
-            return;
+            return true;
         }
         if self.type_linear(ty) {
             let tyv = self.eval(cx, ty);
@@ -3282,6 +3322,7 @@ impl Elab {
                     .with_label("this `own` can go")
                     .with_help("remove `own`; a resource is used exactly once anyway"),
             );
+            true
         } else if !matches!(ty, Tm::Pi(..)) && !self.mentions_type_var(cx, ty, 0) {
             let tyv = self.eval(cx, ty);
             let shown = self.show_val(cx, &tyv);
@@ -3290,6 +3331,9 @@ impl Elab {
                     .with_label("`own` has no use here")
                     .with_help("`own` is for generic parameters that may receive a resource, as in `v~own a`; remove it"),
             );
+            true
+        } else {
+            false
         }
     }
 

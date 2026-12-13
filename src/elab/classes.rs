@@ -185,7 +185,7 @@ fn misheld_param<'m>(m: &'m ClassMember, cparams: &[String], ctors: &[(String, &
     };
     let pinned = pinned_params(m, cparams);
     cs.iter().find_map(|c| match c {
-        Constraint::Typed { name, mult: ast::Mult::Ghost, ty } if pinned.contains(&name.name) => {
+        Constraint::Typed { name, mult: ast::Mult::Ghost, ty, .. } if pinned.contains(&name.name) => {
             let arity = ctors.iter().find(|(p, _)| *p == name.name).map_or(0, |(p, e)| applied_arity(e, p));
             (super::decls::kind_arity(ty) != Some(arity)).then_some((name, ty, arity))
         }
@@ -797,7 +797,7 @@ fn map_expr_spans(e: &Expr, at: &mut dyn FnMut(Span) -> Span) -> Expr {
             vs.iter().map(|v| id(v, at)).collect(),
             cs.iter()
                 .map(|c| match c {
-                    Constraint::Typed { name, mult, ty } => Constraint::Typed { name: id(name, at), mult: *mult, ty: map_expr_spans(ty, at) },
+                    Constraint::Typed { name, mult, kw, ty } => Constraint::Typed { name: id(name, at), mult: *mult, kw: *kw, ty: map_expr_spans(ty, at) },
                     Constraint::Pred(e) => Constraint::Pred(map_expr_spans(e, at)),
                     Constraint::Named(n, e) => Constraint::Named(id(n, at), map_expr_spans(e, at)),
                 })
@@ -881,7 +881,7 @@ fn map_pieces(ps: &[ast::TemplatePiece], mut f: impl FnMut(&Expr) -> Expr, s: Op
 fn respan_constraints(cs: &[Constraint], s: Span) -> Vec<Constraint> {
     cs.iter()
         .map(|c| match c {
-            Constraint::Typed { name, mult, ty } => Constraint::Typed { name: Ident { name: name.name.clone(), span: s }, mult: *mult, ty: respan(ty, s) },
+            Constraint::Typed { name, mult, ty, .. } => Constraint::Typed { name: Ident { name: name.name.clone(), span: s }, mult: *mult, kw: Span::empty_at(s.start), ty: respan(ty, s) },
             Constraint::Pred(e) => Constraint::Pred(respan(e, s)),
             Constraint::Named(n, e) => Constraint::Named(Ident { name: n.name.clone(), span: s }, respan(e, s)),
         })
@@ -1064,7 +1064,7 @@ impl Elab {
         for ((p, ty), kind) in pinned.iter().zip(kinds) {
             let n = &p.name;
             let s = self.synthetic_span(p.span);
-            out.push(Constraint::Typed { name: ident(n, s), mult: ast::Mult::Ghost, ty: respan(kind, s) });
+            out.push(Constraint::Typed { name: ident(n, s), mult: ast::Mult::Ghost, kw: Span::empty_at(s.start), ty: respan(kind, s) });
             let text = format!("{n} == {}", self.src_text(ty.span));
             self.text_override.insert((self.cur.clone(), s.start, s.end), text);
             let eq = Expr { kind: ExprKind::Binary(Op::EqEq, Box::new(var(n, s)), Box::new(respan(ty, s))), span: s };
@@ -1320,7 +1320,7 @@ impl Rewrite<'_> {
     fn constraints(&self, cs: &[Constraint], bound: &[String]) -> Vec<Constraint> {
         cs.iter()
             .map(|c| match c {
-                Constraint::Typed { name, mult, ty } => Constraint::Typed { name: name.clone(), mult: *mult, ty: self.expr(ty, bound) },
+                Constraint::Typed { name, mult, kw, ty } => Constraint::Typed { name: name.clone(), mult: *mult, kw: *kw, ty: self.expr(ty, bound) },
                 Constraint::Pred(e) => Constraint::Pred(self.expr(e, bound)),
                 Constraint::Named(n, e) => Constraint::Named(n.clone(), self.expr(e, bound)),
             })
@@ -1365,9 +1365,9 @@ fn rename_binders(cs: &[Constraint], map: &HashMap<String, String>) -> Vec<Const
     rw.constraints(cs, &[])
         .into_iter()
         .map(|c| match c {
-            Constraint::Typed { name, mult, ty } => {
+            Constraint::Typed { name, mult, kw, ty } => {
                 let name = map.get(&name.name).map(|m| ident(m, name.span)).unwrap_or(name);
-                Constraint::Typed { name, mult, ty }
+                Constraint::Typed { name, mult, kw, ty }
             }
             c => c,
         })
@@ -2261,7 +2261,7 @@ impl Elab {
                 kind = Expr { kind: ExprKind::Arrow(Box::new(con("Type", sp)), Box::new(kind)), span: sp };
             }
             if arity > 0 {
-                rcs.push(Constraint::Typed { name: param.clone(), mult: ast::Mult::Many, ty: kind });
+                rcs.push(Constraint::Typed { name: param.clone(), mult: ast::Mult::Many, kw: Span::empty_at(sp.start), ty: kind });
             }
         }
         decls.push(Decl {
@@ -3242,7 +3242,7 @@ impl Elab {
                         Some((iresult, icons)) => {
                             let pinned_names: Vec<String> = pinned_types.iter().map(|(n, _)| n.clone()).collect();
                             for c in icons {
-                                if let Constraint::Typed { name: pn, mult, ty } = c {
+                                if let Constraint::Typed { name: pn, mult, ty, .. } = c {
                                     let Some(k) = pinned_names.iter().position(|n| *n == pn.name) else { continue };
                                     // The class's kind for it: `Type`, `Type -> Type`, ….
                                     let want = super::decls::kind_arity(&kinds[k]).unwrap_or(0);
@@ -3449,7 +3449,7 @@ impl Elab {
                 self.text_override.insert((self.cur.clone(), s.start, s.end), ptext);
                 let ens = respan(&trw.expr(&srw.expr(p, std::slice::from_ref(&binder.name)), std::slice::from_ref(&binder.name)), s);
                 let mut cs = ctx_preds.clone();
-                cs.push(Constraint::Typed { name: ident(&binder.name, s), mult: ast::Mult::Many, ty: ty.clone() });
+                cs.push(Constraint::Typed { name: ident(&binder.name, s), mult: ast::Mult::Many, kw: Span::empty_at(s.start), ty: ty.clone() });
                 decls.push(Decl {
                     export: Export::No,
                     internal: false,
@@ -3514,7 +3514,7 @@ impl Elab {
         self.inst_type_spans.insert(text.clone(), (header, given_types.iter().map(|(n, _, s)| (n.clone(), *s)).collect()));
         let mut cs = ctx_preds.clone();
         let dict_ty = tys.iter().fold(con(key, sp), |f, t| app(f, t.clone()));
-        cs.push(Constraint::Typed { name: ident("$dict", sp), mult: ast::Mult::Many, ty: dict_ty });
+        cs.push(Constraint::Typed { name: ident("$dict", sp), mult: ast::Mult::Many, kw: Span::empty_at(sp.start), ty: dict_ty });
         decls.push(Decl {
             export: Export::No,
             internal: false,
@@ -3913,6 +3913,17 @@ impl Elab {
     }
 
     fn register_type_bases(&mut self, c: &ClassDef) {
+        // A class's type's typing names its values in its predicates, as an
+        // alias's binder does: `ghost` and `own` do nothing there.
+        for m in &c.members {
+            if let ClassMember::Type { constraints, .. } = m {
+                for t in constraints {
+                    if let Constraint::Typed { mult, kw, .. } = t {
+                        self.no_effect(*mult, *kw, "a class's type's binder", "its binder names the type's values in its predicates", None);
+                    }
+                }
+            }
+        }
         let Some(&con) = self.g.tys[c.tid.0 as usize].ctors.first() else { return };
         if let Some((t, path, span)) = base_cycle(&c.members, &c.params) {
             let through = if path.len() > 1 { format!(", through `{}`", path[1..].join("`, `")) } else { String::new() };

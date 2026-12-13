@@ -138,7 +138,7 @@ Judgment: `Γ ⊢ t :σ A` with σ ∈ {0, 1}. σ = 1 checks `t` as a runtime te
 
 Σ, let, and equality follow the same pattern (Atkey 2018 §2 for Σ/⊗). Universes are cumulative and predicative: `Type ℓ : Type (ℓ+1)`. `Holds φ : Type 0` for `φ : Bool` (#596).
 
-**A call checked against a type.** Where a call (a function's or a constructor's) is checked against a type, and its result type doesn't depend on its explicit arguments, the result type is unified with the expected type before any argument is checked: the expected type decides the type parameters and indices it fixes, and each argument is then checked against its parameter's type with them in place. So with `enum Box i : i~ghost Index` and `Wrap x : x~At i.key`, `Wrap x` checked against `Box i` checks `x` against `At i.key`, a field of the index the expected type gives (an index is never found from one of its fields). Where the expected type disagrees with an argument, the error is at that argument: `Some x` against `Option Int`, with `x` a `String`, is E0201 at `x`, which is no `Int`.
+**A call checked against a type.** Where a call (a function's or a constructor's) is checked against a type, and its result type doesn't depend on its explicit arguments, the result type is unified with the expected type before any argument is checked: the expected type decides the type parameters and indices it fixes, and each argument is then checked against its parameter's type with them in place. So with `enum Box i : i~Index` and `Wrap x : x~At i.key`, `Wrap x` checked against `Box i` checks `x` against `At i.key`, a field of the index the expected type gives (an index is never found from one of its fields). Where the expected type disagrees with an argument, the error is at that argument: `Some x` against `Option Int`, with `x` a `String`, is E0201 at `x`, which is no `Int`.
 
 **Proof binders are erased automatically:** any binder of type `Holds φ` is forced to multiplicity 0. Users never write multiplicities on proofs.
 
@@ -911,7 +911,7 @@ fn          ::= [ 'partial' ] 'fn' lname { lname } [ '->' lname ] [ ':' constrai
 enum        ::= 'enum' Uname { param } [ ':' constraints ] NL INDENT { ctor NL } DEDENT
 ctor        ::= Uname { lname } [ ':' constraints ]
 record      ::= 'record' Uname { param } [ ':' constraints ] NL INDENT { field NL } DEDENT
-field       ::= lname '~' [ 'ghost' ] expr { ',' expr }      -- the field's own constraint list
+field       ::= lname '~' [ mult ] expr { ',' expr }         -- the field's own constraint list
 param       ::= [ '+' | '-' ] lname                          -- polarity only on abstract types (#511, E0360)
 alias       ::= 'type' Uname { lname } '=' constraints NL    -- first constraint must be `x~T`; parameters typed by use (#655)
 lemma       ::= 'lemma' lname { lname } [ ':' constraints ] NL INDENT
@@ -921,9 +921,10 @@ const       ::= 'let' Uname '=' expr NL                      -- compile-time con
 check       ::= 'check' expr NL                              -- compile error unless true
 
 constraints ::= constraint { ',' constraint }
-constraint  ::= lname '~' [ 'ghost' | 'own' | 'comptime' ] expr  -- typing; in a type, '(' constraints ')' is a refinement and
+constraint  ::= lname '~' [ mult ] expr                     -- typing (§9.3 says where `mult` means something); in a type, '(' constraints ')' is a refinement and
                                                                 --   '(' [lname '~' ['own']] expr '->' [lname '~'] expr { ',' expr } ')' a refined function type (#576, #672 b)
               | expr                                         -- predicate (a Bool expression)
+mult        ::= 'ghost' | 'own' | 'comptime'
 
 block       ::= { stmt NL } expr NL
 stmt        ::= 'let' pattern '=' ( expr | NL INDENT block DEDENT )
@@ -1003,6 +1004,20 @@ fn two a b -> r : a~U8, b~U8, r~Result String Nat,
 | free `lname` in a type position, not in scope (`a` in `xs~List a`) | implicit type parameter (#504); a name used as a qualifier (`future` in `future.Future`) is never auto-bound | `{a :0 Type}` |
 
 A constraint is only required where inference fails; `fn is_ws b : b~U8` infers its `Bool` result.
+
+**Where `ghost` and `own` mean something (#1374).** They say how the name a typing types is used, so they mean something only where that name is used at run time, or its type is changed by `own`. Written anywhere else they do nothing, and are W012, a warning at the keyword ("`ghost` does nothing on a type's parameter", with a label saying why), with the `help:` to remove it:
+
+| Typing of | `ghost` | `own` |
+|---|---|---|
+| a function's parameter (a class's or an instance's function's too) | erased: used only in types, constraints, proofs and `ghost` arguments (§2) | used exactly once (§8.4); on a function type or an action, that type used exactly once, `own (a -> b)`, `own (Io a)` |
+| a constructor's or a record's field | a `ghost` field (§2) | as on a parameter; a field that holds an `own (…)` makes its value a resource (§8.4) |
+| a function's result | W012: a call's result is its value | on a function type or an action, `own (…)` (§8.4); on another type W012, E0358 or W010, as for a parameter of that type |
+| a lemma's parameter | on a type parameter (`t~ghost Type`, `f~ghost (Type -> Type)`), the lemma takes the type as a function does (§9.8); else W012: a lemma's parameters exist only for proofs | on a function type or an action, `own (…)`, as for a function's parameter; else W012, E0358 or W010 |
+| a type's parameter (`record Error src : src~Bytes`) | W012: a type's parameters exist only in types | W012 |
+| a type alias's binder, a class's type's (`type Item : u~Int, u < 256`) | W012: it names the type's values in its predicates | W012; an alias of a function to call exactly once writes `own` in its type, `type Once = k~(own (Unit -> Unit))` |
+| a refinement's binder, a refined function type's result (`(x~T, P)`, `(a -> r~B)`) | E0123 | E0123; on a refined function type's parameter, `own (…)` (§7.5, #672 b) |
+
+`comptime` is §8.9's.
 
 A typing gives a type only to a name the header declares: a parameter, the result, a constructor's field. Any other name (`record Box : missing~Int`) is an error (E0355; E0353 in a constructor), and its type's names are still resolved.
 
@@ -1109,6 +1124,7 @@ Other warnings:
 |---|---|
 | W010 | `own` on a type that is already linear (#545) |
 | W011 | a `match` on `Seq.uncons e` that sequence patterns on `e` can write (§9.8, #269) |
+| W012 | `ghost` or `own` where it does nothing (§9.3, #1374) |
 | W020 | a declaration nothing used reaches (#633) |
 | W021 | a `match` arm that earlier arms already cover (#633) |
 | W022 | a branch that never runs: the facts there contradict each other (#633) |

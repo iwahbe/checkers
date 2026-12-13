@@ -83,8 +83,9 @@ pub enum Mult {
 
 #[derive(Clone, Debug)]
 pub enum Constraint {
-    /// `x~T`, `x~ghost T`, `x~own T`
-    Typed { name: Ident, mult: Mult, ty: Expr },
+    /// `x~T`, `x~ghost T`, `x~own T`; `kw` is where `ghost`, `own` or
+    /// `comptime` is written (empty for `Many`).
+    Typed { name: Ident, mult: Mult, kw: Span, ty: Expr },
     /// A Bool/Prop predicate.
     Pred(Expr),
     /// `name: p`, a precondition with a name, which may contain `forall`

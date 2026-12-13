@@ -39,7 +39,7 @@ internal record SyntaxError
     message~String
 
 # A scanned token: its kind and where it stops (`i < stop <= e`).
-record Scan i e : i~ghost Nat, e~ghost Nat
+record Scan i e : i~Nat, e~Nat
     kind~Kind
     stop~Nat, i < stop, stop <= e
 

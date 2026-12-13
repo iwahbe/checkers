@@ -13,7 +13,7 @@
   (field root (Tree k v))
   (field size Nat (== size (count root))))
 (export record Error (src)
-  (: (src~ghost Bytes))
+  (: (src~Bytes))
   (field pos Nat (<= pos (len src))))
 (type Small ()
   (: (n~Nat) (< n 10)))

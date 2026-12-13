@@ -1,0 +1,64 @@
+warning[W012]: `ghost` does nothing on a type's parameter
+ --> mult_no_effect.ck:6:32
+  |
+6 | export record Tagged src : src~ghost Bytes
+  |                                ^^^^^ a type's parameters exist only in types
+  = help: remove `ghost`
+
+warning[W012]: `own` does nothing on a type's parameter
+ --> mult_no_effect.ck:9:24
+  |
+9 | export enum Wrap a : a~own Type
+  |                        ^^^ a type's parameters exist only in types
+  = help: remove `own`
+
+warning[W012]: `ghost` does nothing on a function's result
+  --> mult_no_effect.ck:13:35
+   |
+13 | export fn twice x -> r : x~Int, r~ghost Int
+   |                                   ^^^^^ a call's result is its value, never erased
+   = help: remove `ghost`
+
+warning[W012]: `own` does nothing on a function's result
+  --> mult_no_effect.ck:17:36
+   |
+17 | export fn same x -> r : x~own a, r~own a
+   |                                    ^^^ `own` makes a function or an action one to use exactly once; `a` is neither
+   = help: remove `own`
+
+warning[W012]: `ghost` does nothing on a type alias's binder
+  --> mult_no_effect.ck:21:21
+   |
+21 | export type Pos = x~ghost Int, x > 0
+   |                     ^^^^^ its binder names the alias's values in its predicates
+   = help: remove `ghost`
+
+warning[W012]: `own` does nothing on a type alias's binder
+  --> mult_no_effect.ck:23:22
+   |
+23 | export type Once = k~own (Unit -> Unit)
+   |                      ^^^ its binder names the alias's values in its predicates
+   = help: remove `own`; an alias of a function to call exactly once writes it in the type, in parentheses: `(own (…))`
+
+warning[W012]: `ghost` does nothing on a lemma's parameter
+  --> mult_no_effect.ck:26:23
+   |
+26 | lemma plus_zero x : x~ghost Int
+   |                       ^^^^^ a lemma's parameters exist only for proofs
+   = help: remove `ghost`
+
+warning[W012]: `own` does nothing on a lemma's parameter
+  --> mult_no_effect.ck:29:17
+   |
+29 | lemma any x : x~own a
+   |                 ^^^ `own` makes a function or an action one to use exactly once; `a` is neither
+   = help: remove `own`
+
+warning[W012]: `ghost` does nothing on a class's type's binder
+  --> mult_no_effect.ck:34:19
+   |
+34 |     type Item : u~ghost Int, u < 256
+   |                   ^^^^^ its binder names the type's values in its predicates
+   = help: remove `ghost`
+
+mult_no_effect.ck: 0 errors, 9 warnings; 4 obligations proved

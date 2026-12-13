@@ -224,7 +224,7 @@ fn cons(cs: &[Constraint], depth: usize) -> String {
     let items: Vec<String> = cs
         .iter()
         .map(|c| match c {
-            Constraint::Typed { name, mult: m, ty } => format!("({}~{} {})", name.name, mult(*m).trim(), expr(ty, depth))
+            Constraint::Typed { name, mult: m, ty, .. } => format!("({}~{} {})", name.name, mult(*m).trim(), expr(ty, depth))
                 .replace("~ ", "~"),
             Constraint::Pred(e) => expr(e, depth),
             Constraint::Named(n, e) => format!("({}: {})", n.name, expr(e, depth)),

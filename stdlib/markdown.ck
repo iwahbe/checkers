@@ -951,7 +951,7 @@ fn walk src path d tip ln -> r : src~Bytes, path~List Open, d~Nat, tip~Nat, ln~L
 
 # What a line starts, read from `ln`: a container block, whose start takes
 # at least a byte of the line, or a leaf block.
-enum Start ln : ln~ghost Ln
+enum Start ln : ln~Ln
     NoStart
     Container s : s~S, s.ln.stop == ln.stop, ln.offset < s.ln.offset
     Leaf s      : s~S
@@ -1321,7 +1321,7 @@ record Def
 
 # Something read from `src` starting at `start`, and where it stopped. It
 # takes at least a byte, so reading one after another ends.
-record Parsed a src start : a~Type, src~ghost Bytes, start~ghost Nat
+record Parsed a src start : a~Type, src~Bytes, start~Nat
     value~a
     stop~Nat, start < stop, stop <= len src
 

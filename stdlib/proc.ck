@@ -51,7 +51,7 @@ export transparent fn pipe_end s -> t : s~Stream, t~Type
         _    -> Unit
 
 # A started child, with a `File` for each stream asked for as a `Pipe`.
-export record Spawned ss : ss~ghost Streams
+export record Spawned ss : ss~Streams
     child~Child
     stdin~pipe_end ss.stdin
     stdout~pipe_end ss.stdout
