@@ -2552,32 +2552,34 @@ fn may_equal g marked bound ts -> r : g~euf.Egraph, marked~Array (Option (Term, 
 # atoms), whose clauses give `(= a b)` by unit propagation; nothing more is
 # trusted.
 #
-# Charged before each: the table of `heads_of`, and per node of the e-graph
-# a unit, the groups in its bucket and what `worth_pairing` costs, then a
-# unit per bucket and per group; the table of classes kept (`seen`, a unit
-# per node); per pair of applications a unit; per position a unit, and where
-# its arguments are in different classes, a unit and the classes kept with
-# the lower-numbered of the two, and for a pair not kept before, collecting
-# `a - b` (as `splits` charges it), looking up its terms and per term the
-# classes before it (`positions`); per pair given, a unit and the classes
-# kept with the lower-numbered of its two (`kept_new`). Once, if there is a
-# pair: matching the constraints to their literals (a unit per literal and
-# its size), marking their terms (the table, a unit per term), and their
-# components: the union-find's tables (two units per node), joining each
-# constraint's terms (per term after the first, a unit for each root and the
-# links followed), and the groups (a unit per node, and per constraint a
-# unit and the links followed) (`basis`). Per pair: making `a < b`'s
-# constraint and looking up its terms, and per term the classes before it;
-# the constraints connected to its terms (`component`: per term a unit, the
-# links followed and the roots found before it, and per constraint of the
-# roots' groups a unit and its terms); whether each of its terms has both
-# signs among them (the tables, a unit per node, and a unit per term);
-# numbering them and `a < b` again, once (as `changed_first`), and for
-# `b < a`, replacing the last (a unit per constraint); per side, `lia`
-# within the work left (it charges its own), and for a conflict, looking for
-# the probed literal among its literals (a unit and the literal's size per
-# literal), matching them to their origins (a unit per literal given and its
-# size) and `conflict_steps` (it charges its own).
+# Charged before each (but the links a union-find follows, charged after the
+# walk that counts them, `root_of`): the table of `heads_of`, and per node
+# of the e-graph a unit, the groups in its bucket and what `worth_pairing`
+# costs, then a unit per bucket and per group; the table of classes kept
+# (`seen`, a unit per node); per pair of applications a unit; per position a
+# unit, and where its arguments are in different classes, a unit and the
+# classes kept with the lower-numbered of the two, and for a pair not kept
+# before, collecting `a - b` (as `splits` charges it), looking up its terms
+# and per term the classes before it (`positions`); per pair given, a unit
+# and the classes kept with the lower-numbered of its two (`kept_new`).
+# Once, if there is a pair: matching the constraints to their literals (a
+# unit per literal and its size), marking their terms (the table, a unit per
+# term), and their components: the union-find's tables (two units per node),
+# joining each constraint's terms (per term after the first, a unit for each
+# root and the links followed), and the groups (a unit per node, and per
+# constraint a unit and the links followed) (`basis`). Per pair: making
+# `a < b`'s constraint and looking up its terms, and per term the classes
+# before it; the constraints connected to its terms (`component`: per term a
+# unit, the links followed, charged after the walk that counts them, and the
+# roots found before it, and per root a unit and per constraint of its group
+# a unit and its terms); whether each of its terms has both signs among them
+# (the tables, a unit per node, and a unit per term); numbering them and
+# `a < b` again, once (as `changed_first`), and for `b < a`, replacing the
+# last (a unit per constraint); per side, `lia` within the work left (it
+# charges its own), and for a conflict, looking for the probed literal among
+# its literals (a unit and the literal's size per literal), matching them to
+# their origins (a unit per literal given and its size) and `conflict_steps`
+# (it charges its own).
 record Probed
     steps~List Step
     stop~Option GiveUp
@@ -2838,11 +2840,11 @@ fn kept_new ps seen acc budget -> r : ps~List (Term, Term, Nat, Nat), seen~Array
                 else
                     kept_new rest (array.set seen lo (hi :: with)) ((a, b) :: acc) (budget - cost)
 
-# The constraints given to `lia`, each with its literal's origin, how many
-# there are and how many terms they have, the e-graph's nodes that are
-# their terms (`nodes`), and their components: the constraints sharing
-# terms, transitively, found once with a union-find over the nodes
-# (`parent`) and kept by root (`groups`).
+# What probing needs of the constraints given to `lia`, once per round:
+# the e-graph's nodes that are their terms (`nodes`), and their
+# components, the constraints sharing terms, transitively: a union-find
+# over the nodes (`parent`), and each constraint, with its literal's
+# origin, kept by its root (`groups`).
 record Basis
     nodes~Array Bool
     parent~Array Nat
@@ -2867,7 +2869,7 @@ fn basis g ns lits budget -> r : g~euf.Egraph, ns~List lia.Numbered, lits~List (
     else
         let paired = with_origins ns lits []
         let nodes = nodes_of ns (array.repeat n False)
-        let j = joined_all paired (array.from_list (counting n [])) (array.repeat n 0) (budget - matching - marking - 3 * n)
+        let j = joined_all paired (array.init n (\i -> i)) (array.repeat n 0) (budget - matching - marking - 3 * n)
         if not j.done
             Basis (array.repeat 0 False) (array.repeat 0 0) (array.repeat 0 []) 0 False
         else
@@ -2876,11 +2878,6 @@ fn basis g ns lits budget -> r : g~euf.Egraph, ns~List lia.Numbered, lits~List (
                 Basis (array.repeat 0 False) (array.repeat 0 0) (array.repeat 0 []) 0 False
             else
                 Basis nodes j.parent c.groups c.left True
-
-# `0` to `n - 1`, after `acc`: each node its own root.
-fn counting n acc -> r : n~Nat, acc~List Nat, r~List Nat
-    decreasing n
-    if n == 0 then acc else counting (n - 1) ((n - 1) :: acc)
 
 # The root of node `i`'s component in `parent`, and how many links were
 # followed (at most `fuel`).
@@ -3021,7 +3018,7 @@ fn probe g marked b x y budget -> r : g~euf.Egraph, marked~Array (Option (Term, 
                     # `y - x <= -1`: `x - y`'s terms negated, and its bound, as
                     # `cert.at_most y x (-1)` makes it, `-2` less `k`'s.
                     let above = lia.Numbered (Lit True (App (Prim term.Lt) [y, x])) (list.map (\(i, j) -> (i, 0 - j)) nts) (-2 - k.bound)
-                    let c = component g b (class_numbered extra) nts (budget - making)
+                    let c = component b (class_numbered extra) nts (budget - making)
                     if not c.done
                         Probed [] (Some OutOfWork) 0
                     else
@@ -3041,32 +3038,25 @@ fn probe g marked b x y budget -> r : g~euf.Egraph, marked~Array (Option (Term, 
                             # per constraint and per term); `y < x` replaces
                             # the last, a walk of them.
                             let numbering = euf.size g + list.length others + 1 + c.terms
-                            let sub = if numbering > c.left - signing
-                                Renumbered [] 0 0 0
+                            if numbering > c.left - signing
+                                Probed [] (Some OutOfWork) 0
                             else
-                                renumbered (list.map (\(o, _) -> o) others ++ [below]) (array.repeat (euf.size g) None) 0 [] 0 0
-                            let first = if numbering > c.left - signing
-                                Side False [] (Some OutOfWork) 0
-                            else
-                                side g others sub.numbered sub.count below (c.left - signing - numbering)
-                            match first.stop
-                                Some why -> Probed [] (Some why) first.left
-                                None     ->
-                                    if not first.found
-                                        Probed [] None first.left
-                                    else
-                                        let swapping = 1 + list.length others
-                                        let second = if swapping > first.left
-                                            Side False [] (Some OutOfWork) 0
+                                let sub = renumbered (list.map (\(o, _) -> o) others ++ [below]) (array.repeat (euf.size g) None) 0 [] 0 0
+                                let first = side g others sub.numbered sub.count below (c.left - signing - numbering)
+                                match first.stop
+                                    Some why -> Probed [] (Some why) first.left
+                                    None     ->
+                                        if not first.found
+                                            Probed [] None first.left
                                         else
-                                            side g others (negate_last sub.numbered above) sub.count above (first.left - swapping)
-                                        match second.stop
-                                            Some why -> Probed [] (Some why) second.left
-                                            None     ->
-                                                if not second.found
-                                                    Probed [] None second.left
-                                                else
-                                                    Probed ((Split x y :: first.steps) ++ second.steps) None second.left
+                                            let swapping = 1 + list.length others
+                                            if swapping > first.left
+                                                Probed [] (Some OutOfWork) 0
+                                            else
+                                                let second = side g others (negate_last sub.numbered above) sub.count above (first.left - swapping)
+                                                match second.stop
+                                                    Some why -> Probed [] (Some why) second.left
+                                                    None     -> if second.found then Probed ((Split x y :: first.steps) ++ second.steps) None second.left else Probed [] None second.left
 
 # `ns` with its last constraint's terms negated, for `l`'s literal and
 # bound: `y < x` from `x < y`, numbered alike.
@@ -3159,18 +3149,20 @@ fn zip_origins ns lits -> r : ns~List lia.Numbered, lits~List (Lit, Origin), r~L
 # The constraints of `b` connected to `seeds` (the probed literal's
 # terms) and to `extra`'s terms, through the terms they share,
 # transitively: the groups of their roots (`b.groups`), and how many terms
-# they and `extra` have (for numbering them again). Charged before each:
-# per term of the seeds and of `extra`, a unit, the links followed and the
-# roots found before it (`component_roots`); per root, a unit, and per
-# constraint of its group a unit and its terms (`groups_of`).
+# they and `extra` have (for numbering them again). Charged: per term of
+# the seeds and of `extra`, a unit, the links followed (after the walk
+# that counts them, `root_of`) and the roots found before it
+# (`component_roots`); per root, before it, a unit, and per constraint of
+# its group a unit and its terms (`groups_of`). The groups are given root
+# by root, in the order the roots were found.
 record Component
     list~List (lia.Numbered, Origin)
     terms~Nat
     left~Nat
     done~Bool
 
-fn component g b extra seeds budget -> r : g~euf.Egraph, b~Basis, extra~List lia.Numbered, seeds~List (Nat, Int), budget~Nat,
-                                           r~Component, r.left <= budget
+fn component b extra seeds budget -> r : b~Basis, extra~List lia.Numbered, seeds~List (Nat, Int), budget~Nat,
+                                         r~Component, r.left <= budget
     let start_terms = terms_onto extra seeds
     let found = component_roots b.parent start_terms [] budget
     if not found.done
@@ -5467,11 +5459,36 @@ fn part_size ts atoms seed -> r : ts~List Term, atoms~List Term, seed~Term, r~Na
         Some pr ->
             let b = basis pr.graph pr.numbered pr.lits 100000
             match euf.lookup pr.graph seed
-                Some k -> list.length (component pr.graph b [] [(k, 1)] 100000).list
+                Some k -> list.length (component b [] [(k, 1)] 100000).list
                 None   -> 0
         None    -> 0
 check part_size [FX, FY] [LE_XY, LE_YX, LE_UW] CX == 2
 check part_size [FX, FY] [LE_XY, LE_YX, LE_UW] CU == 1
+# A part spanning two groups: from `x` and `u`, their groups, root by
+# root in the order the roots were found (`x`'s first), each group in its
+# constraints' order.
+fn seed_of g t -> r : g~euf.Egraph, t~Term, r~(Nat, Int)
+    match euf.lookup g t
+        Some k -> (k, 1)
+        None   -> (0, 1)
+fn part_lits ts atoms seeds -> r : ts~List Term, atoms~List Term, seeds~List Term, r~List Lit
+    match (arith_on ts atoms).probe
+        Some pr ->
+            let b = basis pr.graph pr.numbered pr.lits 100000
+            let ks = list.map (\t -> seed_of pr.graph t) seeds
+            list.map (\(x, _) -> x.lit) (component b [] ks 100000).list
+        None    -> []
+check part_lits [FX, FY] [LE_XY, LE_YX, LE_UW] [CX, CU] == [Lit True LE_XY, Lit True LE_YX, Lit True LE_UW]
+# Running out in the union-find and the groups: joining a constraint's
+# two terms (two roots, no links), putting it in its group (a unit), and
+# finding a seed's root (a unit), each with no work left, and with enough.
+let IDENTITY_2 = array.init 2 (\i -> i)
+check not (joined_all [(N_XY, Assigned)] IDENTITY_2 (array.repeat 2 0) 1).done
+check (joined_all [(N_XY, Assigned)] IDENTITY_2 (array.repeat 2 0) 100).left == 100 - 2
+check not (by_component [(N_XY, Assigned)] IDENTITY_2 (array.repeat 2 []) 0).done
+check (by_component [(N_XY, Assigned)] IDENTITY_2 (array.repeat 2 []) 100).left == 100 - 1
+check not (component_roots IDENTITY_2 [(0, 1)] [] 0).done
+check (component_roots IDENTITY_2 [(0, 1)] [] 100).left == 100 - 1
 # The work of the probing pass, pinned: with one bound (no `lia` run, by
 # the signs) and with both (both sides run, numbered once).
 check (implied_on [FX, FY] [LE_XY] 100000).left == 100000 - 108
