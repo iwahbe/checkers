@@ -10,7 +10,7 @@ use super::Elab;
 use crate::syntax::ast::{DeclKind, Export, Expr, ExprKind, Module};
 use crate::diag::Diagnostic;
 use crate::source::SourceFile;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
@@ -343,4 +343,26 @@ impl Elab {
     pub fn stdlib_error(&mut self, name: &str, d: Diagnostic) {
         self.diags.push((name.to_string(), d));
     }
+}
+
+/// Does standard-library module `from` import module `to`, directly or
+/// through the modules it imports, as their sources say? (Whether `to` can
+/// import `from` without a cycle, whether or not either is loaded.)
+pub fn imports(from: &str, to: &str) -> bool {
+    let mut seen: HashSet<String> = HashSet::from([from.to_string()]);
+    let mut todo = vec![from.to_string()];
+    while let Some(m) = todo.pop() {
+        let Some(text) = source(&m) else { continue };
+        let (module, _) = crate::syntax::parse_module(&text);
+        for imp in &module.imports {
+            let path = imp.path.dotted();
+            if path == to {
+                return true;
+            }
+            if path.starts_with("std.") && seen.insert(path.clone()) {
+                todo.push(path);
+            }
+        }
+    }
+    false
 }

@@ -4362,6 +4362,73 @@ impl Elab {
     pub fn string(&self) -> Val {
         self.ty_val(self.g.well_known.string, vec![])
     }
+
+    /// Is the type of a literal of kind `kind` at `span` in scope (§6 rule
+    /// 13)? Only where the module being checked declares it or imports its
+    /// module, directly or through the modules it imports. Else E0208 at the
+    /// literal, and the literal's type is an error.
+    pub fn literal_in_scope(&mut self, kind: LitKind, span: Span) -> bool {
+        let (what, ty, home) = kind.parts();
+        let declared = match kind {
+            LitKind::Str => self.g.well_known.string.is_some(),
+            LitKind::Bytes => self.g.well_known.bytes.is_some(),
+            LitKind::List => self.g.well_known.list.is_some(),
+            LitKind::Char | LitKind::Byte => self.g.defs.iter().any(|i| &*i.module == home && &*i.name == ty),
+        };
+        let cur = self.cur.clone();
+        if declared && self.imports_reach(&cur, home) {
+            return true;
+        }
+        let shown = self.std_named(home, ty);
+        let mut d = Diagnostic::error("E0208", format!("`{shown}`, the type of {what}, is declared in module `{home}`, which this module doesn't import"), span)
+            .with_label(format!("a `{shown}`"));
+        // Where that module imports this one, importing it would be a cycle.
+        d = if stdlib::imports(home, &cur) {
+            d.with_note(format!("module `{home}` imports this module, so this module can't import it"))
+        } else {
+            d.with_help(format!("add `import {home} ({ty})`"))
+        };
+        self.err(d);
+        false
+    }
+
+    /// The type of a literal of kind `kind` at `span`, not a list (whose
+    /// type its elements give): an error, reported, where it isn't in scope
+    /// (`literal_in_scope`).
+    pub fn lit_ty(&mut self, kind: LitKind, span: Span) -> Val {
+        if !self.literal_in_scope(kind, span) {
+            return Val::Error;
+        }
+        match kind {
+            LitKind::Str => self.string(),
+            LitKind::Bytes => self.bytes(),
+            LitKind::Char => self.char_ty(),
+            LitKind::Byte => self.u8_ty(),
+            LitKind::List => unreachable!("a list literal's type is its elements'"),
+        }
+    }
+
+    /// Does module `from` import module `to`, directly or through the
+    /// modules it imports (or is it `to`)?
+    pub fn imports_reach(&self, from: &str, to: &str) -> bool {
+        if from == to {
+            return true;
+        }
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut todo = vec![from];
+        while let Some(m) = todo.pop() {
+            for d in self.module_deps.get(m).into_iter().flatten() {
+                if d == to {
+                    return true;
+                }
+                if seen.insert(d.as_str()) {
+                    todo.push(d.as_str());
+                }
+            }
+        }
+        false
+    }
+
     /// `Bytes`, the alias of `Array U8` (#624).
     pub fn bytes(&self) -> Val {
         match self.g.well_known.bytes {
@@ -4922,12 +4989,35 @@ impl Elab {
     /// and `check`s of declarations with errors, and those that mention a
     /// definition or type with errors (or one that uses such, transitively).
     /// `extra` adds errors not in `diags`: the checked file's syntax errors.
-    pub fn set_aside_broken(&mut self, extra: &[(String, Span)]) {
+    /// Where none is reported, code with a type error anyway (an error term,
+    /// `Tm::Error`) is a checkers bug: it is set aside the same way, never
+    /// run, and each definition or `check` holding it is returned as an
+    /// internal error, by module, so that the program isn't run either.
+    pub fn set_aside_broken(&mut self, extra: &[(String, Span)]) -> Vec<(String, Diagnostic)> {
         let mut errs: Vec<(String, Span)> =
             self.diags.iter().filter(|(_, d)| d.is_error()).map(|(m, d)| (m.clone(), d.span)).collect();
         errs.extend_from_slice(extra);
+        let mut unreported = Vec::new();
         if errs.is_empty() {
-            return;
+            let has_error = |t: &Tm| has_type_error(&self.g, t);
+            let bug = |what: &str, span: Span| {
+                Diagnostic::error("internal", format!("{what} has a type error that no error reports"), span).with_note("this is a bug in checkers: this code is not run")
+            };
+            for (k, info) in self.g.defs.iter().enumerate() {
+                if has_error(&info.ty) || info.body.as_ref().is_some_and(has_error) {
+                    let d = Sym::Def(DefId(k as u32));
+                    let at = self.decl_spans.get(&*info.module).and_then(|v| v.iter().find(|(_, s)| *s == Some(d)).map(|(sp, _)| *sp));
+                    unreported.push((info.module.to_string(), bug(&format!("`{}`", self.named_def(DefId(k as u32))), at.unwrap_or_default())));
+                }
+            }
+            for (m, at, t) in &self.checks {
+                if has_error(t) {
+                    unreported.push((m.clone(), bug("this `check`", *at)));
+                }
+            }
+            if unreported.is_empty() {
+                return unreported;
+            }
         }
         let mut spans: HashMap<String, Vec<Span>> = HashMap::new();
         let mut defs: HashSet<DefId> = HashSet::new();
@@ -4985,11 +5075,18 @@ impl Elab {
                 || o.only_if_nat.as_ref().is_some_and(bad)
                 || o.ctx.iter().any(|l| bad(&l.ty) || l.def.as_ref().is_some_and(bad)))
         });
+        unreported
     }
 }
 
 /// A level above every variable of a value, to quote it for `touches`.
 const ANY_LEVEL: usize = usize::MAX / 2;
+
+/// Whether `t` holds code with a type error: an error term, but for a
+/// `match`'s case left out.
+pub fn has_type_error(g: &Globals, t: &Tm) -> bool {
+    touches(t, g, &HashSet::new(), &HashSet::new())
+}
 
 /// Whether `t` mentions an error, one of `defs`, or one of `tys` or their constructors.
 fn touches(t: &Tm, g: &Globals, defs: &HashSet<DefId>, tys: &HashSet<TyId>) -> bool {
@@ -5176,5 +5273,33 @@ fn part_of_plain_param(cx: &Cx, t: &Tm, at: usize) -> bool {
         }
         Tm::Field(x, ..) | Tm::Proj(x, ..) => part_of_plain_param(cx, x, at),
         _ => false,
+    }
+}
+
+/// A literal whose type a module of the standard library declares (§6 rule 13).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LitKind {
+    /// `"…"`: `std.string`'s `String`.
+    Str,
+    /// `b"…"`: `std.collection.array`'s `Bytes`.
+    Bytes,
+    /// `[…]`: `std.collection.list`'s `List`.
+    List,
+    /// `c'…'`: `std.core`'s `Char`.
+    Char,
+    /// `'…'`: `std.core`'s `U8`.
+    Byte,
+}
+
+impl LitKind {
+    /// What it is, as a diagnostic says it; its type's name; the module declaring it.
+    pub fn parts(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            LitKind::Str => ("a string literal", "String", "std.string"),
+            LitKind::Bytes => ("a byte-string literal", "Bytes", "std.collection.array"),
+            LitKind::List => ("a list literal", "List", "std.collection.list"),
+            LitKind::Char => ("a character literal", "Char", "std.core"),
+            LitKind::Byte => ("a byte literal", "U8", "std.core"),
+        }
     }
 }
