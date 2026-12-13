@@ -865,13 +865,14 @@ pub fn specialize_folded(
     // A step of recursion: the values must show that it ends. Where they
     // don't, the copy is made for those values unchanged from the copy
     // before, if that is fewer values than it has (`ends`).
-    // A development build doesn't unroll (§8.9 *Unrolling*): a copy's call
-    // of the function it copies calls the function, unless a copy for
-    // those values exists already.
-    if t.limited && t.copy(here).is_some() && t.origin(here) == of {
+    // A step of recursion, however it is reached (directly, through other
+    // functions or copies of them): the chain has a copy of `of`.
+    let before = t.chain(here).into_iter().find(|c| t.copy(*c).is_some() && t.origin(*c) == of);
+    // A development build doesn't unroll (§8.9 *Unrolling*): the step
+    // calls the function, unless a copy for those values exists already.
+    if t.limited && before.is_some() {
         return None;
     }
-    let before = if t.limited { None } else { t.chain(here).into_iter().find(|c| t.copy(*c).is_some() && t.origin(*c) == of) };
     let before = before.map(|c| t.known_binders(c));
     drop(t);
     if let Some(before) = before {
