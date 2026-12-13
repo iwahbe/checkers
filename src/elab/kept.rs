@@ -1003,10 +1003,13 @@ pub fn stats() -> (usize, usize, usize) {
 /// it took: the most kept whose texts are all as they were.
 pub fn restore(name: &str, m: &ast::Module, base: Option<&std::path::Path>) -> Option<(Elab, usize)> {
     let dir = dir()?;
-    let t = std::time::Instant::now();
+    crate::phase::time("imports read", || restore_from(&dir, name, m, base))
+}
+
+fn restore_from(dir: &std::path::Path, name: &str, m: &ast::Module, base: Option<&std::path::Path>) -> Option<(Elab, usize)> {
     for steps in (1..=m.imports.len() + 1).rev() {
         let key = key(name, m, base, steps);
-        let Ok(bytes) = std::fs::read(file_of(&dir, &key)) else { continue };
+        let Ok(bytes) = std::fs::read(file_of(dir, &key)) else { continue };
         let mut r = R::new(&bytes);
         if String::get(&mut r).is_none_or(|k| k != key) {
             continue;
@@ -1017,7 +1020,6 @@ pub fn restore(name: &str, m: &ast::Module, base: Option<&std::path::Path>) -> O
         }
         let Some(e) = Elab::get(&mut r).filter(|_| r.at_end()) else { continue };
         REUSED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        phase_time(name, &format!("imports' elaboration read ({steps} of {} steps)", m.imports.len() + 1), t);
         return Some((e, steps));
     }
     None
@@ -1032,21 +1034,23 @@ pub fn keep(e: &Elab, name: &str, m: &ast::Module, base: Option<&std::path::Path
     if e.diags.iter().any(|(_, d)| d.is_error()) {
         return;
     }
-    let t = std::time::Instant::now();
+    crate::phase::time("imports kept", || keep_in(&dir, e, name, m, base, steps))
+}
+
+fn keep_in(dir: &std::path::Path, e: &Elab, name: &str, m: &ast::Module, base: Option<&std::path::Path>, steps: usize) {
     let key = key(name, m, base, steps);
     let mut w = W::default();
     key.put(&mut w);
     texts(e).put(&mut w);
     e.put(&mut w);
-    if w.refused.is_some() || std::fs::create_dir_all(&dir).is_err() {
+    if w.refused.is_some() || std::fs::create_dir_all(dir).is_err() {
         return;
     }
     // Written whole, then renamed: a reader never sees half of it.
-    let path = file_of(&dir, &key);
+    let path = file_of(dir, &key);
     let tmp = path.with_extension(crate::known_cache::unique());
     if std::fs::write(&tmp, &w.buf).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
         KEPT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        phase_time(name, &format!("imports' elaboration kept ({steps} steps, {} bytes)", w.buf.len()), t);
     } else {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -1070,9 +1074,3 @@ pub fn round_trip(e: &Elab) -> Option<Elab> {
     back
 }
 
-/// `CHECKERS_PHASE_TIME=1`: the time to read or keep the state.
-fn phase_time(name: &str, what: &str, t: std::time::Instant) {
-    if std::env::var_os("CHECKERS_PHASE_TIME").is_some() {
-        eprintln!("{name}: {what} {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
-    }
-}
