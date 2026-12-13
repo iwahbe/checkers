@@ -9,7 +9,7 @@
 
 module cert_checks
 
-import std.list
+import std.collection.list
 import smtlib (Query)
 import term (Sort, Term, Context, Var, App, Prim, Num, Boolean, Fun, Con, Is, Sel, Eq)
 import cert (Refutation, Lit, Fact, NotGoal, Structure, Resolve, Refl, Symm, Trans, Cong, Linear, EqLe, EqGe, Split)
@@ -182,7 +182,7 @@ check not (checks UNDER_ITE [Fact 0, NotGoal, Cong (Prim term.Ite) [P_ITE, A, C]
 # nor is the goal false in it.
 check model.holds_all (context UNDER_F) all_one (term.facts (context UNDER_F))
 check not (model.has_value (context UNDER_F) all_one (cert.eq FAC FBC))
-check list.contains (cert.terms (context UNDER_F) (goal UNDER_F) (Refutation UNDER_F_STEPS)) (cert.eq FAC FBC)
+check contains (cert.terms (context UNDER_F) (goal UNDER_F) (Refutation UNDER_F_STEPS)) (cert.eq FAC FBC)
 check not (model.fails (context UNDER_F) all_one (goal UNDER_F))
 
 # A model where the shared argument `c` has no value: the conclusion has
@@ -928,7 +928,7 @@ check model.refutes (context PLAIN) (goal PLAIN) SILENT
 # the goal is false in the completed model.
 lemma plain_invalid fuel_of : fuel_of~(Nat -> List Value -> Nat),
                               refuted: model.refutes (context PLAIN) (goal PLAIN) SILENT,
-                              terminates: (forall n d vs : n~Nat, d~term.Def, vs~List Value, list.contains (term.defs (context PLAIN)) (n, d),
+                              terminates: (forall n d vs : n~Nat, d~term.Def, vs~List Value, contains (term.defs (context PLAIN)) (n, d),
                                            model.values_of_sorts (context PLAIN) (model.completed_base (context PLAIN) SILENT) (term.var_sorts d.params) vs,
                                            model.unfolds_within (context PLAIN) SILENT n vs (fuel_of n vs))
     ensures model.holds_all (context PLAIN) (model.completed (context PLAIN) SILENT fuel_of) (term.facts (context PLAIN))
@@ -944,7 +944,7 @@ lemma and_premises m fuel_of : m~Model, fuel_of~(Nat -> List Value -> Nat),
                                checked: cert.checks (context AND) (goal AND) (Refutation GOOD),
                                no_defs: term.defs (context AND) == [],
                                model.refutes (context AND) (goal AND) m,
-                               buildable: (forall t : t~Term, list.contains (cert.terms (context AND) (goal AND) (Refutation GOOD)) t,
+                               buildable: (forall t : t~Term, contains (cert.terms (context AND) (goal AND) (Refutation GOOD)) t,
                                            model.buildable (context AND) m t)
     ensures model.holds (context AND) (model.completed (context AND) m fuel_of) (goal AND)
     proof
@@ -961,7 +961,7 @@ lemma and_premises m fuel_of : m~Model, fuel_of~(Nat -> List Value -> Nat),
 lemma and_never_refuted m : m~Model,
                             checked: cert.checks (context AND) (goal AND) (Refutation GOOD),
                             no_defs: term.defs (context AND) == [],
-                            buildable: (forall t : t~Term, list.contains (cert.terms (context AND) (goal AND) (Refutation GOOD)) t,
+                            buildable: (forall t : t~Term, contains (cert.terms (context AND) (goal AND) (Refutation GOOD)) t,
                                         model.buildable (context AND) m t)
     ensures not (model.refutes (context AND) (goal AND) m)
     proof

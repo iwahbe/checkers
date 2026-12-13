@@ -12,9 +12,9 @@
 
 module smtlib
 
-import std.array
+import std.collection.array
 import std.bytes
-import std.list
+import std.collection.list
 import std.parse (Parsable)
 import std.string
 import term (Name, Sort, Bool, Int, Seq, Arr, Data, Unin, Param, SortDecl, Field, Ctor, Datatype)
@@ -234,7 +234,7 @@ export record Query
     logic~Name
     context~Context
     goal~Term, term.fact_ok context goal
-    goal_at~Nat, goal_at <= list.length (term.commands context)
+    goal_at~Nat, goal_at <= len (term.commands context)
     core~Bool
     values~Option (List Term), values_ok context values
     layout~List Layout
@@ -470,13 +470,13 @@ fn named_sort src sig n args p -> r : src~Bytes, sig~Sig, n~Name, args~List Sort
                                       r~Result (Error src) Sort
     match find_datatype sig.datatypes n 0
         Some d if d < len sig.datatypes ->
-            let k = list.length sig.datatypes[d].params
-            if list.length args == k then Ok (Data d args) else Err (Error p (arity_message n k))
+            let k = len sig.datatypes[d].params
+            if len args == k then Ok (Data d args) else Err (Error p (arity_message n k))
         _ ->
             match find_sort sig.sorts n 0
                 Some u if u < len sig.sorts ->
                     let k = sig.sorts[u].arity
-                    if list.length args == k then Ok (Unin u args) else Err (Error p (arity_message n k))
+                    if len args == k then Ok (Unin u args) else Err (Error p (arity_message n k))
                 _ -> Err (Error p (b"unknown sort " ++ shown n))
 
 fn arity_message n k -> r : n~Name, k~Nat, r~Bytes
@@ -542,7 +542,7 @@ fn named_apply src sig vars n hp args -> r : src~Bytes, sig~Sig, vars~List (Name
     else if args == []
         Err (Error hp NO_ARGUMENTS)
     else
-        match parametric_ctor sig n (list.length args)
+        match parametric_ctor sig n (len args)
             Some (d, k) ->
                 do
                     (ts, ss) <- terms_from src sig vars args
@@ -550,7 +550,7 @@ fn named_apply src sig vars n hp args -> r : src~Bytes, sig~Sig, vars~List (Name
                     applied src sig h ts ss hp
             None        ->
                 do
-                    h <- head_of src sig n hp (list.length args)
+                    h <- head_of src sig n hp (len args)
                     apply_to src sig vars h args hp
 
 # The constructor `n` names, given `k` arguments, if it is one of a
@@ -581,7 +581,7 @@ fn inferred src sig n d k ss p -> r : src~Bytes, sig~Sig, n~Name, d~Nat, k~Nat, 
                 match match_sorts (term.field_sorts c.fields) ss []
                     None       -> Err (Error p (shown n ++ b" can't be applied to arguments of sorts " ++ sorts_text sig ss))
                     Some bound ->
-                        match bound_params (list.length dt.params) 0 bound
+                        match bound_params (len dt.params) 0 bound
                             Some args -> Ok (Con d k args)
                             None      ->
                                 Err (Error p (b"write " ++ shown n ++ b" as `(as " ++ n ++ b" SORT)`: its fields don't fix every parameter of its datatype"))
@@ -760,7 +760,7 @@ fn bindings src sig vars es -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), e
             do
                 (t, s) <- term_from src sig vars e
                 (bs, ss) <- bindings src sig vars rest
-                if list.contains (list.keys bs) n then Err (Error np (twice n)) else Ok ((n, t) :: bs, s :: ss)
+                if contains (list.keys bs) n then Err (Error np (twice n)) else Ok ((n, t) :: bs, s :: ss)
         e :: _                                   -> Err (Error (at e) b"expected `(NAME TERM)`")
 
 # `(lambda ((x S)) body)`, from what follows `lambda`.
@@ -798,7 +798,7 @@ fn sorted_vars src sig es -> r : src~Bytes, sig~Sig, es~List (SExpr src), r~Resu
             do
                 sort <- sort_from src sig [] s
                 vs <- sorted_vars src sig rest
-                if list.contains (list.keys vs) n then Err (Error np (twice n)) else Ok ((n, sort) :: vs)
+                if contains (list.keys vs) n then Err (Error np (twice n)) else Ok ((n, sort) :: vs)
         e :: _                                   -> Err (Error (at e) b"expected `(NAME SORT)`")
 
 fn twice n -> r : n~Name, r~Bytes
@@ -808,12 +808,12 @@ fn twice n -> r : n~Name, r~Bytes
 
 # `cmd` added to `c`, or an error at `p` saying why it can't be.
 fn add_command src c cmd p -> r : src~Bytes, c~Context, cmd~Command, p~Nat, p < len src,
-                                  r~Result (Error src) (d~Context, list.length (term.commands c) < list.length (term.commands d))
+                                  r~Result (Error src) (d~Context, len (term.commands c) < len (term.commands d))
     do
         binders_free src (term.extend (term.signature c) cmd) (term.names c) (command_binders cmd) p
         match term.add c cmd
             Ok d   ->
-                have list.length_append (term.commands c) [cmd]
+                have list.len_append (term.commands c) [cmd]
                 Ok d
             Err pr -> Err (Error p (problem_message (term.extend (term.signature c) cmd) pr))
 
@@ -832,7 +832,7 @@ fn binders_free src sig names bs p -> r : src~Bytes, sig~Sig, names~List Name, b
     match bs
         []        -> Ok ()
         b :: rest ->
-            if taken sig b or sort_taken sig b or list.contains names b
+            if taken sig b or sort_taken sig b or contains names b
                 Err (Error p (shown b ++ b" is bound here and has a meaning of its own outside, as a declaration, a name or a built-in: a bound variable can't share its spelling"))
             else
                 binders_free src sig names rest p
@@ -880,7 +880,7 @@ fn binds_binders bs -> r : bs~List (Name, Term), r~List Name
 
 # Each of `cmds` added to `c` in order.
 fn add_commands src c cmds -> r : src~Bytes, c~Context, cmds~List (Command, (p~Nat, p < len src)),
-                                  r~Result (Error src) (d~Context, list.length (term.commands c) <= list.length (term.commands d))
+                                  r~Result (Error src) (d~Context, len (term.commands c) <= len (term.commands d))
     match cmds
         []               -> Ok c
         (cmd, p) :: rest ->
@@ -940,7 +940,7 @@ fn setup src es acc -> r : src~Bytes, es~List (SExpr src), acc~List Opt, r~Resul
         Node [Leaf (Symbol c False) _, Leaf (Keyword k) kp, Leaf v _] _ :: rest if c == b"set-option" ->
             if not (option_ok k v)
                 Err (Error kp OPTIONS)
-            else if list.contains (list.map (\o -> o.key) acc) k
+            else if contains (list.map (\o -> o.key) acc) k
                 Err (Error kp (b"`:" ++ k ++ b"` is set twice: each option once is in the subset `ckc` writes"))
             else
                 setup src rest (Opt k v :: acc)
@@ -1029,7 +1029,7 @@ fn body src es opts logic c held broken lay -> r : src~Bytes, es~List (SExpr src
 fn holds_axiom e -> r : e~SExpr src, r~Bool
     match e
         Node (Leaf (Symbol f False) _ :: _) _ if f == b"forall" -> True
-        Node (Leaf (Symbol a False) _ :: parts) _ if a == b"and" -> list.length parts >= 2 and axiom_among parts
+        Node (Leaf (Symbol a False) _ :: parts) _ if a == b"and" -> len parts >= 2 and axiom_among parts
         Node [Leaf (Symbol i False) _, _, b] _ if i == b"=>" -> holds_axiom b
         Node [Leaf (Symbol i False) _, Node [Leaf (Symbol n False) _, _] _, Leaf (Symbol f False) _, b] _ if i == b"ite" and n == b"not" and f == b"false" -> holds_axiom b
         _ -> False
@@ -1051,7 +1051,7 @@ fn split src sig plain e premises -> r : src~Bytes, sig~Sig, plain~List Nat, e~S
         Some r ->
             do
                 a <- r
-                Ok ([Assume (Axiom a.vars (under premises a.body) a.patterns (a.outside + list.length premises)) None], One)
+                Ok ([Assume (Axiom a.vars (under premises a.body) a.patterns (a.outside + len premises)) None], One)
         None   ->
             match e
                 Node (Leaf (Symbol a False) _ :: parts) _ if a == b"and" and holds_axiom e ->
@@ -1101,7 +1101,7 @@ fn finish src rest opts logic c held broken p lay -> r : src~Bytes, rest~List (S
                                                          lay~List Layout, r~Result (Error src) Query
     match held
         Some h ->
-            let k = list.length (term.commands c)
+            let k = len (term.commands c)
             do
                 d <- add_commands src c (list.reverse h.after)
                 let layout = list.reverse (h.lay ++ lay)
@@ -1171,7 +1171,7 @@ fn unnamed src names fs p -> r : src~Bytes, names~List Name, fs~List Name, p~Nat
     match fs
         []        -> Ok ()
         f :: rest ->
-            if list.contains names f
+            if contains names f
                 Err (Error p (shown f ++ b" names an assertion before, so it can't be declared"))
             else
                 unnamed src names rest p
@@ -1259,7 +1259,7 @@ fn patterns src sig plain env attrs -> r : src~Bytes, sig~Sig, plain~List Nat, e
                 (p, _) <- terms_from src sig env ts
                 if not (list.all (pattern_term plain) p)
                     Err (Error at PATTERN)
-                else if not (covers (list.length env) 0 p)
+                else if not (covers (len env) 0 p)
                     Err (Error at b"a `:pattern` must mention every variable its `forall` binds")
                 else
                     do
@@ -1282,7 +1282,7 @@ fn pattern_term plain t -> r : plain~List Nat, t~Term, r~Bool
     match t
         App h args ->
             let head = match h
-                Fun f       -> not (list.contains plain f)
+                Fun f       -> not (contains plain f)
                 Con _ _ _   -> True
                 Is _ _      -> True
                 Sel _ _ _   -> True
@@ -1305,7 +1305,7 @@ fn occurs k t -> r : k~Nat, t~Term, r~Bool
     match t
         Var i          -> i == k
         App _ args     -> occurs_any k args
-        Let binds body -> occurs_binds k binds or occurs (k + list.length binds) body
+        Let binds body -> occurs_binds k binds or occurs (k + len binds) body
         Lam _ _ body   -> occurs (k + 1) body
 
 fn occurs_any k ts -> r : k~Nat, ts~List Term, r~Bool
@@ -1324,7 +1324,7 @@ fn applies fs t -> r : fs~List Nat, t~Term, r~Bool
         Var _          -> False
         App h args     ->
             let here = match h
-                Fun f -> list.contains fs f
+                Fun f -> contains fs f
                 _     -> False
             here or applies_any fs args
         Let binds body -> applies_binds fs binds or applies fs body
@@ -1479,7 +1479,7 @@ fn datatypes src sig hs ds p -> r : src~Bytes, sig~Sig, hs~List (SExpr src), ds~
                         match first_tester_taken sig (tester_names dts)
                             Some n -> Err (Error p (clash n b" is already declared"))
                             None   ->
-                                if covariant (len sig.datatypes) (len sig.datatypes + list.length dts) dts
+                                if covariant (len sig.datatypes) (len sig.datatypes + len dts) dts
                                     Ok (DeclareDatatypes dts)
                                 else
                                     Err (Error p NOT_COVARIANT)
@@ -1534,7 +1534,7 @@ fn value_covariant lo hi v -> r : lo~Nat, hi~Nat, v~Sort, r~Bool
 
 # Whether `p` holds of one of `xs`. (`std.list` has no `any`, #458; this is
 # its stand-in until it does.)
-fn any p xs -> r : p~(x~a -> Bool, list.contains xs x), xs~List a, r~Bool
+fn any p xs -> r : p~(x~a -> Bool, contains xs x), xs~List a, r~Bool
     match xs
         []        -> False
         x :: rest -> p x or any (\y -> p y) rest
@@ -1562,7 +1562,7 @@ fn dt_heads src sig hs acc -> r : src~Bytes, sig~Sig, hs~List (SExpr src), acc~L
                 Err (Error kp TOO_MANY)
             else
                 match acc
-                    a :: _ if list.length a.params != k ->
+                    a :: _ if len a.params != k ->
                         Err (Error kp b"the datatypes of one `declare-datatypes` must all have the same number of parameters in the subset `ckc` writes")
                     _ -> dt_heads src sig rest (Datatype n (blanks k) [] :: acc)
         e :: _                                                     -> Err (Error (at e) b"expected `(NAME NUMERAL)`")
@@ -1591,8 +1591,8 @@ fn dt_body src sig shell d -> r : src~Bytes, sig~Sig, shell~Datatype, d~SExpr sr
         Node [Leaf (Symbol kw False) pp, Node ps _, Node cs _] _ if kw == b"par" ->
             do
                 params <- param_names src ps
-                if list.length params != list.length shell.params
-                    Err (Error pp (shown shell.name ++ b" was declared with " ++ numeral (list.length shell.params)
+                if len params != len shell.params
+                    Err (Error pp (shown shell.name ++ b" was declared with " ++ numeral (len shell.params)
                                    ++ b" parameters"))
                 else
                     do
@@ -1613,7 +1613,7 @@ fn param_names src ps -> r : src~Bytes, ps~List (SExpr src), r~Result (Error src
         Leaf (Symbol n _) np :: rest ->
             do
                 ns <- param_names src rest
-                if list.contains ns n then Err (Error np (twice n)) else Ok (n :: ns)
+                if contains ns n then Err (Error np (twice n)) else Ok (n :: ns)
         e :: _                       -> Err (Error (at e) b"expected a parameter's name")
 
 fn ctors_from src sig params cs -> r : src~Bytes, sig~Sig, params~List Name, cs~List (SExpr src),
@@ -1658,7 +1658,7 @@ fn field_names fs -> r : fs~List Field, r~List Name
 fn first_repeat ns -> r : ns~List Name, r~Option Name
     match ns
         []        -> None
-        n :: rest -> if list.contains rest n then Some n else first_repeat rest
+        n :: rest -> if contains rest n then Some n else first_repeat rest
 
 fn first_taken sig ns -> r : sig~Sig, ns~List Name, r~Option Name
     match ns
@@ -1731,12 +1731,12 @@ fn simple n i -> r : n~Name, i~Nat, i <= len n, r~Bool
     if i >= len n then True else symbol_byte n[i] and simple n (i + 1)
 
 # The name of bound variable `i`.
-fn name_at ns i -> r : ns~List Name, i~Nat, i < list.length ns, r~Name
+fn name_at ns i -> r : ns~List Name, i~Nat, i < len ns, r~Name
     match list.head (list.drop i ns)
         Some n -> n
 
 # A sort; `params` name a datatype's parameters.
-fn w_sort sig params s acc -> r : sig~Sig, params~List Name, s~Sort, term.sort_ok sig (list.length params) s,
+fn w_sort sig params s acc -> r : sig~Sig, params~List Name, s~Sort, term.sort_ok sig (len params) s,
                                   acc~List Bytes, r~List Bytes
     match s
         Bool        -> b"Bool" :: acc
@@ -1752,7 +1752,7 @@ fn w_sort sig params s acc -> r : sig~Sig, params~List Name, s~Sort, term.sort_o
                 Some n -> w_name n acc
 
 # Sorts, each after a space.
-fn w_sorts sig params ss acc -> r : sig~Sig, params~List Name, ss~List Sort, term.sorts_ok sig (list.length params) ss,
+fn w_sorts sig params ss acc -> r : sig~Sig, params~List Name, ss~List Sort, term.sorts_ok sig (len params) ss,
                                     acc~List Bytes, r~List Bytes
     match ss
         []        -> acc
@@ -1786,7 +1786,7 @@ fn w_head sig h acc -> r : sig~Sig, h~Head, term.head_ok sig h, acc~List Bytes, 
 
 # A term; `vars` name the bound variables, innermost first.
 fn w_term sig vars t acc -> r : sig~Sig, vars~List Name, t~Term, term.heads_ok sig t,
-                                term.scoped (list.length vars) t, acc~List Bytes, r~List Bytes
+                                term.scoped (len vars) t, acc~List Bytes, r~List Bytes
     match t
         Var i          -> w_name (name_at vars i) acc
         App h []       -> w_head sig h acc
@@ -1794,9 +1794,9 @@ fn w_term sig vars t acc -> r : sig~Sig, vars~List Name, t~Term, term.heads_ok s
         Let binds body ->
             let a = w_binds sig vars binds (b"(let (" :: acc)
             let inner = list.reverse (list.keys binds) ++ vars
-            have list.length_keys binds
-            have list.length_reverse (list.keys binds)
-            have list.length_append (list.reverse (list.keys binds)) vars
+            have list.len_keys binds
+            have list.len_reverse (list.keys binds)
+            have list.len_append (list.reverse (list.keys binds)) vars
             b")" :: w_term sig inner body (b") " :: a)
         Lam n s body   ->
             let a = w_sort sig [] s (b" " :: w_name n (b"(lambda ((" :: acc))
@@ -1804,20 +1804,20 @@ fn w_term sig vars t acc -> r : sig~Sig, vars~List Name, t~Term, term.heads_ok s
 
 # Terms, each after a space.
 fn w_args sig vars ts acc -> r : sig~Sig, vars~List Name, ts~List Term, term.all_heads_ok sig ts,
-                                 term.all_scoped (list.length vars) ts, acc~List Bytes, r~List Bytes
+                                 term.all_scoped (len vars) ts, acc~List Bytes, r~List Bytes
     match ts
         []        -> acc
         t :: rest -> w_args sig vars rest (w_term sig vars t (b" " :: acc))
 
 # Terms separated by spaces.
 fn w_term_list sig vars ts acc -> r : sig~Sig, vars~List Name, ts~List Term, term.all_heads_ok sig ts,
-                                      term.all_scoped (list.length vars) ts, acc~List Bytes, r~List Bytes
+                                      term.all_scoped (len vars) ts, acc~List Bytes, r~List Bytes
     match ts
         []        -> acc
         t :: rest -> w_args sig vars rest (w_term sig vars t acc)
 
 fn w_binds sig vars bs acc -> r : sig~Sig, vars~List Name, bs~List (Name, Term), term.binds_heads_ok sig bs,
-                                  term.binds_scoped (list.length vars) bs, acc~List Bytes, r~List Bytes
+                                  term.binds_scoped (len vars) bs, acc~List Bytes, r~List Bytes
     match bs
         []             -> acc
         (n, t) :: rest ->
@@ -1877,8 +1877,8 @@ fn w_command sig c acc -> r : sig~Sig, c~Command, term.command_ok sig c, acc~Lis
 # has no variable bound (`scoped 0`), then the `forall` of the rest.
 fn w_axiom sig vars k body ps acc -> r : sig~Sig, vars~List (Name, Sort), term.sorts_ok sig 0 (term.var_sorts vars), k~Nat,
                                          body~Term, ps~List (List Term),
-                                         term.heads_ok sig body, term.scoped (list.length vars) body,
-                                         term.patterns_heads_ok sig ps, term.patterns_scoped (list.length vars) ps,
+                                         term.heads_ok sig body, term.scoped (len vars) body,
+                                         term.patterns_heads_ok sig ps, term.patterns_scoped (len vars) ps,
                                          acc~List Bytes, r~List Bytes
     match body
         App (Prim Implies) [g, rest] if k > 0 and term.scoped 0 g ->
@@ -1905,16 +1905,16 @@ fn w_named name acc -> r : name~Option Name, acc~List Bytes, r~List Bytes
 
 # The names a binder list's body sees, one for each binder.
 lemma params_env vs : vs~List (Name, Sort)
-    ensures list.length (list.reverse (list.keys vs)) == list.length vs
+    ensures len (list.reverse (list.keys vs)) == len vs
     proof
-        have list.length_keys vs
-        have list.length_reverse (list.keys vs)
+        have list.len_keys vs
+        have list.len_reverse (list.keys vs)
 
 fn w_dt_heads ds acc -> r : ds~List Datatype, acc~List Bytes, r~List Bytes
     match ds
         []        -> acc
         d :: rest ->
-            let a = b")" :: numeral (list.length d.params) :: b" " :: w_name d.name (b"(" :: acc)
+            let a = b")" :: numeral (len d.params) :: b" " :: w_name d.name (b"(" :: acc)
             match rest
                 [] -> a
                 _  -> w_dt_heads rest (b" " :: a)
@@ -1936,7 +1936,7 @@ fn w_name_list ns acc -> r : ns~List Name, acc~List Bytes, r~List Bytes
         [n]       -> w_name n acc
         n :: rest -> w_name_list rest (b" " :: w_name n acc)
 
-fn w_ctors sig params cs acc -> r : sig~Sig, params~List Name, cs~List Ctor, term.ctors_ok sig (list.length params) cs,
+fn w_ctors sig params cs acc -> r : sig~Sig, params~List Name, cs~List Ctor, term.ctors_ok sig (len params) cs,
                                     acc~List Bytes, r~List Bytes
     match cs
         []        -> acc
@@ -1947,7 +1947,7 @@ fn w_ctors sig params cs acc -> r : sig~Sig, params~List Name, cs~List Ctor, ter
                 _  -> w_ctors sig params rest (b" " :: a)
 
 fn w_fields sig params fs acc -> r : sig~Sig, params~List Name, fs~List Field,
-                                     term.sorts_ok sig (list.length params) (term.field_sorts fs), acc~List Bytes,
+                                     term.sorts_ok sig (len params) (term.field_sorts fs), acc~List Bytes,
                                      r~List Bytes
     match fs
         []        -> acc
@@ -1973,7 +1973,7 @@ fn w_def_bodies sig ds acc -> r : sig~Sig, ds~List Def, term.defs_ok sig ds, acc
                 _  -> w_def_bodies sig rest (b" " :: a)
 
 fn w_patterns sig env ps acc -> r : sig~Sig, env~List Name, ps~List (List Term), term.patterns_heads_ok sig ps,
-                                    term.patterns_scoped (list.length env) ps, acc~List Bytes, r~List Bytes
+                                    term.patterns_scoped (len env) ps, acc~List Bytes, r~List Bytes
     match ps
         []        -> acc
         p :: rest -> w_patterns sig env rest (b")" :: w_term_list sig env p (b" :pattern (" :: acc))
@@ -1982,9 +1982,9 @@ fn w_patterns sig env ps acc -> r : sig~Sig, env~List Name, ps~List (List Term),
 # `ls` says: a group that is `grouped` with its commands, and ends before
 # the goal, is one assertion; any other command is its own.
 fn w_with_goal sig cs ls k g acc -> r : sig~Sig, cs~List Command, term.commands_ok sig cs, ls~List Layout, k~Nat,
-                                        k <= list.length cs, g~Term, term.heads_ok sig g, term.scoped 0 g,
+                                        k <= len cs, g~Term, term.heads_ok sig g, term.scoped 0 g,
                                         acc~List Bytes, r~List Bytes
-    decreasing list.length cs
+    decreasing len cs
     if k == 0
         w_groups sig cs ls (b"))\n" :: w_term sig [] g (b"(assert (not " :: acc))
     else
@@ -1999,7 +1999,7 @@ fn w_with_goal sig cs ls k g acc -> r : sig~Sig, cs~List Command, term.commands_
 
 fn w_groups sig cs ls acc -> r : sig~Sig, cs~List Command, term.commands_ok sig cs, ls~List Layout, acc~List Bytes,
                                  r~List Bytes
-    decreasing list.length cs
+    decreasing len cs
     match cs
         []        -> acc
         c :: rest ->
@@ -2013,10 +2013,10 @@ fn w_groups sig cs ls acc -> r : sig~Sig, cs~List Command, term.commands_ok sig 
 # makes it (`split`): two or more of them, at least one an axiom, and
 # written as `l` says (`fits`).
 fn grouped l cs -> r : l~Layout, cs~List Command, r~Bool,
-                       r implies 1 <= leaves l and leaves l <= list.length cs and fits l cs []
+                       r implies 1 <= leaves l and leaves l <= len cs and fits l cs []
     match l
         One -> False
-        _   -> 2 <= leaves l and leaves l <= list.length cs and assumes (list.take (leaves l) cs) and fits l cs []
+        _   -> 2 <= leaves l and leaves l <= len cs and assumes (list.take (leaves l) cs) and fits l cs []
 
 # Whether one of `cs` is an axiom.
 fn assumes cs -> r : cs~List Command, r~Bool
@@ -2041,11 +2041,11 @@ fn fits l cs prems -> r : l~Layout, cs~List Command, prems~List Term, r~Bool
         Under b    ->
             match cs
                 c :: _ ->
-                    match premise_of c (list.length prems)
+                    match premise_of c (len prems)
                         Some g -> term.scoped 0 g and fits b cs (prems ++ [g])
                         None   -> False
                 []     -> False
-        Both ps    -> list.length ps >= 2 and fits_all ps cs prems
+        Both ps    -> len ps >= 2 and fits_all ps cs prems
         Unless a b -> fits a cs prems and fits b (list.drop (leaves a) cs) prems
 
 fn fits_all ps cs prems -> r : ps~List Layout, cs~List Command, prems~List Term, r~Bool
@@ -2056,7 +2056,7 @@ fn fits_all ps cs prems -> r : ps~List Layout, cs~List Command, prems~List Term,
 fn leaf_fits c prems -> r : c~Command, prems~List Term, r~Bool
     match c
         Assert t None -> starts prems t
-        Assume a None -> list.length prems <= a.outside and starts prems a.body
+        Assume a None -> len prems <= a.outside and starts prems a.body
         _             -> False
 
 # Whether `prems` are the first premises of `t`, in order.
@@ -2102,9 +2102,9 @@ fn w_group sig l cs prems acc -> r : sig~Sig, l~Layout, cs~List Command, term.co
         Under b    ->
             match cs
                 c :: _ ->
-                    match premise_of c (list.length prems)
+                    match premise_of c (len prems)
                         Some g ->
-                            have premise_heads sig c (list.length prems) g
+                            have premise_heads sig c (len prems) g
                             b")" :: w_group sig b cs (prems ++ [g]) (b" " :: w_term sig [] g (b"(=> " :: acc))
         Both ps    -> b")" :: w_parts sig ps cs prems (b"(and" :: acc)
         Unless a b ->
@@ -2123,7 +2123,7 @@ fn w_parts sig ps cs prems acc -> r : sig~Sig, ps~List Layout, cs~List Command, 
 # outside it, inside an assertion.
 fn w_leaf sig c prems acc -> r : sig~Sig, c~Command, term.command_ok sig c, prems~List Term, leaf_fits c prems,
                                  acc~List Bytes, r~List Bytes
-    let d = list.length prems
+    let d = len prems
     match c
         Assert t None ->
             have skip_heads sig d t
@@ -2131,7 +2131,7 @@ fn w_leaf sig c prems acc -> r : sig~Sig, c~Command, term.command_ok sig c, prem
             w_term sig [] (past_premises d t) acc
         Assume a None ->
             have skip_heads sig d a.body
-            have skip_scoped (list.length a.vars) d a.body
+            have skip_scoped (len a.vars) d a.body
             w_axiom sig a.vars (a.outside - d) (past_premises d a.body) a.patterns acc
 
 lemma skip_heads sig d t : sig~Sig, d~Nat, t~Term, term.heads_ok sig t

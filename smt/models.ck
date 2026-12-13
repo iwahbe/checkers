@@ -72,7 +72,7 @@ import std.system (Proc)
 import std.terminal (Term)
 import std.string
 import std.bytes
-import std.list
+import std.collection.list
 import smtlib (Query, SExpr, Leaf, Node, Symbol)
 import term (Name, Context, Command, DefineFuns, Def, Axiom, Head, Fun, Prim, Sel, ConstArr, Div, Mod, SeqNth, Select, Store, MapAdd, Recursive, Plain, App)
 import model (Value, Truth, Unknown, NotGiven, LambdaNotGiven, OutOfFuel, NotTerminating, WrongSort, IllSorted)
@@ -228,7 +228,7 @@ fn values_reason c asked pairs u kind -> r : c~Context, asked~List term.Term, pa
                                              kind~Bool, r~Bytes
     match u
         NotGiven (Fun f) ->
-            if list.contains asked (App (Fun f) []) and not (list.contains (list.map (\(t, _) -> t) pairs) (App (Fun f) []))
+            if contains asked (App (Fun f) []) and not (contains (list.map (\(t, _) -> t) pairs) (App (Fun f) []))
                 if kind then printed.NO_NORMAL_FORM else b"Z3 printed `" ++ name_of (term.signature c) f ++ b"`: " ++ printed.NO_NORMAL_FORM
             else
                 reason c u kind
@@ -398,7 +398,7 @@ fn each how dir names es io fs -> r : how~(Bytes -> Bytes -> Io Outcome), dir~By
                     if e.dir
                         pure (Some (Some (dir ++ b"/" ++ e.name, Stray b"a directory")))
                     else if ends_with e.name b".z3"
-                        if list.contains names (stem e.name 3 ++ b".smt2")
+                        if contains names (stem e.name 3 ++ b".smt2")
                             do
                                 paired <- pair how (base 3) io fs
                                 match paired
@@ -407,7 +407,7 @@ fn each how dir names es io fs -> r : how~(Bytes -> Bytes -> Io Outcome), dir~By
                         else
                             pure (Some (Some (base 3, QueryUnread b"no such file, beside its answer")))
                     else if ends_with e.name b".smt2"
-                        if list.contains names (stem e.name 5 ++ b".z3")
+                        if contains names (stem e.name 5 ++ b".z3")
                             pure (Some None)
                         else
                             pure (Some (Some (base 5, AnswerUnread b"no such file, beside its query")))
@@ -585,7 +585,7 @@ fn defs_how terminating -> r : terminating~Bool, r~Bytes
 # The report on `xs`: the queries listed, then the counts.
 fn report terminating xs -> r : terminating~Bool, xs~List (Bytes, Outcome), r~Bytes
     let n = \p -> count p xs
-    listed xs ++ terms_line terminating ++ smtlib.numeral (list.length xs) ++ b" queries and other files\n"
+    listed xs ++ terms_line terminating ++ smtlib.numeral (len xs) ++ b" queries and other files\n"
         ++ line (n is_stray) b"neither a query nor an answer (listed above)"
         ++ line (n (is_answered b"unsat")) b"answered `unsat`: no model to check (nothing after `unsat` is read)"
         ++ line (n (is_answered b"unknown")) b"answered `unknown`: no model to check (nothing after `unknown` is read)"

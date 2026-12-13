@@ -54,7 +54,7 @@ import std.string
 import std.string (Display, display)
 import std.bytes
 import std.char
-import std.list
+import std.collection.list
 import std.parse (Parsable)
 import std.decimal
 import std.decimal (Decimal, Places)
@@ -362,7 +362,7 @@ fn bugs ts -> r : ts~List (String, (Row, Nat)), r~Nat
 fn report o dir z3 corpus os io fs -> code : o~Options, dir~String, z3~Bytes, corpus~Bytes, os~List Outcome,
                                              io~Term, fs~Fs, code~Io ExitCode
     let ts = list.sort_as first (tally os [])
-    let n = list.length os
+    let n = len os
     let header = ["Compared " ++ display n [] ++ " queries in " ++ dir ++ " with `" ++ o.z3 ++ " -in` (" ++ text z3
                   ++ "; the corpus was written with " ++ text corpus ++ ").", "", "| Ours | Z3's | Verdict | Queries |",
                   "|---|---|---|---|"]
@@ -429,7 +429,7 @@ fn against_corpus os -> r : os~List Outcome, r~List String
     let same_answer = count_same_answer os 0
     let same_out = count_same_output os 0
     let same_work = count_same_work os 0
-    let n = list.length os
+    let n = len os
     ["Z3 now against what the corpus records: " ++ display same_answer [] ++ " of "
      ++ queries n ++ " get the same answer, " ++ display same_out [] ++ " the same output (a model may differ), "
      ++ display same_work [] ++ " the same work."]
@@ -532,7 +532,7 @@ fn against_baseline path changed current io fs -> ok : path~String, changed~Opti
                 let before = list.sort_as first (parse_rows (split_lines b 0 0))
                 let diffs = changes before current
                 do
-                    terminal.print_line ("Rows changed since " ++ path ++ ": " ++ display (list.length diffs) [] ++ ".") io
+                    terminal.print_line ("Rows changed since " ++ path ++ ": " ++ display (len diffs) [] ++ ".") io
                     match changed
                         None   -> pure True
                         Some f -> written f (string.concat (join_lines diffs)) io fs

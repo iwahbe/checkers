@@ -5,7 +5,7 @@
 
 module lia_checks
 
-import std.list
+import std.collection.list
 import term (Term, App, Prim, Num, Fun, Le, Lt, Ge, Gt, Add, Sub, Mul, Neg)
 import cert (Lit)
 import lia (Conflict, Feasible, NoWork, Numbered)

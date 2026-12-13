@@ -48,7 +48,7 @@
 
 module z3model
 
-import std.list
+import std.collection.list
 import std.bytes
 import printed
 import printed (Names, Def, Defs)
@@ -137,7 +137,7 @@ fn items_of sig items -> r : sig~Sig, items~List (SExpr src), r~Result Bytes (It
 fn cardinality sig s x body -> r : sig~Sig, s~Sort, x~Name, body~SExpr src, r~Result Bytes (List Nat)
     match body
         Node (Leaf (Symbol o False) _ :: alts) _ if o == b"or" ->
-            if list.length alts >= 2 then alternatives sig s x alts else Err b"a cardinality constraint `or` of fewer than two elements"
+            if len alts >= 2 then alternatives sig s x alts else Err b"a cardinality constraint `or` of fewer than two elements"
         _ -> alternatives sig s x [body]
 
 fn alternatives sig s x es -> r : sig~Sig, s~Sort, x~Name, es~List (SExpr src), r~Result Bytes (List Nat)
@@ -170,7 +170,7 @@ fn named_var c items -> r : c~Context, items~Items src, r~Option Name
 fn first_taken sig taken vs -> r : sig~Sig, taken~List Name, vs~List Name, r~Option Name
     match vs
         []        -> None
-        v :: rest -> if list.contains taken v or element_spelling sig v 0 then Some v else first_taken sig taken rest
+        v :: rest -> if contains taken v or element_spelling sig v 0 then Some v else first_taken sig taken rest
 
 fn vars_free c items -> r : c~Context, items~Items src, r~Result Bytes Nat
     match named_var c items
@@ -186,8 +186,8 @@ fn element_spelling sig n u -> r : sig~Sig, n~Name, u~Nat, u <= len sig.sorts, r
 # Whether `ks` and `ls` hold the same numbers, each once, and they are `0`
 # to `n - 1`.
 fn exactly ks ls -> r : ks~List Nat, ls~List Nat, r~Bool
-    list.unique ks and list.unique ls and list.length ks == list.length ls
-        and list.all (\k -> list.contains ls k and k < list.length ks) ks
+    list.unique ks and list.unique ls and len ks == len ls
+        and list.all (\k -> contains ls k and k < len ks) ks
 
 # Each universe: its sort and size, when its elements and its constraint
 # agree exactly, and each sort has at most one constraint.
@@ -199,7 +199,7 @@ fn universes es cs -> r : es~List (Sort, Nat), cs~List (Sort, List Nat), r~Resul
                 if exactly (of_sort es s) ks
                     do
                         more <- universes (without es s) rest
-                        Ok ((s, list.length ks) :: more)
+                        Ok ((s, len ks) :: more)
                 else
                     Err b"a universe whose elements and cardinality constraint don't agree, or aren't numbered from 0"
             else
@@ -279,7 +279,7 @@ fn may_define c n ps res -> r : c~Context, n~Name, ps~List Sort, res~Sort, r~Boo
     match query_fun (term.signature c) n 0
         Some f -> f.params == ps and f.result == res and (f.kind != Defined or ps == [])
         None   ->
-            if list.contains (assertion_names (term.commands c)) n
+            if contains (assertion_names (term.commands c)) n
                 ps == [] and res == Bool
             else if n == b"div0" or n == b"mod0"
                 ps == [Int, Int] and res == Int
@@ -347,7 +347,7 @@ fn with_ranks ds bs rs -> r : ds~List (Written src), bs~List printed.Term, rs~Li
 # `n` rounds cost nothing that matters.
 fn ranked bodies -> r : bodies~List printed.Term, r~Result Bytes (List Nat)
     let refs = list.map printed.refs bodies
-    let n = list.length bodies
+    let n = len bodies
     let rounds = rank_rounds refs (list.map (\_ -> None) refs) n
     if list.all (\x -> x != None) rounds
         Ok (list.map (\x -> or_zero x) rounds)
@@ -394,7 +394,7 @@ fn find_in ds n ps res -> r : ds~List Printed, n~Name, ps~List Sort, res~Sort, r
         d :: rest -> if d.name == n and d.params == ps and d.result == res then Some d else find_in rest n ps res
 
 fn apply c full p vs -> r : c~Context, full~Full, p~Printed, vs~List Value, r~Option Value
-    if list.length vs != list.length p.params
+    if len vs != len p.params
         None
     else
         match printed.eval (defs_of c full) p.rank (list.reverse vs) p.body

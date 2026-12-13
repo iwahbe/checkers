@@ -12,7 +12,7 @@
 module solve_checks
 
 import std.bytes
-import std.list
+import std.collection.list
 import smtlib (Query)
 import term (Term, Context, App, Boolean, Let, Var, Fun)
 import cert (Step, Linear, Cong, LenConcat)
@@ -546,7 +546,7 @@ fn is_concat_length s -> r : s~Step, r~Bool
 
 check solved AFTER_CONFLICT 100000 == Proved
 check first_where is_congruence_of_f (steps_of AFTER_CONFLICT) 0 < first_where is_concat_length (steps_of AFTER_CONFLICT) 0
-      and first_where is_concat_length (steps_of AFTER_CONFLICT) 0 < list.length (steps_of AFTER_CONFLICT)
+      and first_where is_concat_length (steps_of AFTER_CONFLICT) 0 < len (steps_of AFTER_CONFLICT)
 
 # ── Root literals first (#1024) ──────────────────────────────────────────────
 # `b = a - w` through the goal and `c = a - w - 1` through `c <= t`, which

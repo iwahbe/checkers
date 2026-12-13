@@ -32,7 +32,7 @@
 
 module answer
 
-import std.list
+import std.collection.list
 import std.bytes
 import smtlib
 import smtlib (Atom, Symbol, Keyword, Numeral, SExpr, Leaf, Node, Shape)
@@ -291,7 +291,7 @@ fn says c m t v -> r : c~Context, m~Model, t~Term, v~Value, r~Says
         App (Prim SeqNth) [a, b] ->
             match (known c m [a, b], term.sort_of sig [] t)
                 (Some [Sequence xs, Integer i], Ok e) ->
-                    if 0 <= i and i < list.length xs then Nothing else NthAt e xs i v
+                    if 0 <= i and i < len xs then Nothing else NthAt e xs i v
                 _                                     -> Nothing
         App (Sel d k j) [a]      ->
             match (known c m [a], term.sort_of sig [] a)
@@ -355,4 +355,4 @@ fn settle c us ps ss left fuel -> r : c~Context, us~List (Sort, Nat), ps~List (T
 # evaluation running definitions marked terminating `fuel` levels deep.
 export fn model_of c us pairs fuel -> m : c~Context, us~List (Sort, Nat), pairs~List (Term, Value), fuel~Nat, m~Model
     let none = list.map (\_ -> Nothing) pairs
-    said c us (settle c us pairs none (list.length pairs + 1) fuel) fuel
+    said c us (settle c us pairs none (len pairs + 1) fuel) fuel

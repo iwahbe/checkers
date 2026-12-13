@@ -31,7 +31,7 @@ import std.io (Io)
 import std.files (Fs, Entry)
 import std.string
 import std.bytes
-import std.list
+import std.collection.list
 import smtlib (Shape, Group)
 import term
 import models
@@ -177,7 +177,7 @@ fn why_stdin io -> code : io~Term, code~Io ExitCode
 fn why a learned rounds -> r : a~solve.Answer c goal, learned~Nat, rounds~Nat, r~Bytes
     match a
         Valid refutation ->
-            let steps = smtlib.numeral (list.length refutation.steps)
+            let steps = smtlib.numeral (len refutation.steps)
             b"valid: " ++ steps ++ b" steps, " ++ smtlib.numeral learned ++ b" learned, " ++ smtlib.numeral rounds ++ (if rounds == 1 then b" round\n" else b" rounds\n")
         Invalid _        -> b"invalid\n"
         Unknown g _      -> b"unknown: " ++ reply.reason g ++ b"\n"
@@ -208,7 +208,7 @@ fn clauses_stdin io -> code : io~Term, code~Io ExitCode
                             pure (Failure 1)
 
 fn dimacs cs -> r : cs~solve.Clauses, r~Bytes
-    let header = b"p cnf " ++ smtlib.numeral cs.atoms ++ b" " ++ smtlib.numeral (list.length cs.clauses) ++ b"\n"
+    let header = b"p cnf " ++ smtlib.numeral cs.atoms ++ b" " ++ smtlib.numeral (len cs.clauses) ++ b"\n"
     header ++ bytes.concat (list.map dimacs_clause cs.clauses)
 
 fn dimacs_clause cl -> r : cl~List Nat, r~Bytes

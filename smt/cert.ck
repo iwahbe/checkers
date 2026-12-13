@@ -52,7 +52,7 @@
 
 module cert
 
-import std.list
+import std.collection.list
 import term (Term, Context, Axiom, Def, Sort, Head, App, Prim, Eq, Num, Add, Sub, Neg, Mul, Lt, Le, Gt, Ge)
 import term (Connective, ConstOf, NotOf, AndOf, OrOf, ImpliesOf, IteOf, IffOf)
 import term (Sig, Con, Is, Sel, Data, SeqUnit, SeqConcat, Ite)
@@ -350,8 +350,8 @@ fn shape_clause sig x k -> r : sig~Sig, x~Term, k~Nat, r~Option (List Lit)
         Ok (Data d args) ->
             match term.ctor sig d k
                 Some con ->
-                    let whole = yes (eq x (App (Con d k args) (selections d k 0 (list.length con.fields) x)))
-                    if list.length sig.datatypes[d].ctors == 1 then Some [whole] else Some [no (App (Is d k) [x]), whole]
+                    let whole = yes (eq x (App (Con d k args) (selections d k 0 (len con.fields) x)))
+                    if len sig.datatypes[d].ctors == 1 then Some [whole] else Some [no (App (Is d k) [x]), whole]
                 None     -> None
         _                -> None
 
@@ -450,13 +450,13 @@ export transparent fn terms c goal refutation -> ts : c~Context, goal~Term, refu
 # The clauses added so far are `db`, the last first: clause `h` (numbered
 # from 0, in the order added) is the one with `h` clauses before it.
 export transparent fn clause_at db h -> r : db~List (List Lit), h~Nat, r~Option (List Lit)
-    if h < list.length db then list.head (list.drop (list.length db - 1 - h) db) else None
+    if h < len db then list.head (list.drop (len db - 1 - h) db) else None
 
 # The literals of `cl` whose negation isn't in `assigned`.
 export transparent fn open_lits assigned cl -> r : assigned~List Lit, cl~List Lit, r~List Lit
     match cl
         []        -> []
-        l :: rest -> if list.contains assigned (negated l) then open_lits assigned rest else l :: open_lits assigned rest
+        l :: rest -> if contains assigned (negated l) then open_lits assigned rest else l :: open_lits assigned rest
 
 # Unit propagation along `hints`, from the literals `assigned`: whether it
 # reaches a clause with every literal false. Each hint must leave one
@@ -546,7 +546,7 @@ lemma lit_two c m l : c~Context, m~Model, l~Lit, model.boolean c l.atom, model.h
     proof
         have model.two_valued c m l.atom
 
-lemma contains_holds c m ls x : c~Context, m~Model, ls~List Lit, x~Lit, lits_hold c m ls, list.contains ls x
+lemma contains_holds c m ls x : c~Context, m~Model, ls~List Lit, x~Lit, lits_hold c m ls, contains ls x
     ensures lit_holds c m x
     proof
         match ls
@@ -562,7 +562,7 @@ lemma open_holds c m assigned cl : c~Context, m~Model, assigned~List Lit, cl~Lis
             []        -> auto
             l :: rest ->
                 if lit_holds c m l
-                    if list.contains assigned (negated l)
+                    if contains assigned (negated l)
                         have contains_holds c m assigned (negated l)
                         have lit_not_both c m l
                     else
@@ -582,7 +582,7 @@ lemma at_holds c m db h cl : c~Context, m~Model, db~List (List Lit), h~Nat, cl~L
                              clause_at db h == Some cl
     ensures clause_holds c m cl
     proof
-        have drop_holds c m db (list.length db - 1 - h) cl
+        have drop_holds c m db (len db - 1 - h) cl
 
 # From true literals, unit propagation over true clauses never reaches a
 # clause with every literal false.
@@ -776,7 +776,7 @@ lemma fact_holds c m fs k f : c~Context, m~Model, fs~List Term, k~Nat, f~Term, m
 
 # The atoms in front of a list of terms that all have values have values.
 lemma valued_front c m xs ys : c~Context, m~Model, xs~List Term, ys~List Term,
-                               defined: (forall t : t~Term, list.contains (xs ++ ys) t, model.has_value c m t)
+                               defined: (forall t : t~Term, contains (xs ++ ys) t, model.has_value c m t)
     ensures valued c m xs
     proof
         match xs
@@ -786,8 +786,8 @@ lemma valued_front c m xs ys : c~Context, m~Model, xs~List Term, ys~List Term,
                 have valued_front c m rest ys
 
 lemma defined_back c m xs ys : c~Context, m~Model, xs~List Term, ys~List Term,
-                               defined: (forall t : t~Term, list.contains (xs ++ ys) t, model.has_value c m t)
-    ensures forall t : t~Term, list.contains ys t implies model.has_value c m t
+                               defined: (forall t : t~Term, contains (xs ++ ys) t, model.has_value c m t)
+    ensures forall t : t~Term, contains ys t implies model.has_value c m t
     proof
         have list.contains_append xs ys t
         have defined t
@@ -1007,7 +1007,7 @@ lemma inject_sound c m d k a xs b ys j x y : c~Context, m~Model, d~Nat, k~Nat, a
 # values `vs`, those are the fields from `j`.
 lemma selections_values c m d k j n x fs vs : c~Context, m~Model, d~Nat, k~Nat, j~Nat, n~Nat, x~Term, fs~List Value,
                                               vs~List Value, model.eval c m x == Ok (Constructed k fs),
-                                              list.length fs == n, j <= n,
+                                              len fs == n, j <= n,
                                               model.evals c m (selections d k j n x) == list.map (\v -> Ok v) vs
     ensures vs == list.drop j fs
     proof
@@ -1036,7 +1036,7 @@ lemma shape_sound c m x k cl : c~Context, m~Model, x~Term, k~Nat, cl~List Lit,
             Ok (Data d args) ->
                 match term.ctor sig d k
                     Some con ->
-                        let n = list.length con.fields
+                        let n = len con.fields
                         let r = App (Con d k args) (selections d k 0 n x)
                         have eq_holds c m x r
                         have model.eq_meaning c m x r
@@ -1046,7 +1046,7 @@ lemma shape_sound c m x k cl : c~Context, m~Model, x~Term, k~Nat, cl~List Lit,
                                 have model.eval_constructed c m x d args xv
                                 match xv
                                     Constructed l fs ->
-                                        if list.length sig.datatypes[d].ctors == 1
+                                        if len sig.datatypes[d].ctors == 1
                                             have list.head_drop k sig.datatypes[d].ctors
                                             have list.head_drop l sig.datatypes[d].ctors
                                             have model.con_meaning c m d k args (selections d k 0 n x) rv
@@ -1149,7 +1149,7 @@ lemma step_sound c goal m db s cl : c~Context, goal~Term, m~Model, db~List (List
 lemma run_sound c goal m db steps out : c~Context, goal~Term, m~Model, db~List (List Lit), steps~List Step,
                                         out~List (List Lit), run c goal db steps == Some out, db_holds c m db,
                                         model.holds_all c m (term.facts c), not (model.holds c m goal),
-                                        defined: (forall t : t~Term, list.contains (terms_of c goal steps) t,
+                                        defined: (forall t : t~Term, contains (terms_of c goal steps) t,
                                                   model.has_value c m t)
     ensures db_holds c m out
     proof
@@ -1818,12 +1818,12 @@ export transparent fn values_among c m ts vs -> r : c~Context, m~Model, ts~List 
 # that needs `lambda`'s law adds a premise for the `lambda`s it names.
 export lemma checks_sound c goal refutation m : c~Context, goal~Term, refutation~Refutation, checks c goal refutation, m~Model,
                                                 facts: model.holds_all c m (term.facts c),
-                                                defined: (forall t : t~Term, list.contains (terms c goal refutation) t,
+                                                defined: (forall t : t~Term, contains (terms c goal refutation) t,
                                                           model.has_value c m t),
-                                                axioms: (forall a vs : a~Axiom, vs~List Value, list.contains (term.axioms c) a,
+                                                axioms: (forall a vs : a~Axiom, vs~List Value, contains (term.axioms c) a,
                                                          values_among c m (terms c goal refutation) vs, model.holds_at c m a vs),
                                                 definitions: (forall n d vs : n~Nat, d~Def, vs~List Value,
-                                                              list.contains (term.defs c) (n, d), values_among c m (terms c goal refutation) vs,
+                                                              contains (term.defs c) (n, d), values_among c m (terms c goal refutation) vs,
                                                               model.holds_at c m (model.definition_axiom n d) vs),
                                                 arrays: (forall s a b i j x : s~Sort, a~Nat, b~Nat, i~Value, j~Value, x~Value,
                                                          values_among c m (terms c goal refutation) [ArrayElem a, ArrayElem b, i, j, x],
@@ -1856,18 +1856,18 @@ export lemma checks_has_steps c goal refutation : c~Context, goal~Term, refutati
 # The goal is among the terms a refutation uses, and so is every fact a
 # `Fact` step cites: `defined` covers them.
 export lemma goal_used c goal refutation : c~Context, goal~Term, refutation~Refutation
-    ensures list.contains (terms c goal refutation) goal
+    ensures contains (terms c goal refutation) goal
 
 export lemma fact_used c goal refutation k f : c~Context, goal~Term, refutation~Refutation, k~Nat, f~Term,
-                                               list.contains refutation.steps (Fact k),
+                                               contains refutation.steps (Fact k),
                                                list.head (list.drop k (term.facts c)) == Some f
-    ensures list.contains (terms c goal refutation) f
+    ensures contains (terms c goal refutation) f
     proof
         have fact_in_steps c goal refutation.steps k f
 
-lemma fact_in_steps c goal steps k f : c~Context, goal~Term, steps~List Step, k~Nat, f~Term, list.contains steps (Fact k),
+lemma fact_in_steps c goal steps k f : c~Context, goal~Term, steps~List Step, k~Nat, f~Term, contains steps (Fact k),
                                        list.head (list.drop k (term.facts c)) == Some f
-    ensures list.contains (terms_of c goal steps) f
+    ensures contains (terms_of c goal steps) f
     proof
         match steps
             []        -> auto
@@ -1882,7 +1882,7 @@ lemma fact_in_steps c goal steps k f : c~Context, goal~Term, steps~List Step, k~
 
 # Every axiom of `c` is well-sorted in it, so `model.holds_at` evaluates it
 # rather than being false: the `axioms` premise can be met.
-export lemma axiom_premises_ok c a : c~Context, a~Axiom, list.contains (term.axioms c) a
+export lemma axiom_premises_ok c a : c~Context, a~Axiom, contains (term.axioms c) a
     ensures term.axiom_ok c a
     proof
         have term.axioms_well_sorted c
@@ -1897,12 +1897,12 @@ export lemma axiom_premises_ok c a : c~Context, a~Axiom, list.contains (term.axi
 export lemma not_refuted c goal refutation m n : c~Context, goal~Term, refutation~Refutation, checks c goal refutation,
                                                  m~Model, n~Model,
                                                  facts: model.holds_all c n (term.facts c),
-                                                 defined: (forall t : t~Term, list.contains (terms c goal refutation) t,
+                                                 defined: (forall t : t~Term, contains (terms c goal refutation) t,
                                                            model.has_value c n t),
-                                                 axioms: (forall a vs : a~Axiom, vs~List Value, list.contains (term.axioms c) a,
+                                                 axioms: (forall a vs : a~Axiom, vs~List Value, contains (term.axioms c) a,
                                                           values_among c n (terms c goal refutation) vs, model.holds_at c n a vs),
                                                  definitions: (forall d_n d vs : d_n~Nat, d~Def, vs~List Value,
-                                                               list.contains (term.defs c) (d_n, d),
+                                                               contains (term.defs c) (d_n, d),
                                                                values_among c n (terms c goal refutation) vs,
                                                                model.holds_at c n (model.definition_axiom d_n d) vs),
                                                  arrays: (forall s a b i j x : s~Sort, a~Nat, b~Nat, i~Value, j~Value, x~Value,
@@ -1929,7 +1929,7 @@ export lemma not_refuted c goal refutation m n : c~Context, goal~Term, refutatio
 # Every term a refutation `checks` accepts uses is a closed `Bool` term of
 # `c`: the goal, and each atom of each step's clause.
 lemma run_boolean c goal db steps out t : c~Context, goal~Term, db~List (List Lit), steps~List Step, out~List (List Lit),
-                                          t~Term, run c goal db steps == Some out, list.contains (terms_of c goal steps) t
+                                          t~Term, run c goal db steps == Some out, contains (terms_of c goal steps) t
     ensures model.boolean c t
     proof
         match steps
@@ -1938,13 +1938,13 @@ lemma run_boolean c goal db steps out t : c~Context, goal~Term, db~List (List Li
                 match step_clause c goal s
                     Some cl ->
                         have list.contains_append (atoms cl) (terms_of c goal rest) t
-                        if list.contains (atoms cl) t
+                        if contains (atoms cl) t
                             have booleans_contain c (atoms cl) t
                         else
                             have run_boolean c goal (cl :: db) rest out t
                     None    -> auto
 
-lemma booleans_contain c ts t : c~Context, ts~List Term, t~Term, model.booleans c ts, list.contains ts t
+lemma booleans_contain c ts t : c~Context, ts~List Term, t~Term, model.booleans c ts, contains ts t
     ensures model.boolean c t
     proof
         match ts
@@ -1952,7 +1952,7 @@ lemma booleans_contain c ts t : c~Context, ts~List Term, t~Term, model.booleans 
             u :: rest -> if u == t then auto else have booleans_contain c rest t
 
 export lemma used_boolean c goal refutation t : c~Context, goal~Term, refutation~Refutation, t~Term, checks c goal refutation,
-                                                list.contains (terms c goal refutation) t
+                                                contains (terms c goal refutation) t
     ensures model.boolean c t
     proof
         if t == goal
@@ -1968,7 +1968,7 @@ lemma all_defined c goal refutation m : c~Context, goal~Term, refutation~Refutat
                                         arrays_total: (forall s a b i j x env senv xs body : s~Sort, a~Nat, b~Nat, i~Value,
                                                        j~Value, x~Value, env~List Value, senv~List Sort, xs~Sort, body~Term,
                                                        model.arrays_total_at c m s a b i j x env senv xs body)
-    ensures forall t : t~Term, list.contains (terms c goal refutation) t implies model.has_value c m t
+    ensures forall t : t~Term, contains (terms c goal refutation) t implies model.has_value c m t
     proof
         have used_boolean c goal refutation t
         have model.total_has_value c m t term.Bool
@@ -1983,9 +1983,9 @@ export lemma checks_sound_everywhere c goal refutation m : c~Context, goal~Term,
                                                            facts: model.holds_all c m (term.facts c),
                                                            total: (forall r : r~model.Read, model.gives c m r),
                                                            axioms: (forall a vs : a~Axiom, vs~List Value,
-                                                                    list.contains (term.axioms c) a, model.holds_at c m a vs),
+                                                                    contains (term.axioms c) a, model.holds_at c m a vs),
                                                            definitions: (forall n d vs : n~Nat, d~Def, vs~List Value,
-                                                                         list.contains (term.defs c) (n, d),
+                                                                         contains (term.defs c) (n, d),
                                                                          model.holds_at c m (model.definition_axiom n d) vs),
                                                            arrays: (forall s a b i j x env senv xs body : s~Sort, a~Nat, b~Nat,
                                                                     i~Value, j~Value, x~Value, env~List Value, senv~List Sort,
@@ -2034,7 +2034,7 @@ lemma booleans_truths c m ts v : c~Context, m~Model, ts~List Term, v~Value, mode
                     have booleans_truths c m rest v
 
 # Terms each of which holds.
-lemma holds_listed c m ts : c~Context, m~Model, ts~List Term, all: (forall t : t~Term, list.contains ts t, model.holds c m t)
+lemma holds_listed c m ts : c~Context, m~Model, ts~List Term, all: (forall t : t~Term, contains ts t, model.holds c m t)
     ensures model.holds_all c m ts
     proof
         match ts
@@ -2046,10 +2046,10 @@ lemma holds_listed c m ts : c~Context, m~Model, ts~List Term, all: (forall t : t
 
 # Every fact holds in the completed model.
 lemma facts_completed c goal m fuel_of : c~Context, goal~Term, m~Model, fuel_of~(Nat -> List Value -> Nat), model.refutes c goal m,
-                                         terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, list.contains (term.defs c) (n, d),
+                                         terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, contains (term.defs c) (n, d),
                                                       model.values_of_sorts c (model.completed_base c m) (term.var_sorts d.params) vs,
                                                       model.unfolds_within c m n vs (fuel_of n vs))
-    ensures forall t : t~Term, list.contains (term.facts c) t implies model.holds c (model.completed c m fuel_of) t
+    ensures forall t : t~Term, contains (term.facts c) t implies model.holds c (model.completed c m fuel_of) t
     proof
         have model.refutes_is c goal m t
         have model.completed_refines c m fuel_of t (Truth True)
@@ -2075,7 +2075,7 @@ lemma facts_completed c goal m fuel_of : c~Context, goal~Term, m~Model, fuel_of~
 # SMT-LIB's structures.
 export lemma invalid_sound c goal m fuel_of : c~Context, goal~Term, m~Model, fuel_of~(Nat -> List Value -> Nat),
                                               model.refutes c goal m,
-                                              terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, list.contains (term.defs c) (n, d),
+                                              terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, contains (term.defs c) (n, d),
                                                            model.values_of_sorts c (model.completed_base c m) (term.var_sorts d.params) vs,
                                                            model.unfolds_within c m n vs (fuel_of n vs))
     ensures model.holds_all c (model.completed c m fuel_of) (term.facts c)
@@ -2093,12 +2093,12 @@ export lemma invalid_sound c goal m fuel_of : c~Context, goal~Term, m~Model, fue
 # buildable, and the premise asks it of each of `ts`.
 lemma frame_values c goal m fuel_of ts : c~Context, goal~Term, m~Model, fuel_of~(Nat -> List Value -> Nat), ts~List Term,
                                          model.refutes c goal m,
-                                         terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, list.contains (term.defs c) (n, d),
+                                         terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, contains (term.defs c) (n, d),
                                                       model.values_of_sorts c (model.completed_base c m) (term.var_sorts d.params) vs,
                                                       model.unfolds_within c m n vs (fuel_of n vs)),
                                          model.booleans c ts,
-                                         buildable: (forall t : t~Term, list.contains ts t, model.buildable c m t)
-    ensures forall t : t~Term, list.contains (goal :: ts) t implies model.has_value c (model.completed c m fuel_of) t
+                                         buildable: (forall t : t~Term, contains ts t, model.buildable c m t)
+    ensures forall t : t~Term, contains (goal :: ts) t implies model.has_value c (model.completed c m fuel_of) t
     proof
         have model.refutes_is c goal m
         if t == goal
@@ -2112,11 +2112,11 @@ lemma frame_values c goal m fuel_of ts : c~Context, goal~Term, m~Model, fuel_of~
 # definition and value.
 lemma frame_definitions c goal m fuel_of : c~Context, goal~Term, m~Model, fuel_of~(Nat -> List Value -> Nat),
                                            model.refutes c goal m,
-                                           terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, list.contains (term.defs c) (n, d),
+                                           terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, contains (term.defs c) (n, d),
                                                         model.values_of_sorts c (model.completed_base c m) (term.var_sorts d.params) vs,
                                                         model.unfolds_within c m n vs (fuel_of n vs))
     ensures forall n d vs : n~Nat, d~Def, vs~List Value,
-                            list.contains (term.defs c) (n, d) implies model.holds_at c (model.completed c m fuel_of) (model.definition_axiom n d) vs
+                            contains (term.defs c) (n, d) implies model.holds_at c (model.completed c m fuel_of) (model.definition_axiom n d) vs
     proof
         have model.completed_defines c m fuel_of goal n d vs
 
@@ -2159,14 +2159,14 @@ lemma frame_arrays c goal m fuel_of ts : c~Context, goal~Term, m~Model, fuel_of~
 # non-storable sort.
 export lemma completed_frame c goal m fuel_of ts : c~Context, goal~Term, m~Model, fuel_of~(Nat -> List Value -> Nat), ts~List Term,
                                                    model.refutes c goal m,
-                                                   terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, list.contains (term.defs c) (n, d),
+                                                   terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, contains (term.defs c) (n, d),
                                                                 model.values_of_sorts c (model.completed_base c m) (term.var_sorts d.params) vs,
                                                                 model.unfolds_within c m n vs (fuel_of n vs)),
                                                    model.booleans c ts,
-                                                   buildable: (forall t : t~Term, list.contains ts t, model.buildable c m t)
-    ensures (forall t : t~Term, list.contains (goal :: ts) t implies model.has_value c (model.completed c m fuel_of) t)
+                                                   buildable: (forall t : t~Term, contains ts t, model.buildable c m t)
+    ensures (forall t : t~Term, contains (goal :: ts) t implies model.has_value c (model.completed c m fuel_of) t)
         and (forall n d vs : n~Nat, d~Def, vs~List Value,
-             list.contains (term.defs c) (n, d) implies model.holds_at c (model.completed c m fuel_of) (model.definition_axiom n d) vs)
+             contains (term.defs c) (n, d) implies model.holds_at c (model.completed c m fuel_of) (model.definition_axiom n d) vs)
         and (forall s a b i j x : s~Sort, a~Nat, b~Nat, i~Value, j~Value, x~Value,
              values_among c (model.completed c m fuel_of) (goal :: ts) [ArrayElem a, ArrayElem b, i, j, x]
              implies model.arrays_ok_but_lambda c (model.completed c m fuel_of) s a b i j x
@@ -2211,10 +2211,10 @@ lemma run_booleans c goal db steps out : c~Context, goal~Term, db~List (List Lit
 export lemma never_both c goal refutation m fuel_of : c~Context, goal~Term, refutation~Refutation, m~Model,
                                                       fuel_of~(Nat -> List Value -> Nat), checks c goal refutation,
                                                       model.refutes c goal m,
-                                                      terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, list.contains (term.defs c) (n, d),
+                                                      terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, contains (term.defs c) (n, d),
                                                                    model.values_of_sorts c (model.completed_base c m) (term.var_sorts d.params) vs,
                                                                    model.unfolds_within c m n vs (fuel_of n vs)),
-                                                      buildable: (forall t : t~Term, list.contains (terms c goal refutation) t,
+                                                      buildable: (forall t : t~Term, contains (terms c goal refutation) t,
                                                                   model.buildable c m t)
     ensures False
     proof

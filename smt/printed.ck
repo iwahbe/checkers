@@ -14,7 +14,7 @@
 
 module printed
 
-import std.list
+import std.collection.list
 import std.bytes
 import std.char
 import std.string
@@ -135,7 +135,7 @@ export fn uses t k -> r : t~Term, k~Nat, r~Bool
         Store _ a i v   -> uses a k or uses i k or uses v k
         Lambda _ b      -> uses b (k + 1)
         Call _ args     -> uses_all args k
-        Bind bs b       -> uses_all bs k or uses b (k + list.length bs)
+        Bind bs b       -> uses_all bs k or uses b (k + len bs)
         Ite c a b       -> uses c k or uses a k or uses b k
         Not a           -> uses a k
         And xs          -> uses_all xs k
@@ -155,7 +155,7 @@ export fn uses t k -> r : t~Term, k~Nat, r~Bool
         Is _ a          -> uses a k
         Get _ _ a       -> uses a k
         Query _ args    -> uses_all args k
-        Quantified ss b -> uses b (k + list.length ss)
+        Quantified ss b -> uses b (k + len ss)
         _               -> False
 
 fn uses_all ts k -> r : ts~List Term, k~Nat, r~Bool
@@ -236,7 +236,7 @@ fn defs_named ds n k i -> r : ds~List Def, n~Name, k~Nat, i~Nat, r~List (Nat, De
         []        -> []
         d :: rest ->
             let more = defs_named rest n k (i + 1)
-            if d.name == n and list.length d.params == k then (i, d) :: more else more
+            if d.name == n and len d.params == k then (i, d) :: more else more
 
 export fn ctor_named cs n k -> r : cs~List Ctor, n~Name, k~Nat, r~Option (Nat, Ctor)
     match cs
@@ -404,14 +404,14 @@ fn named sig n quoted args -> r : sig~Sig, n~Name, quoted~Bool, args~List Sort, 
     else
         match find_data_named sig n 0
             Some d ->
-                if d < len sig.datatypes and list.length sig.datatypes[d].params == list.length args
+                if d < len sig.datatypes and len sig.datatypes[d].params == len args
                     Ok (Data d args)
                 else
                     Err (b"a datatype with the wrong number of arguments: " ++ n)
             None   ->
                 match find_sort_named sig n 0
                     Some u ->
-                        if u < len sig.sorts and sig.sorts[u].arity == list.length args
+                        if u < len sig.sorts and sig.sorts[u].arity == len args
                             Ok (Unin u args)
                         else
                             Err (b"a sort with the wrong number of arguments: " ++ n)
@@ -502,7 +502,7 @@ export fn checked names scope s e -> r : names~Names, scope~List (Name, Sort), s
             else if bound scope n 0 != None
                 Err (b"a bound name applied to arguments: " ++ n)
             else
-                match defs_named names.defs n (list.length args) 0
+                match defs_named names.defs n (len args) 0
                     []      ->
                         match head_of names.sig n
                             HCtor       -> construct names scope s n args
@@ -615,7 +615,7 @@ export fn inferred names scope e -> r : names~Names, scope~List (Name, Sort), e~
             else if bound scope n 0 != None
                 Err (b"a bound name applied to arguments: " ++ n)
             else
-                match defs_named names.defs n (list.length args) 0
+                match defs_named names.defs n (len args) 0
                     [(k, d)] ->
                         do
                             xs <- checked_all names scope d.params args
@@ -773,7 +773,7 @@ fn query_app names scope f n args -> r : names~Names, scope~List (Name, Sort), f
 
 # The printed definition named `n` at parameters `ps` and result `res`.
 fn printed_at names n ps res -> r : names~Names, n~Name, ps~List Sort, res~Sort, r~Option Nat
-    match at_sorts (defs_named names.defs n (list.length ps) 0) ps res
+    match at_sorts (defs_named names.defs n (len ps) 0) ps res
         [k] -> Some k
         _   -> None
 
@@ -789,7 +789,7 @@ fn constructed names scope d n args -> r : names~Names, scope~List (Name, Sort),
             Some (_, c) ->
                 do
                     acc <- solved names scope (term.field_sorts c.fields) args []
-                    match params_of acc 0 (list.length dt.params)
+                    match params_of acc 0 (len dt.params)
                         Some ts -> Ok (Data d ts)
                         None    -> Err (b"a constructor whose sort its arguments don't tell: " ++ n)
             None        -> Err (b"not a constructor: " ++ n)
@@ -1091,7 +1091,7 @@ fn bind_names es -> r : es~List (SExpr src), r~List Name
 fn unbind scope ns -> r : scope~List (Name, Sort), ns~List Name, r~List (Name, Sort)
     match scope
         []             -> []
-        (n, t) :: rest -> if list.contains ns n then unbind rest ns else (n, t) :: unbind rest ns
+        (n, t) :: rest -> if contains ns n then unbind rest ns else (n, t) :: unbind rest ns
 
 # A `let`'s bindings, as `let_binds` reads them; a binding whose sort its
 # value alone doesn't tell (a constructor with parameters only its use
@@ -1127,7 +1127,7 @@ fn demand names scope s e a -> r : names~Names, scope~List (Name, Sort), s~Sort,
                 (Arr i w, Ok j) -> if x == a or i != j then None else demand names ((x, i) :: scope) w body a
                 _               -> None
         Node [Leaf (Symbol l False) _, Node binds _, body] _ if l == b"let" ->
-            if list.contains (bind_names binds) a then None else demand names (unbind scope (bind_names binds)) s body a
+            if contains (bind_names binds) a then None else demand names (unbind scope (bind_names binds)) s body a
         Node (Leaf (Symbol k False) _ :: _) _ if binder k -> None
         Node (Leaf (Symbol n False) _ :: args) _ if builtin n -> demand_builtin names scope s n args a
         Node (Node [Leaf (Symbol q False) _, Leaf (Symbol n _) _, t] _ :: args) _ if q == b"as" ->
@@ -1146,7 +1146,7 @@ fn demand names scope s e a -> r : names~Names, scope~List (Name, Sort), s~Sort,
             if args == [] or bound scope n 0 != None
                 None
             else
-                match defs_named names.defs n (list.length args) 0
+                match defs_named names.defs n (len args) 0
                     [(_, d)] -> demand_all names scope d.params args a
                     []       ->
                         match head_of names.sig n
@@ -1396,7 +1396,7 @@ export fn eval defs rank env t -> r : defs~Defs, rank~Nat, env~List Value, t~Ter
             do
                 x <- eval defs rank env a
                 match x
-                    Sequence xs -> Ok (Integer (list.length xs))
+                    Sequence xs -> Ok (Integer (len xs))
                     _           -> Err b"not a sequence"
         Extract a i n  ->
             do
@@ -1405,7 +1405,7 @@ export fn eval defs rank env t -> r : defs~Defs, rank~Nat, env~List Value, t~Ter
                 k <- eval defs rank env n
                 match (x, j, k)
                     (Sequence xs, Integer from, Integer count) ->
-                        if 0 <= from and from < list.length xs and 0 < count
+                        if 0 <= from and from < len xs and 0 < count
                             Ok (Sequence (list.take count (list.drop from xs)))
                         else
                             Ok (Sequence [])
@@ -1423,7 +1423,7 @@ export fn eval defs rank env t -> r : defs~Defs, rank~Nat, env~List Value, t~Ter
                 j <- eval defs rank env i
                 match (x, j)
                     (Sequence xs, Integer n) ->
-                        if 0 <= n and n < list.length xs
+                        if 0 <= n and n < len xs
                             match list.head (list.drop n xs)
                                 Some v -> Ok v
                                 None   -> Err b"seq.nth out of range"

@@ -7,8 +7,8 @@
 
 module reserved
 
-import std.array
-import std.list
+import std.collection.array
+import std.collection.list
 import std.bytes
 
 # Whether Z3 gives `name` a meaning of its own: a function, a sort, an

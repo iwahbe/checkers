@@ -29,8 +29,8 @@
 
 module cdcl
 
-import std.array
-import std.list
+import std.collection.array
+import std.collection.list
 
 # A clause derived by unit propagation: `lits`, from the clauses `hints`
 # (numbered as above), in order. Clause `id` is the one numbered so.
@@ -390,7 +390,7 @@ fn analyze st conflict budget -> r : st~State, conflict~Nat, budget~Nat, r~Analy
                     let bare = Vars vals levels reasons phases acts (array.from [])
                     let cl = list.from (clause_at db conflict)
                     let m = mark bare tr.level (Marks seen [] 0 [] []) cl (len vals)
-                    let cost = list.length cl
+                    let cost = len cl
                     let done = if cost >= budget
                         Resolved m NOTHING 0 False
                     else
@@ -431,7 +431,7 @@ fn resolve vs db level m trail used conflict budget -> r : vs~Vars, db~Db, level
                 else
                     let c = get vs.reasons v
                     let reason = list.from (clause_at db c)
-                    let cost = 1 + list.length reason
+                    let cost = 1 + len reason
                     if cost > budget
                         Resolved m NOTHING 0 False
                     else
@@ -587,12 +587,12 @@ fn values vs v -> r : vs~Vars, v~Nat, v <= len vs.vals, r~List Bool
 fn tautology cl -> r : cl~List Nat, r~Bool
     match cl
         []        -> False
-        l :: rest -> list.contains rest (neg l) or tautology rest
+        l :: rest -> contains rest (neg l) or tautology rest
 
 fn dedup cl seen -> r : cl~List Nat, seen~List Nat, r~List Nat
     match cl
         []        -> list.reverse seen
-        l :: rest -> if list.contains seen l then dedup rest seen else dedup rest (l :: seen)
+        l :: rest -> if contains seen l then dedup rest seen else dedup rest (l :: seen)
 
 fn usable cl -> r : cl~List Nat, r~Bool
     not (tautology cl) and dedup cl [] == cl

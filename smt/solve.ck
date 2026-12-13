@@ -40,8 +40,8 @@
 
 module solve
 
-import std.array
-import std.list
+import std.collection.array
+import std.collection.list
 import term (Term, Context, ConstOf, NotOf, AndOf, OrOf, Var, App, Let, Lam)
 import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq, Data, Select, SeqLen, SeqNth, SeqUnit, SeqConcat, Div, Mod, Neg, Ite)
 import cdcl (Satisfied, Unsatisfiable, Exhausted, Failed, Derived)
@@ -188,8 +188,8 @@ fn rounds p goal lim inputs fresh table base done known shapes lengths budget ro
                                                                                                 table~Atoms, kept c table, base~Base, extends table.terms base.terms,
                                                                                                 shaped c base.terms base.sides,
                                                                                                 done~List (List Nat),
-                                                                                                list.length done + list.length fresh
-                                                                                                == list.length inputs,
+                                                                                                len done + len fresh
+                                                                                                == len inputs,
                                                                                                 known~Steps, shapes~List Candidate,
                                                                                                 lengths~Walk, budget~Nat, budget <= lim.work,
                                                                                                 round~Nat, prev~List Nat, r~Outcome c goal lim
@@ -226,8 +226,8 @@ fn rounds p goal lim inputs fresh table base done known shapes lengths budget ro
                 # (`equality_cost`) before it reads them.
                 let atoms = array.from (list.reverse numbered.atoms.terms)
                 let sorts = array.from (list.reverse numbered.atoms.sorts)
-                have list.length_reverse numbered.atoms.terms
-                have list.length_reverse numbered.atoms.sorts
+                have list.len_reverse numbered.atoms.terms
+                have list.len_reverse numbered.atoms.sorts
                 have array.len_from (list.reverse numbered.atoms.terms)
                 have array.len_from (list.reverse numbered.atoms.sorts)
                 let vals = array.from values
@@ -251,7 +251,7 @@ fn rounds p goal lim inputs fresh table base done known shapes lengths budget ro
                             # the walks for `atoms`, `sorts` and `vals`; its
                             # four units per atom cover them.
                             let numbers = array.from (list.reverse based.base.sides)
-                            have list.length_reverse based.base.sides
+                            have list.len_reverse based.base.sides
                             have array.len_from (list.reverse based.base.sides)
                             let checked = equality c atoms based.base.graph numbers vals cands.list (if round == 1 then measuring lengths cands.measures else lengths) based.left
                             match checked.found
@@ -300,8 +300,8 @@ fn consistent p goal lim inputs table base done known shapes checked atoms sorts
                                                                                                                              base~Base, extends table.terms base.terms,
                                                                                                                              shaped c base.terms base.sides,
                                                                                                                              done~List (List Nat),
-                                                                                                                             list.length done
-                                                                                                                             == list.length inputs,
+                                                                                                                             len done
+                                                                                                                             == len inputs,
                                                                                                                              known~Steps, shapes~List Candidate,
                                                                                                                              checked~Assessed, atoms~Array Term,
                                                                                                                              sorts~Array (Option term.Sort),
@@ -349,7 +349,7 @@ fn complete p goal lim inputs table base done known shapes checked atoms probe l
                                                                                                              extends table.terms base.terms,
                                                                                                              shaped c base.terms base.sides,
                                                                                                              done~List (List Nat),
-                                                                                                             list.length done == list.length inputs,
+                                                                                                             len done == len inputs,
                                                                                                              known~Steps, shapes~List Candidate,
                                                                                                              checked~Assessed, atoms~Array Term,
                                                                                                              probe~Option Probe,
@@ -384,7 +384,7 @@ fn probed p goal lim inputs table base done known shapes lengths probe left budg
                                                                                                      extends table.terms base.terms,
                                                                                                      shaped c base.terms base.sides,
                                                                                                      done~List (List Nat),
-                                                                                                     list.length done == list.length inputs,
+                                                                                                     len done == len inputs,
                                                                                                      known~Steps, shapes~List Candidate,
                                                                                                      lengths~Walk, probe~Option Probe,
                                                                                                      left~Nat, budget~Nat, left <= budget,
@@ -428,7 +428,7 @@ fn step_hash s -> h : s~Step, h~Nat
         Fact k              -> mix 1 k
         NotGoal             -> 2
         Structure t which   -> mix (mix 3 (hash t 3)) which
-        Resolve cl hints    -> hash_nats hints (hash_lits cl (mix 4 (list.length hints)))
+        Resolve cl hints    -> hash_nats hints (hash_lits cl (mix 4 (len hints)))
         Refl a              -> mix 5 (hash a 3)
         Symm a b            -> mix (mix 6 (hash a 3)) (hash b 3)
         Trans a b d         -> mix (mix (mix 7 (hash a 3)) (hash b 3)) (hash d 3)
@@ -513,7 +513,7 @@ fn fresh_of steps known acc budget -> r : steps~List Step, known~Steps, acc~List
                         let cost = z + 1 + steps_size bucket
                         if cost > budget
                             Fresh [] (Steps bs count weight) 0 False
-                        else if list.contains bucket s
+                        else if contains bucket s
                             fresh_of rest (Steps bs count weight) acc (budget - cost)
                         else
                             # Whether the table grows is decided before it
@@ -553,7 +553,7 @@ fn step_size s -> r : s~Step, r~Nat
         Fact _              -> 1
         NotGoal             -> 1
         Structure t _       -> 1 + term.size t
-        Resolve cl hints    -> 1 + lits_size cl + list.length hints
+        Resolve cl hints    -> 1 + lits_size cl + len hints
         Refl a              -> 1 + term.size a
         Symm a b            -> 1 + term.size a + term.size b
         Trans a b d         -> 1 + term.size a + term.size b + term.size d
@@ -611,7 +611,7 @@ fn again p goal lim inputs table base done known shapes lengths fresh left budge
                                                                                                     inputs~List Input, table~Atoms, kept c table, base~Base, extends table.terms base.terms,
                                                                                                     shaped c base.terms base.sides,
                                                                                                     done~List (List Nat),
-                                                                                                    list.length done == list.length inputs,
+                                                                                                    len done == len inputs,
                                                                                                     known~Steps,
                                                                                                     shapes~List Candidate, lengths~Walk, fresh~List Step, left~Nat,
                                                                                                     budget~Nat, left <= budget, budget <= lim.work,
@@ -625,7 +625,7 @@ fn again p goal lim inputs table base done known shapes lengths fresh left budge
             Some made ->
                 let t = if made.done then turned lengths made.inputs made.left else Turned lengths 0 False
                 if t.done
-                    have list.length_append inputs made.inputs
+                    have list.len_append inputs made.inputs
                     rounds p goal lim (inputs ++ made.inputs) made.inputs table base done known shapes t.lengths t.left (round + 1) prev
                 else
                     Outcome (Unknown OutOfWork None) lim.work 0 round
@@ -950,8 +950,8 @@ record ShapedAll
 fn walked_all sig ts entries budget -> r : sig~term.Sig, ts~List Term, entries~List Entry, exact sig entries, budget~Nat,
                                            r~ShapedAll, r.left <= budget,
                                            not r.done or r.sorts == list.map (sort_at sig) ts,
-                                           not r.done or r.count == list.length ts, not r.done or exact sig r.entries
-    decreasing (budget, list.length ts + 1)
+                                           not r.done or r.count == len ts, not r.done or exact sig r.entries
+    decreasing (budget, len ts + 1)
     match ts
         []        -> ShapedAll [] entries 0 budget True
         t :: rest ->
@@ -987,8 +987,8 @@ fn structure_of t which count -> r : t~Term, which~Nat, count~Nat, r~List Input
 record Atoms
     buckets~Array (List (Term, Nat)), len buckets >= 1
     terms~List Term
-    count~Nat, count == list.length terms
-    sorts~List (Option term.Sort), list.length sorts == count
+    count~Nat, count == len terms
+    sorts~List (Option term.Sort), len sorts == count
 
 # A table for the atoms of `n` literals: one with no atom, whose buckets
 # are at least twice as many.
@@ -1043,7 +1043,7 @@ fn numbered_clauses c inputs budget -> r : c~Context, inputs~List Input, budget~
 fn lits_in inputs n -> r : inputs~List Input, n~Nat, r~Nat
     match inputs
         []        -> n
-        i :: rest -> lits_in rest (n + list.length i.lits)
+        i :: rest -> lits_in rest (n + len i.lits)
 
 # The least power of 2 from `size` that is at least `2 n`.
 fn buckets_for n size -> r : n~Nat, size~Nat, size >= 1, r~Nat, r >= 1
@@ -1058,11 +1058,11 @@ fn buckets_for n size -> r : n~Nat, size~Nat, size >= 1, r~Nat, r >= 1
 fn number_all c atoms inputs done budget -> r : c~Context, atoms~Atoms, inputs~List Input, done~List (List Nat),
                                                 budget~Nat, r~Numbered, r.left <= budget, extends r.atoms.terms atoms.terms,
                                                 not (kept c atoms) or kept c r.atoms,
-                                                not r.done or list.length r.backwards == list.length done + list.length inputs
+                                                not r.done or len r.backwards == len done + len inputs
     match inputs
         []        -> Numbered atoms done budget True
         i :: rest ->
-            let k = list.length i.lits
+            let k = len i.lits
             # `k` counts the literals, not the new atoms among them: the
             # table may grow sooner than it needs to, never later.
             let grows = atoms.count + k > len atoms.buckets
@@ -1324,7 +1324,7 @@ record Base
     graph~euf.Egraph
     terms~List Term
     sides~List Sides
-    count~Nat, count == list.length sides, count == list.length terms
+    count~Nat, count == len sides, count == len terms
 
 # An atom's terms in the e-graph: an equality's sides (`Bool`s too), a
 # predicate, or neither (any other atom). A predicate's number tells it is
@@ -1364,7 +1364,7 @@ fn shaped c ts es -> r : c~Context, ts~List Term, es~List Sides, r~Bool
 
 # Whether `new` is `old`, or longer: an `extends` is never shorter.
 lemma extends_length new old : new~List Term, old~List Term, extends new old
-    ensures new == old or list.length old < list.length new
+    ensures new == old or len old < len new
     proof
         if new == old
             auto
@@ -1387,7 +1387,7 @@ record Extended
 
 fn based_on c base ts ss n budget -> r : c~Context, base~Base, shaped c base.terms base.sides, ts~List Term,
                                          extends ts base.terms, ss~List (Option term.Sort), sorted_as c ts ss, n~Nat,
-                                         n == list.length ts, list.length ss == n, budget~Nat, r~Extended, r.left <= budget,
+                                         n == len ts, len ss == n, budget~Nat, r~Extended, r.left <= budget,
                                          not r.done or r.base.terms == ts and shaped c ts r.base.sides
     have extends_length ts base.terms
     if n == base.count
@@ -1542,10 +1542,10 @@ fn against g k failed steps budget -> r : g~euf.Egraph, k~Nat, failed~List Nat, 
                             None        ->
                                 let p = cert.eq (euf.term_of g k) (euf.term_of g l)
                                 let more = [Structure p 0, Structure p 1, Structure p 2, Structure p 3]
-                                if list.length more > e.left
+                                if len more > e.left
                                     Checked NoWork 0
                                 else
-                                    against g k rest (steps ++ e.steps ++ more) (e.left - list.length more)
+                                    against g k rest (steps ++ e.steps ++ more) (e.left - len more)
                     None   -> against g k rest steps (budget - 1)
 
 # Each step as an input: its clause and the step, within `budget`, each
@@ -1585,7 +1585,7 @@ fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
                 None   -> 1 + k
         NotGoal             -> 1 + term.size goal
         Structure t _       -> 1 + 2 * term.size t
-        Resolve cl hints    -> 1 + lits_size cl + list.length hints
+        Resolve cl hints    -> 1 + lits_size cl + len hints
         Refl a              -> 2 + 2 * term.size a
         Symm a b            -> 3 + 2 * (term.size a + term.size b)
         Trans a b d         -> 4 + 2 * (term.size a + term.size b + term.size d)
@@ -1604,7 +1604,7 @@ fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
             1 + k + ctors + term.sort_cost (term.signature c) [] x + (3 + fields) * (1 + n)
         LenNonneg t         -> 3 + 2 * term.size t
         LenUnit x           -> 5 + term.size x
-        LenConcat xs        -> 5 + 3 * term.sizes xs + 2 * list.length xs
+        LenConcat xs        -> 5 + 3 * term.sizes xs + 2 * len xs
         # A unit and the atom's nodes: `x` and the numeral three times
         # each in `DivMod`'s, with `=`, `+`, `*`, `div` and `mod`; once
         # each in the others', with the comparison, `mod`, and `0` or the
@@ -1657,9 +1657,9 @@ fn fields_of c x k -> r : c~Context, x~Term, k~Nat, r~(Nat, Nat)
     let sig = term.signature c
     match term.sort_of sig [] x
         Ok (Data d _) ->
-            let ctors = if d < len sig.datatypes then list.length sig.datatypes[d].ctors else 0
+            let ctors = if d < len sig.datatypes then len sig.datatypes[d].ctors else 0
             match term.ctor sig d k
-                Some con -> (list.length con.fields, ctors)
+                Some con -> (len con.fields, ctors)
                 None     -> (0, ctors)
         _             -> (0, 0)
 
@@ -1791,14 +1791,14 @@ fn arithmetic prev round clauses count g atoms sorts values budget -> r : prev~L
     # each literal it gives (`reading_atom`).
     let entries = list.reverse s.lits
     let given = list.map (\x -> (x.lit, x.origin)) entries
-    let marking = 2 * len atoms + list.length prev + list.length s.codes
+    let marking = 2 * len atoms + len prev + len s.codes
     let o = if s.done and marking <= s.left
         let news = changed s.codes (marked prev (array.repeat (2 * len atoms) False)) []
         opaque g entries news [] [] [] 0 0 [] (s.left - marking)
     else
         Opaque g [] [] [] 0 0 [] 0 False
     # The tables of `classes`, before it.
-    let grouping = 2 * euf.size o.graph + list.length o.terms
+    let grouping = 2 * euf.size o.graph + len o.terms
     if not o.done or grouping > o.left
         Arith [] False True (Some OutOfWork) 0 [] None
     else
@@ -1808,7 +1808,7 @@ fn arithmetic prev round clauses count g atoms sorts values budget -> r : prev~L
         # they are made; then matching a conflict's literals to their
         # origins (`origins`: each literal given compared with those of the
         # conflict, at its size).
-        let making = 10 * list.length cl.pairs + euf.size o.graph + list.length o.terms + list.length given
+        let making = 10 * len cl.pairs + euf.size o.graph + len o.terms + len given
                      + sizes_of given + pair_sizes cl.pairs
         if making > o.left - grouping
             Arith [] False True (Some OutOfWork) 0 [] None
@@ -2014,7 +2014,7 @@ fn conflicts_steps g lits first more budget -> r : g~euf.Egraph, lits~List (Lit,
         None   ->
             # A walk of `lits` no longer than `matching`, which each later
             # conflict is charged before it runs.
-            let matching = list.length lits + sizes_of lits
+            let matching = len lits + sizes_of lits
             later_steps g lits matching more (list.reverse one.steps) one.left
 
 # The later conflicts' steps after `backwards` (those so far, the last
@@ -2084,10 +2084,10 @@ fn root_first rooted numbered flags given new size budget -> r : rooted~List lia
     match rooted
         []     -> Tried (changed_first numbered flags given new budget) False
         _ :: _ ->
-            let counting = list.length rooted + numbered.constraints
+            let counting = len rooted + numbered.constraints
             if counting > budget
                 Tried (lia.Searched lia.NoWork 0) False
-            else if list.length rooted >= numbered.constraints
+            else if len rooted >= numbered.constraints
                 Tried (changed_first numbered flags given new (budget - counting)) False
             else
                 let numbering = size + terms_in rooted
@@ -2127,10 +2127,10 @@ fn matched root entries lits budget -> r : root~Bool, entries~List LiaLit, lits~
                                            r~Matched, r.left <= budget
     if not root
         Matched lits budget True
-    else if list.length entries > budget
+    else if len entries > budget
         Matched [] 0 False
     else
-        Matched (roots_of entries) (budget - list.length entries) True
+        Matched (roots_of entries) (budget - len entries) True
 
 # The root literals of `es`, in order.
 fn roots_of es -> r : es~List LiaLit, r~List (Lit, Origin)
@@ -2151,14 +2151,14 @@ fn rooting round clauses count budget -> r : round~Nat, clauses~List (List Nat),
     if round != 1
         Rooting None budget True
     else
-        let cost = count + list.length clauses
+        let cost = count + len clauses
         if cost > budget then Rooting None 0 False else Rooting (Some (units_of clauses (array.repeat count False))) (budget - cost) True
 
 # How many terms `ns` have, together.
 fn terms_in ns -> r : ns~List lia.Numbered, r~Nat
     match ns
         []        -> 0
-        x :: rest -> list.length x.terms + terms_in rest
+        x :: rest -> len x.terms + terms_in rest
 
 # `us` with the atom of each unit clause of `cs` marked (#1024).
 fn units_of cs us -> r : cs~List (List Nat), us~Array Bool, r~Array Bool, len r == len us
@@ -2183,7 +2183,7 @@ fn conflict_steps g lits ls ks budget -> r : g~euf.Egraph, lits~List (Lit, Origi
                                              budget~Nat, r~Shared, r.left <= budget
     # Looking for a literal and its negation among `ls`: each literal
     # compared with each after it, at its size.
-    let pairs = list.length ls * (1 + lit_sizes ls)
+    let pairs = len ls * (1 + lit_sizes ls)
     if pairs > budget
         Shared [] (Some OutOfWork) 0
     else
@@ -2455,7 +2455,7 @@ fn origins lits ls -> r : lits~List (Lit, Origin), ls~List Lit, r~List Origin
 fn contradictory ls -> r : ls~List Lit, r~Bool
     match ls
         []        -> False
-        l :: rest -> list.contains rest (Lit (not l.pos) l.atom) or contradictory rest
+        l :: rest -> contains rest (Lit (not l.pos) l.atom) or contradictory rest
 
 record Shared
     steps~List Step
@@ -2509,7 +2509,7 @@ fn splits g marked eqs acc budget -> r : g~euf.Egraph, marked~Array (Option (Ter
             else
                 let k = cert.at_most a b 0
                 let ts = nonzero_terms (cert.collect k.terms [])
-                let summing = list.length ts * list.length ts
+                let summing = len ts * len ts
                 if summing > budget - cost
                     Splits [] 0 False
                 else
@@ -2669,7 +2669,7 @@ fn bucketed g k buckets groups budget -> r : g~euf.Egraph, k~Nat, buckets~Array 
             (App h _, Some args) ->
                 let i = head_hash h % len buckets
                 let here = buckets[i]
-                let cost = 1 + list.length here + pairing_cost h t
+                let cost = 1 + len here + pairing_cost h t
                 if cost > budget
                     Bucketed buckets 0 0 False
                 else if args != [] and worth_pairing h t
@@ -2770,10 +2770,10 @@ fn positions g marked seen xs ys acc all budget -> r : g~euf.Egraph, marked~Arra
                 let lo = if i < j then i else j
                 let hi = if i < j then j else i
                 let with = if lo < len seen then seen[lo] else []
-                let looking = 1 + list.length with
+                let looking = 1 + len with
                 if looking > budget
                     Positions [] False 0 False
-                else if list.contains with hi
+                else if contains with hi
                     positions g marked seen xr yr acc all (budget - looking)
                 else
                     let a = euf.term_of g x
@@ -2785,7 +2785,7 @@ fn positions g marked seen xs ys acc all budget -> r : g~euf.Egraph, marked~Arra
                     else
                         let k = cert.at_most a b 0
                         let ts = nonzero_terms (cert.collect k.terms [])
-                        let n = list.length ts
+                        let n = len ts
                         let summing = lookup_cost g (list.map (\(t, _) -> t) ts) + n * n
                         if summing > budget - looking - cost
                             Positions [] False 0 False
@@ -2835,10 +2835,10 @@ fn kept_new ps seen acc budget -> r : ps~List (Term, Term, Nat, Nat), seen~Array
                 if budget == 0 then Pairs [] (array.repeat 0 []) 0 False else kept_new rest seen ((a, b) :: acc) (budget - 1)
             else
                 let with = seen[lo]
-                let cost = 1 + list.length with
+                let cost = 1 + len with
                 if cost > budget
                     Pairs [] (array.repeat 0 []) 0 False
-                else if list.contains with hi
+                else if contains with hi
                     kept_new rest seen acc (budget - cost)
                 else
                     kept_new rest (array.set seen lo (hi :: with)) ((a, b) :: acc) (budget - cost)
@@ -2865,7 +2865,7 @@ record Basis
 fn basis g ns lits budget -> r : g~euf.Egraph, ns~List lia.Numbered, lits~List (Lit, Origin), budget~Nat, r~Basis,
                                  r.left <= budget
     let n = euf.size g
-    let matching = list.length lits + sizes_of lits
+    let matching = len lits + sizes_of lits
     let marking = n + terms_in ns
     if matching + marking + 3 * n > budget
         Basis (array.repeat 0 False) (array.repeat 0 0) (array.repeat 0 []) 0 False
@@ -3009,7 +3009,7 @@ fn probe g marked b x y budget -> r : g~euf.Egraph, marked~Array (Option (Term, 
     else
         let k = cert.at_most x y (-1)
         let ts = nonzero_terms (cert.collect k.terms [])
-        let n = list.length ts
+        let n = len ts
         let making = collecting + lookup_cost g (list.map (\(t, _) -> t) ts) + n * n
         if making > budget
             Probed [] (Some OutOfWork) 0
@@ -3040,7 +3040,7 @@ fn probe g marked b x y budget -> r : g~euf.Egraph, marked~Array (Option (Term, 
                             # `changed_first`: a unit per node of the table,
                             # per constraint and per term); `y < x` replaces
                             # the last, a walk of them.
-                            let numbering = euf.size g + list.length others + 1 + c.terms
+                            let numbering = euf.size g + len others + 1 + c.terms
                             if numbering > c.left - signing
                                 Probed [] (Some OutOfWork) 0
                             else
@@ -3052,7 +3052,7 @@ fn probe g marked b x y budget -> r : g~euf.Egraph, marked~Array (Option (Term, 
                                         if not first.found
                                             Probed [] None first.left
                                         else
-                                            let swapping = 1 + list.length others
+                                            let swapping = 1 + len others
                                             if swapping > first.left
                                                 Probed [] (Some OutOfWork) 0
                                             else
@@ -3172,7 +3172,7 @@ fn component b extra seeds budget -> r : b~Basis, extra~List lia.Numbered, seeds
         Component [] 0 0 False
     else
         let c = groups_of b.groups found.roots [] 0 found.left
-        if c.done then Component c.list (c.terms + list.length start_terms) c.left True else Component [] 0 0 False
+        if c.done then Component c.list (c.terms + len start_terms) c.left True else Component [] 0 0 False
 
 record Roots
     roots~List Nat
@@ -3184,11 +3184,11 @@ fn component_roots parent ts acc budget -> r : parent~Array Nat, ts~List (Nat, I
         []             -> Roots acc budget True
         (t, _) :: rest ->
             let (a, i) = root_of parent t (len parent)
-            let cost = 1 + i + list.length acc
+            let cost = 1 + i + len acc
             if cost > budget
                 Roots [] 0 False
             else
-                component_roots parent rest (if list.contains acc a then acc else a :: acc) (budget - cost)
+                component_roots parent rest (if contains acc a then acc else a :: acc) (budget - cost)
 
 fn groups_of groups roots acc terms budget -> r : groups~Array (List (lia.Numbered, Origin)), roots~List Nat,
                                                   acc~List (lia.Numbered, Origin), terms~Nat, budget~Nat, r~Component,
@@ -3207,12 +3207,12 @@ fn groups_of groups roots acc terms budget -> r : groups~Array (List (lia.Number
 fn group_weight xs -> r : xs~List (lia.Numbered, Origin), r~Nat
     match xs
         []             -> 0
-        (x, _) :: rest -> 1 + list.length x.terms + group_weight rest
+        (x, _) :: rest -> 1 + len x.terms + group_weight rest
 
 fn group_terms xs -> r : xs~List (lia.Numbered, Origin), r~Nat
     match xs
         []             -> 0
-        (x, _) :: rest -> list.length x.terms + group_terms rest
+        (x, _) :: rest -> len x.terms + group_terms rest
 
 # `ns`' terms before `acc`: a `concat_map`, which `std.list` doesn't have
 # (#1363).
@@ -3236,14 +3236,14 @@ fn side g others ns count l budget -> r : g~euf.Egraph, others~List (lia.Numbere
     let found = lia.refute_numbered ns count budget
     match found.found
         Conflict first _ ->
-            let looking = list.length first.lits * (1 + term.size l.lit.atom)
+            let looking = len first.lits * (1 + term.size l.lit.atom)
             if looking > found.left
                 Side False [] (Some OutOfWork) 0
-            else if not (list.contains first.lits l.lit)
+            else if not (contains first.lits l.lit)
                 Side False [] None (found.left - looking)
             else
                 let given = list.map (\(x, o) -> (x.lit, o)) all
-                let matching = list.length given + sizes_of given
+                let matching = len given + sizes_of given
                 if matching > found.left - looking
                     Side False [] (Some OutOfWork) 0
                 else
@@ -3320,13 +3320,13 @@ fn candidates c apps acc measures budget -> r : c~Context, apps~List Term, acc~L
                 App h args          -> (candidate c h args, False)
                 _                   -> (None, False)
             let cost = match found
-                Some _ -> 1 + list.length acc
+                Some _ -> 1 + len acc
                 None   -> 1
             if cost > budget
                 Cands [] False 0 False
             else
                 match found
-                    Some x -> candidates c rest (if list.contains acc x then acc else x :: acc) (measures or length) (budget - cost)
+                    Some x -> candidates c rest (if contains acc x then acc else x :: acc) (measures or length) (budget - cost)
                     None   -> candidates c rest acc (measures or length) (budget - cost)
 
 # The candidates of the atoms `atoms` and their subterms, within `budget`.
@@ -3540,7 +3540,7 @@ fn steps_at c apps acc budget -> r : c~Context, apps~List Term, acc~List Step, b
                                 steps_at c rest acc (budget - look)
                             else
                                 let made = product_steps x y
-                                let cost = list.length made * term.size t
+                                let cost = len made * term.size t
                                 if cost > budget - look
                                     Instances [] 0 False
                                 else
@@ -3746,7 +3746,7 @@ fn sequences apps acc measured indexed budget -> r : apps~List Term, acc~List St
                     let (before, comparing) = measured_before s n measured (False, 0)
                     # Measured before: its steps were made then.
                     let made = if before then [] else top_steps s
-                    let cost = 1 + n + comparing + list.length made
+                    let cost = 1 + n + comparing + len made
                     if cost > budget then Measured [] [] (atoms_for 0) 0 False else sequences rest (list.reverse made ++ acc) (if before then measured else (s, n) :: measured) indexed (budget - cost)
                 App (Prim SeqNth) _   ->
                     # Looked up in the table, and added if new
@@ -3802,7 +3802,7 @@ record Indexing
 
 fn index_term indexed t n -> r : indexed~Atoms, t~Term, n~Nat, r~Indexing
     let bucket = indexed.buckets[hash t 3 % len indexed.buckets]
-    let looking = n + n * list.length bucket
+    let looking = n + n * len bucket
     match find bucket t
         Some _ -> Indexing indexed looking
         None   ->
@@ -3861,17 +3861,17 @@ fn in_classes c g measured indexed roots acc budget -> r : c~Context, g~euf.Egra
             let adding = adding_sized g s n
             let (g1, k0) = euf.add g s
             let k = euf.find g1 k0
-            let looked = adding + list.length roots
+            let looked = adding + len roots
             if looked > budget
                 ClassSteps [] 0 False True
             else if not (euf.complete g1)
                 ClassSteps [] (budget - looked) False False
-            else if list.contains roots k
+            else if contains roots k
                 in_classes c g1 rest indexed roots acc (budget - looked)
             else
                 let members = euf.members g1 k
                 let (steps, made) = class_lengths g1 members (acc, 0)
-                let cost = looked + list.length members + made
+                let cost = looked + len members + made
                 if cost > budget then ClassSteps [] 0 False True else in_classes c g1 rest indexed (k :: roots) steps (budget - cost)
 
 # `g` with each term of `indexed` added (the atoms' `seq.nth` terms, from
@@ -3930,7 +3930,7 @@ fn elements g ks acc budget -> r : g~euf.Egraph, ks~List Nat, acc~List Step, bud
                         let indices = euf.members g (euf.find g ik)
                         let zero = list.any (\j -> euf.term_of g j == App (Num 0) []) indices
                         let (made, count) = element_steps g members i zero (acc, 0)
-                        let cost = 1 + list.length members + list.length indices + count
+                        let cost = 1 + len members + len indices + count
                         if cost > budget then Instances [] 0 False else elements g rest made (budget - cost)
                     _                                         -> elements g rest acc (budget - 1)
 
@@ -3989,7 +3989,7 @@ fn member_steps s acc -> r : s~Term, acc~(List Step, Nat), r~(List Step, Nat)
         None      -> acc
 
 fn one_constructor sig d -> r : sig~term.Sig, d~Nat, r~Bool
-    d < len sig.datatypes and list.length sig.datatypes[d].ctors == 1
+    d < len sig.datatypes and len sig.datatypes[d].ctors == 1
 
 record Instances
     steps~List Step
@@ -4160,12 +4160,12 @@ fn shape_steps g holds firsts shapes acc budget -> r : g~euf.Egraph, holds~List 
     match shapes
         []           -> Instances acc budget True
         cand :: rest ->
-            let cost = 1 + lookup_cost g [cand.x] + (if cand.tester == None then 0 else list.length holds)
+            let cost = 1 + lookup_cost g [cand.x] + (if cand.tester == None then 0 else len holds)
             if cost > budget
                 Instances [] 0 False
             else
                 let triggered = match cand.tester
-                    Some p -> list.contains holds p
+                    Some p -> contains holds p
                     None   -> True
                 let constructed = match euf.lookup g cand.x
                     Some k -> first_of firsts k != None
@@ -4191,7 +4191,7 @@ fn bool_structure c todo acc budget -> r : c~Context, todo~List Step, acc~List S
             let more = match bool_equality c s
                 Some p -> [Structure p 0, Structure p 1, Structure p 2, Structure p 3]
                 None   -> []
-            let cost = 1 + finding + list.length more
+            let cost = 1 + finding + len more
             if cost > budget then Instances [] 0 False else bool_structure c rest (more ++ acc) (budget - cost)
 
 # The equality a `SelCon`, an `Inject` or an `NthUnit` names, if its sides
@@ -4233,8 +4233,8 @@ fn is_bool_equality c t -> r : c~Context, t~Term, r~Bool
 # empty one) needs, renumbered in order: each input its step, each derived
 # clause a `Resolve` step. `atoms` are the atoms by number.
 fn refutation_of inputs atoms derived -> r : inputs~List Input, atoms~Array Term, derived~List Derived, r~Refutation
-    let given = list.length inputs
-    let total = given + list.length derived
+    let given = len inputs
+    let total = given + len derived
     let needed = match list.reverse derived
         last :: _ -> needs (list.reverse derived) (mark (array.repeat total False) last.id)
         []        -> array.repeat total False
@@ -4363,8 +4363,8 @@ let DEEP = App (Prim SeqLen) [nest 1000]
 check term.size (nest 1000) == 3001
 check (sequences [DEEP] [] [] (atoms_for 0) 100000).left == 100000 - (1 + 3001 + 2)
 check (sequences [DEEP, DEEP] [] [] (atoms_for 0) 100000).left == 100000 - (1 + 3001 + 2) - (1 + 3001 + (1 + 3001))
-check list.length (sequences [DEEP, DEEP] [] [] (atoms_for 0) 100000).measured == 1
-check list.length (sequences [DEEP, App (Prim SeqLen) [nest 999]] [] [] (atoms_for 0) 100000).steps == 4
+check len (sequences [DEEP, DEEP] [] [] (atoms_for 0) 100000).measured == 1
+check len (sequences [DEEP, App (Prim SeqLen) [nest 999]] [] [] (atoms_for 0) 100000).steps == 4
 check (sequences [DEEP] [] [] (atoms_for 0) 100000).steps == top_steps (nest 1000)
 
 # The `seq.nth` terms the walk meets, each once, in a table
@@ -4382,7 +4382,7 @@ check NTH_SECOND.indexed.terms == [NTH_B, NTH_A] and len NTH_SECOND.indexed.buck
 check NTH_SECOND.cost == term.size NTH_B + term.size NTH_B + (1 + 4)
 check (index_term NTH_SECOND.indexed NTH_A (term.size NTH_A)).indexed.count == 2
 check (index_term NTH_SECOND.indexed NTH_A (term.size NTH_A)).cost
-      == term.size NTH_A * (1 + list.length NTH_SECOND.indexed.buckets[hash NTH_A 3 % len NTH_SECOND.indexed.buckets])
+      == term.size NTH_A * (1 + len NTH_SECOND.indexed.buckets[hash NTH_A 3 % len NTH_SECOND.indexed.buckets])
 # In the walk, a `seq.nth` costs a unit and `index_term`'s charge.
 check (sequences [NTH_A] [] [] (atoms_for 0) 1000).left == 1000 - (1 + term.size NTH_A)
 check (sequences [NTH_A, NTH_B, NTH_A] [] [] (atoms_for 0) 1000).indexed.terms == [NTH_B, NTH_A]
@@ -4410,7 +4410,7 @@ fn levels n -> r : n~Nat, r~List (Term, Nat)
 let ALL_LEVELS = in_classes WITH_S euf.empty ((App (Prim SeqUnit) [CX], 2) :: levels 100) [] [] [] 10000000
 
 check ALL_LEVELS.done and ALL_LEVELS.complete
-check list.length ALL_LEVELS.steps == 101
+check len ALL_LEVELS.steps == 101
 check ALL_LEVELS.left == 10000000 - 20607
 
 # The every-round pass makes no step at a part: its walk of
@@ -4567,8 +4567,8 @@ let N_CAPPED = match term.context [term.DeclareFun (term.FunDecl b"n" [] term.In
     Err _ -> term.empty
 let GATHERED = list.map (\i -> i.step) (gather N_CAPPED CLAMPED 1000).inputs
 
-check list.contains GATHERED (cert.Structure NOT_ABOVE 0) and list.contains GATHERED (cert.Structure NOT_ABOVE 1)
-check list.contains (term_steps N_CAPPED (array.from [CLAMPED]) 1000).steps (cert.Structure NOT_ABOVE 0)
+check contains GATHERED (cert.Structure NOT_ABOVE 0) and contains GATHERED (cert.Structure NOT_ABOVE 1)
+check contains (term_steps N_CAPPED (array.from [CLAMPED]) 1000).steps (cert.Structure NOT_ABOVE 0)
 check verdict (solve_from (prepare N_CAPPED) CLAMPED (Limits 100000) (Walk True 0 None [] (atoms_for 0))).answer == Proved
 
 # A connective two facts share, `(or p q)`, the second fact's part: its
@@ -4695,8 +4695,8 @@ let UNIT_AND_CONCAT = unit_and_concat
 let ELEMENTS = in_classes WITH_S UNIT_AND_CONCAT [] [NTH_X] [] [] 1000
 
 check ELEMENTS.done and ELEMENTS.complete
-check list.length ELEMENTS.steps == 2 and list.contains ELEMENTS.steps (NthUnit CY)
-      and list.contains ELEMENTS.steps (NthLeft [CY, CX] (App (Num 0) []))
+check len ELEMENTS.steps == 2 and contains ELEMENTS.steps (NthUnit CY)
+      and contains ELEMENTS.steps (NthLeft [CY, CX] (App (Num 0) []))
 # Charged: adding `(seq.nth x 0)` (`adding_cost`); at it, the one node the
 # element pass looks at, a unit, one per member of `x`'s class (3) and of
 # `0`'s (1), and one per step (2); and `bool_structure`'s unit per step,
@@ -4800,8 +4800,8 @@ check not (number_all term.empty (atoms_for 1) [Input [EQ_XY] (Fact 0)] [] (sort
 # `(= x x)`).
 # `based_on` where its preconditions hold.
 fn base_of c base ts ss budget -> r : c~Context, base~Base, ts~List Term, ss~List (Option term.Sort), budget~Nat, r~Extended
-    if shaped c base.terms base.sides and extends ts base.terms and sorted_as c ts ss and list.length ss == list.length ts
-        based_on c base ts ss (list.length ts) budget
+    if shaped c base.terms base.sides and extends ts base.terms and sorted_as c ts ss and len ss == len ts
+        based_on c base ts ss (len ts) budget
     else
         Extended base 0 False
 
@@ -4889,7 +4889,7 @@ let FIRST_WORK = match TWO_WAYS_FOUND
 let SECOND_WORK = match TWO_WAYS_FOUND
     Conflict _ [second] -> 10000 - (conflict_steps euf.empty ASSIGNED second.lits second.ks 10000).left
     _                   -> 0
-let MATCHING = list.length ASSIGNED + sizes_of ASSIGNED
+let MATCHING = len ASSIGNED + sizes_of ASSIGNED
 check MATCHING == 18 and FIRST_WORK > 0 and SECOND_WORK > 0
 check (two_ways_with Assigned 10000).steps == [FIRST_LINEAR, SECOND_LINEAR]
       and (two_ways_with Assigned 10000).left == 10000 - FIRST_WORK - MATCHING - SECOND_WORK
@@ -5246,7 +5246,7 @@ check THROUGH.all.constraints == 5 and THROUGH.all.terms == 7 and THROUGH.all.co
 check changed_first THROUGH.all THROUGH.flags THROUGH.given THROUGH.new 10000
       == lia.refute_numbered THROUGH_PART.numbered THROUGH_PART.count (10000 - (15 + 26 + 5 + 13))
 check match (changed_first THROUGH.all THROUGH.flags THROUGH.given THROUGH.new 10000).found
-    Conflict first _ -> not (list.contains first.lits (le_n CZ 0)) and list.contains first.lits (ge_n CY 1)
+    Conflict first _ -> not (contains first.lits (le_n CZ 0)) and contains first.lits (ge_n CY 1)
     _                -> False
 # Every literal given new, a class's after them: no first pass, nothing
 # charged.
@@ -5297,7 +5297,7 @@ fn graph_of ts -> g : ts~List Term, g~euf.Egraph
 let LE_XY = App (Prim term.Le) [CX, CY]
 let LE_YX = App (Prim term.Le) [CY, CX]
 fn arith_on ts atoms -> r : ts~List Term, atoms~List Term, r~Arith
-    let n = list.length atoms
+    let n = len atoms
     arithmetic [] 2 [] 0 (graph_of ts) (array.from atoms) (array.repeat n None) (array.repeat n True) 100000
 fn implied_on ts atoms budget -> r : ts~List Term, atoms~List Term, budget~Nat, r~Probed
     match (arith_on ts atoms).probe
@@ -5333,7 +5333,7 @@ check (implied_on [H_XU, H_YW] [LE_XY, LE_YX, App (Prim term.Le) [CU, CW]] 10000
 # `(f y)`, `x`, `(f x)`, five buckets; `x`'s is `f`'s (`head_hash`), so
 # both `x` and `(f x)` compare `f`'s group.
 check (heads_of (graph_of [FX, FY]) 1000).left == 1000 - (5 + (2 + 2 + 3 + 3) + (5 + 1))
-check list.length (heads_of (graph_of [FX, FY]) 1000).groups == 1
+check len (heads_of (graph_of [FX, FY]) 1000).groups == 1
 check (heads_of (graph_of [FX, FY]) 5).done == False
 # Keeping pairs (`kept_new`): by their sides' classes, either way round;
 # per pair a unit and the classes kept with the lower-numbered of its two.
@@ -5348,7 +5348,7 @@ check pairing_cost (Fun 5) FX == 1
 check not (worth_pairing (Prim term.Mul) (App (Prim term.Mul) [App (Num 2) [], CX]))
 # Arithmetic on the e-graph `g` with `atoms` assigned `values`.
 fn implied_given g atoms values -> r : g~euf.Egraph, atoms~List Term, values~List Bool, r~Probed
-    let n = list.length atoms
+    let n = len atoms
     let a = arithmetic [] 2 [] 0 g (array.from atoms) (array.repeat n None) (array.from values) 100000
     match a.probe
         Some pr -> implied pr.graph pr.marked pr.lits pr.numbered 100000
@@ -5462,7 +5462,7 @@ fn part_size ts atoms seed -> r : ts~List Term, atoms~List Term, seed~Term, r~Na
         Some pr ->
             let b = basis pr.graph pr.numbered pr.lits 100000
             match euf.lookup pr.graph seed
-                Some k -> list.length (component b [] [(k, 1)] 100000).list
+                Some k -> len (component b [] [(k, 1)] 100000).list
                 None   -> 0
         None    -> 0
 check part_size [FX, FY] [LE_XY, LE_YX, LE_UW] CX == 2
