@@ -30,13 +30,13 @@ error[E0450]: `auto` cannot prove `bag.count 0 (bag.of xs) == 1`
    = note: counterexample: xs = []
    = help: split into cases with `match`, or add facts with `have`
 
-error[E0450]: `auto` cannot prove `bytes.concat [string.bytes s] == b"a"`
+error[E0450]: `auto` cannot prove `bytes.slice (string.bytes s) 0 1 == b"a"`
   --> prover_knows.ck:40:9
    |
 40 |         auto
    |         ^^^^ the goal here
    = note: facts in scope: `(len s.bytes) >= 2`
-   = note: `bytes.concat` is built into `std.bytes`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
+   = note: `bytes.slice` is built into `std.bytes`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`
    = help: split into cases with `match`, or add facts with `have`
 
 error[E0450]: `auto` cannot prove `bytes.slice b 0 1 == b"a"`
@@ -45,7 +45,7 @@ error[E0450]: `auto` cannot prove `bytes.slice b 0 1 == b"a"`
 46 |         auto
    |         ^^^^ the goal here
    = note: facts in scope: `(len b) >= 2`
-   = note: counterexample: b = b"\x08\x0c"
+   = note: `bytes.slice` is built into `std.bytes`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`
    = help: split into cases with `match`, or add facts with `have`
 
 error[E0450]: `auto` cannot prove `valid_utf8 b`

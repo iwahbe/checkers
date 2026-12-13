@@ -72,7 +72,7 @@ enum Exact {
     Bytes,
     /// `std.core.array_rest`: the slice after the first element.
     ArrayRest,
-    /// `std.collection.array.slice`: the elements from `i` to `j`, a slice.
+    /// `std.core.array_slice`: the elements from `i` to `j`, a slice.
     ArraySlice,
     /// `std.bytes.matches_at`: the Rust primitive, exactly.
     MatchesAt,
@@ -99,7 +99,7 @@ fn exact(e: &Elab, d: DefId) -> Option<Exact> {
         ("std.collection.bag", "add") => Exact::BagAdd,
         ("std.utf8", "encode") | ("std.string", "bytes") => Exact::Bytes,
         ("std.collection.array", "array_rest") => Exact::ArrayRest,
-        ("std.collection.array", "slice") => Exact::ArraySlice,
+        ("std.collection.array", "array_slice") => Exact::ArraySlice,
         ("std.bytes", "matches_at") => Exact::MatchesAt,
         ("std.collection.array", "set") => Exact::ArraySet,
         ("std.core", "size") => Exact::Size,

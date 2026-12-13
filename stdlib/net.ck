@@ -1029,6 +1029,7 @@ lemma v6_back bs zone : bs~List U8, len bs == 16, zone~U32
                         have pieces_gap h t
                         have groups_head h (':' :: ':' :: t)
                         have v6_of (groups_onto h (':' :: ':' :: t)) == after_gap h t
+                        have v6_of (v6_onto bs z) == Some (bs, zone)
                         match h
                             a :: b :: more ->
                                 if more == []

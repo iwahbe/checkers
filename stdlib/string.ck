@@ -1,9 +1,9 @@
 # string.ck — UTF-8 strings.
 module std.string
 
-import std.core (Bool, Char, Int, Nat, Option, Ord, Result, not, size)
+import std.core (Bool, Char, Int, Nat, Option, Ord, Result, not, size, the)
 import std.seq (Seq, at_least, len, take, uncons)
-import std.collection.array (Bytes, slice)
+import std.collection.array (Bytes, array_slice)
 import std.collection.array
 import std.char
 import std.collection.list (List)
@@ -67,7 +67,7 @@ instance Seq String
 
 # What is left of `s` after its first `n` characters.
 fn string_drop n s -> r : n~Nat, s~String, n <= len s, r~String, len r.bytes <= len s.bytes, len r + n == len s,
-                          r.bytes == slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
+                          r.bytes == array_slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
     decreasing len s.bytes
     if n == 0 or len s.bytes == 0
         s
@@ -75,13 +75,13 @@ fn string_drop n s -> r : n~Nat, s~String, n <= len s, r~String, len r.bytes <= 
         let t = string_rest s
         let r = string_drop (n - 1) t
         # What is left of what is left of `s` is what is left of `s`.
-        have slice t.bytes (len t.bytes - len r.bytes) (len t.bytes) == slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
+        have array_slice t.bytes (len t.bytes - len r.bytes) (len t.bytes) == array_slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
         r
 
 # The first `k` bytes of `s`, sharing them: a run-time error unless a
 # character starts at `k` (or `k` is the end).
 fn string_prefix s k -> r : s~String, k~Nat, k <= len s.bytes, r~String, len r.bytes == k,
-                            r.bytes == slice s.bytes 0 k
+                            r.bytes == array_slice s.bytes 0 k
     __builtin
 
 # A non-empty string's first character.
@@ -91,7 +91,7 @@ fn string_first s -> c : s~String, len s.bytes > 0, c~Char
 # All but a non-empty string's first character: a slice sharing its bytes.
 fn string_rest s -> r : s~String, len s.bytes > 0, r~String,
                         len r.bytes < len s.bytes, len r + 1 == len s,
-                        r.bytes == slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
+                        r.bytes == array_slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
     __builtin
 
 check list.from "ab" == [c'a', c'b']
@@ -127,7 +127,7 @@ export fn from_char c -> s : c~Char, s~String
 
 # `f` applied to each character, the results one after another.
 export fn concat_map f s -> r : f~(Char -> String), s~String, r~String
-    concat (list.map f (chars s))
+    concat (list.map f (the (List Char) (list.from s)))
 
 # The string's UTF-8 bytes.
 export fn bytes s -> b : s~String, b~Bytes
@@ -139,10 +139,6 @@ export fn concat parts -> s : parts~List String, s~String
 
 # The bytes as a string, if they are UTF-8.
 export fn from_utf8 b -> r : b~Bytes, r~Option String
-    __builtin
-
-# The characters of a string, in order.
-export fn chars s -> cs : s~String, cs~List Char
     __builtin
 
 # ── Axioms about these builtins ─────────────────────────────────────────────
@@ -162,11 +158,26 @@ export lemma from_chars_cons c cs : c~Char, cs~List Char
     proof
         __builtin
 
-# A string is made of its characters.
-export lemma from_chars_chars s : s~String
-    ensures from_chars (chars s) == s
+# A string is its first character, then the rest.
+export lemma from_char_uncons s c rest : s~String, c~Char, rest~String, uncons s == Some (c, rest)
+    ensures from_char c ++ rest == s
     proof
         __builtin
+
+# A string is made of its characters: `list.from s`, one after another.
+export lemma from_chars_from s : s~String
+    ensures from_chars (list.from s) == s
+    proof
+        decreasing size s
+        match uncons s
+            Some (c, rest) ->
+                have list.from s == c :: list.from rest
+                have from_chars_from rest
+                have from_chars_cons c (list.from rest)
+                have from_char_uncons s c rest
+            None           ->
+                have list.from s == []
+                have from_chars_nil
 
 # `concat` joins the strings with nothing between them.
 export lemma concat_join parts : parts~List String
@@ -176,9 +187,9 @@ export lemma concat_join parts : parts~List String
 
 # `concat_map` joins what `f` gives for each character.
 export lemma concat_map_chars f s : f~(Char -> String), s~String
-    ensures concat_map f s == join "" (list.map f (chars s))
+    ensures concat_map f s == join "" (list.map f (the (List Char) (list.from s)))
     proof
-        have concat_join (list.map f (chars s))
+        have concat_join (list.map f (the (List Char) (list.from s)))
 
 # One character's UTF-8 bytes: its code if it is ASCII, otherwise two to four
 # bytes starting at 0xC2 or above.
@@ -190,13 +201,13 @@ export lemma from_char_bytes c : c~Char
         __builtin
 
 # The axioms on a few strings, against the builtins themselves.
-check chars "aé€😀" == [c'a', c'é', c'€', c'😀']
-check from_chars (chars "aé€😀") == "aé€😀"
+check from_char c'a' ++ "é€😀" == "aé€😀" and from_char c'😀' ++ "" == "😀"
+check from_chars (list.from "aé€😀") == "aé€😀"
 check from_chars [] == "" and from_chars [c'é', c'x'] == from_char c'é' ++ from_chars [c'x']
 fn dotted c -> s : c~Char, s~String
     from_char c ++ "."
 
-check concat_map dotted "aé" == join "" (list.map dotted (chars "aé"))
+check concat_map dotted "aé" == join "" (list.map dotted (list.from "aé"))
 check concat ["ab", "", "c"] == join "" ["ab", "", "c"] and concat [] == join "" []
 check bytes (from_char c'A') == b"A" and bytes (from_char c'\u{80}') == b"\xC2\x80"
 check bytes (from_char c'😀') == b"\xF0\x9F\x98\x80"

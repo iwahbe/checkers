@@ -158,7 +158,7 @@ instance Seq (Array a)
     transparent fn at_least n xs
         builtin_len xs >= n
     transparent fn split_at n xs
-        (slice xs 0 n, slice xs n (builtin_len xs))
+        (array_slice xs 0 n, array_slice xs n (builtin_len xs))
     # By index, from the first element.
     transparent fn contains xs x
         array_contains_from xs x 0
@@ -173,7 +173,7 @@ instance Seq (Array a)
             if builtin_len xs == 0 then auto else have array_count_rest xs x 0
 
 # All but the first element: a slice sharing the array's storage.
-fn array_rest xs -> r : xs~Array a, len xs > 0, r~Array a, len r + 1 == len xs, r == slice xs 1 (len xs)
+fn array_rest xs -> r : xs~Array a, len xs > 0, r~Array a, len r + 1 == len xs, r == array_slice xs 1 (len xs)
     __builtin
 
 # Whether `x` is among the elements of `xs` from index `i` on.
@@ -200,14 +200,12 @@ lemma array_count_rest xs x i : Eq a, xs~Array a, x~a, i~Nat, i < builtin_len xs
         decreasing builtin_len xs - i
         if i + 1 < builtin_len xs then have array_count_rest xs x (i + 1) else auto
 
-# The elements from `i` up to (not including) `j`: a slice sharing the
-# array's storage, in constant time. The prover knows its elements: element
-# `k` is `xs[i + k]`.
-export fn slice xs i j -> r : xs~Array a, i~Nat, j~Nat, i <= j, j <= len xs, r~Array a, len r == j - i
+# Elements `i` to `j` of `xs`, not `j`: a slice sharing its storage.
+internal fn array_slice xs i j -> r : xs~Array a, i~Nat, j~Nat, i <= j, j <= builtin_len xs, r~Array a, builtin_len r == j - i
     __builtin
 
 check array_rest b"abc" == b"bc"
-check slice b"abc" 1 2 == b"b"
+check array_slice b"abc" 1 2 == b"b"
 
 # The elements of any sequence (a list, an array, a string, a set), in
 # order, as an array: `from [1, 2]`, `from "ab"`. Each is written in place
@@ -240,6 +238,10 @@ export fn repeat n x -> r : n~Nat, x~a, r~Array a, len r == n
 export fn set xs i x -> r : xs~Array a, i~Nat, i < len xs, x~a, r~Array a, len r == len xs, r[i] == x
     __builtin
 
+# The elements from `i` up to (not including) `j`.
+export fn slice xs i j -> r : xs~Array a, i~Nat, j~Nat, i <= j, j <= len xs, r~Array a, len r == j - i
+    __builtin
+
 # The arrays one after another, in time linear in the result.
 export fn concat parts -> r : parts~List (Array a), r~Array a
     __builtin
@@ -259,13 +261,14 @@ export fn map f xs -> r : f~(x~a -> b, contains xs x), xs~Array a, r~Array b, le
 export fn init n f -> r : n~Nat, f~(i~Nat -> a, i < n), r~Array a, len r == n
     __builtin
 
-# The signatures of `concat` and `map` give only lengths; the axioms below
-# say which elements they give. The prover knows `slice`'s, so the lemmas
-# about it are proved.
+# The signatures above give only lengths; these axioms say which elements
+# `slice`, `concat`, `map`, `repeat`, `init` and `reverse` give.
 
 # Element `k` of a slice is element `i + k` of the source.
 export lemma slice_at xs i j k : xs~Array a, i~Nat, j~Nat, i <= j, j <= len xs, k~Nat, k < j - i
     ensures (slice xs i j)[k] == xs[i + k]
+    proof
+        __builtin
 
 # Element `k` of `map f xs` is `f` of element `k` of `xs`.
 export lemma map_at f xs k : f~(a -> b), xs~Array a, k~Nat, k < len xs
@@ -294,6 +297,8 @@ export lemma reverse_at xs k : xs~Array a, k~Nat, k < len xs
 # Slicing out the middle of three arrays gives the middle one.
 export lemma slice_append pre mid post : pre~Array a, mid~Array a, post~Array a
     ensures slice (pre ++ mid ++ post) (len pre) (len pre + len mid) == mid
+    proof
+        __builtin
 
 # No parts make an empty array: appending it to `xs` changes nothing. (`xs`
 # gives the elements' type, which `concat []` alone doesn't.)
@@ -312,17 +317,31 @@ export lemma concat_cons x xs : x~Array a, xs~List (Array a)
 # the slice after it.
 export lemma uncons_slice xs : xs~Array a, len xs > 0
     ensures Seq.uncons xs == Some (xs[0], slice xs 1 (len xs))
+    proof
+        __builtin
 
 # Two arrays are equal when their lengths are and so are their elements.
 export lemma ext xs ys : xs~Array a, ys~Array a, len xs == len ys,
                          same: forall k : k~Nat, k < len xs, xs[k] == ys[k]
     ensures xs == ys
 
+# Element `m` of two slices side by side is element `m` of the slice
+# spanning both.
+lemma join_at xs i j k : xs~Array a, i~Nat, j~Nat, k~Nat, i <= j, j <= k, k <= len xs
+    ensures forall m : m~Nat, m < k - i, (slice xs i j ++ slice xs j k)[m] == (slice xs i k)[m]
+    proof
+        have slice_at xs i k m
+        if m < j - i
+            have slice_at xs i j m
+        else
+            have slice_at xs j k (m - (j - i))
+            have len (slice xs i j) == j - i
+
 # Two slices side by side make the slice spanning both.
 export lemma slice_join xs i j k : xs~Array a, i~Nat, j~Nat, k~Nat, i <= j, j <= k, k <= len xs
     ensures slice xs i j ++ slice xs j k == slice xs i k
     proof
-        have ext (slice xs i j ++ slice xs j k) (slice xs i k)
+        have join_at xs i j k
 
 # Element `k` of a list, for the proofs below.
 fn at l k -> x : l~List a, k~Nat, k < len l, x~a
@@ -372,9 +391,31 @@ lemma list_from_list xs : xs~List a
             _ :: rest -> have list_from_list rest
             []        -> auto
 
+# The whole of an array, sliced, is the array.
+lemma slice_all xs : xs~Array a
+    ensures slice xs 0 (len xs) == xs
+    proof
+        have slice_all_at xs
+
+# Element by element, which proves the arrays equal.
+lemma slice_all_at xs : xs~Array a
+    ensures forall k : k~Nat, k < len xs, (slice xs 0 (len xs))[k] == xs[k]
+    proof
+        have slice_at xs 0 (len xs) k
+
 # All but the first element of a slice is a slice.
 lemma slice_rest xs i j : xs~Array a, i~Nat, j~Nat, i < j, j <= len xs
     ensures slice (slice xs i j) 1 (j - i) == slice xs (i + 1) j
+    proof
+        have slice_rest_at xs i j
+
+# Element by element, which proves the arrays equal.
+lemma slice_rest_at xs i j : xs~Array a, i~Nat, j~Nat, i < j, j <= len xs
+    ensures forall k : k~Nat, k < j - i - 1, (slice (slice xs i j) 1 (j - i))[k] == (slice xs (i + 1) j)[k]
+    proof
+        have slice_at (slice xs i j) 1 (j - i) k
+        have slice_at xs i j (k + 1)
+        have slice_at xs (i + 1) j k
 
 # What `fill r i xs` wrote, from `i` on, are the elements of `xs`.
 lemma fill_list r i xs : r~Array a, i~Nat, xs~List a, i + Seq.len xs == len r
@@ -388,6 +429,7 @@ lemma fill_list r i xs : r~Array a, i~Nat, xs~List a, i + Seq.len xs == len r
                 have fill (set r i x) (i + 1) rest == q
                 have fill_at (set r i x) (i + 1) rest i
                 have uncons_slice (slice q i (len r))
+                have slice_at q i (len r) 0
                 have slice_rest q i (len r)
                 have fill_list (set r i x) (i + 1) rest
             []        -> auto
@@ -401,7 +443,7 @@ export lemma list_from_from xs : xs~List a
             x :: _ ->
                 let r = repeat (Seq.len xs) x
                 have fill_list r 0 xs
-                have from xs == fill r 0 xs
+                have slice_all (fill r 0 xs)
             []     -> auto
 
 # Element `k` of an array's list is element `k` of the array.
@@ -413,6 +455,7 @@ lemma at_list_from xs k : xs~Array a, k~Nat, k < len xs
         have uncons_slice xs
         if k > 0
             have at_list_from rest (k - 1)
+            have slice_at xs 1 (len xs) (k - 1)
         else
             auto
 
@@ -457,6 +500,8 @@ lemma map_rest f xs : f~(a -> b), xs~Array a, len xs > 0
 lemma map_rest_at f xs : f~(a -> b), xs~Array a, len xs > 0
     ensures forall k : k~Nat, k < len xs - 1, (slice (map f xs) 1 (len xs))[k] == (map f (slice xs 1 (len xs)))[k]
     proof
+        have slice_at (map f xs) 1 (len xs) k
+        have slice_at xs 1 (len xs) k
         have map_at f xs (k + 1)
         have map_at f (slice xs 1 (len xs)) k
 

@@ -2953,7 +2953,7 @@ impl Elab {
 
     /// The type of `a`, if it can be read without elaborating `a`: a local,
     /// or a call of a global function whose result type doesn't depend on
-    /// its arguments (`string.chars s` is a `List Char`). `look_ahead` uses
+    /// its arguments (`string.from_utf8 b` is an `Option String`). `look_ahead` uses
     /// it so a lambda before `a` sees `a`'s type, refinement included.
     fn shallow_type(&self, cx: &Cx, a: &Expr) -> Option<Val> {
         let mut head = a;

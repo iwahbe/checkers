@@ -692,6 +692,7 @@ lemma uncons_one a rest : a~Bytes, len a == 1, rest~Bytes
     ensures Seq.uncons (a ++ rest) == Some (a[0], rest)
     proof
         have array.uncons_slice (a ++ rest)
+        have array.slice_append a rest b""
 
 # Taking `len a` bytes off `a ++ b` leaves `b`.
 lemma skip_append a b : a~Bytes, len a > 0, b~Bytes
@@ -932,12 +933,12 @@ lemma string_token_render s post : s~String, post~Bytes
     let xs = utf8.encode (quote s) ++ post
     ensures read_token xs == Ok (StringToken s, post)
     proof
-        let body = utf8.encode (escaped (string.chars s) ++ "\"") ++ post
+        let body = utf8.encode (escaped (list.from s) ++ "\"") ++ post
         have string.concat_map_chars escape_char s
-        have string.from_chars_chars s
+        have string.from_chars_from s
         have xs == b"\"" ++ body
         have uncons_one b"\"" body
-        have chars_render (string.chars s) [] post
+        have chars_render (list.from s) [] post
 
 # ── Objects' text ────────────────────────────────────────────────────────────
 

@@ -34,12 +34,12 @@ lemma by_bag xs : xs~List Int
         auto
 
 # An exactly translated builtin doesn't hide a sealed one after it.
-lemma by_bytes_concat s : s~String, len s.bytes >= 2
-    ensures bytes.concat [string.bytes s] == b"a"
+lemma by_bytes_slice s : s~String, len s.bytes >= 2
+    ensures bytes.slice (string.bytes s) 0 1 == b"a"
     proof
         auto
 
-# `bytes.slice` is known exactly: no note, a counterexample.
+# `bytes.slice` promises its result's length, and nothing else.
 lemma by_slice b : b~Bytes, len b >= 2
     ensures bytes.slice b 0 1 == b"a"
     proof
