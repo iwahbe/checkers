@@ -26,6 +26,7 @@ const IGNORED: &[&str] = &[
     "CHECKERS_CACHE_STATS",
     "CHECKERS_PEAK_HEAP",
     "CHECKERS_STD_CACHE",
+    "CHECKERS_ELAB_ROUNDTRIP",
 ];
 
 /// Environment variables that ask to see the compiler's work: with one of

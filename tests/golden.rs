@@ -85,7 +85,9 @@
 //! first selected case that runs it; the others wait for it. Each `ckc` the cases
 //! start proves its own modules from scratch (CHECKERS_NO_CACHE) and shares the
 //! standard library's proofs with the others: one directory per run
-//! (CHECKERS_STD_CACHE, for the tests only).
+//! (CHECKERS_STD_CACHE, for the tests only). Each checks its file from the
+//! state of its loaded imports written and read back (CHECKERS_ELAB_ROUNDTRIP,
+//! for the tests only), as a check reusing it would.
 //!
 //! `UPDATE_GOLDEN=1 cargo test --test golden` rewrites the .out files (of the
 //! selected cases only, given a filter).
@@ -580,6 +582,11 @@ fn main() -> std::process::ExitCode {
     // Cranelift checks the code `ckc` gives it in every case (its IR
     // verifier, off in users' builds).
     std::env::set_var("CHECKERS_VERIFY_NATIVE", "1");
+    // Every `ckc` checks its file from the state of its loaded imports
+    // written and read back, as a later build that reuses it would
+    // (`CHECKERS_ELAB_ROUNDTRIP`, for the tests only): so each case's
+    // output is also what a check reusing that state gives.
+    std::env::set_var("CHECKERS_ELAB_ROUNDTRIP", "1");
 
     let conclusion = libtest_mimic::run(&args, cases());
     if let Some(Ok(exe)) = TOOL.get() {

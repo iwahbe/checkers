@@ -17,6 +17,7 @@ pub mod literate;
 pub mod native;
 pub mod overlay;
 pub mod phase;
+pub mod persist;
 pub mod pmap;
 pub mod pvec;
 pub mod range;
@@ -666,6 +667,8 @@ fn prove(c: &mut Checked, e: &elab::Elab, user: &str) {
         if verify::remembers_modules() {
             eprintln!("cache: {} of {} modules verified before", known.len(), all.len());
         }
+        let (elaborated, reused, kept) = elab::kept::stats();
+        eprintln!("cache: {elaborated} modules elaborated; loaded imports reused {reused} times, kept {kept} times");
     }
     // Remembered only from a check with no errors at all (#628 c).
     if c.errors() == 0 {

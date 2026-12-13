@@ -3942,3 +3942,191 @@ fn first_order(g: &Globals, l: usize, m: MetaId, sp: &[Elim], other: &Val) -> Op
         _ => None,
     }
 }
+
+/// The core's values written and read back (`crate::persist`): the
+/// elaborated modules kept across builds (`elab::kept`).
+mod kept {
+    use super::*;
+    use crate::persist::{Persist, R, W};
+    use crate::{persist_enum, persist_newtype, persist_struct};
+
+    persist_enum!(Mult { Zero, One, Many });
+    persist_enum!(Icit { Expl, Impl });
+    persist_newtype!(DefId(a));
+    persist_newtype!(TyId(a));
+    persist_newtype!(ConId(a));
+    persist_newtype!(MetaId(a));
+    persist_newtype!(Pos(a));
+    persist_newtype!(Bound(a));
+    persist_enum!(Lit { Num(a), Big(a), Str(a), Bytes(a) });
+    persist_enum!(Prim { Add, Sub, Mul, Div, Rem, Neg, Eq, Ne, Lt, Le, Gt, Ge, Concat, Len, Index, Par, When, Builtin(a), Forall(a) });
+    persist_enum!(Tm {
+        Var(a),
+        Def(a),
+        TyCon(a),
+        Con(a),
+        Meta(a),
+        Univ(a),
+        Pi(a, b, c, d, e, f),
+        Lam(a, b, c, d),
+        App(a, b, c, d, e),
+        Let(a, b, c, d, e),
+        Lit(a),
+        TupleTy(a),
+        Tuple(a),
+        Proj(a, b, c),
+        Field(a, b, c, d),
+        TyConApp(a, b),
+        ConApp(a, b),
+        PrimApp(a, b, c),
+        Case(a, b),
+        Known(a),
+        Error,
+        Shown(a)
+    });
+    persist_enum!(Shown { Function, Elided, Bag(a) });
+    persist_struct!(CaseTm { branches, lits, default, moot, arms });
+    persist_struct!(Closure { env, body });
+    persist_enum!(Head { Var(a), Meta(a), Def(a), Prim(a, b) });
+    persist_enum!(Elim { App(a, b), Proj(a, b), Field(a, b), Case(a, b) });
+    persist_enum!(Val { Neutral(a, b), Lam(a, b, c, d), Pi(a, b, c, d, e, f), Univ(a), TyCon(a, b), Con(a, b), Lit(a), TupleTy(a), Tuple(a), Known(a), Error });
+    persist_struct!(DefInfo { name, module, ty, body, opaque, sealed, free, measure });
+    persist_struct!(TyInfo { name, module, params, ctors, is_record, is_abstract, positive, negative, dicts, order });
+    persist_struct!(ConInfo { name, ty, tag, fields });
+    persist_enum!(MetaEntry { Unsolved, Solved(a) });
+    persist_struct!(MetaOrigin { name, owner, at, spine, is_type, arity });
+    persist_enum!(Marked { Def(a), Ty(a), Con(a), Var { level, at, hidden_by, avoid }, Meta(a), Written { type_pos } });
+    persist_enum!(PathStep { Field(a, b), Make });
+    persist_enum!(Of { Names(a), Is(a) });
+    persist_struct!(NamesCell { name, len, outer, of });
+    persist_newtype!(Names(a));
+    persist_struct!(WellKnown {
+        bool_ty,
+        true_con,
+        false_con,
+        nat,
+        unit,
+        int,
+        string,
+        bytes,
+        array,
+        size,
+        layouts,
+        list,
+        nil,
+        cons,
+        option,
+        some,
+        none,
+        result,
+        ok,
+        err,
+        future,
+        cown,
+        sched,
+        io,
+        io_once,
+        debug,
+        debug_insts,
+        desc_params,
+        class_fns,
+        dict_fns
+    });
+
+    impl Persist for Globals {
+        fn put(&self, w: &mut W) {
+            let Globals {
+                defs,
+                tys,
+                cons,
+                metas,
+                meta_origins,
+                meta_scopes,
+                op_metas,
+                fuel,
+                well_known,
+                postponed,
+                class_types_by_args,
+                errored,
+                value_params,
+                bounds,
+                known,
+                run_time_only,
+                hidden,
+                proved,
+                fold_work,
+                release,
+                type_bases,
+                alias_subject,
+                class_type_eqs,
+                // A cache of identity environments: made again as needed.
+                ids: _,
+                // Keys and digests worked out for this process's numbering
+                // and addresses: worked out again.
+                known_disk: _,
+                // Whether this process keeps known values: its own.
+                keeping: _,
+                unfolds_left,
+                delta,
+                open_module,
+            } = self;
+            defs.put(w);
+            tys.put(w);
+            cons.put(w);
+            metas.put(w);
+            meta_origins.put(w);
+            meta_scopes.put(w);
+            op_metas.put(w);
+            fuel.put(w);
+            well_known.put(w);
+            postponed.put(w);
+            class_types_by_args.put(w);
+            errored.put(w);
+            value_params.put(w);
+            bounds.put(w);
+            known.put(w);
+            run_time_only.put(w);
+            hidden.put(w);
+            proved.put(w);
+            fold_work.put(w);
+            release.put(w);
+            type_bases.put(w);
+            alias_subject.put(w);
+            class_type_eqs.put(w);
+            unfolds_left.put(w);
+            delta.put(w);
+            open_module.put(w);
+        }
+
+        fn get(r: &mut R) -> Option<Globals> {
+            let mut g = Globals::new();
+            g.defs = Persist::get(r)?;
+            g.tys = Persist::get(r)?;
+            g.cons = Persist::get(r)?;
+            g.metas = Persist::get(r)?;
+            g.meta_origins = Persist::get(r)?;
+            g.meta_scopes = Persist::get(r)?;
+            g.op_metas = Persist::get(r)?;
+            g.fuel = Persist::get(r)?;
+            g.well_known = Persist::get(r)?;
+            g.postponed = Persist::get(r)?;
+            g.class_types_by_args = Persist::get(r)?;
+            g.errored = Persist::get(r)?;
+            g.value_params = Persist::get(r)?;
+            g.bounds = Persist::get(r)?;
+            g.known = Persist::get(r)?;
+            g.run_time_only = Persist::get(r)?;
+            g.hidden = Persist::get(r)?;
+            g.proved = Persist::get(r)?;
+            g.fold_work = Persist::get(r)?;
+            g.release = Persist::get(r)?;
+            g.type_bases = Persist::get(r)?;
+            g.alias_subject = Persist::get(r)?;
+            g.class_type_eqs = Persist::get(r)?;
+            g.unfolds_left = Persist::get(r)?;
+            g.delta = Persist::get(r)?;
+            g.open_module = Persist::get(r)?;
+            Some(g)
+        }
+    }
+}

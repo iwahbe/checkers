@@ -303,3 +303,5 @@ pub struct Token {
     /// list literal (#526).
     pub space_before: bool,
 }
+
+crate::persist_enum!(Op { Dot, Mul, Div, Rem, Add, Sub, Concat, Cons, EqEq, Ne, Lt, Le, Gt, Ge, And, Or, Implies, Dollar });

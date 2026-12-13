@@ -1729,3 +1729,23 @@ fn rebuild(t: &Tm, depth: usize, var: &dyn Fn(usize, usize) -> Tm, lvl: &dyn Fn(
         _ => t.map_sub(|x, n| rebuild(x, depth + n, var, lvl)),
     }
 }
+
+impl PatState {
+    /// Whether no `match` is being compiled: the state between modules.
+    pub fn is_initial(&self) -> bool {
+        let PatState { roots, frames, missing, bad, dropped, uncovered, reached, reached_rows, leaves, unreached, bodies, facts_before, as_if } = self;
+        roots.is_empty()
+            && frames.is_empty()
+            && missing.is_empty()
+            && !bad
+            && dropped.is_empty()
+            && uncovered.is_empty()
+            && reached.is_empty()
+            && reached_rows.is_empty()
+            && leaves.is_empty()
+            && !unreached
+            && bodies.is_empty()
+            && *facts_before == 0
+            && as_if.is_none()
+    }
+}
