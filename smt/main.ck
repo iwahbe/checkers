@@ -44,24 +44,18 @@ import solve (Valid, Invalid, Unknown)
 let USAGE = "usage: main [-in] < QUERY\n       main parse < QUERY\n       main clauses < QUERY\n       main why < QUERY\n       main roundtrip DIR...\n       main reserved\n       main compare [--z3 PROGRAM] [--baseline FILE] [--changed FILE] [--save FILE] DIR\n       main models [--terminating] [--z3 PROGRAM] DIR...\n       main model [--terminating] QUERY ANSWER"
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
-    match texts args
-        Ok text -> command text sys
-        Err b   ->
+    match traverse text args
+        Ok texts -> command texts sys
+        Err b    ->
             do
                 terminal.eprint_line ("main: the argument " ++ string.debug b ++ " isn't UTF-8") sys.term
                 pure (Failure 2)
 
-# Each argument as text, or `Err b` with the first, `b`, that isn't UTF-8.
-fn texts args -> r : args~List Bytes, r~Result Bytes (List String)
-    match args
-        []        -> Ok []
-        b :: rest ->
-            match string.from_utf8 b
-                None   -> Err b
-                Some s ->
-                    match texts rest
-                        Ok ss -> Ok (s :: ss)
-                        Err e -> Err e
+# An argument as text, or `Err b` if it, `b`, isn't UTF-8.
+fn text b -> r : b~Bytes, r~Result Bytes String
+    match string.from_utf8 b
+        None   -> Err b
+        Some s -> Ok s
 
 fn command args sys -> code : args~List String, sys~System, code~Io ExitCode
     match args
