@@ -1009,7 +1009,7 @@ lemma v6_back bs zone : bs~List U8, len bs == 16, zone~U32
                             have element_hex (a * 256 + b) (':' :: groups_onto more z)
                         _              -> auto
                 Some (s, l) ->
-                    let h = the (List U8) (take (2 * s) bs)
+                    let h = take (2 * s) bs
                     let tl = drop (2 * (s + l)) bs
                     let t = groups_onto tl z
                     have zero_run bs (Some (s, l))
