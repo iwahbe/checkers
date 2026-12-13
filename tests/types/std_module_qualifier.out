@@ -1,0 +1,36 @@
+error[E0204]: unknown name `list`
+ --> std_module_qualifier.ck:7:5
+  |
+7 |     list.size s
+  |     ^^^^ not found
+  = help: `list` is a standard library module; add `import std.collection.list`
+
+error[E0204]: unknown name `array`
+  --> std_module_qualifier.ck:10:5
+   |
+10 |     array.size xs
+   |     ^^^^^ not found
+   = help: `array` is a standard library module; add `import std.collection.array`
+
+error[E0204]: unknown name `map`
+  --> std_module_qualifier.ck:13:5
+   |
+13 |     map.size xs
+   |     ^^^ not found
+   = help: `map` is a standard library module; add `import std.collection.map`
+
+error[E0204]: unknown name `set`
+  --> std_module_qualifier.ck:16:5
+   |
+16 |     set.size xs
+   |     ^^^ not found
+   = help: `set` is a standard library module; add `import std.collection.set`
+
+error[E0204]: unknown name `string`
+  --> std_module_qualifier.ck:19:5
+   |
+19 |     string.from_chars []
+   |     ^^^^^^ not found
+   = help: `string` is a standard library module; add `import std.string`
+
+std_module_qualifier.ck: 5 errors, 0 warnings
