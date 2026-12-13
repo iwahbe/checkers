@@ -69,6 +69,8 @@ pub fn run_main(desc: &str, invoke: Invoke, debug: u64, main: W, owner: u32, arg
     TRACK.store(track, std::sync::atomic::Ordering::Relaxed);
     let count_allocated = std::env::var_os("CHECKERS_ALLOCATED").is_some();
     COUNT_ALLOCATED.store(count_allocated, std::sync::atomic::Ordering::Relaxed);
+    let count_atomics = std::env::var_os("CHECKERS_RC_ATOMICS").is_some();
+    crate::word::COUNT_ATOMICS.store(count_atomics, std::sync::atomic::Ordering::Relaxed);
     crate::behav::start_pool(threads);
     // The arguments' bytes as the operating system gives them (§13.4).
     let argv = list(args.iter().map(|a| new_bytes(a)).collect());
@@ -89,6 +91,9 @@ pub fn run_main(desc: &str, invoke: Invoke, debug: u64, main: W, owner: u32, arg
     }
     if count_allocated {
         eprintln!("checkers runtime: {} bytes allocated", ALLOCATED.load(std::sync::atomic::Ordering::Relaxed));
+    }
+    if count_atomics {
+        eprintln!("checkers runtime: {} atomic count updates", crate::word::ATOMICS.load(std::sync::atomic::Ordering::Relaxed));
     }
     code
 }

@@ -34,6 +34,7 @@ const IGNORED: &[&str] = &[
 /// them, every build is done afresh and none is kept.
 const SHOW_WORK: &[&str] = &[
     "CHECKERS_NATIVE_DUMP",
+    "CHECKERS_RC_ATOMICS",
     "CHECKERS_SMT_DUMP",
     "CHECKERS_SMT_TIME",
     "CHECKERS_KNOWN_TRACE",
