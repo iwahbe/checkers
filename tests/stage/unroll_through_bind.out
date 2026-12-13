@@ -1,21 +1,20 @@
-fn sum lo n sched x =
-    if n <= 1
-        let x1 = lo * n
-        fork sched (Applicative Io.pure x1) x
+fn count n term x =
+    if n == 0
+        0
     else
-        let x1 = n / 2
-        let x2 = sum lo x1 sched x
-        let x3 = lo + x1
-        let x4 = n - x1
-        let x5 = sum x3 x4 sched x
-        let x6 = (x2, x5)
-        let x7 = join x6
-        fork sched (Monad Io.bind x7 (\y -> let z = y.0; let w = y.1; Applicative Io.pure (z + w))) x
+        let x1 = print_line "step" term x
+        let x2 = n - 1
+        let x3 = count x2 term x
+        x3 + n
 
 fn main args sys x =
     match sys
         System term fs env proc net clock sched ->
-            let x1 = let y = let y = fork sched (Applicative Io.pure _ 1) x; let z = fork sched (Applicative Io.pure _ 2) x; let w = (y, z); let x1 = join w; fork sched (Monad Io.bind x1 (\y1 -> let z1 = y1.0; let w1 = y1.1; Applicative Io.pure (z1 + w1))) x; let z = let z = fork sched (Applicative Io.pure _ 3) x; let w = fork sched (Applicative Io.pure _ 4) x; let x1 = (z, w); let y1 = join x1; fork sched (Monad Io.bind y1 (\z1 -> let w1 = z1.0; let x2 = z1.1; Applicative Io.pure (w1 + x2))) x; let w = (y, z); let x1 = join w; fork sched (Monad Io.bind x1 (\y1 -> let z1 = y1.0; let w1 = y1.1; Applicative Io.pure (z1 + w1))) x
-            let x2 = join x1 x
-            Success
+            let x1 = let y = print_line "step" term x; let z = let z = print_line "step" term x; let w = let w = print_line "step" term x; let x1 = 0; x1 + 1; w + 2; z + 3
+            let x2 = print_line "counted" term x
+            let x3 = print_line "twice" term x
+            if x1 == 6
+                Success
+            else
+                Failure 1
 

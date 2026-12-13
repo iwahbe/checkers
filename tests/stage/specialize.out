@@ -19,13 +19,7 @@ fn main args sys x =
     Success
 
 fn count[c = 32] src i =
-    if i == (len src)
-        0
-    else
-        if src[i] == 32
-            1 + (count[c = 32] src (i + 1))
-        else
-            count[c = 32] src (i + 1)
+    count 32 src i
 
 fn count[c = 10, i = 0] src =
     if 0 == (len src)
@@ -37,11 +31,5 @@ fn count[c = 10, i = 0] src =
             count[c = 10] src 1
 
 fn count[c = 10] src i =
-    if i == (len src)
-        0
-    else
-        if src[i] == 10
-            1 + (count[c = 10] src (i + 1))
-        else
-            count[c = 10] src (i + 1)
+    count 10 src i
 

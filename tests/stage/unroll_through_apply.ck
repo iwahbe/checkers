@@ -1,15 +1,16 @@
 module unroll_through_apply
 
-# The copy of `apply` made for a known function (`\m -> count (n - 1) m + n`,
-# which captures `n`) is called with `n` known: it runs its code in place,
-# so `n - 1` reaches the calls of `count` in it, and `count 3 x` unrolls by
-# `decreasing n` (SPEC §8.9).
+# The copy of `apply` made for a known function (`\m -> count (n - 1) m + n`)
+# is called with the variable it captures, `n`, known: that value is known
+# in the copy, and smaller at each step (3, 2, 1), so the recursion through
+# `apply`'s copies ends, and `count 3 x`, which steps once per call, unrolls
+# (SPEC §8.9).
 
 fn apply f x -> y : f~(Int -> Int), x~Int, y~Int
     let a = f x
-    let b = f (x + 1)
-    let c = f (x + 2)
-    a * b + b * c + c * a
+    let b = a * a + x * a + a - x * x
+    let c = b * b + a * b + b - a * a
+    c * c + b * c + c - b * b
 
 fn count n x -> y : n~Nat, x~Int, y~Int
     decreasing n

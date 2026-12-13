@@ -1,36 +1,21 @@
 fn apply f x =
     let x1 = f x
-    let x2 = f (x + 1)
-    let x3 = f (x + 2)
-    ((x1 * x2) + (x2 * x3)) + (x3 * x1)
+    let x2 = (((x1 * x1) + (x * x1)) + x1) - (x * x)
+    let x3 = (((x2 * x2) + (x1 * x2)) + x2) - (x1 * x1)
+    (((x3 * x3) + (x2 * x3)) + x3) - (x2 * x2)
 
 fn count n x =
     if n == 0
         x
     else
         let x1 = (count (n - 1) x) + n
-        let x2 = let y = x + 1; (count (n - 1) y) + n
-        let x3 = let y = x + 2; (count (n - 1) y) + n
-        ((x1 * x2) + (x2 * x3)) + (x3 * x1)
+        let x2 = (((x1 * x1) + (x * x1)) + x1) - (x * x)
+        let x3 = (((x2 * x2) + (x1 * x2)) + x2) - (x1 * x1)
+        (((x3 * x3) + (x2 * x3)) + x3) - (x2 * x2)
 
 fn three x =
-    let x1 = (count[n = 2] x) + 3
-    let x2 = let y = x + 1; (count[n = 2] y) + 3
-    let x3 = let y = x + 2; (count[n = 2] y) + 3
-    ((x1 * x2) + (x2 * x3)) + (x3 * x1)
-
-fn count[n = 2] x =
-    let x1 = (count[n = 1] x) + 2
-    let x2 = let y = x + 1; (count[n = 1] y) + 2
-    let x3 = let y = x + 2; (count[n = 1] y) + 2
-    ((x1 * x2) + (x2 * x3)) + (x3 * x1)
-
-fn count[n = 1] x =
-    let x1 = (count[n = 0] x) + 1
-    let x2 = let y = x + 1; (count[n = 0] y) + 1
-    let x3 = let y = x + 2; (count[n = 0] y) + 1
-    ((x1 * x2) + (x2 * x3)) + (x3 * x1)
-
-fn count[n = 0] x =
-    x
+    let x1 = (let y = (let y = x + 1; let z = (((y * y) + (x * y)) + y) - (x * x); let w = (((z * z) + (y * z)) + z) - (y * y); (((w * w) + (z * w)) + w) - (z * z)) + 2; let z = (((y * y) + (x * y)) + y) - (x * x); let w = (((z * z) + (y * z)) + z) - (y * y); (((w * w) + (z * w)) + w) - (z * z)) + 3
+    let x2 = (((x1 * x1) + (x * x1)) + x1) - (x * x)
+    let x3 = (((x2 * x2) + (x1 * x2)) + x2) - (x1 * x1)
+    (((x3 * x3) + (x2 * x3)) + x3) - (x2 * x2)
 

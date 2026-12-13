@@ -681,6 +681,9 @@ pub struct Program {
     pub in_place: HashMap<u32, Arc<Ir>>,
     /// Each definition's code as `in_place`'s inlining rewrites it.
     pub in_place_inlined: HashMap<u32, Arc<Ir>>,
+    /// Each function's code folded with no copies made, for whether a
+    /// copy of it pays (`Lowerer::pays`).
+    pub general_folded: HashMap<u32, Arc<Ir>>,
     /// Definitions given a function and not lowered yet.
     pub wanted: Vec<u32>,
     /// Functions' copies specialized to known instances' dictionaries
@@ -802,6 +805,7 @@ impl Program {
             inlined: HashMap::new(),
             in_place: HashMap::new(),
             in_place_inlined: HashMap::new(),
+            general_folded: HashMap::new(),
             wanted: Vec::new(),
             workers: HashMap::new(),
             borrowed: HashMap::new(),
@@ -1193,6 +1197,32 @@ impl Lowerer<'_, '_> {
             };
             folder.fold_def_of(owner, &ir, specs, &mut copy, &arity)
         };
+        // A release build unrolls only where it pays, and only a linear
+        // recursion (§8.9 *Unrolling*): a copy made at a step of recursion
+        // whose values change nothing folding does (`pays`) is the call of
+        // the general function; a step of a recursion that some path
+        // through this code steps twice calls the general function.
+        let release = {
+            let t = self.p.specs.borrow();
+            t.for_values && !t.limited && !t.frozen
+        };
+        let mut out = out;
+        if release {
+            let at_step = self.p.specs.borrow().made_at_step(d);
+            let rewritten = if at_step && !self.pays(d, &out) {
+                Some(crate::native::spec::unfolded(&Ir::Global(DefId(d)), &self.p.specs.borrow()))
+            } else {
+                crate::native::spec::linear_only(&out, d, &self.p.specs.borrow())
+            };
+            if let Some(r) = rewritten {
+                out = Arc::new(r);
+                // The copies the code no longer calls aren't compiled; the
+                // general functions it calls now are.
+                let mut gs = Vec::new();
+                globals_in(&out, &mut gs);
+                made = gs.into_iter().map(|g| g.0).collect();
+            }
+        }
         if !made.is_empty() {
             self.erase(&made);
         }
@@ -1213,6 +1243,37 @@ impl Lowerer<'_, '_> {
             self.check_residual(d, &out, &kept);
         }
         out
+    }
+
+    /// Whether copy `d`, made where a call was folded, pays (§8.9
+    /// *Unrolling*): its folded code `out` differs from the code of the
+    /// function it copies, folded with nothing known and then given the
+    /// values put in. That is, knowing the values computed an operation,
+    /// decided a `match`, or resolved a call. Calls of copies count as the
+    /// calls they replace (`spec::unfolded`), in both.
+    fn pays(&mut self, d: u32, out: &Ir) -> bool {
+        let Some(crate::native::spec::Copy { body: crate::native::spec::Body::Folded { from, put, .. }, .. }) = self.p.specs.borrow().copy(d).cloned() else {
+            return true;
+        };
+        let general = match self.p.general_folded.get(&from) {
+            Some(c) => c.clone(),
+            None => {
+                let Some(ir) = self.inliner(|i| i.definition(from)) else { return true };
+                let g = self.g;
+                let measures = self.measures.get_or_insert_with(|| crate::native::fold::Folder::new(g));
+                let (code, specs, defs) = (&self.p.code, &self.p.specs, &self.p.defs);
+                let arity = |d: u32| code_arity(code, defs, d);
+                let c = measures.fold_def(&ir, specs, &mut |_, _, _| None, &arity);
+                self.p.general_folded.insert(from, c.clone());
+                c
+            }
+        };
+        if lams(&general).0 < put.len() {
+            return true;
+        }
+        let specs = self.p.specs.borrow();
+        let show = |ir: &Ir| crate::native::ir::show_code(self.g, &crate::native::spec::unfolded(ir, &specs), &mut Vec::new(), 0);
+        show(&crate::native::spec::put_in_code(&general, &put)) != show(out)
     }
 
     fn check_residual(&mut self, d: u32, ir: &Ir, kept: &[(Arc<Ir>, crate::native::fold::Kept)]) {
