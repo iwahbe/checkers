@@ -3776,13 +3776,14 @@ impl Elab {
                             self.insert(cx, t, ty)
                         }
                         None => {
-                            let mut d = Diagnostic::error(
-                                "E0206",
-                                format!("module `{m}` has no export named `{}`", name.name),
-                                name.span,
-                            );
+                            let written = self.mark_written(&self.cur, &name.name, cx.type_pos, &[]);
+                            let mut d = Diagnostic::error("E0206", format!("module `{m}` has no export named `{written}`"), name.span);
                             if self.declares_privately(&m, &name.name) {
                                 d = self.private_help(d, &self.cur, &m, &name.name);
+                            } else if let Some(s) = self.resolve(&name.name, cx.type_pos) {
+                                // In scope without the module's name: the
+                                // prelude's, or imported.
+                                d = d.with_help(format!("`{}` is in scope here without a module's name", self.named_sym(s)));
                             }
                             self.err(d);
                             (Tm::Error, Val::Error)
