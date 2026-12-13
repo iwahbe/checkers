@@ -17,8 +17,8 @@ export enum Bool
     False
     True
 
-# The type with one value, `()`.
-export type Unit = u~()
+# The type with one value: `()`, which is `Unit`, as a type and a value.
+export record Unit
 
 # A value of type `a`, or nothing.
 export enum Option a : a~Type

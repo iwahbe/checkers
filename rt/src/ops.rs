@@ -915,6 +915,11 @@ impl<'a> Shower<'a> {
         }
         // A plain product, flat (§14): by its constructor, its last field
         // the rest of the words where that is laid out in place.
+        if let Some(c) = info.flat.filter(|c| w == UNIT && pg.cons[*c as usize].arity == 0) {
+            // With no fields: the word `()` is, shown by its name.
+            self.out.push_str(&pg.cons[c as usize].name);
+            return true;
+        }
         if let Some(c) = info.flat.filter(|_| is_kind(w, K_TUPLE)) {
             let ci = &pg.cons[c as usize];
             let (nf, n) = (ci.arity - ci.np, nfields(w));

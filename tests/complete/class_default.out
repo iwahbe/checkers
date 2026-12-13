@@ -17,6 +17,7 @@ replaces 7:15-7:15
   Some               constructor     Some x : x~a  (of `Option`)
   String             constructor     export record String  (documented)
   True               constructor     True  (of `Bool`)
+  Unit               constructor     export record Unit  (documented)
   View               constructor     export record View s  (documented)
   add                function        fn add x y -> r : x~a, y~a, r~a
   all                function        export transparent fn all p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Bool  (documented)

@@ -488,7 +488,7 @@ impl U<'_> {
                     out.insert(l);
                 }
             }
-            Tm::Var(_) | Tm::Lit(_) | Tm::Known(_) | Tm::Def(_) | Tm::Con(_) | Tm::Univ(_) | Tm::TyCon(_) | Tm::Error | Tm::Unit | Tm::UnitTy => {}
+            Tm::Var(_) | Tm::Lit(_) | Tm::Known(_) | Tm::Def(_) | Tm::Con(_) | Tm::Univ(_) | Tm::TyCon(_) | Tm::Error => {}
             Tm::ConApp(_, v) => v.iter().for_each(|x| self.carried_into(x, depth, out)),
             Tm::Field(x, _, _, _) => self.carried_into(x, depth, out),
             Tm::Let(_, _, _, v, b) => {

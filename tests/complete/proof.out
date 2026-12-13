@@ -9,6 +9,7 @@ replaces 11:26-11:26
   match              keyword         
   length_nonneg      lemma           lemma length_nonneg xs : xs~List Int
   twice              lemma           lemma twice xs : xs~List Int  (documented)
+  Unit               constructor     export record Unit  (documented)
   Cons               constructor     Cons x xs : x~a, xs~List a  (of `List`)
   Err                constructor     Err x : x~e  (of `Result`)
   False              constructor     False  (of `Bool`)
@@ -136,6 +137,7 @@ replaces 23:9-23:9
   first              lemma           lemma first n : n~Nat  (documented)
   length_nonneg      lemma           lemma length_nonneg xs : xs~List Int
   twice              lemma           lemma twice xs : xs~List Int  (documented)
+  Unit               constructor     export record Unit  (documented)
   Cons               constructor     Cons x xs : x~a, xs~List a  (of `List`)
   Err                constructor     Err x : x~e  (of `Result`)
   False              constructor     False  (of `Bool`)

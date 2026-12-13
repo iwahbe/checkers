@@ -479,8 +479,7 @@ impl<'g> Evaluator<'g> {
         let root = root?;
         let k = Arc::new(r.b.finish());
         Some(match k.node(root) {
-            Node::Unit | Node::Erased => Tm::Unit,
-            Node::Con(..) | Node::Tuple(_) | Node::Array(..) | Node::Closure(_) | Node::Pap(_) => Tm::Known(crate::known::Value::new(k, root)),
+            Node::Unit | Node::Erased | Node::Con(..) | Node::Tuple(_) | Node::Array(..) | Node::Closure(_) | Node::Pap(_) => Tm::Known(crate::known::Value::new(k, root)),
             _ => Tm::Lit(k.lit(root)?),
         })
     }
@@ -636,6 +635,10 @@ impl Reifier<'_, '_> {
                         Some(u) => Step::Parts(Make::Same, vec![(v, Some(self.intern(u)))]),
                         None => Step::Parts(Make::Same, vec![(v, None)]),
                     });
+                }
+                // A plain product with no fields: `()`'s word (§14).
+                Tm::TyConApp(id, _) if v == w::UNIT && g.plain_con(id).is_some_and(|c| g.cons[c.0 as usize].fields.is_empty()) => {
+                    return Some(Step::Leaf(Node::Con(g.plain_con(id).expect("a plain product"), Box::new([]))));
                 }
                 // A plain product, flat (§14): its fields, the last the rest
                 // of its words where that is laid out in place (a new

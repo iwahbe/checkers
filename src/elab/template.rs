@@ -117,7 +117,7 @@ impl Elab {
             lvl += 1;
         }
         let Val::TyCon(id, _) = ty else { return };
-        if !self.instances.contains_key(&(class, HeadKey::Ty(id))) {
+        if !self.instances.contains_key(&(class, id)) {
             return;
         }
         let x = unparen(self.src_text(arg.span).trim());
@@ -249,8 +249,7 @@ impl Elab {
         let has = |k: HeadKey| self.instances.contains_key(&(class, k));
         match self.force(ty) {
             Val::Neutral(Head::Meta(_), _) => true,
-            Val::TyCon(id, _) => has(HeadKey::Ty(id)),
-            Val::UnitTy => has(HeadKey::Unit),
+            Val::TyCon(id, _) => has(id),
             t @ Val::Neutral(..) => {
                 // A type parameter: a dictionary of `Template` for it.
                 let tq = format!("{:?}", quote(&self.g, cx.lvl(), &t));

@@ -42,4 +42,5 @@ replaces 14:9-14:9
   Some               constructor     Some x : x~a  (of `Option`)
   String             constructor     export record String  (documented)
   True               constructor     True  (of `Bool`)
+  Unit               constructor     export record Unit  (documented)
   View               constructor     export record View s  (documented)

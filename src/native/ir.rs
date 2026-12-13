@@ -219,14 +219,14 @@ impl<'g> Compiler<'g> {
             // A constructor without arguments is the value it builds; one
             // stored as its one kept field (#170), used as a function,
             // returns that argument.
-            Tm::Con(c) if self.g.arity_con(*c) == 0 => Ir::Con(*c, Vec::new()),
             // A plain product's constructor as a function: the flat
-            // object of its fields (§14).
+            // object of its fields (§14); with no fields, `()`'s word.
             Tm::Con(c) if self.g.is_plain_con(*c) => {
                 let nf = self.g.cons[c.0 as usize].fields.len();
                 let body = self.flat((0..nf).map(|i| Arc::new(Ir::Var(nf - 1 - i))).collect());
                 (0..self.g.arity_con(*c)).fold(body, |b, _| Ir::Lam(self.owner, Arc::new(b)))
             }
+            Tm::Con(c) if self.g.arity_con(*c) == 0 => Ir::Con(*c, Vec::new()),
             Tm::Con(c) => match self.g.unboxed_field(*c) {
                 Some(k) => {
                     let np = self.g.arity_ty(self.g.cons[c.0 as usize].ty);
@@ -236,7 +236,7 @@ impl<'g> Compiler<'g> {
                 }
                 None => Ir::ConFn(*c),
             },
-            Tm::TyCon(_) | Tm::Univ(_) | Tm::Pi(..) | Tm::UnitTy | Tm::TyConApp(..) | Tm::Meta(_) => Ir::Erased,
+            Tm::TyCon(_) | Tm::Univ(_) | Tm::Pi(..) | Tm::TyConApp(..) | Tm::Meta(_) => Ir::Erased,
             Tm::Lam(_, _, _, b) => Ir::Lam(self.owner, self.under(1).compile(b)),
             Tm::App(..) => {
                 if let Some(direct) = known_instance(self.g, t) {
@@ -433,7 +433,6 @@ impl<'g> Compiler<'g> {
             Tm::Let(_, _, _, _, b) => Ir::Let(Arc::new(Ir::Erased), self.under(1).compile(b)),
             Tm::Lit(l) => Ir::Lit(lit_value(l)),
             Tm::Known(k) => self.known(k),
-            Tm::Unit => Ir::Tuple(Vec::new()),
             // A tuple is a flat object at run time (§14): `Pair x (Pair y
             // z)` is `(x, y, z)`, its `second` the parts after the first.
             Tm::ConApp(c, args) if self.g.is_plain_con(*c) => {
@@ -741,6 +740,8 @@ impl<'g> Compiler<'g> {
                 Node::Tuple(xs) if xs.is_empty() => out.add(SNode::Word(w::UNIT)),
                 Node::Tuple(xs) => out.tuple(xs.iter().map(|p| at[p]).collect()),
                 Node::Array(l, xs) => out.add(SNode::Array { layout: *l, elems: xs.iter().map(|p| at[p]).collect() }),
+                // A plain product: its words, flat; with no fields, `()`'s word.
+                Node::Con(c, xs) if self.g.is_plain_con(*c) && xs.is_empty() => out.add(SNode::Word(w::UNIT)),
                 Node::Con(c, xs) if self.g.is_plain_con(*c) => out.tuple(xs.iter().map(|p| at[p]).collect()),
                 Node::Con(c, xs) => {
                     let ci = &self.g.cons[c.0 as usize];

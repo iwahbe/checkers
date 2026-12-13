@@ -155,8 +155,7 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
 /// The term a value read back stands for: as `reify` makes one.
 fn term_of(k: Arc<Known>, root: u32) -> Option<Tm> {
     Some(match k.node(root) {
-        Node::Unit | Node::Erased => Tm::Unit,
-        Node::Con(..) | Node::Tuple(_) | Node::Array(..) | Node::Closure(_) | Node::Pap(_) => Tm::Known(Value::new(k, root)),
+        Node::Unit | Node::Erased | Node::Con(..) | Node::Tuple(_) | Node::Array(..) | Node::Closure(_) | Node::Pap(_) => Tm::Known(Value::new(k, root)),
         _ => Tm::Lit(k.lit(root)?),
     })
 }
@@ -890,7 +889,7 @@ impl KnownCache {
         let (k, root) = match value {
             Tm::Known(v) => (v.graph.clone(), v.id),
             Tm::Lit(l) => Known::of_lit(l),
-            Tm::Unit => {
+            Tm::ConApp(c, v) if v.is_empty() && Some(*c) == g.well_known.unit_con => {
                 let mut b = Builder::default();
                 let r = b.add(Node::Unit);
                 (Arc::new(b.finish()), r)
@@ -1028,8 +1027,6 @@ impl KnownCache {
                 }
             }
             Tm::Lit(l) => tok(out, &lit_token(l)),
-            Tm::Unit => tok(out, "U0"),
-            Tm::UnitTy => tok(out, "Y0"),
             Tm::Field(x, c, i, _) => {
                 tok(out, &format!("F{i}"));
                 tok(out, &self.con_name(g, c.0));
@@ -1143,8 +1140,6 @@ impl KnownCache {
                     "v" => Tm::Var(count(rest)?),
                     "u" => Tm::Univ(rest.parse().ok()?),
                     "n" | "N" | "s" | "y" => Tm::Lit(read_lit(t)?),
-                    "U" if rest == "0" => Tm::Unit,
-                    "Y" if rest == "0" => Tm::UnitTy,
                     "F" => {
                         let c = con(self, toks.next()?)?;
                         Tm::Field(Rc::new(self.read_tm(g, toks)?), c, count(rest)?, crate::core::Pos::NONE)
@@ -1560,7 +1555,7 @@ fn closed(g: &Globals, v: &Val) -> bool {
                 env(&mut todo, &c.env);
             }
             Val::TyCon(_, xs) | Val::Con(_, xs) => todo.extend(xs.iter().cloned()),
-            Val::Univ(_) | Val::Lit(_) | Val::Known(_) | Val::Error | Val::UnitTy | Val::Unit => {}
+            Val::Univ(_) | Val::Lit(_) | Val::Known(_) | Val::Error => {}
         }
     }
     true

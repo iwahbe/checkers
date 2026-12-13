@@ -43,6 +43,8 @@ const BOOL_FALSE: &str = "$False";
 /// `std.core`'s `Pair`, as a tuple pattern takes a value apart (§9.5):
 /// a name no module can shadow.
 const TUPLE_PAIR: &str = "$Pair";
+/// `std.core`'s `Unit`, as `()` matches it (§9.5).
+const UNIT_CON: &str = "$Unit";
 
 /// The value a `match` takes apart: an expression, or an `if`'s
 /// condition, already checked to be a `Bool` (its term), with the
@@ -614,6 +616,8 @@ impl Elab {
             PatKind::Tuple(_) => Column::Tuple,
             PatKind::Con(..) if tuple.is_some() => Column::Tuple,
             PatKind::Unit => Column::Unit,
+            // `()` among `Unit` patterns.
+            PatKind::Con(..) if rows.iter().flat_map(|r| r.pats.iter()).any(|(o, p)| *o == occ && matches!(p.kind, PatKind::Unit)) => Column::Unit,
             PatKind::Lit(_) | PatKind::Neg(_) => Column::Lit,
             _ => match self.seq_column(cx, &rows, occ) {
                 // Literals among sequence patterns: the literals are tested
@@ -825,8 +829,8 @@ impl Elab {
         }
     }
 
-    /// `()` takes nothing apart: the value has type `()`, and every row with
-    /// `()` here matches it.
+    /// `()`, the pattern of `Unit`'s constructor (§9.5): every `()` at
+    /// `occ` becomes it, and the rows are compiled as constructors'.
     fn compile_unit(&mut self, cx: &mut Cx, rows: Vec<Row>, occ: usize, pat: &Pattern, expected: &Val, tail: bool) -> Tm {
         let ty = cx.ty_of(occ);
         let unit = self.unit();
@@ -834,14 +838,19 @@ impl Elab {
             self.pm.bad = true;
             return Tm::Error;
         }
+        let as_con = |span: Span| Pattern { kind: PatKind::Con(crate::syntax::ast::Ident { name: UNIT_CON.into(), span }, Vec::new()), span };
         let rows = rows
             .into_iter()
             .map(|mut r| {
-                r.pats.retain(|(o, p)| !(*o == occ && matches!(p.kind, PatKind::Unit)));
+                for (o, p) in r.pats.iter_mut() {
+                    if *o == occ && matches!(p.kind, PatKind::Unit) {
+                        *p = as_con(p.span);
+                    }
+                }
                 r
             })
             .collect();
-        self.compile(cx, rows, expected, tail)
+        self.compile_con(cx, rows, occ, &as_con(pat.span), expected, tail)
     }
 
     /// A tuple pattern (§9.5): every tuple pattern at `occ` becomes the
@@ -861,7 +870,7 @@ impl Elab {
             .min()
             .unwrap_or(ps.len());
         let ty = self.force(&cx.ty_of(occ));
-        if matches!(ty, Val::UnitTy) {
+        if crate::core::is_unit_ty(&self.g, &ty) {
             // `()` has no parts at all.
             self.pat_err(
                 Diagnostic::error("E0246", format!("this pattern has {n} parts, but `()` has none"), pat.span)
@@ -1087,6 +1096,7 @@ impl Elab {
             PatKind::Con(name, args) if name.name == BOOL_TRUE => Some((wk.true_con?, Some(args.clone()))),
             PatKind::Con(name, args) if name.name == BOOL_FALSE => Some((wk.false_con?, Some(args.clone()))),
             PatKind::Con(name, args) if name.name == TUPLE_PAIR => Some((wk.pair_con?, Some(args.clone()))),
+            PatKind::Con(name, args) if name.name == UNIT_CON => Some((wk.unit_con?, Some(args.clone()))),
             PatKind::Con(name, args) => match self.pattern_con(&name.name, hint) {
                 Some(c) => {
                     self.index_pattern(name.span, index::Target::Con(c));
@@ -1712,7 +1722,6 @@ fn same_at(t: &Tm, w: &Tm, k: usize, cut: usize) -> bool {
         (Tm::Lit(a), Tm::Lit(b)) => a == b,
         (Tm::App(f, a, i, _, _), Tm::App(g, b, j, _, _)) => i == j && same(f, g) && same(a, b),
         (Tm::Field(x, c, i, _), Tm::Field(y, d, j, _)) => c == d && i == j && same(x, y),
-        (Tm::UnitTy, Tm::UnitTy) | (Tm::Unit, Tm::Unit) => true,
         (Tm::ConApp(c, a), Tm::ConApp(d, b)) => c == d && all(a, b),
         (Tm::TyConApp(c, a), Tm::TyConApp(d, b)) => c == d && all(a, b),
         (Tm::PrimApp(p, a, _), Tm::PrimApp(q, b, _)) => p == q && all(a, b),

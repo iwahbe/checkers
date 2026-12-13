@@ -259,7 +259,7 @@ impl Elab {
             {
                 Tm::Lit(Lit::int(self.number(s)))
             }
-            (ExprKind::Lit(ast::Lit::Int(_)), Val::TyCon(..) | Val::UnitTy | Val::Pi(..)) => {
+            (ExprKind::Lit(ast::Lit::Int(_)), Val::TyCon(..) | Val::Pi(..)) => {
                 let shown = self.show_written(cx, expected);
                 self.err(
                     Diagnostic::error("E0201", format!("type mismatch: expected `{shown}`, found a number"), e.span)
@@ -402,7 +402,7 @@ impl Elab {
                 let parts = items.iter().map(|it| self.elab_type(cx, it)).collect();
                 crate::core::tuple_ty_tm(&self.g, parts)
             }
-            (ExprKind::Unit, Val::Univ(_)) => Tm::UnitTy,
+            (ExprKind::Unit, Val::Univ(_)) => crate::core::unit_ty_tm(&self.g),
             (ExprKind::Template(..), _) => self.elab_template(cx, e, Some(expected)).0,
             _ => {
                 // A dictionary (#615): its class's type constructor (M25) comes
@@ -646,9 +646,9 @@ impl Elab {
             ExprKind::Lit(l) => self.infer_lit(cx, l, e.span),
             ExprKind::Unit => {
                 if cx.type_pos {
-                    (Tm::UnitTy, Val::Univ(0))
+                    (crate::core::unit_ty_tm(&self.g), Val::Univ(0))
                 } else {
-                    (Tm::Unit, self.unit())
+                    (crate::core::unit_tm(&self.g), self.unit())
                 }
             }
             ExprKind::Tuple(items) => {
@@ -946,7 +946,7 @@ impl Elab {
                     } else {
                         self.admits.push(Admit { module: self.cur.clone(), span: e.span, what: format!("admit: {text}") });
                     }
-                    (Tm::Unit, self.unit())
+                    (crate::core::unit_tm(&self.g), self.unit())
                 }
                 None => {
                     self.err(Diagnostic::error("E0212", "`auto` and `admit` are only allowed in proofs", e.span));
@@ -989,13 +989,13 @@ impl Elab {
         if n == "__class_lemma" {
             // A class's lemma: assumed, each instance proving it (#615).
             if self.proof_goal.is_some() && self.cur_fn.is_some_and(|d| self.class_lemmas.contains(&d)) {
-                return (Tm::Unit, self.unit());
+                return (crate::core::unit_tm(&self.g), self.unit());
             }
         }
         if n == "__builtin" {
             // In a standard-library proof: an axiom about a primitive (#552).
             if self.stdlib_mode && self.proof_goal.is_some() {
-                return (Tm::Unit, self.unit());
+                return (crate::core::unit_tm(&self.g), self.unit());
             }
             self.err(Diagnostic::error("E0356", "`__builtin` bodies are only allowed in the standard library", span));
             return (Tm::Error, Val::Error);
@@ -1283,7 +1283,7 @@ impl Elab {
             at += 1;
         }
         let Val::TyCon(head, _) = self.force(&v) else { return None };
-        let inst = self.instances.get(&(layout.class, super::classes::HeadKey::Ty(head)))?.first()?;
+        let inst = self.instances.get(&(layout.class, head))?.first()?;
         let mine = *inst.members.get(&*self.g.defs[f.0 as usize].name)?;
         // The instance's `k`th explicit parameter.
         let mut ity = eval(&self.g, &crate::core::Env::new(), &self.g.defs[mine.0 as usize].ty);
@@ -3451,8 +3451,7 @@ impl Elab {
         let found = match &t {
             // A number's or a size's comparisons are built in (§5.3).
             Val::TyCon(id, _) if Some(*id) == self.g.well_known.int || Some(*id) == self.g.well_known.size => false,
-            Val::TyCon(id, _) => self.instances.contains_key(&(ctid, super::classes::HeadKey::Ty(*id))),
-            Val::UnitTy => self.instances.contains_key(&(ctid, super::classes::HeadKey::Unit)),
+            Val::TyCon(id, _) => self.instances.contains_key(&(ctid, *id)),
             Val::Neutral(Head::Meta(_), _) | Val::Error => false,
             // A class's type with the clause declared on it (#176).
             Val::Neutral(_, sp)
@@ -3940,7 +3939,7 @@ impl Elab {
                 // A number is never `Unit`; don't let unification decide that it is.
                 let numeric = self.default_if_numeric(&ty);
                 if numeric
-                    || (!matches!(self.force(&ty), Val::UnitTy)
+                    || (!crate::core::is_unit_ty(&self.g, &ty)
                         && unify(&self.g, cx.lvl(), &unit, &ty).is_err())
                 {
                     let shown = self.show_written(cx, &ty);
@@ -3956,7 +3955,7 @@ impl Elab {
                 cx.define("_", unit, v, Mult::Many);
                 let body = self.block_from(cx, rest, result, expected, tail);
                 cx.pop();
-                Tm::Let(Rc::from("_"), Mult::Many, Rc::new(Tm::UnitTy), Rc::new(t), Rc::new(body))
+                Tm::Let(Rc::from("_"), Mult::Many, Rc::new(crate::core::unit_ty_tm(&self.g)), Rc::new(t), Rc::new(body))
             }
 
         }

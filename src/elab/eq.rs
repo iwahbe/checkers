@@ -128,7 +128,7 @@ impl Elab {
     /// The declared `instance Eq` for type constructor `id`, if any.
     fn eq_instance(&self, id: TyId) -> Option<&super::classes::InstInfo> {
         let eq = self.eq_class()?;
-        self.instances.get(&(eq, super::classes::HeadKey::Ty(id)))?.first()
+        self.instances.get(&(eq, id))?.first()
     }
 
     /// Where `id` at `args` compares by its module's `instance Eq`: the
@@ -682,7 +682,7 @@ impl Elab {
         let mine: Vec<super::classes::InstInfo> =
             self.instances.iter().filter(|((c, _), _)| *c == eq).flat_map(|(_, v)| v.iter()).filter(|i| i.module == self.cur).cloned().collect();
         for inst in mine {
-            let Some(super::classes::InstPat::Head(super::classes::HeadKey::Ty(id), vs)) = inst.pats.first().cloned() else { continue };
+            let Some(super::classes::InstPat::Head(id, vs)) = inst.pats.first().cloned() else { continue };
             let (n, dicts, one_ctor) = {
                 let ti = &self.g.tys[id.0 as usize];
                 if ti.ctors.is_empty() {

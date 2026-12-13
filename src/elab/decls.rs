@@ -1013,10 +1013,6 @@ impl Elab {
                                 self.g.well_known.nat = Some(id);
                                 None
                             }
-                            "Unit" => {
-                                self.g.well_known.unit = Some(id);
-                                None
-                            }
                             "U8" => Some(Layout::U8),
                             "I8" => Some(Layout::I8),
                             "U16" => Some(Layout::U16),
@@ -1069,6 +1065,10 @@ impl Elab {
                 wk.true_con = ctors.get(1).copied();
             }
             ("std.core", "Int") => wk.int = Some(tid),
+            ("std.core", "Unit") => {
+                wk.unit = Some(tid);
+                wk.unit_con = ctors.first().copied();
+            }
             ("std.core", "Pair") => {
                 wk.pair = Some(tid);
                 wk.pair_con = ctors.first().copied();
@@ -2091,7 +2091,6 @@ impl Elab {
     fn type_has_values(&self, t: &Tm, env: &[bool], known: &mut BTreeSet<TypeInstance>, seen: &mut BTreeSet<TypeInstance>) -> bool {
         match t.spine().0 {
             Tm::Var(i) if matches!(t, Tm::Var(_)) => env.len().checked_sub(1 + i).and_then(|l| env.get(l)).copied().unwrap_or(true),
-            Tm::UnitTy => true,
             Tm::Pi(_, _, _, a, b, _) => {
                 let mut inner = env.to_vec();
                 inner.push(true);
@@ -3663,7 +3662,7 @@ impl Elab {
                         },
                     );
                     // A lemma returns `Unit`; its content is the `ensures` clause.
-                    let u = Tm::UnitTy;
+                    let u = crate::core::unit_ty_tm(&self.g);
                     let rv = self.eval(&sig.cx, &sig.result);
                     let uv = self.unit();
                     let _ = unify(&self.g, sig.cx.lvl(), &rv, &uv);

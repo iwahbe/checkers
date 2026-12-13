@@ -94,17 +94,16 @@ impl Elab {
     pub(super) fn types_apart(&self, a: &Val, b: &Val) -> bool {
         match (self.force(a), self.force(b)) {
             (Val::TyCon(i, xs), Val::TyCon(j, ys)) => i != j || xs.iter().zip(ys.iter()).any(|(x, y)| self.types_apart(x, y)),
-            (Val::UnitTy, Val::UnitTy) => false,
             (Val::Con(c, xs), Val::Con(d, ys)) => c != d || xs.iter().zip(ys.iter()).any(|(x, y)| self.types_apart(x, y)),
             (Val::Lit(x), Val::Lit(y)) => x != y,
             (Val::Pi(..), Val::Pi(..)) => false,
             // A number literal's type, not known yet, is a number's.
             (Val::Neutral(Head::Meta(m), _), t) | (t, Val::Neutral(Head::Meta(m), _)) if self.numeric_meta(m) => match t {
                 Val::TyCon(id, _) => Some(id) != self.g.well_known.int,
-                Val::UnitTy | Val::Pi(..) => true,
+                Val::Pi(..) => true,
                 _ => false,
             },
-            (Val::TyCon(..) | Val::UnitTy | Val::Pi(..), Val::TyCon(..) | Val::UnitTy | Val::Pi(..)) => true,
+            (Val::TyCon(..) | Val::Pi(..), Val::TyCon(..) | Val::Pi(..)) => true,
             _ => false,
         }
     }

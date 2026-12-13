@@ -3326,7 +3326,7 @@ impl Elab {
         match force_meta(&self.g, ty.clone()) {
             Val::Neutral(Head::Def(_), _) | Val::Neutral(Head::Prim(..), _) => {
                 let f = self.force(ty);
-                if matches!(f, Val::TyCon(..) | Val::UnitTy) {
+                if matches!(f, Val::TyCon(..)) {
                     return self.show_val(cx, &f);
                 }
                 self.show_val(cx, ty)
@@ -4567,7 +4567,7 @@ impl Elab {
         self.ty_val(self.g.well_known.array, vec![elem])
     }
     pub fn unit(&self) -> Val {
-        Val::UnitTy
+        crate::core::unit_ty(&self.g)
     }
 
     /// The module of an abstract type declared in another module: its
@@ -5247,7 +5247,6 @@ fn touches(t: &Tm, g: &Globals, defs: &HashSet<DefId>, tys: &HashSet<TyId>) -> b
     let con = |c: &ConId| tys.contains(&g.cons[c.0 as usize].ty);
     match t {
         Tm::Error => true,
-        Tm::UnitTy | Tm::Unit => false,
         Tm::Def(d) => defs.contains(d),
         Tm::TyCon(ty) => tys.contains(ty),
         Tm::Con(c) => con(c),

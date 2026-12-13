@@ -421,7 +421,6 @@ impl Elab {
     fn type_form(&self, v: &Val) -> Option<u8> {
         match v {
             Val::TyCon(..) => Some(0),
-            Val::UnitTy => Some(1),
             Val::Pi(..) => Some(2),
             Val::Univ(_) => Some(3),
             _ => None,

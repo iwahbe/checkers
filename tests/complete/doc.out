@@ -40,7 +40,7 @@ replaces 1:68-1:70
   U32                function        
   U64                function        
   U8                 function        
-  Unit               function        
+  Unit               constructor     
   View               constructor     
   add                function        
   add_zero           function        

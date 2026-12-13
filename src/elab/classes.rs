@@ -565,13 +565,9 @@ fn assoc_field_name(name: &str) -> String {
 /// on its parameters (#1272).
 pub type PendingClass = (String, Vec<String>, Vec<ClassMember>, Span, Vec<Expr>);
 
-/// The head of an instance's type.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum HeadKey {
-    Ty(TyId),
-    /// `()`, the unit type.
-    Unit,
-}
+/// The head of an instance's type: its type constructor (`()` is `Unit`,
+/// a tuple `Pair`, §9.5).
+pub type HeadKey = TyId;
 
 /// An instance's function with a signature of its own (#225): the class's
 /// signature at the instance, which it must refine.
@@ -2645,7 +2641,7 @@ impl Elab {
             ExprKind::Unit => true,
             ExprKind::Tuple(xs) => xs.is_empty(),
             ExprKind::Con(n) if !self.local_ty_params.contains_key(n) && !self.local_names.contains_key(n) => match self.resolve(n, true) {
-                Some(Sym::Def(d)) => matches!(&self.g.defs[d.0 as usize].body, Some(Tm::UnitTy)),
+                Some(Sym::Ty(t)) => Some(t) == self.g.well_known.unit,
                 _ => false,
             },
             _ => false,
@@ -3878,7 +3874,7 @@ impl Elab {
                     for (k, &(next, t)) in path.iter().enumerate().skip(1) {
                         let field = self.class_defs[&class].clauses.iter().find(|(u, ck, _)| *u == ty && *ck == next).map(|x| x.2).unwrap();
                         let dict = if k == 1 { Tm::Var(arity - 1 - (np + field)) } else { Tm::Field(Rc::new(at.clone()), con, field, crate::core::Pos::NONE) };
-                        let dict = Tm::App(Rc::new(dict), Rc::new(Tm::Unit), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE);
+                        let dict = Tm::App(Rc::new(dict), Rc::new(crate::core::unit_tm(&self.g)), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE);
                         con = self.g.tys[next.0 as usize].ctors[0];
                         at = Tm::Field(Rc::new(dict), con, t, crate::core::Pos::NONE);
                         class = next;
@@ -4298,16 +4294,20 @@ impl Elab {
                     pats.push(InstPat::Var(k));
                     continue;
                 }
-                ExprKind::Tuple(xs) if xs.is_empty() => HeadKey::Unit,
+                // `()` is `Unit` (§9.5).
+                ExprKind::Tuple(xs) if xs.is_empty() => match self.g.well_known.unit {
+                    Some(u) => u,
+                    None => return,
+                },
                 ExprKind::Tuple(xs) => {
                     let vs: Option<Vec<usize>> = xs.iter().map(pos).collect();
                     let Some(vs) = vs else { return };
                     let Some(pair) = self.g.well_known.pair else { return };
-                    pats.push(InstPat::Head(HeadKey::Ty(pair), vs));
+                    pats.push(InstPat::Head(pair, vs));
                     continue;
                 }
                 ExprKind::Con(n) => match self.resolve(n, true) {
-                    Some(Sym::Ty(t)) => HeadKey::Ty(t),
+                    Some(Sym::Ty(t)) => t,
                     Some(Sym::Def(_)) => {
                         self.err(
                             Diagnostic::error("E0281", format!("`instance {}` is for a type alias", p.text), head.span)
@@ -4329,10 +4329,7 @@ impl Elab {
         // before it (#145).
         let pkg = self.package_of(&self.cur);
         let class_pkg = self.package_of(&self.class_defs[&class].module);
-        let pkg_of = |e: &Self, k: &HeadKey| match k {
-            HeadKey::Ty(t) => e.package_of(&e.g.tys[t.0 as usize].module),
-            HeadKey::Unit => "std".to_string(),
-        };
+        let pkg_of = |e: &Self, t: &HeadKey| e.package_of(&e.g.tys[t.0 as usize].module);
         if pkg != class_pkg {
             let cname = self.named_ty(class);
             let cur = self.cur.clone();
@@ -4376,10 +4373,7 @@ impl Elab {
         let cdef = &self.class_defs[&class];
         let is_debug = cdef.module == "std.string" && cdef.name == "Debug";
         if is_debug {
-            let ty_module = match key {
-                HeadKey::Ty(t) => self.g.tys[t.0 as usize].module.to_string(),
-                HeadKey::Unit => "std.core".to_string(),
-            };
+            let ty_module = self.g.tys[key.0 as usize].module.to_string();
             let cur = self.cur.clone();
             let shown = self.mark_written(&cur, self.src_text(p.heads[0].span).trim(), true, &[]);
             let inst = self.mark_written(&cur, &p.text, true, &[]);
@@ -4446,7 +4440,7 @@ impl Elab {
                 self.calls.push(CallRec { caller: def, callee: *d, args: Vec::new(), same: Vec::new(), span: p.span, conds: Vec::new(), through: None });
             }
         }
-        if let (true, HeadKey::Ty(t), Some(f)) = (is_debug, key, members.get("debug")) {
+        if let (true, t, Some(f)) = (is_debug, key, members.get("debug")) {
             self.g.well_known.debug_insts.push((t, *f));
         }
         self.dicts_to_describe.push(def);
@@ -4470,7 +4464,7 @@ impl Elab {
             // names its parameters only.
             Val::TyCon(t, args) => {
                 let ti = &self.g.tys[t.0 as usize];
-                Shape::Known(HeadKey::Ty(t), args[..args.len().min(ti.params.len() - ti.dicts)].to_vec())
+                Shape::Known(t, args[..args.len().min(ti.params.len() - ti.dicts)].to_vec())
             }
             // A type constructor not applied to its last argument (`List`
             // for `Functor`, M25): `\y -> T … y`.
@@ -4488,7 +4482,7 @@ impl Elab {
                     {
                         let s = *self.g.ty_order(t).last().unwrap();
                         let kept = args.iter().enumerate().filter(|(k, _)| *k != s && !self.g.is_ty_dict(t, *k)).map(|(_, a)| a.clone()).collect();
-                        Shape::Known(HeadKey::Ty(t), kept)
+                        Shape::Known(t, kept)
                     }
                     // `\y -> ?m y`: not known yet (an unknown pruned of a
                     // `match` arm's locals).
@@ -4496,7 +4490,6 @@ impl Elab {
                     _ => Shape::Other,
                 }
             }
-            Val::UnitTy => Shape::Known(HeadKey::Unit, Vec::new()),
             Val::Neutral(Head::Meta(_), _) => Shape::Unknown,
             _ => Shape::Other,
         }
@@ -4740,7 +4733,7 @@ impl Elab {
                     continue;
                 }
                 let made = Tm::Field(Rc::new(t.clone()), con, *field, crate::core::Pos::NONE);
-                let held = Tm::App(Rc::new(made), Rc::new(Tm::Unit), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE);
+                let held = Tm::App(Rc::new(made), Rc::new(crate::core::unit_tm(&self.g)), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE);
                 out.push((*s, sts.clone(), held.clone()));
                 todo.push((*s, sts, held));
             }
@@ -4762,7 +4755,7 @@ impl Elab {
         let base = Val::Neutral(h.clone(), Rc::new(sp[..sp.len() - 1].to_vec()));
         // The field makes it when asked (`() -> D Name`).
         let made = Tm::Field(Rc::new(quote(&self.g, lvl, &base)), *c, *field, crate::core::Pos::NONE);
-        Some(Tm::App(Rc::new(made), Rc::new(Tm::Unit), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE))
+        Some(Tm::App(Rc::new(made), Rc::new(crate::core::unit_tm(&self.g)), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE))
     }
 
     /// The instances a request still waiting could mean, as written
@@ -4849,13 +4842,13 @@ impl Elab {
                     out.push((None, vec![v.clone()]));
                     continue;
                 }
-                ExprKind::Tuple(xs) if xs.is_empty() => HeadKey::Unit,
+                ExprKind::Tuple(xs) if xs.is_empty() => self.g.well_known.unit?,
                 ExprKind::Tuple(xs) => {
                     vars = xs.iter().filter_map(|x| if let ExprKind::Var(v) = &x.kind { Some(v.clone()) } else { None }).collect();
-                    HeadKey::Ty(self.g.well_known.pair?)
+                    self.g.well_known.pair?
                 }
                 ExprKind::Con(n) => match self.resolve(n, true) {
-                    Some(Sym::Ty(t)) => HeadKey::Ty(t),
+                    Some(Sym::Ty(t)) => t,
                     _ => return None,
                 },
                 _ => return None,
@@ -4880,8 +4873,7 @@ impl Elab {
             }
             let head = match key {
                 None => args.remove(0),
-                Some(HeadKey::Ty(t)) if self.g.arity_ty(*t) == args.len() => Val::TyCon(*t, args.into()),
-                Some(HeadKey::Unit) => Val::UnitTy,
+                Some(t) if self.g.arity_ty(*t) == args.len() => Val::TyCon(*t, args.into()),
                 _ => return false,
             };
             if unify(&self.g, r.lvl, ty, &head).is_err() {

@@ -1181,7 +1181,7 @@ impl Elab {
     /// `uncons` gives a rest structural recursion can't see is smaller.
     fn has_seq_instance(&self, id: TyId) -> bool {
         let Some(Sym::Ty(seq)) = self.modules.get("std.seq").and_then(|m| m.types.get("Seq")).copied() else { return false };
-        self.instances.contains_key(&(seq, super::classes::HeadKey::Ty(id)))
+        self.instances.contains_key(&(seq, id))
     }
 
     /// Is `inner` within `outer`? In a default an instance takes (#338),
