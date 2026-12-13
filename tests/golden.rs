@@ -75,6 +75,8 @@
 //!                         writes (with `--terminating`, but for `unmarked_*`): each assertion in
 //!                         the model of Z3's answer NAME.z3
 //!                         (written by `scripts/smt-model-answers.sh`, which asks Z3).
+//! tests/smt/args/not_utf8.out → what `smt/main.ck` writes for an argument that
+//!                         isn't UTF-8 (Unix only).
 //! site/*.md, README.md, the standard library's documentation → `checkers site`
 //!                         and `checkers doc` give no warnings: links resolve, code
 //!                         blocks compile and run (#642).
@@ -218,6 +220,12 @@ fn shown(out: &std::process::Output) -> String {
 
 /// Run `exe` with `args` and `stdin`.
 fn run_with(exe: &Path, args: &[&str], stdin: &[u8], dir: &Path) -> std::process::Output {
+    let args: Vec<&std::ffi::OsStr> = args.iter().map(std::ffi::OsStr::new).collect();
+    run_with_os(exe, &args, stdin, dir)
+}
+
+/// Run `exe` with `args`, which need not be UTF-8, and `stdin`.
+fn run_with_os(exe: &Path, args: &[&std::ffi::OsStr], stdin: &[u8], dir: &Path) -> std::process::Output {
     let mut child = std::process::Command::new(exe)
         .args(args)
         .env("CKC", env!("CARGO_BIN_EXE_ckc"))
@@ -1052,6 +1060,13 @@ fn smt_package(cases: &mut Cases, root: &'static Path, update: bool) {
         let none = run_with(&exe.0, &["models"], b"", root);
         let actual = format!("-- asked again\n{}-- can't run\n{}-- no directory\n{}", shown(&asked), shown(&unrun), shown(&none));
         compare(root, &root.join("tests/smt/models/z3.out"), &actual, update, &mut failures);
+        // An argument that isn't UTF-8 is an error, named in the message.
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let bad = run_with_os(&exe.0, &[std::ffi::OsStr::from_bytes(b"pa\xffrse")], b"", root);
+            compare(root, &root.join("tests/smt/args/not_utf8.out"), &shown(&bad), update, &mut failures);
+        }
         // The reader's reserved spellings are those scripts/reserved.py
         // measured with Z3 (smt/reserved.txt); never rewritten here.
         let listed = run_with(&exe.0, &["reserved"], b"", root);
