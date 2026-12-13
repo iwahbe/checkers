@@ -1165,7 +1165,7 @@ impl Elab {
     /// `if_tm`, with where its branches are (`CaseTm::arms`: `else`, then `then`).
     fn if_tm_at(&self, c: Tm, t: Tm, f: Tm, arms: Vec<Vec<crate::source::Span>>) -> Tm {
         let (Some(tc), Some(fc)) = (self.g.well_known.true_con, self.g.well_known.false_con) else { return Tm::Error };
-        Tm::Case(Rc::new(c), Rc::new(CaseTm { branches: vec![(fc, 0, f), (tc, 0, t)], lits: vec![], default: None, moot: Vec::new(), arms }))
+        Tm::Case(Rc::new(c), Rc::new(CaseTm { branches: vec![(fc, 0, f), (tc, 0, t)], lits: vec![], default: None, moot: Vec::new(), arms, names: Default::default() }))
     }
 
     pub fn bool_lit(&self, b: bool) -> Tm {
@@ -4379,7 +4379,7 @@ impl Elab {
                     Some(b) => Some(self.rest_calls(b, d)?),
                     None => None,
                 };
-                Some(Tm::Case(s.clone(), Rc::new(CaseTm { branches, lits, default, moot: Vec::new(), arms: Vec::new() })))
+                Some(Tm::Case(s.clone(), Rc::new(CaseTm { branches, lits, default, moot: Vec::new(), arms: Vec::new(), names: ct.names.clone() })))
             }
             Tm::Let(x, m, ty, v, b) => {
                 if uses(ty) || uses(v) {
