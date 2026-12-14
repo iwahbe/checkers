@@ -948,12 +948,14 @@ pub fn prepare(name: &str, text: &str, dir: &std::path::Path, release: bool) -> 
         let mut admits: Vec<&elab::Admit> = e.admits.iter().collect();
         admits.sort_by(|a, b| (a.module.as_str(), a.span.start).cmp(&(b.module.as_str(), b.span.start)));
         for a in &admits {
+            // What it assumes, its names as its module refers to them.
+            let what = e.named_in(&a.module, &a.what);
             let d = Diagnostic::error("E0455", "a release build can't rely on an `admit`", a.span)
-                .with_label(format!("assumed, not proven: {}", a.what.trim_start_matches("admit: ")))
+                .with_label(format!("assumed, not proven: {}", what.trim_start_matches("admit: ")))
                 .with_help("prove it, or build without `--release`");
             report += &match e.sources.get(&a.module) {
                 Some(f) => d.render(f),
-                None => format!("error[E0455]: a release build can't rely on an `admit` ({}: {})\n", a.module, a.what),
+                None => format!("error[E0455]: a release build can't rely on an `admit` ({}: {what})\n", a.module),
             };
             report.push('\n');
         }

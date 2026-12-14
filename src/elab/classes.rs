@@ -1189,6 +1189,24 @@ fn default_text(text: &str, start: u32, e: &Expr, heads: &HashMap<String, String
 /// never replaced by a value, even if `names` gives one of its name. Word
 /// by word (`rename_each_word`) where `text` doesn't parse.
 pub(crate) fn subst_text(text: &str, names: &[(String, String)], rebind: &[(String, String)], avoid: &[&str]) -> String {
+    // A name marked in it (a declaration, `Elab::text_kept`) is one word,
+    // never replaced: a name of the same case while parsed, then put back.
+    if text.contains('\u{1}') {
+        let taken = |w: &str| text.contains(w) || names.iter().chain(rebind).any(|(k, v)| k.contains(w) || v.contains(w)) || avoid.iter().any(|a| a.contains(w));
+        let stem = (0..).map(|k| format!("arked{k}_")).find(|s| !taken(s)).expect("a free name");
+        let mut marks: Vec<(String, String)> = Vec::new();
+        let words = crate::core::unmark(text, &mut |m, n| {
+            let case = if n.starts_with(char::is_uppercase) { 'M' } else { 'm' };
+            let word = format!("{case}{stem}{}_", marks.len());
+            marks.push((word.clone(), crate::core::mark(m, n)));
+            word
+        });
+        let mut out = subst_text(&words, names, rebind, avoid);
+        for (word, mark) in marks.iter().rev() {
+            out = out.replace(word, mark);
+        }
+        return out;
+    }
     let Some((e, off)) = parse_text(text) else {
         let all: Vec<(String, String)> = names.iter().chain(rebind).cloned().collect();
         return crate::core::rename_each_word(text, &all);

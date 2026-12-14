@@ -1406,7 +1406,9 @@ impl Elab {
         let tm = crate::core::zonk_metas(&self.g, cx.lvl(), &tm);
         self.in_spec -= 1;
         cx.type_pos = saved;
-        Pred { tm, text: self.expr_text(e), span: e.span, is_post, alias: None, via: Default::default() }
+        // Quoted wherever the declaration is used: its names marked now.
+        let text = self.text_kept(cx, &self.expr_text(e));
+        Pred { tm, text, span: e.span, is_post, alias: None, via: Default::default() }
     }
 
     fn phase_type_params(&mut self, m: &ast::Module, ids: &[Option<Sym>]) {
