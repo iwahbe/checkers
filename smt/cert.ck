@@ -22,7 +22,8 @@
 # and the other at most 0, and at least either factor where the other is
 # at least 1 and that one isn't negative), an `ite`
 # term's value by its condition (`(ite p a b)` is `a` where `p` is true,
-# `b` where false), or a clause that
+# `b` where false), a constant's definition (a function defined without
+# parameters is its body), or a clause that
 # unit propagation on clauses before it shows to follow (in the style of
 # LRAT: the step names the clauses, in the order propagation uses them).
 # `checks` checks every step.
@@ -55,7 +56,7 @@ module cert
 import std.collection.list
 import term (Term, Context, Axiom, Def, Sort, Head, App, Prim, Eq, Num, Add, Sub, Neg, Mul, Lt, Le, Gt, Ge)
 import term (Connective, ConstOf, NotOf, AndOf, OrOf, ImpliesOf, IteOf, IffOf)
-import term (Sig, Con, Is, Sel, Data, SeqUnit, SeqConcat, Ite)
+import term (Sig, Con, Is, Sel, Data, SeqUnit, SeqConcat, Ite, Fun)
 import model (Model, Value, ArrayElem, Integer, Truth, Constructed)
 
 # ── Refutations ──────────────────────────────────────────────────────────────
@@ -216,6 +217,13 @@ export enum Step
     IteThen t            : t~Term
     # `[p, (= t b)]`.
     IteElse t            : t~Term
+    # ── Definitions ──
+    # `[(= f b)]`: `f` is the `n`-th function, defined without parameters
+    # as `b` (`model.constant_body`): a `define-fun` of a constant, as `ckc`
+    # names a `let`'s value. It holds where the definition's equation does,
+    # at no values (`checks_sound`'s `definitions`). That the atom is
+    # well-sorted is `run`'s `model.booleans`.
+    Define n             : n~Nat
 
 # The steps; the last one adds the empty clause.
 export record Refutation
@@ -430,6 +438,10 @@ export transparent fn step_clause c goal s -> r : c~Context, goal~Term, s~Step, 
             match t
                 App (Prim Ite) [p, _, b] -> Some [yes p, yes (eq t b)]
                 _                        -> None
+        Define n            ->
+            match model.constant_body c n
+                Some b -> Some [yes (eq (App (Fun n) []) b)]
+                None   -> None
 
 # The terms the steps use: the atoms of the clauses they add.
 export transparent fn terms_of c goal steps -> ts : c~Context, goal~Term, steps~List Step, ts~List Term
@@ -1070,7 +1082,9 @@ lemma shape_sound c m x k cl : c~Context, m~Model, x~Term, k~Nat, cl~List Lit,
 lemma step_sound c goal m db s cl : c~Context, goal~Term, m~Model, db~List (List Lit), s~Step, cl~List Lit,
                                     step_clause c goal s == Some cl, model.booleans c (atoms cl), step_ok c db s cl,
                                     valued c m (atoms cl), db_holds c m db, model.holds_all c m (term.facts c),
-                                    not (model.holds c m goal)
+                                    not (model.holds c m goal),
+                                    definitions: (forall n d : n~Nat, d~Def, contains (term.defs c) (n, d),
+                                                  model.holds_at c m (model.definition_axiom n d) [])
     ensures clause_holds c m cl
     proof
         match s
@@ -1143,6 +1157,10 @@ lemma step_sound c goal m db s cl : c~Context, goal~Term, m~Model, db~List (List
                 match t
                     App (Prim Ite) [p, a, b] -> have ite_else_sound c m p a b
                     _                        -> auto
+            Define n             ->
+                match model.constant_body c n
+                    Some b -> have model.constant_holds c m n b
+                    None   -> auto
 
 # Running the steps from true clauses adds only true clauses, where the goal
 # isn't true.
@@ -1150,7 +1168,9 @@ lemma run_sound c goal m db steps out : c~Context, goal~Term, m~Model, db~List (
                                         out~List (List Lit), run c goal db steps == Some out, db_holds c m db,
                                         model.holds_all c m (term.facts c), not (model.holds c m goal),
                                         defined: (forall t : t~Term, contains (terms_of c goal steps) t,
-                                                  model.has_value c m t)
+                                                  model.has_value c m t),
+                                        definitions: (forall n d : n~Nat, d~Def, contains (term.defs c) (n, d),
+                                                      model.holds_at c m (model.definition_axiom n d) [])
     ensures db_holds c m out
     proof
         match steps
@@ -1809,13 +1829,24 @@ export transparent fn values_among c m ts vs -> r : c~Context, m~Model, ts~List 
 # for an accepted refutation, and `axiom_premises_ok` shows that no axiom of
 # `c` makes `axioms` unsatisfiable at no values; `model.definitions_ok`
 # shows the same for `definitions`, every definition's equation being
-# well-sorted. Today's steps use only `facts` and `defined`; `axioms`,
-# `definitions` and `arrays` are there for the theory steps to come
-# (S6b–S6e), so that adding them doesn't change this statement. The terms
+# well-sorted. Today's steps use `facts` and `defined`, and `Define` uses
+# `definitions` at no values (a definition without parameters is its body);
+# `axioms`, `arrays` and `definitions` at other values are there for the
+# theory steps to come (S6b–S6e), so that adding them doesn't change this
+# statement. The terms
 # used are closed `Bool` terms, so the values among them are truth values:
 # today no array element is among them, and `arrays` asks nothing. A step
 # that needs a law at a subterm's value puts that subterm among `terms`; one
 # that needs `lambda`'s law adds a premise for the `lambda`s it names.
+# Definitions' equations at the values of any terms hold at no values,
+# which are among any terms' (`Define`'s premise).
+lemma definitions_at_none c m ts : c~Context, m~Model, ts~List Term,
+                                   definitions: (forall n d vs : n~Nat, d~Def, vs~List Value, contains (term.defs c) (n, d),
+                                                 values_among c m ts vs, model.holds_at c m (model.definition_axiom n d) vs)
+    ensures forall n d : n~Nat, d~Def, contains (term.defs c) (n, d) implies model.holds_at c m (model.definition_axiom n d) []
+    proof
+        have definitions n d []
+
 export lemma checks_sound c goal refutation m : c~Context, goal~Term, refutation~Refutation, checks c goal refutation, m~Model,
                                                 facts: model.holds_all c m (term.facts c),
                                                 defined: (forall t : t~Term, contains (terms c goal refutation) t,
@@ -1835,6 +1866,7 @@ export lemma checks_sound c goal refutation m : c~Context, goal~Term, refutation
             auto
         else
             have defined_back c m [goal] (terms_of c goal refutation.steps)
+            have definitions_at_none c m (terms c goal refutation)
             match run c goal [] refutation.steps
                 Some out ->
                     have run_sound c goal m [] refutation.steps out
