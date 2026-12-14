@@ -75,6 +75,7 @@ fn string_drop n s -> r : n~Nat, s~String, n <= len s, r~String, len r.bytes <= 
         let t = string_rest s
         let r = string_drop (n - 1) t
         # What is left of what is left of `s` is what is left of `s`.
+        have array.slice_slice s.bytes (len s.bytes - len t.bytes) (len s.bytes) (len t.bytes - len r.bytes) (len t.bytes)
         have array_slice t.bytes (len t.bytes - len r.bytes) (len t.bytes) == array_slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
         r
 
@@ -559,6 +560,8 @@ export lemma parse_digits b : b~Bytes, len b > 0, char.is_digit b[0]
         have array.uncons_slice b
         have natural_bytes b
         have digits_end_stops b 0
+        have k == digits_end b 1
+        have parse_natural b (decimal_value b 0 k) (array.slice b k (len b))
         if k < len b
             have array.slice_at b k (len b) 0
         else
@@ -609,14 +612,33 @@ lemma parse_shown n post : n~Int, post~Bytes, len post == 0 or not (char.is_digi
         if n < 0
             let r = (digits (-n) 10).bytes
             let b = b"-" ++ r ++ post
+            have (shown n).bytes ++ post == b
             have array.uncons_slice b
             have array.slice_append b"-" (r ++ post) b""
+            have b[0] == '-' and array.slice b 1 (len b) == r ++ post
             have natural_digits (-n) post
+            have parse_minus b (r ++ post) (-n) post
         else
             let r = (digits n 10).bytes
-            have array.uncons_slice (r ++ post)
+            let b = r ++ post
+            have shown n == digits n 10
+            have array.uncons_slice b
             have all_digits_at r 0 (len r) 0
+            have b[0] == r[0]
             have natural_digits n post
+            have parse_natural b n post
+
+# `Parsable.parse` reads `-` and a number.
+lemma parse_minus b rest n post : b~Bytes, rest~Bytes, Seq.uncons b == Some ('-', rest), n~Nat, post~Bytes, natural rest == Ok (n, post)
+    ensures Parsable.parse b Int Int == Ok (-n, post)
+    proof
+        auto
+
+# `Parsable.parse` reads a number that doesn't start with `-`.
+lemma parse_natural b n post : b~Bytes, len b > 0, b[0] != '-', n~Nat, post~Bytes, natural b == Ok (n, post)
+    ensures Parsable.parse b Int Int == Ok (n, post)
+    proof
+        have array.uncons_slice b
 
 # `natural` reads back the decimal digits of `n`, and leaves what follows
 # them if that doesn't start with a digit.
@@ -673,6 +695,8 @@ lemma more_digits_bytes b i j : b~Bytes, i~Nat, j~Nat, i <= j, j <= len b, all_d
             have uncons_from b j
             if char.is_digit b[j]
                 have more_digits_bytes b i (j + 1)
+                have decimal_value b i (j + 1) == decimal_value b i j * 10 + (b[j] - '0')
+                have digits_end b j == digits_end b (j + 1)
             else
                 auto
         else
