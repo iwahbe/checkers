@@ -76,6 +76,15 @@ impl Elab {
         let m = &desugared;
         let ids = self.register(m);
         self.register_classes(m, &ids);
+        // The standard library's `not` and `len`, as messages name them.
+        for (module, name) in [("std.core", "not"), ("std.seq", "len")] {
+            if self.cur == module {
+                if let Some(Sym::Def(d)) = self.modules.get(module).and_then(|mi| mi.values.get(name)).copied() {
+                    let wk = &mut self.g.well_known;
+                    *if name == "not" { &mut wk.not } else { &mut wk.len } = Some(d);
+                }
+            }
+        }
         self.decl_spans.insert(name.to_string(), m.decls.iter().zip(&ids).map(|(d, id)| (d.span, *id)).collect());
         self.note_decls(name, m, &ids);
         self.phase_type_params(m, &ids);
@@ -1129,9 +1138,10 @@ impl Elab {
             Val::Pi(..) => {}
             _ => {
                 let shown = self.show_written(&cx, ty);
-                let help = "declare it with `fn main args sys -> code`";
                 let main = self.mark_written(&self.cur.clone(), "main", false, &[]);
-                self.report_main(vec![format!("`{main}` is `{shown}`, not a function")], at, Some(help));
+                let l = |x: &str| crate::core::mark(crate::core::Marked::Local, x);
+                let help = format!("declare it with `fn {main} {} {} -> {}`", l("args"), l("sys"), l("code"));
+                self.report_main(vec![format!("`{main}` is `{shown}`, not a function")], at, Some(&help));
                 return value;
             }
         }
@@ -1146,7 +1156,7 @@ impl Elab {
         if wrong.is_empty() {
             for ((x, _), m) in params.iter().zip(&mults) {
                 if *m == Mult::Zero {
-                    wrong.push(format!("`{x}` is `ghost`, but the runtime passes it"));
+                    wrong.push(format!("`{}` is `ghost`, but the runtime passes it", crate::core::mark(crate::core::Marked::Local, x)));
                 }
             }
         }
@@ -1186,6 +1196,7 @@ impl Elab {
         // The arguments as the operating system gives them: bytes (§13.4).
         let args = Val::TyCon(list, vec![self.bytes()].into());
         let lvl = cx.lvl();
+        let local = |x: &str| crate::core::mark(crate::core::Marked::Local, x);
         let mut wrong: Vec<String> = Vec::new();
         if params.len() != 2 {
             let plural = if params.len() == 1 { "" } else { "s" };
@@ -1197,16 +1208,17 @@ impl Elab {
                 if unify(&self.g, lvl, &want, have).is_err() {
                     let is = self.show_written(cx, have);
                     let why = if crate::core::plain(&is) == "Bool" { format!(" (a name alone among the constraints is a condition, so a `{is}`)") } else { String::new() };
-                    wrong.push(format!("`{name}` is `{is}`, not `{shown}`{why}"));
+                    wrong.push(format!("`{}` is `{is}`, not `{shown}`{why}", local(name)));
                 } else if self.has_precondition(have) {
-                    wrong.push(format!("`{name}` has a precondition, which the runtime can't prove"));
+                    wrong.push(format!("`{}` has a precondition, which the runtime can't prove", local(name)));
                 }
             }
         }
         // An action giving the exit code (§8.2).
         let action = self.ty_val(wk.io, vec![exit]);
         if unify(&self.g, lvl, &action, res).is_err() {
-            wrong.push(format!("`{result_name}` is `{}`, not `Io ExitCode`", self.show_written(cx, res)));
+            let want = format!("{} {}", self.std_named("std.io", "Io"), self.std_named("std.system", "ExitCode"));
+            wrong.push(format!("`{}` is `{}`, not `{want}`", local(result_name), self.show_written(cx, res)));
         }
         wrong
     }
@@ -1218,7 +1230,11 @@ impl Elab {
         for w in &wrong[1..] {
             d = d.with_note(w.clone());
         }
-        d = d.with_note(format!("`{main}` is `fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode`; a type left out is that one"));
+        let l = |x: &str| crate::core::mark(crate::core::Marked::Local, x);
+        let (args, sys, code) = (l("args"), l("sys"), l("code"));
+        let (list, bytes) = (self.prelude_named("List"), self.prelude_named("Bytes"));
+        let (system, io, exit) = (self.std_named("std.system", "System"), self.std_named("std.io", "Io"), self.std_named("std.system", "ExitCode"));
+        d = d.with_note(format!("`{main}` is `fn {main} {args} {sys} -> {code} : {args}~{list} {bytes}, {sys}~{system}, {code}~{io} {exit}`; a type left out is that one"));
         self.err(match help {
             Some(h) => d.with_help(h),
             None => d,
@@ -1265,7 +1281,7 @@ impl Elab {
                 let t = self.elab_type(cx, e);
                 let v = self.eval(cx, &t);
                 if unify(&self.g, at, &base, &v).is_err() {
-                    let n = &name.name;
+                    let n = &crate::core::mark(crate::core::Marked::Local, &name.name);
                     self.err(
                         Diagnostic::error(
                             "E0372",
@@ -1273,14 +1289,14 @@ impl Elab {
                             e.span,
                         )
                         .with_label(format!("`{n}` already has the type `{}`", self.src_marked(cx, first.span, true)))
-                        .with_help(format!("each typing of `{n}` may refine its type, as `{n}~Int, {n}~Nat` does, but they must have one base type")),
+                        .with_help(format!("each typing of `{n}` may refine its type, as `{}` does, but they must have one base type", self.prelude_example(&format!("{n}~Int, {n}~Nat"), true))),
                     );
                     continue;
                 }
                 inside |= self.refined_below_top(&v, at);
                 same &= self.same_type(&base, &v);
                 if inside && !same {
-                    let n = &name.name;
+                    let n = &crate::core::mark(crate::core::Marked::Local, &name.name);
                     self.err(
                         Diagnostic::error("E0372", format!("`{n}`'s types can't be combined: a refinement inside a type doesn't combine"), e.span)
                             .with_label(format!("`{n}` already has the type `{}`", self.src_marked(cx, first.span, true)))
@@ -1560,7 +1576,7 @@ impl Elab {
                     // type checker's.
                     if let Some((a, b)) = self.teq_sides_at(&cx, e) {
                         if let Some((l, r)) = self.elab_teq(&mut cx, e, a, b) {
-                            let q = super::tyeq::TyEq { lhs: l, rhs: r, text: self.src_text(e.span), span: e.span };
+                            let q = super::tyeq::TyEq { lhs: l, rhs: r, text: self.text_kept_as(&cx, &self.src_text(e.span), true), span: e.span };
                             self.ty_teqs.entry(*tid).or_default().push(q);
                         }
                         continue;
@@ -1825,7 +1841,7 @@ impl Elab {
                 None => {
                     self.err(
                         Diagnostic::error("E0352", format!("constructor field `{}` needs a type", n.name), n.span)
-                            .with_help(format!("add a constraint such as `{}~Nat`", n.name)),
+                            .with_help(format!("add a constraint such as `{}`", self.prelude_example(&format!("{}~Nat", crate::core::mark(crate::core::Marked::Local, &n.name)), true))),
                     );
                     (Tm::Error, Mult::Many)
                 }
@@ -1877,7 +1893,7 @@ impl Elab {
                     // prover's.
                     if let (Constraint::Pred(_), Some((a, b))) = (c, self.teq_sides_at(&cx, e)) {
                         if let Some((l, r)) = self.elab_teq(&mut cx, e, a, b) {
-                            teqs.push(super::tyeq::TyEq { lhs: l, rhs: r, text: self.src_text(e.span), span: e.span });
+                            teqs.push(super::tyeq::TyEq { lhs: l, rhs: r, text: self.text_kept_as(&cx, &self.src_text(e.span), true), span: e.span });
                         }
                         continue;
                     }
@@ -1895,7 +1911,7 @@ impl Elab {
         for e in extra_preds {
             if let Some((a, b)) = self.teq_sides_at(&cx, e) {
                 if let Some((l, r)) = self.elab_teq(&mut cx, e, a, b) {
-                    let q = super::tyeq::TyEq { lhs: l, rhs: r, text: self.src_text(e.span), span: e.span };
+                    let q = super::tyeq::TyEq { lhs: l, rhs: r, text: self.text_kept_as(&cx, &self.src_text(e.span), true), span: e.span };
                     self.con_teqs.entry(cid).or_default().push(q);
                 }
                 continue;
@@ -2033,7 +2049,7 @@ impl Elab {
             let name = self.named_ty(*tid);
             let ti = &self.g.tys[tid.0 as usize];
             let help = if ti.is_record {
-                format!("hold the recursive field in a type that can be empty, such as `Option {name}` or `List {name}`")
+                format!("hold the recursive field in a type that can be empty, such as `{} {name}` or `{} {name}`", self.prelude_named("Option"), self.prelude_named("List"))
             } else {
                 format!("add a constructor that needs no value of `{name}`, such as one with no fields")
             };
@@ -3319,7 +3335,7 @@ impl Elab {
                         // Over the binders and the result, as the predicates are.
                         let (lv, rv) = (self.eval(&cx, &l), self.eval(&cx, &r));
                         let (lhs, rhs) = (quote(&self.g, cx.lvl(), &lv), quote(&self.g, cx.lvl(), &rv));
-                        teqs.push(super::tyeq::TyEq { lhs, rhs, text: self.src_text(e.span), span: e.span });
+                        teqs.push(super::tyeq::TyEq { lhs, rhs, text: self.text_kept_as(&cx, &self.src_text(e.span), true), span: e.span });
                     }
                     continue;
                 }
@@ -3335,7 +3351,7 @@ impl Elab {
                         self.err(
                             Diagnostic::error("E0289", "this `forall` would have to be assumed where the function is called", bad)
                                 .with_label(format!("a `forall` before `implies` or under `{}`", self.prelude_named("not")))
-                                .with_help("make it a precondition of its own: `name: forall …`"),
+                                .with_help(format!("make it a precondition of its own: `{}`", self.prelude_example("name: forall …", false))),
                         );
                     }
                     hyps.push((n.name.clone(), preds.len()));
@@ -4092,7 +4108,7 @@ impl Elab {
                         format!("cannot infer the type of `{n}` in `{fname}`"),
                         span,
                     )
-                    .with_help(format!("add a constraint such as `{n}~Nat` to the header")),
+                    .with_help(format!("add a constraint such as `{}` to the header", self.prelude_example(&format!("{}~Nat", crate::core::mark(crate::core::Marked::Local, n)), true))),
                 );
                 return;
             }

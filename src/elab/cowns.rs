@@ -292,7 +292,7 @@ impl Elab {
                     let unlike = !self.one_cown_type(lvl, &a.ty, &b.ty);
                     let goal = if unlike { self.false_val() } else { Self::prim_val(Prim::Ne, vec![a.val.clone(), b.val.clone()]) };
                     let same = a.text == b.text;
-                    let cown = |q: &Tm| show(&self.g, &cx, &Tm::TyConApp(self.g.well_known.cown.unwrap(), vec![q.clone()]));
+                    let cown = |q: &Tm| crate::core::show_marked(&self.g, &cx, &Tm::TyConApp(self.g.well_known.cown.unwrap(), vec![q.clone()]));
                     let kind = ObKind::DistinctCowns {
                         first: a.text.clone(),
                         second: b.text.clone(),

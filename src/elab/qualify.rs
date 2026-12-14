@@ -26,7 +26,7 @@ impl Elab {
             Marked::Def(d) => &self.g.defs[d.0 as usize].module,
             Marked::Ty(t) => &self.g.tys[t.0 as usize].module,
             Marked::Con(c) => &self.g.tys[self.g.cons[c.0 as usize].ty.0 as usize].module,
-            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } => "",
+            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } | Marked::Local => "",
         }
     }
 
@@ -38,7 +38,7 @@ impl Elab {
             Marked::Def(d) => (&self.g.defs[d.0 as usize].name, Sym::Def(d)),
             Marked::Ty(t) => (&self.g.tys[t.0 as usize].name, Sym::Ty(t)),
             Marked::Con(c) => (&self.g.cons[c.0 as usize].name, Sym::Con(c)),
-            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } => return false,
+            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } | Marked::Local => return false,
         };
         let home = self.home_of(m);
         if self.package_of(home) == self.package_of(module) {
@@ -161,7 +161,7 @@ impl Elab {
             Marked::Def(d) => Sym::Def(d),
             Marked::Ty(t) => Sym::Ty(t),
             Marked::Con(c) => Sym::Con(c),
-            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } => return (name.to_string(), true),
+            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } | Marked::Local => return (name.to_string(), true),
         };
         if [true, false].into_iter().any(|type_pos| in_scope(mi, name, type_pos) == Some(sym)) {
             return (name.to_string(), true);
@@ -215,6 +215,8 @@ impl Elab {
                     Marked::Var { level, .. } => {
                         vars.entry(n).or_default().insert(level, m);
                     }
+                    // A local, shown as written.
+                    Marked::Local => {}
                     // Another package's private declaration: not named.
                     _ if self.hidden_from(module, m) => {
                         shown.insert(m, "…".to_string());
@@ -509,7 +511,7 @@ impl Elab {
             Marked::Def(d) => Target::Def(d),
             Marked::Ty(t) => Target::Ty(t),
             Marked::Con(c) => Target::Con(c),
-            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } => return None,
+            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } | Marked::Local => return None,
         };
         let (home, sp) = self.decl_at.get(&t)?;
         Some((home.clone(), self.real_span(home, *sp)))
@@ -524,8 +526,11 @@ impl Elab {
         texts.extend(d.notes.iter().map(|n| n.as_str()));
         texts.extend(d.secondary.iter().map(|l| l.text.as_str()));
         if names_checked() {
-            for name in self.unmarked(module, &texts) {
-                unmarked_found(format!("{} `{name}`", d.code), crate::core::plain(&d.message));
+            for (name, text) in self.unmarked(module, &texts) {
+                let message = crate::core::plain(&d.message);
+                // Where it is, when not in the message: a label, a note.
+                let place = if text == message { message } else { format!("{message}\" in \"{text}") };
+                unmarked_found(format!("{} `{name}`", d.code), place);
             }
         }
         if !texts.iter().any(|t| t.contains('\u{1}')) {
@@ -609,11 +614,29 @@ impl Elab {
     /// `type_pos` is false), with each name in it that is a declaration
     /// there marked, as `module` resolves it: so that a diagnostic quoting
     /// what was written names declarations as one naming them itself does
-    /// (§6 rule 8). A local of the text's context (`locals`), a qualified
-    /// name (`b.T`), and words inside string or character literals are left
-    /// as written.
+    /// (§6 rule 8). A local of the text's context (`locals`) is marked as
+    /// one (`Marked::Local`); a qualified name (`b.T`), and words inside
+    /// string or character literals are left as written.
     pub fn mark_written(&self, module: &str, text: &str, type_pos: bool, locals: &[&str]) -> String {
         self.mark_written_by(module, text, type_pos, &|w| locals.contains(&w))
+    }
+
+    /// An instance's types as written in `module` (`Ord (List a)`), as a
+    /// message quotes them: each lower-case name a type variable, as the
+    /// parser reads an instance's head, so a local (`Marked::Local`); the
+    /// rest marked as `module` resolves them (`mark_written`).
+    pub fn head_shown(&self, module: &str, text: &str) -> String {
+        self.mark_written_with(module, text, true, &|w| w.starts_with(|c: char| c.is_lowercase() || c == '_').then(|| crate::core::mark(Marked::Local, w)))
+    }
+
+    /// `text`, an example a message gives (`instance Ord (List a) : Ord
+    /// a`), as a program that imports only the prelude writes it: each name
+    /// the prelude gives marked as that declaration, each other name the
+    /// example's own, a local (`Marked::Local`). Names marked already (the
+    /// program's own, put in) are kept.
+    pub fn prelude_example(&self, text: &str, type_pos: bool) -> String {
+        let prelude = super::stdlib::PRELUDE;
+        self.mark_written_with(prelude, text, type_pos, &|w| self.written_sym(prelude, w, type_pos).is_none().then(|| crate::core::mark(Marked::Local, w)))
     }
 
     /// `mark_written`, with `is_local` saying whether a word is a local of
@@ -621,7 +644,7 @@ impl Elab {
     /// (`Cx::lookup`), so that quoting a text costs nothing for each local
     /// in scope.
     pub fn mark_written_by(&self, module: &str, text: &str, type_pos: bool, is_local: &dyn Fn(&str) -> bool) -> String {
-        self.mark_written_with(module, text, type_pos, &|w| is_local(w).then(|| w.to_string()))
+        self.mark_written_with(module, text, type_pos, &|w| is_local(w).then(|| crate::core::mark(Marked::Local, w)))
     }
 
     /// `mark_written`, with `local` giving, for a word that is a local of
@@ -637,14 +660,20 @@ impl Elab {
     /// it that is a declaration marked as this module resolves it, now
     /// (`mark_written` leaves this module's to the filing, which resolves
     /// them in the module the diagnostic is in); its locals, the
-    /// declaration's parameters, as written.
+    /// declaration's parameters, as written (`Marked::Local`).
     pub fn text_kept(&self, cx: &Cx, text: &str) -> String {
-        self.mark_text(&self.cur, text, false, &|w| cx.lookup(w).is_some().then(|| w.to_string()), true)
+        self.text_kept_as(cx, text, false)
+    }
+
+    /// `text_kept`, for a type when `type_pos`.
+    pub fn text_kept_as(&self, cx: &Cx, text: &str, type_pos: bool) -> String {
+        self.mark_text(&self.cur, text, type_pos, &|w| cx.lookup(w).is_some().then(|| crate::core::mark(Marked::Local, w)), true)
     }
 
     /// `mark_written_with`; with `now`, the current module's names are
     /// resolved as it sees them now, not when the diagnostic is filed.
-    /// Names already marked in `text` (a value shown in it) are kept.
+    /// Names already marked in `text` (a value shown in it) are kept, but
+    /// for a local, which is named as `local` names it, if it is one.
     fn mark_text(&self, module: &str, text: &str, type_pos: bool, local: &dyn Fn(&str) -> Option<String>, now: bool) -> String {
         // The module being checked: its names are resolved when the
         // diagnostic is filed, once its declarations exist.
@@ -653,64 +682,42 @@ impl Elab {
             return text.to_string();
         }
         let later = module == self.cur && !now;
-        let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
-        let chars: Vec<(usize, char)> = text.char_indices().collect();
+        // A local marked already (a text kept, quoted again): as this
+        // context names it, if it is one of its locals.
+        let relocal;
+        let text = if text.contains('\u{1}') {
+            relocal = unmark(text, &mut |m, n| match m {
+                Marked::Local => local(n).unwrap_or_else(|| crate::core::mark(m, n)),
+                m => crate::core::mark(m, n),
+            });
+            relocal.as_str()
+        } else {
+            text
+        };
         let mut out = String::with_capacity(text.len());
-        let mut i = 0;
-        while i < chars.len() {
-            let (at, c) = chars[i];
-            // A name marked already: as it is.
-            if c == '\u{1}' {
-                let mut j = i;
-                while j < chars.len() && chars[j].1 != '\u{3}' {
-                    j += 1;
-                }
-                let end = chars.get(j + 1).map_or(text.len(), |x| x.0);
-                out.push_str(&text[at..end]);
-                i = j + 1;
-                continue;
-            }
-            // A literal: as written.
-            if c == '"' || (c == '\'' && (i == 0 || !ident(chars[i - 1].1))) {
-                let mut j = i + 1;
-                while j < chars.len() && chars[j].1 != c {
-                    j += if chars[j].1 == '\\' { 2 } else { 1 };
-                }
-                let end = chars.get(j + 1).map_or(text.len(), |x| x.0);
-                out.push_str(&text[at..end]);
-                i = j + 1;
-                continue;
-            }
-            if !(c.is_alphabetic() || c == '_') || (i > 0 && (ident(chars[i - 1].1) || chars[i - 1].1 == '.')) {
-                out.push(c);
-                i += 1;
-                continue;
-            }
-            let mut j = i;
-            while j < chars.len() && ident(chars[j].1) {
-                j += 1;
-            }
-            let end = chars.get(j).map_or(text.len(), |x| x.0);
-            let word = &text[at..end];
-            let qualified = chars.get(j).is_some_and(|x| x.1 == '.') && chars.get(j + 1).is_some_and(|x| x.1.is_alphabetic() || x.1 == '_');
-            i = j;
+        let mut done = 0;
+        for w in written_words(text) {
+            out.push_str(&text[done..w.start]);
+            done = w.end;
+            let word = &text[w.start..w.end];
             if let Some(shown) = local(word) {
                 out.push_str(&shown);
                 continue;
             }
             // In the module being checked, its own declarations may not be
             // declared yet: resolved when the diagnostic is filed.
-            let sym = (!qualified && !later).then(|| mi.and_then(|mi| in_scope(mi, word, type_pos))).flatten();
+            let sym = (!w.qualified && !later).then(|| mi.and_then(|mi| in_scope(mi, word, type_pos))).flatten();
             match sym {
                 Some(Sym::Def(d)) => out.push_str(&self.named_def(d)),
                 Some(Sym::Ty(t)) => out.push_str(&self.named_ty(t)),
                 Some(Sym::Con(c)) => out.push_str(&self.named_con(c)),
                 // Not a declaration yet (one being declared): resolved when
                 // the diagnostic is filed.
-                None if !qualified && later => out.push_str(&crate::core::written(word, type_pos)),
+                None if !w.qualified && later => out.push_str(&crate::core::written(word, type_pos)),
                 _ => out.push_str(word),
             }
         }
+        out.push_str(&text[done..]);
         out
     }
 
@@ -756,25 +763,83 @@ impl Elab {
         }
     }
 
-    /// The names in `texts` given as `` `name` `` without marks that are
-    /// declarations in scope in `module`.
-    fn unmarked(&self, module: &str, texts: &[&str]) -> Vec<String> {
+    /// The names in `texts`' quoted texts (between backquotes) given
+    /// without marks that are declarations in scope in `module`: each name
+    /// `mark_written` would mark, none of a qualified name's parts, a field,
+    /// or words in literals. Each with the text it is in.
+    fn unmarked(&self, module: &str, texts: &[&str]) -> Vec<(String, String)> {
         let Some(mi) = self.modules.get(module) else { return Vec::new() };
         let mut out = Vec::new();
         for t in texts {
-            // Marked names aren't looked at.
+            // Marked names aren't looked at: each stands for a word.
             let plain = unmark(t, &mut |_, _| "\u{2}".to_string());
             for (i, seg) in plain.split('`').enumerate() {
-                let ident = !seg.is_empty() && seg.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.');
-                // `len` and `Type` are built in: one of each, never marked.
-                let declared = |t| in_scope(mi, seg, t).is_some_and(|s| !matches!(s, Sym::Len | Sym::Univ));
-                if i % 2 == 1 && ident && (declared(false) || declared(true)) {
-                    out.push(seg.to_string());
+                if i % 2 == 0 {
+                    continue;
+                }
+                for w in written_words(seg) {
+                    let word = &seg[w.start..w.end];
+                    // `len` and `Type` are built in: one of each, never marked.
+                    let declared = |t| in_scope(mi, word, t).is_some_and(|s| !matches!(s, Sym::Len | Sym::Univ));
+                    if !w.qualified && (declared(false) || declared(true)) && !out.iter().any(|o: &(String, String)| o.0 == word) {
+                        out.push((word.to_string(), crate::core::plain(t)));
+                    }
                 }
             }
         }
         out
     }
+}
+
+/// A name in a text as written, as `Elab::mark_written` finds them: its
+/// place, and whether it is a qualifier (`b` in `b.T`).
+struct WrittenWord {
+    start: usize,
+    end: usize,
+    qualified: bool,
+}
+
+/// The names in `text`, a type or an expression as written: neither a
+/// name already marked, a field (`x.f`, `T.f`: after a `.`), nor words
+/// inside string or character literals.
+fn written_words(text: &str) -> Vec<WrittenWord> {
+    let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i].1;
+        // A name marked already.
+        if c == '\u{1}' {
+            while i < chars.len() && chars[i].1 != '\u{3}' {
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        // A literal.
+        if c == '"' || (c == '\'' && (i == 0 || !ident(chars[i - 1].1))) {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].1 != c {
+                j += if chars[j].1 == '\\' { 2 } else { 1 };
+            }
+            i = j + 1;
+            continue;
+        }
+        if !(c.is_alphabetic() || c == '_') || (i > 0 && (ident(chars[i - 1].1) || chars[i - 1].1 == '.')) {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < chars.len() && ident(chars[j].1) {
+            j += 1;
+        }
+        let end = chars.get(j).map_or(text.len(), |x| x.0);
+        let qualified = chars.get(j).is_some_and(|x| x.1 == '.') && chars.get(j + 1).is_some_and(|x| x.1.is_alphabetic() || x.1 == '_');
+        out.push(WrittenWord { start: chars[i].0, end, qualified });
+        i = j;
+    }
+    out
 }
 
 /// How the names marked in a diagnostic's texts are shown, and what it

@@ -589,6 +589,9 @@ pub struct Globals {
     /// The name a refinement alias binds (`n` in `type Big = n~Int, …`):
     /// an anonymous one's (`(n~Int, n > 0)`) is shown as its binder's.
     pub alias_subject: HashMap<DefId, Name>,
+    /// An anonymous refinement alias's text (its name, `(n~Int, n > 0)`) as
+    /// a diagnostic shows it: each name in it marked.
+    pub alias_text: HashMap<DefId, Name>,
     /// Type equations between a class's types (§9.8), as rewrites of a
     /// type read from a dictionary not known: keyed by the type's field,
     /// the rest of the longer side's path to it, and the shorter side's
@@ -660,6 +663,10 @@ pub struct WellKnown {
     pub io_once: Option<TyId>,
     /// `std.string`'s `debug`, the derived `Debug` (#126).
     pub debug: Option<DefId>,
+    /// `std.core`'s `not` and `std.seq`'s `len`: what a message writes for
+    /// a fact `c == False` and for the length of a sequence.
+    pub not: Option<DefId>,
+    pub len: Option<DefId>,
     /// Hand-written `instance Debug T`: the type and the instance's
     /// `debug`, which the runtime calls for `T`'s constructors (#126).
     pub debug_insts: Vec<(TyId, DefId)>,
@@ -786,6 +793,7 @@ impl Globals {
             release: std::cell::Cell::new(false),
             type_bases: HashMap::new(),
             alias_subject: HashMap::new(),
+            alias_text: HashMap::new(),
             class_type_eqs: HashMap::new(),
             known_disk: RefCell::new(Default::default()),
             keeping: Cell::new(crate::verify::cache_dir().is_some()),
@@ -3225,6 +3233,33 @@ pub enum Marked {
     /// `type_pos`), not yet known as a declaration (one being declared):
     /// filing the diagnostic resolves it there (`written`).
     Written { type_pos: bool },
+    /// A local, shown as written: marked so that a check of a diagnostic's
+    /// names (`CHECKERS_NAME_CHECK`) tells it from a declaration of its
+    /// name given without a mark.
+    Local,
+}
+
+/// `d`, the standard library's `name` (`WellKnown::not`), as a message
+/// names it: marked, when it is known.
+pub fn std_named(g: &Globals, d: Option<DefId>, name: &str) -> String {
+    let was = MARKING.with(|c| c.replace(true));
+    let s = std_global(g, d, name);
+    MARKING.with(|c| c.set(was));
+    s
+}
+
+/// `std_named`, marked only while marking (`global`).
+fn std_global(g: &Globals, d: Option<DefId>, name: &str) -> String {
+    match d {
+        Some(d) if g.defs[d.0 as usize].name.as_ref() == name => global(Marked::Def(d), name),
+        _ => name.to_string(),
+    }
+}
+
+/// `name`, a local (of a term shown, or of a text quoted), as a diagnostic
+/// names it (`Marked::Local`).
+pub fn local_named(name: &str) -> String {
+    global(Marked::Local, name)
 }
 
 /// `name` as written in a diagnostic's module, which filing the
@@ -3251,6 +3286,7 @@ fn global(m: Marked, name: &str) -> String {
         Marked::Con(c) => format!("c{}", c.0),
         Marked::Meta(m) => format!("m{}", m.0),
         Marked::Written { type_pos } => format!("w{}", u8::from(type_pos)),
+        Marked::Local => "l".to_string(),
         Marked::Var { level, at, hidden_by, avoid } => {
             let pos = |a: Option<u32>| a.map_or("-".to_string(), |a| a.to_string());
             match hidden_by {
@@ -3280,7 +3316,7 @@ fn local<S: Scope + ?Sized>(ls: &S, level: usize, name: &Name) -> String {
     }
     let same = |l: &usize| ls.name(*l) == name;
     if level >= ls.len() || ls.count(name) < 2 {
-        return name.to_string();
+        return local_named(name);
     }
     let hidden_by = (level + 1..ls.len()).rev().find(same).map(|l| ls.at(l));
     let mut avoid = 0u64;
@@ -3338,6 +3374,7 @@ pub fn unmark(s: &str, name: &mut dyn FnMut(Marked, &str) -> String) -> String {
                 "c" => Marked::Con(ConId(id.parse().ok()?)),
                 "m" => Marked::Meta(MetaId(id.parse().ok()?)),
                 "w" => Marked::Written { type_pos: id == "1" },
+                "l" => Marked::Local,
                 "v" => {
                     let mut p = id.split('.');
                     let pos = |a: &str| if a == "-" { Some(None) } else { a.parse().ok().map(Some) };
@@ -3514,9 +3551,9 @@ fn show_arrow<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm) -> String 
         Icit::Expl if anon.is_some() => format!("{mul}{dom} -> {cod}"),
         // A dictionary (`$d0`, #615): its class clause alone.
         Icit::Impl if x.starts_with("$d") => format!("{{{dom}}} -> {cod}"),
-        Icit::Impl => format!("{{{x2}~{mul}{dom}}} -> {cod}"),
+        Icit::Impl => format!("{{{}~{mul}{dom}}} -> {cod}", local_named(&x2)),
         Icit::Expl if x.as_ref() == "_" && *m == Mult::Many => format!("{dom} -> {cod}"),
-        Icit::Expl => format!("({x2}~{mul}{dom}) -> {cod}"),
+        Icit::Expl => format!("({}~{mul}{dom}) -> {cod}", local_named(&x2)),
     }
 }
 
@@ -3542,7 +3579,9 @@ fn show_anon<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, d: DefId, t: &Tm, s
     }
     let rebind: Vec<(String, String)> = subject.into_iter().filter_map(|x| Some((g.alias_subject.get(&d)?.to_string(), x.to_string()))).collect();
     let avoid: Vec<&str> = (0..ns.outer.len()).map(|l| &**ns.outer.name(l)).chain(ns.inner.iter().map(|n| &**n)).chain(ns.globals.iter().map(|n| &**n)).collect();
-    crate::elab::subst_text(&g.defs[d.0 as usize].name, &names, &rebind, &avoid)
+    let name = &g.defs[d.0 as usize].name;
+    let text = if MARKING.with(|c| c.get()) { g.alias_text.get(&d).unwrap_or(name) } else { name };
+    crate::elab::subst_text(text, &names, &rebind, &avoid)
 }
 
 fn paren(b: bool, s: String) -> String {
@@ -3572,7 +3611,8 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
             match ns.get(*i) {
                 // A local of the context (not one bound inside `t`).
                 Some(n) if ns.mark_locals && level < ns.outer.len() => local(ns.outer, level, n),
-                Some(n) => n.to_string(),
+                // One bound inside `t`: a local, as written.
+                Some(n) => local_named(n),
                 None => format!("#{i}"),
             }
         }
@@ -3601,7 +3641,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
         Tm::Lam(x, _, _, b) => {
             let x2 = fresh(ns, x);
             ns.push(x2.clone());
-            let s = format!("\\{x2} -> {}", show_prec(g, ns, b, 0));
+            let s = format!("\\{} -> {}", local_named(&x2), show_prec(g, ns, b, 0));
             ns.pop();
             paren(p > 0, s)
         }
@@ -3652,7 +3692,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
             let vs = show_prec(g, ns, v, 0);
             let x = fresh(ns, x);
             ns.push(x.clone());
-            let s = format!("let {x} = {vs}; {}", show_prec(g, ns, b, 0));
+            let s = format!("let {} = {vs}; {}", local_named(&x), show_prec(g, ns, b, 0));
             ns.pop();
             paren(p > 0, s)
         }
@@ -3749,7 +3789,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
                     }
                     // `len`'s operand's type is for compiling it.
                     if let (Prim::Len, [a, ..]) = (pr, args.as_slice()) {
-                        return paren(p > 1, format!("len {}", show_prec(g, ns, a, 2)));
+                        return paren(p > 1, format!("{} {}", std_global(g, g.well_known.len, "len"), show_prec(g, ns, a, 2)));
                     }
                     let name = match pr {
                         Prim::Builtin(n) => n.to_string(),
@@ -4154,7 +4194,7 @@ mod kept {
     persist_struct!(ConInfo { name, ty, tag, fields });
     persist_enum!(MetaEntry { Unsolved, Solved(a) });
     persist_struct!(MetaOrigin { name, owner, at, spine, is_type, arity });
-    persist_enum!(Marked { Def(a), Ty(a), Con(a), Var { level, at, hidden_by, avoid }, Meta(a), Written { type_pos } });
+    persist_enum!(Marked { Def(a), Ty(a), Con(a), Var { level, at, hidden_by, avoid }, Meta(a), Written { type_pos }, Local });
     persist_enum!(PathStep { Field(a, b), Make });
     persist_enum!(Of { Names(a), Is(a) });
     persist_struct!(NamesCell { name, len, outer, of });
@@ -4189,6 +4229,8 @@ mod kept {
         io,
         io_once,
         debug,
+        not,
+        len,
         debug_insts,
         desc_params,
         class_fns,
@@ -4220,6 +4262,7 @@ mod kept {
                 release,
                 type_bases,
                 alias_subject,
+                alias_text,
                 class_type_eqs,
                 // A cache of identity environments: made again as needed.
                 ids: _,
@@ -4254,6 +4297,7 @@ mod kept {
             release.put(w);
             type_bases.put(w);
             alias_subject.put(w);
+            alias_text.put(w);
             class_type_eqs.put(w);
             unfolds_left.put(w);
             delta.put(w);
@@ -4284,6 +4328,7 @@ mod kept {
             g.release = Persist::get(r)?;
             g.type_bases = Persist::get(r)?;
             g.alias_subject = Persist::get(r)?;
+            g.alias_text = Persist::get(r)?;
             g.class_type_eqs = Persist::get(r)?;
             g.unfolds_left = Persist::get(r)?;
             g.delta = Persist::get(r)?;

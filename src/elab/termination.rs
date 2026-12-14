@@ -524,7 +524,8 @@ impl Elab {
         let j = *j;
         let rec = self.named_def(rec);
         let params = self.fn_meta.get(&d).map(|m| m.params.clone()).unwrap_or_default();
-        let (pk, pj) = (params.get(k).map(|p| p.0.clone())?, params.get(j).map(|p| p.0.clone())?);
+        let local = |x: &str| crate::core::mark(crate::core::Marked::Local, x);
+        let (pk, pj) = (local(&params.get(k)?.0), local(&params.get(j)?.0));
         let promise = self.specs.get(&d).and_then(|s| s.elems.iter().find(|e| e.k == k && e.j == j).copied());
         let why = match promise {
             Some(e) => {
@@ -541,7 +542,8 @@ impl Elab {
                 "it uses `{pk}` other than by calling it with a part of `{pj}` or passing it on to a function that does"
             ),
             None => format!(
-                "its body is sealed; its signature can promise it with a precondition on `{pk}` such as `{pk}~(x~a -> b, contains {pj} x)`"
+                "its body is sealed; its signature can promise it with a precondition on `{pk}` such as `{}`",
+                self.prelude_example(&format!("{pk}~(x~a -> b, contains {pj} x)"), true)
             ),
         };
         Some(format!("`{head}` isn't known to call `{rec}` only with parts of `{arg}`: {why}"))
@@ -1096,7 +1098,10 @@ impl Elab {
                         format!("`{name}` uses itself, but not on a smaller argument, so this is not an induction"),
                         "the induction hypothesis".to_string(),
                         format!(
-                            "use `{name}` only on a part of a parameter you matched on, such as `rest` in `x :: rest`, or add `decreasing <measure>` as the first line of its proof"
+                            "use `{name}` only on a part of a parameter you matched on, such as `{}` in `{}`, or add `{}` as the first line of its proof",
+                            self.prelude_example("rest", false),
+                            self.prelude_example("x :: rest", false),
+                            self.prelude_example("decreasing <measure>", false)
                         ),
                     )
                 } else {
@@ -1104,7 +1109,8 @@ impl Elab {
                         msg,
                         "recursive call".to_string(),
                         format!(
-                            "recurse on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of `{name}`, or mark it `partial`"
+                            "recurse on a part of a parameter you matched on, or add `{}` as the first line of `{name}`, or mark it `partial`",
+                            self.prelude_example("decreasing <measure>", false)
                         ),
                     )
                 };
@@ -1228,6 +1234,7 @@ impl Elab {
         let wk = &self.g.well_known;
         // The binders' names, for the measures' text.
         let mut names: Vec<Name> = Vec::new();
+        let local = |x: &str| crate::core::mark(crate::core::Marked::Local, x);
         let mut sizes: Vec<Measure> = Vec::new();
         // Parameters' `size`s (§5.3): tried after the rest, and never added
         // to anything, as a size isn't a number.
@@ -1243,9 +1250,10 @@ impl Elab {
             let var = Tm::Var(n - 1 - k);
             if icit == Icit::Expl {
                 match dv {
-                    Val::TyCon(id, _) if Some(id) == wk.int => sizes.push((vec![var], x.to_string())),
+                    Val::TyCon(id, _) if Some(id) == wk.int => sizes.push((vec![var], local(&x))),
                     Val::TyCon(id, _) if [wk.list, wk.string, wk.array].contains(&Some(id)) => {
-                        sizes.push((vec![Tm::PrimApp(Prim::Len, vec![var], crate::core::Pos::NONE)], format!("len {x}")))
+                        let len = crate::core::std_named(&self.g, wk.len, "len");
+                        sizes.push((vec![Tm::PrimApp(Prim::Len, vec![var], crate::core::Pos::NONE)], format!("{len} {}", local(&x))))
                     }
                     // Any other value: its size (§5.3), which the rest
                     // `uncons` leaves of a sequence, or a record holding
@@ -1260,7 +1268,7 @@ impl Elab {
                             let pos = crate::core::Pos::NONE;
                             let at = Tm::App(Rc::new(Tm::Def(f)), Rc::new(a), Icit::Impl, crate::core::Mult::Zero, pos);
                             let app = Tm::App(Rc::new(at), Rc::new(var), Icit::Expl, crate::core::Mult::Many, pos);
-                            of_size.push((vec![app], format!("size {x}")));
+                            of_size.push((vec![app], format!("{} {}", self.named_def(f), local(&x))));
                         }
                     }
                 }
@@ -1301,7 +1309,7 @@ impl Elab {
                     if lv.is_empty() {
                         continue;
                     }
-                    let text = crate::core::show(&self.g, &names, &dist);
+                    let text = crate::core::show_marked(&self.g, &names, &dist);
                     push((vec![dist], text), &mut out);
                 }
             }

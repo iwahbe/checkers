@@ -555,7 +555,7 @@ impl Elab {
         let mut diag = Diagnostic::error("E0263", format!("{} can't compare `{shown}`: {why}", d.what), d.span).with_label(format!("has type `{shown}`"));
         match &bad {
             Bad::NoEq(f) => match self.force(f) {
-                Val::Pi(..) => diag = diag.with_help("compare what the functions return instead, such as `f x == g x`"),
+                Val::Pi(..) => diag = diag.with_help(format!("compare what the functions return instead, such as `{}`", self.prelude_example("f x == g x", false))),
                 Val::TyCon(id, _) if self.is_action(&Val::TyCon(id, vec![].into())) => {
                     diag = diag.with_help("compare what the actions give instead: bind each with `<-` in a `do` block")
                 }

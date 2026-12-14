@@ -308,8 +308,8 @@ impl Elab {
             format!("write `match {seq}`, with {}", and_list(&rewrites))
         };
         self.err(
-            Diagnostic::warning("W011", format!("match on `{seq}` itself, not on `Seq.uncons {written}`"), scrut.span)
-                .with_label("`[]` and `x :: rest` take a sequence apart with `Seq.uncons`")
+            Diagnostic::warning("W011", format!("match on `{seq}` itself, not on `{} {written}`", self.prelude_example("Seq.uncons", false)), scrut.span)
+                .with_label(format!("`[]` and `{}` take a sequence apart with `{}`", self.prelude_example("x :: rest", false), self.prelude_example("Seq.uncons", false)))
                 .with_help(help),
         );
     }
@@ -1168,7 +1168,8 @@ impl Elab {
                     .with_label(format!("expected {} `{shown}` pattern", super::tyeq::article(&shown)));
                     if matches!(pat.kind, PatKind::List(_) | PatKind::Cons(..)) {
                         d = d.with_help(format!(
-                            "`[]` and `x :: rest` take apart a list, or a value of a type with a `{}` instance; `{shown}` has none",
+                            "`[]` and `{}` take apart a list, or a value of a type with a `{}` instance; `{shown}` has none",
+                            self.prelude_example("x :: rest", false),
                             self.prelude_named("Seq")
                         ));
                     }
@@ -1573,7 +1574,11 @@ impl Elab {
         self.pat_err(
             Diagnostic::error("E0248", format!("this `match` takes a `{shown}` apart both with `[]` or `::` and with its constructors"), con)
                 .with_label(format!("a constructor of `{shown}`"))
-                .with_note(format!("`[]` and `x :: rest` take a `{shown}` apart with `Seq.uncons`, not with its constructors"))
+                .with_note(format!(
+                    "`[]` and `{}` take a `{shown}` apart with `{}`, not with its constructors",
+                    self.prelude_example("x :: rest", false),
+                    self.prelude_example("Seq.uncons", false)
+                ))
                 .with_help("use one kind of pattern in each `match`"),
         );
         true

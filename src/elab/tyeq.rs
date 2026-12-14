@@ -179,8 +179,8 @@ impl Elab {
             if let Val::Neutral(Head::Var(v), sp) = force_meta(&self.g, x.clone()) {
                 let inside = crate::core::zonk_metas(&self.g, cx.lvl(), &quote(&self.g, cx.lvl(), y));
                 if sp.is_empty() && !matches!(force_meta(&self.g, y.clone()), Val::Neutral(Head::Var(w), _) if w == v) && mentions_level(&inside, cx.lvl(), v) {
-                    let text = self.src_text(e.span);
-                    let name = self.src_text(xs.span);
+                    let text = self.src_marked(cx, e.span, true);
+                    let name = self.src_marked(cx, xs.span, true);
                     self.err(
                         Diagnostic::error("E0295", format!("`{text}` can't hold: `{name}` would contain itself"), e.span)
                             .with_label("no type is equal to a type it is part of"),
@@ -830,7 +830,7 @@ impl Elab {
             e.push(Val::Error);
         }
         let ns = [x.clone()];
-        let shown = |t: &Tm| show(&self.g, &Under(cx, &ns), t);
+        let shown = |t: &Tm| crate::core::show_marked(&self.g, &Under(cx, &ns), t);
         let mut out = Vec::new();
         for q in teqs.iter().filter(|q| last_named(&q.text) == Some(k)) {
             let (lhs, rhs) = (quote(&self.g, l + 1, &self.inst_tm(&q.lhs, &e)), quote(&self.g, l + 1, &self.inst_tm(&q.rhs, &e)));

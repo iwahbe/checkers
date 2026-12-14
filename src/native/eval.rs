@@ -141,6 +141,7 @@ impl<'g> Evaluator<'g> {
 
     /// `v` shown as a value of type `ty` where the type tells more than the
     /// value does: a `Char` as `c'a'`, not its code. Elsewhere as `show`.
+    /// For a message: the constructors it names marked (`core::mark`).
     pub fn show_as(&mut self, v: W, ty: Option<&Tm>) -> String {
         match ty {
             Some(ty) => {
@@ -247,14 +248,14 @@ impl<'g> Evaluator<'g> {
                     let ci = &g.cons[c.0 as usize];
                     let (_, m, icit, fty) = &ci.fields[k];
                     if *icit != crate::core::Icit::Expl || *m == crate::core::Mult::Zero {
-                        out.push_str(&ci.name);
+                        out.push_str(&crate::core::mark(crate::core::Marked::Con(c), &ci.name));
                         return;
                     }
                     if p > 0 {
                         out.push('(');
                         todo.push(Shown::Text(")"));
                     }
-                    out.push_str(&ci.name);
+                    out.push_str(&crate::core::mark(crate::core::Marked::Con(c), &ci.name));
                     out.push(' ');
                     match subst_params(g, fty, args, k) {
                         Some(t) => todo.push(Shown::Val(v, 1, Rc::new(t))),
@@ -286,7 +287,7 @@ impl<'g> Evaluator<'g> {
                         out.push('(');
                         todo.push(Shown::Text(")"));
                     }
-                    out.push_str(&ci.name);
+                    out.push_str(&crate::core::mark(crate::core::Marked::Con(c), &ci.name));
                     todo.extend(parts.into_iter().rev());
                     return;
                 }
@@ -318,14 +319,14 @@ impl<'g> Evaluator<'g> {
                     });
                 }
                 if parts.is_empty() {
-                    out.push_str(&ci.name);
+                    out.push_str(&crate::core::mark(crate::core::Marked::Con(ConId(c)), &ci.name));
                     return;
                 }
                 if p > 0 {
                     out.push('(');
                     todo.push(Shown::Text(")"));
                 }
-                out.push_str(&ci.name);
+                out.push_str(&crate::core::mark(crate::core::Marked::Con(ConId(c)), &ci.name));
                 todo.extend(parts.into_iter().rev());
             }
             _ => rt(out),

@@ -677,7 +677,7 @@ impl Elab {
     /// apart from the locals of `cx`, as the term printer names a binder.
     fn show_anon(&self, cx: &Cx, d: DefId, args: &[Val]) -> String {
         let avoid: Vec<&str> = cx.locals.iter().map(|l| &*l.name).collect();
-        crate::elab::subst_text(&self.g.defs[d.0 as usize].name, &self.alias_param_names(cx, d, args), &[], &avoid)
+        crate::elab::subst_text(self.anon_text(d), &self.alias_param_names(cx, d, args), &[], &avoid)
     }
 
     /// For any value of `sub`, the predicates of `sup` (#575, #579).
@@ -830,7 +830,7 @@ impl Elab {
     pub fn elab_refine(&mut self, cx: &mut Cx, r: &ast::RefineTy) -> Tm {
         let name = |i: &Option<ast::Ident>| i.as_ref().map_or("_".to_string(), |i| i.name.clone());
         let a = self.elab_type(cx, &r.dom);
-        let a_text = self.src_text(r.dom.span);
+        let a_text = self.text_kept_as(cx, &self.src_text(r.dom.span), true);
         let av = self.eval(cx, &a);
         let x = name(&r.param);
         // A class function's own type variable (M25): an implicit, erased
@@ -864,7 +864,7 @@ impl Elab {
         let outer = self.ty_cond_defer.replace(Vec::new());
         let b = self.elab_type(cx, b_expr);
         let written = std::mem::replace(&mut self.ty_cond_defer, outer).unwrap_or_default();
-        let b_text = self.src_text(b_expr.span);
+        let b_text = self.text_kept_as(cx, &self.src_text(b_expr.span), true);
         let bv = self.eval(cx, &b);
         let y = name(res);
         cx.bind(&y, bv, Mult::Zero);
@@ -885,7 +885,7 @@ impl Elab {
                 }
                 if let Some((lt, rt)) = self.elab_teq(cx, e, a, b) {
                     let z = |t: &Tm| rename_free(&crate::core::zonk_metas(&self.g, cx.lvl(), t), 0, &|i| i - 1);
-                    let text = self.src_text(e.span);
+                    let text = self.text_kept_as(cx, &self.src_text(e.span), true);
                     // The locals it names, the parameter's included: over
                     // the same locals as its sides.
                     let n = cx.lvl() - 1;
@@ -935,6 +935,12 @@ impl Elab {
     /// The alias `subject~base, preds` (preds over the locals of `cx` and the
     /// subject), as a definition over just the locals it mentions, applied to
     /// them. No predicates: the base itself.
+    /// An anonymous refinement alias's text, as a diagnostic shows it
+    /// (`Globals::alias_text`).
+    pub fn anon_text(&self, d: DefId) -> &str {
+        self.g.alias_text.get(&d).unwrap_or(&self.g.defs[d.0 as usize].name)
+    }
+
     pub(super) fn anon_alias(&mut self, cx: &Cx, subject: &str, base_text: &str, base: Tm, preds: Vec<Pred>) -> Tm {
         self.anon_alias_eq(cx, subject, base_text, base, preds, Vec::new())
     }
@@ -965,11 +971,14 @@ impl Elab {
             let p = levels.iter().position(|x| *x == lv).expect("a captured local");
             k - 1 - p
         };
-        let text = format!(
-            "({subject}~{base_text}, {})",
-            preds.iter().map(|p| crate::core::plain(&p.text)).chain(teqs.iter().map(|q| q.shown.clone())).collect::<Vec<_>>().join(", ")
+        // Named by its text; shown by it with its names marked.
+        let marked = format!(
+            "({}~{base_text}, {})",
+            crate::core::mark(crate::core::Marked::Local, subject),
+            preds.iter().map(|p| p.text.clone()).chain(teqs.iter().map(|q| q.shown.clone())).collect::<Vec<_>>().join(", ")
         );
-        let did = self.new_def(&text);
+        let did = self.new_def(&crate::core::plain(&marked));
+        self.g.alias_text.insert(did, Rc::from(marked));
         let mut body = rename_free(&base, 0, &pos);
         let mut ty = Tm::Univ(0);
         for lv in levels.iter().rev() {
