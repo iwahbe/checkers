@@ -387,22 +387,19 @@ lemma digits_places r f m n post : r~Nat, f~Nat, r < math.pow 10 f, m~Int, n~Nat
         decreasing f
         if f > 0
             let p = math.pow 10 (f - 1)
-            let c = (digit (r / p)).bytes
+            let d = r / p
+            have quotient_nat r p
+            have d < 10
             let w = (places (r % p) (f - 1)).bytes
-            have (places r f).bytes ++ post == c ++ w ++ post
-            have array.uncons_slice (c ++ w ++ post)
-            have array.slice_append c (w ++ post) b""
-            have (c ++ w ++ post)[0] == '0' + r / p
-            have array.slice (c ++ w ++ post) 1 (len (c ++ w ++ post)) == w ++ post
-            # One step at a time: the arithmetic apart, then equalities.
-            let k = m * 10 + r / p
-            have digits (c ++ w ++ post) m n == digits (w ++ post) k (n + 1)
+            have (places r f).bytes ++ post == (digit d).bytes ++ (w ++ post)
+            let k = m * 10 + d
+            have digits_digit d (w ++ post) m n
             have digits ((places r f).bytes ++ post) m n == digits (w ++ post) k (n + 1)
-            have digits_places (r % p) (f - 1) k (n + 1) post
             have math.pow 10 f == 10 * p
-            have (r / p) * p + r % p == r
-            have k * p + r % p == m * math.pow 10 f + r
-            have digits (w ++ post) k (n + 1) == Digits (m * math.pow 10 f + r) (n + f) post
+            have places_value m r p (math.pow 10 f)
+            have digits_places (r % p) (f - 1) k (n + 1) post
+            let v = m * math.pow 10 f + r
+            have digits_same (digits (w ++ post) k (n + 1)) (k * p + r % p) v (n + 1 + (f - 1)) (n + f) post
         else
             have (places r f).bytes ++ post == post
             have m * math.pow 10 f + r == m
@@ -410,6 +407,35 @@ lemma digits_places r f m n post : r~Nat, f~Nat, r < math.pow 10 f, m~Int, n~Nat
                 have array.uncons_slice post
             else
                 auto
+
+# `digits` reads one digit `digit d` writes, and goes on after it.
+lemma digits_digit d xs m n : d~Nat, d < 10, xs~Bytes, m~Int, n~Nat
+    ensures digits ((digit d).bytes ++ xs) m n == digits xs (m * 10 + d) (n + 1)
+    proof
+        let c = (digit d).bytes
+        have array.uncons_slice (c ++ xs)
+        have head_append c xs
+        have array.slice_append c xs b""
+
+# `Digits` with equal parts are equal.
+lemma digits_same x a b i j rest : x~Digits Bytes, a~Int, b~Int, i~Nat, j~Nat, rest~Bytes, x == Digits a i rest, a == b,
+                                   i == j
+    ensures x == Digits b j rest
+    proof
+        auto
+
+# The first byte of `a ++ b` is the first of `a`.
+lemma head_append a b : a~Bytes, b~Bytes, len a > 0
+    ensures (a ++ b)[0] == a[0]
+    proof
+        auto
+
+# `m` followed by the digits of `r`, in two steps: the first digit `r / p`,
+# then the rest `r % p`, where `q` is `10 × p`.
+lemma places_value m r p q : m~Int, r~Nat, p~Nat, p > 0, q~Int, q == 10 * p
+    ensures (m * 10 + r / p) * p + r % p == m * q + r
+    proof
+        auto
 
 # `fraction` at anything but a point.
 lemma fraction_other xs q neg : xs~Bytes, q~Int, neg~Bool, len xs == 0 or xs[0] != '.'
