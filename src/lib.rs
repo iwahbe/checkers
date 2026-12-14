@@ -28,8 +28,6 @@ pub mod stage;
 pub mod syntax;
 pub mod usage;
 pub mod verify;
-#[cfg(test)]
-mod probe_1440;
 
 use diag::Diagnostic;
 use source::SourceFile;
