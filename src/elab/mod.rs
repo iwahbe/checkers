@@ -7,6 +7,7 @@
 
 mod classes;
 pub use classes::shown_fn;
+pub(crate) use classes::subst_text;
 mod cowns;
 mod effects;
 pub mod complete;
@@ -17,6 +18,7 @@ mod eq;
 pub mod exposed;
 mod interval;
 mod join;
+pub mod kept;
 pub use join::shown_fact;
 pub use interval::CODEGEN_WORK;
 pub mod index;
@@ -278,8 +280,6 @@ pub struct Local {
     /// ... if this condition holds (an element of a list passed to a
     /// function whose promise is read from its body, #102).
     pub sub_cond: Option<u32>,
-    /// Known at compile time (§8.9): a `comptime` parameter, or a field of one.
-    pub comptime: bool,
     /// Where its name is bound, if known (for the index, §15.5).
     pub span: Option<Span>,
     /// A parameter whose refinements mention later parameters (#102): its
@@ -297,6 +297,10 @@ pub struct Local {
     /// What it is known to be at compile time, once asked
     /// (`Elab::known_local`).
     pub known: std::cell::OnceCell<Option<Rc<Tm>>>,
+    /// An `if`'s condition, which the `match` it is takes apart: its
+    /// value is used where it is, never named by this local (to the
+    /// prover, or in a type).
+    pub in_place: bool,
 }
 
 /// A type application whose conditions on its parameters are asked later
@@ -353,6 +357,11 @@ pub struct Cx {
     /// its own, §9.8), in order: each call passes their descriptors (§9.11),
     /// as it does a function's type parameters.
     pub described: PVec<usize>,
+    /// Values known to be a constructor here, for computing types (§5.2):
+    /// an `if`'s condition is `True` in its `then` branch and `False` in
+    /// its `else` branch, as a `match`'s arm sees the value matched as its
+    /// constructor. Each value, then what it is.
+    pub known_as: PVec<(Val, Val)>,
 }
 
 impl Scope for Cx {
@@ -395,17 +404,22 @@ impl Cx {
         self.bound.push(l);
         self.name_more(name, l);
         self.names.push(Rc::from(name));
-        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: true, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, part_of: None, known: Default::default() });
+        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: true, param: None, sub: None, sub_cond: None, span: None, refined: None, def: None, part_of: None, known: Default::default(), in_place: false });
         l
     }
     pub fn define(&mut self, name: &str, ty: Val, val: Val, mult: Mult) -> usize {
+        self.define_holding(name, ty, val, mult, true)
+    }
+    /// `define`; where not `holds`, the value isn't quoted as this local
+    /// (`held`): an `if`'s condition, which no name holds.
+    pub fn define_holding(&mut self, name: &str, ty: Val, val: Val, mult: Mult, holds: bool) -> usize {
         let l = self.lvl();
-        if let Some(k) = crate::core::shared_node(&val) {
+        if let Some(k) = crate::core::shared_node(&val).filter(|_| holds) {
             let mut ls = self.holding.get(&k).cloned().unwrap_or_default();
             ls.push(l);
             self.holding.insert(k, ls);
         }
-        if let Some(k) = crate::core::app_key(&val) {
+        if let Some(k) = crate::core::app_key(&val).filter(|_| holds) {
             let mut ls = self.holding_apps.get(&k).cloned().unwrap_or_default();
             ls.push(l);
             self.holding_apps.insert(k, ls);
@@ -413,7 +427,7 @@ impl Cx {
         self.env.push(val);
         self.name_more(name, l);
         self.names.push(Rc::from(name));
-        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: false, param: None, sub: None, sub_cond: None, comptime: false, span: None, refined: None, def: None, part_of: None, known: Default::default() });
+        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: false, param: None, sub: None, sub_cond: None, span: None, refined: None, def: None, part_of: None, known: Default::default(), in_place: false });
         l
     }
     /// `define`, by term `def` (over the locals before it) whose value is `val`.
@@ -466,7 +480,9 @@ impl Cx {
             }
             if let Some(k) = crate::core::shared_node(&self.env[l]) {
                 let mut ls = self.holding.get(&k).cloned().unwrap_or_default();
-                ls.pop();
+                if ls.last() == Some(&l) {
+                    ls.pop();
+                }
                 if ls.is_empty() {
                     self.holding.remove(&k);
                 } else {
@@ -475,7 +491,9 @@ impl Cx {
             }
             if let Some(k) = crate::core::app_key(&self.env[l]) {
                 let mut ls = self.holding_apps.get(&k).cloned().unwrap_or_default();
-                ls.pop();
+                if ls.last() == Some(&l) {
+                    ls.pop();
+                }
                 if ls.is_empty() {
                     self.holding_apps.remove(&k);
                 } else {
@@ -615,7 +633,9 @@ pub enum OpClass {
 pub struct Inst {
     pub caller: Option<DefId>,
     pub callee: DefId,
-    /// The arguments of the callee's leading implicit binders, by position.
+    /// The arguments of the callee's leading binders, by position: its
+    /// leading implicit ones, and, where it is applied, those up to its
+    /// last explicit type parameter given (`shown (pick b) x`).
     pub args: Vec<Val>,
     pub lvl: usize,
     pub names: Names,
@@ -1055,6 +1075,8 @@ pub struct PostTarget {
     pub func: String,
     /// The values of the function's binders (its parameters).
     pub binders: Vec<Val>,
+    /// The name of its result, which the postconditions are written with.
+    pub result: String,
     /// In a `when` body: the refinements the new contents must satisfy (§8.5).
     pub invariants: Vec<CownInv>,
 }
@@ -1379,6 +1401,11 @@ pub struct Elab {
     pub pending_bounds: Vec<PendingBounds>,
     /// The last definition `sym_term` gave, for `insert` to record its use.
     pub pending_inst: Option<(DefId, Span)>,
+    /// The use `insert` recorded of an application's head: its definition,
+    /// where it is written, and its entry in `insts` if its implicit
+    /// arguments made one. The application adds its explicit type
+    /// arguments (`elab_app`).
+    pub app_use: Option<(DefId, Span, Option<usize>)>,
     /// Elaborating the head of an application: a bare function name gets its
     /// refined type only as a value (#579).
     pub in_app_head: bool,
@@ -1596,6 +1623,10 @@ pub struct Elab {
     /// In the signature of an instance's function: its implied clauses
     /// are bound before its parameters (§9.8).
     pub inst_fn_sig: bool,
+    /// Elaborating a lemma's signature: its parameters exist only for
+    /// proofs, so `ghost` on one does nothing (E0410), nor `own` on one that
+    /// takes no function.
+    pub sig_lemma: bool,
     /// Each instance's dictionary's implied clauses (#385), the types of
     /// its implicit parameters after its context's: found as its context is.
     pub inst_implied: HashMap<DefId, Vec<Tm>>,
@@ -1854,6 +1885,7 @@ impl Elab {
             elem_pending: Vec::new(),
             pending_bounds: Vec::new(),
             pending_inst: None,
+            app_use: None,
             in_app_head: false,
             poly_use: false,
             proof_goal: None,
@@ -1919,6 +1951,7 @@ impl Elab {
             sig_inst: None,
             instance_sig: None,
             inst_fn_sig: false,
+            sig_lemma: false,
             inst_implied: HashMap::new(),
             waiting: Vec::new(),
             waiting_late: Vec::new(),
@@ -2029,8 +2062,10 @@ impl Elab {
 
     /// A value for a diagnostic: its globals marked, to be shown as the
     /// module refers to them when the diagnostic is filed (`qualify`).
+    /// A class's type at a known instance is shown as the instance's
+    /// (`Char` for `Seq.Elem String`).
     pub fn show_val(&self, cx: &Cx, v: &Val) -> String {
-        let t = quote(&self.g, cx.lvl(), v);
+        let t = self.reduce_assoc(cx.lvl(), &quote(&self.g, cx.lvl(), v));
         show_marked(&self.g, cx, &t)
     }
 
@@ -2373,6 +2408,16 @@ impl Elab {
             let (e, a) = (self.rep_deep(cx.lvl(), expected), self.rep_deep(cx.lvl(), actual));
             r = unify(&self.g, cx.lvl(), &e, &a);
         }
+        // With the values known here as what they are (§5.2): `x~pick b` is
+        // an `Int` in the `then` branch of `if b`.
+        if r.is_err() && !cx.known_as.is_empty() {
+            let (e, a) = (self.known_type(cx, expected), self.known_type(cx, actual));
+            if e.is_some() || a.is_some() {
+                let e = e.unwrap_or_else(|| expected.clone());
+                let a = a.unwrap_or_else(|| actual.clone());
+                r = unify(&self.g, cx.lvl(), &e, &a);
+            }
+        }
         if r.is_err() {
             if let Some((e, a)) = self.moot_own(cx, expected, actual) {
                 r = unify(&self.g, cx.lvl(), &e, &a);
@@ -2462,12 +2507,38 @@ impl Elab {
                         d = d.with_secondary_in(&*m, at, text);
                     }
                 }
+                // A type computed from a variable can't be computed (§8.9):
+                // say which, and how to make it known. Sealing isn't the
+                // cause then.
+                let on_var = [expected, actual].into_iter().find_map(|v| self.type_on_variable(cx, &quote(&self.g, cx.lvl(), v), 0));
+                if let Some((subject, level)) = &on_var {
+                    let shown = show_marked(&self.g, cx, subject);
+                    let root = show_marked(&self.g, cx, &Tm::Var(cx.lvl() - 1 - level));
+                    d = d.with_note(format!(
+                        "the type can't be computed when compiling: it depends on `{shown}`, whose value is known only when the program runs"
+                    ));
+                    if let Some(at) = cx.locals[*level].span {
+                        d = d.with_secondary(at, format!("the type depends on `{root}`, bound here"));
+                    }
+                    let few = self.subject_type(cx, subject).is_some_and(|t| match self.force(&t) {
+                        Val::TyCon(id, _) => {
+                            let ti = &self.g.tys[id.0 as usize];
+                            !ti.is_record && !ti.is_abstract && !ti.ctors.is_empty()
+                        }
+                        _ => false,
+                    });
+                    d = d.with_help(if few {
+                        format!("`match` on `{shown}`: in each arm its value is known, and so is the type")
+                    } else {
+                        format!("pass a literal or a constant instead of `{shown}`, so that its value is known when compiling")
+                    });
+                }
                 // A sealed function in a type never unfolds outside its module (#537).
                 let mut sealed = Vec::new();
                 for v in [expected, actual] {
                     collect_sealed(&quote(&self.g, cx.lvl(), v), &self.g, &self.cur, &mut sealed);
                 }
-                if let Some(s) = sealed.first() {
+                if let (Some(s), None) = (sealed.first(), &on_var) {
                     let module = &self.g.defs[s.def.0 as usize].module;
                     d = d.with_help(match self.sealed_subject(&self.cur, s, cx) {
                         (subject, plural, true) => format!(
@@ -2488,6 +2559,66 @@ impl Elab {
 }
 
 impl Elab {
+    /// The variable a type computed from a value can't be computed for
+    /// (§8.9): in `t` (under `depth` binders of its own), what computing it
+    /// waits for (a `match`'s scrutinee, a primitive's or a function's
+    /// argument) that is a local of `cx` holding a value (not a type), or
+    /// a field read from one: that subject, over
+    /// `cx`, and the local's level.
+    pub(crate) fn type_on_variable(&self, cx: &Cx, t: &Tm, depth: usize) -> Option<(Tm, usize)> {
+        // What computing `t` waits for: a `match`'s scrutinee, a
+        // primitive's or a function's arguments.
+        let waits: Vec<&Tm> = match t {
+            Tm::Case(s, _) => vec![&**s],
+            Tm::PrimApp(_, args, _) => args.iter().collect(),
+            _ => match t.spine() {
+                (Tm::Def(_), args) => args.into_iter().map(|a| &**a).collect(),
+                _ => Vec::new(),
+            },
+        };
+        for a in waits {
+            if let Some(found) = self.variable_subject(cx, a, depth) {
+                return Some(found);
+            }
+        }
+        let mut found = None;
+        t.any_sub(|x, n| {
+            found = self.type_on_variable(cx, x, depth + n);
+            found.is_some()
+        });
+        found
+    }
+
+    /// `a` (under `depth` binders), if it is a local of `cx` holding a
+    /// value, or a field read from one: over `cx`, with the local's level.
+    fn variable_subject(&self, cx: &Cx, a: &Tm, depth: usize) -> Option<(Tm, usize)> {
+        let level = match a {
+            Tm::Var(i) if *i >= depth => cx.lvl().checked_sub(1 + i - depth)?,
+            Tm::Field(x, ..) | Tm::Proj(x, ..) => return self.variable_subject(cx, x, depth).map(|(_, l)| (crate::core::rename_free(a, 0, &|v| v - depth), l)),
+            _ => return None,
+        };
+        let is_type = matches!(self.force(&cx.locals[level].ty), Val::Univ(_) | Val::Pi(..));
+        (!is_type).then(|| (Tm::Var(cx.lvl() - 1 - level), level))
+    }
+
+    /// The type of `t`, a local of `cx` or a field read from one, as far as
+    /// known (an earlier field's value isn't).
+    fn subject_type(&self, cx: &Cx, t: &Tm) -> Option<Val> {
+        match t {
+            Tm::Var(i) => Some(cx.locals[cx.lvl().checked_sub(1 + i)?].ty.clone()),
+            Tm::Field(x, c, k, _) => {
+                let Val::TyCon(_, args) = self.force(&self.subject_type(cx, x)?) else {
+                    return None;
+                };
+                let f = self.g.cons.get(c.0 as usize)?.fields.get(*k)?;
+                let mut env = args.to_vec();
+                env.extend(std::iter::repeat_n(Val::Error, *k));
+                Some(eval(&self.g, &crate::core::Env::from(env), &f.3))
+            }
+            _ => None,
+        }
+    }
+
     /// E0201 for a value of type `a` given where a type or a type
     /// constructor of kind `e` is expected: at a call, naming the
     /// parameter, with an example of what to pass.
@@ -3215,16 +3346,49 @@ impl Elab {
     /// function type it makes a function used exactly once (`f~own (Unit ->
     /// a)` has the type `own (Unit -> a)`, §8.4); elsewhere `check_own`.
     pub fn own_type(&mut self, cx: &Cx, ty: Tm, span: Span) -> Tm {
+        self.own_type_at(cx, ty, span, None)
+    }
+
+    /// `own_type`, where `own` on a type that is neither a function nor an
+    /// action does nothing, even on a generic one (a result, a lemma's
+    /// parameter: `place`): E0410 at the keyword `kw` where `check_own` has
+    /// nothing to say.
+    pub fn own_type_at(&mut self, cx: &Cx, ty: Tm, span: Span, place: Option<(Span, &str)>) -> Tm {
         if let Some(a) = self.action_type(cx, &ty) {
             return a;
         }
         match self.fn_type(cx, &ty) {
             Some(f) => f,
             None => {
-                self.check_own(cx, &ty, span);
+                if !self.check_own(cx, &ty, span) {
+                    if let Some((kw, place)) = place {
+                        let tyv = self.eval(cx, &ty);
+                        let shown = self.show_val(cx, &tyv);
+                        let why = format!("`own` makes a function or an action one to use exactly once; `{shown}` is neither");
+                        self.no_effect(ast::Mult::Own, kw, place, &why, None);
+                    }
+                }
                 ty
             }
         }
+    }
+
+    /// E0410: `ghost` or `own` written where it does nothing (`place`, such
+    /// as "a type's parameter"; `why`, the reason, as the label).
+    pub fn no_effect(&mut self, mult: ast::Mult, kw: Span, place: &str, why: &str, help: Option<&str>) {
+        let word = match mult {
+            ast::Mult::Ghost => "ghost",
+            ast::Mult::Own => "own",
+            ast::Mult::Many => return,
+        };
+        if kw.start >= SYNTHETIC || kw.start == kw.end {
+            return;
+        }
+        self.err(
+            Diagnostic::error("E0410", format!("`{word}` does nothing on {place}"), kw)
+                .with_label(why)
+                .with_help(help.map_or_else(|| format!("remove `{word}`"), str::to_string)),
+        );
     }
 
     /// Whether `ty` is an action, `Io a` or `own (Io a)`.
@@ -3260,15 +3424,16 @@ impl Elab {
     /// #545: `own` belongs on generic parameters and functions. On a linear
     /// type it is implied (W010); on a type without type variables that isn't
     /// a function it means nothing useful (E0358).
-    pub fn check_own(&mut self, cx: &Cx, ty: &Tm, span: Span) {
+    /// Whether it had something to say, or nothing should be said there.
+    pub fn check_own(&mut self, cx: &Cx, ty: &Tm, span: Span) -> bool {
         // A class function's `own`, at an instance's type: not written there.
         if span.start >= SYNTHETIC || self.inst_heads.contains(&(self.cur.clone(), span.start)) {
-            return;
+            return true;
         }
         // The class's signature at an instance's type: its `own` is the
         // class's, whatever the instance's type holds.
         if self.instance_sig.is_some() && self.class_types_at_inst.contains(&(self.cur.clone(), span.start)) {
-            return;
+            return true;
         }
         if self.type_linear(ty) {
             let tyv = self.eval(cx, ty);
@@ -3282,6 +3447,7 @@ impl Elab {
                     .with_label("this `own` can go")
                     .with_help("remove `own`; a resource is used exactly once anyway"),
             );
+            true
         } else if !matches!(ty, Tm::Pi(..)) && !self.mentions_type_var(cx, ty, 0) {
             let tyv = self.eval(cx, ty);
             let shown = self.show_val(cx, &tyv);
@@ -3290,6 +3456,9 @@ impl Elab {
                     .with_label("`own` has no use here")
                     .with_help("`own` is for generic parameters that may receive a resource, as in `v~own a`; remove it"),
             );
+            true
+        } else {
+            false
         }
     }
 
@@ -3906,7 +4075,7 @@ impl Elab {
                 name: cx.locals[l].name.clone(),
                 ty: rep(l, &cx.locals[l].ty),
                 refined: cx.locals[l].refined.as_ref().map(|r| rep(cx.lvl(), r)),
-                def: if cx.locals[l].bound { None } else { Some(rep(l, &cx.env[l])) },
+                def: if cx.locals[l].bound || cx.locals[l].in_place { None } else { Some(rep(l, &cx.env[l])) },
                 at: cx.at(l),
             })
             .collect();
@@ -4101,7 +4270,9 @@ impl Elab {
                 continue;
             }
             let goal = self.inst_pred(p, env.clone());
-            self.oblige_noted(cx, p.span, ObKind::Post { func: pt.func.clone(), at }, p.text.clone(), goal, refine::inherited(&p.text, &p.via, &self.g));
+            // Written in the signature: its locals as the body names them.
+            let text = self.text_marked(cx, pt.binders.len(), &p.text, false, &[&pt.result]);
+            self.oblige_noted(cx, p.span, ObKind::Post { func: pt.func.clone(), at }, text, goal, refine::inherited(&p.text, &p.via, &self.g));
         }
         let v = env.pop().unwrap_or(Val::Error);
         for inv in &pt.invariants {
@@ -4156,7 +4327,26 @@ impl Elab {
     /// but for `cx`'s locals (`mark_written`). In a type when `type_pos`.
     pub fn src_marked(&self, cx: &Cx, span: Span, type_pos: bool) -> String {
         let text = self.src_text(span);
-        self.mark_written_by(&self.cur, &text, type_pos, &|w| cx.lookup(w).is_some())
+        self.text_marked(cx, cx.lvl(), &text, type_pos, &[])
+    }
+
+    /// `text`, written in the current module where only the first `n`
+    /// locals of `cx` are (a signature's, for a measure or a postcondition
+    /// checked in the body), as a diagnostic at `cx` quotes it: each local
+    /// it names marked as the one it means (`core::marked_local`), so that
+    /// one a later local of `cx` hides is named as the rest of the
+    /// diagnostic names it (`y1`); each declaration marked as the module
+    /// resolves it (`mark_written`). `plain`: names of the text's context
+    /// past `cx`'s (a postcondition's result), as written.
+    pub fn text_marked(&self, cx: &Cx, n: usize, text: &str, type_pos: bool, plain: &[&str]) -> String {
+        let local = |w: &str| {
+            if plain.contains(&w) {
+                return Some(w.to_string());
+            }
+            let l = *cx.named.get(w)?.iter().rev().find(|l| **l < n)?;
+            Some(crate::core::marked_local(cx, l, &cx.locals[l].name))
+        };
+        self.mark_written_with(&self.cur, text, type_pos, &local)
     }
 
     pub fn src_text(&self, span: Span) -> String {
@@ -4259,51 +4449,6 @@ impl Elab {
         self.stated(|| self.inst_pred(p, env))
     }
 
-    /// Is local `l` known at compile time (§8.9)? A `comptime` parameter or
-    /// a field of one, or a `let` whose value is.
-    pub fn local_static(&self, cx: &Cx, l: usize) -> bool {
-        let loc = &cx.locals[l];
-        if loc.comptime {
-            return true;
-        }
-        if loc.bound {
-            return false;
-        }
-        let t = quote(&self.g, l, &cx.env[l]);
-        self.tm_static(cx, &t, 0, l)
-    }
-
-    /// Does `t` (over the first `at` locals of `cx`, under `depth` more
-    /// binders) use only compile-time values, reaching nothing never
-    /// computed when compiling (`Globals::computable`: a `partial`
-    /// function, `blackbox`, a `when`), so that staging can compute it?
-    pub fn tm_static(&self, cx: &Cx, t: &Tm, depth: usize, at: usize) -> bool {
-        let go = |x: &Tm, d: usize| self.tm_static(cx, x, d, at);
-        match t {
-            Tm::Var(i) if *i < depth => true,
-            Tm::Var(i) => match (at + depth).checked_sub(i + 1) {
-                Some(l) if l < at => self.local_static(cx, l),
-                _ => false,
-            },
-            Tm::Def(_) | Tm::PrimApp(Prim::When, _) => self.g.computable(t, &mut Default::default()),
-            Tm::Pi(_, _, _, a, b, _) => go(a, depth) && go(b, depth + 1),
-            Tm::Lam(_, _, _, b) => go(b, depth + 1),
-            Tm::App(f, a, _, m, _) => go(f, depth) && (*m == Mult::Zero || go(a, depth)),
-            Tm::Let(_, _, _, v, b) => go(v, depth) && go(b, depth + 1),
-            Tm::TyConApp(_, v) | Tm::TupleTy(v) => v.iter().all(|x| go(x, depth)),
-            Tm::ConApp(_, v) | Tm::Tuple(v) | Tm::PrimApp(_, v) => v.iter().all(|x| go(x, depth)),
-            Tm::Proj(x, _, _) | Tm::Field(x, _, _, _) => go(x, depth),
-            Tm::Case(s, c) => {
-                go(s, depth)
-                    && c.branches.iter().all(|(_, n, b)| go(b, depth + n))
-                    && c.lits.iter().all(|(_, b)| go(b, depth))
-                    && c.default.as_ref().is_none_or(|b| go(b, depth))
-            }
-            Tm::Error => false,
-            _ => true,
-        }
-    }
-
     pub fn is_ty(&self, v: &Val, t: Option<TyId>) -> bool {
         matches!((self.force(v), t), (Val::TyCon(a, _), Some(b)) if a == b)
     }
@@ -4362,6 +4507,84 @@ impl Elab {
     pub fn string(&self) -> Val {
         self.ty_val(self.g.well_known.string, vec![])
     }
+
+    /// Is the type of a literal of kind `kind` at `span` in scope (§6 rule
+    /// 13)? Outside the standard library, always: the literal is of `std`'s
+    /// type, whatever the module declares or imports, and one not loaded is
+    /// a bug in checkers. Within it, only where the module declares the type
+    /// or imports its module, directly or through the modules it imports.
+    /// Else E0208 at the literal, and the literal's type is an error.
+    pub fn literal_in_scope(&mut self, kind: LitKind, span: Span) -> bool {
+        let (what, ty, home) = kind.parts();
+        let declared = match kind {
+            LitKind::Str => self.g.well_known.string.is_some(),
+            LitKind::Bytes => self.g.well_known.bytes.is_some(),
+            LitKind::List => self.g.well_known.list.is_some(),
+            LitKind::Char | LitKind::Byte => self.g.defs.iter().any(|i| &*i.module == home && &*i.name == ty),
+        };
+        let cur = self.cur.clone();
+        if self.package_of(&cur) != "std" {
+            if !declared {
+                self.err(
+                    Diagnostic::error("internal", format!("the type of {what}, `{ty}` of module `{home}`, isn't loaded"), span)
+                        .with_note("this is a bug in checkers: every module outside the standard library has it"),
+                );
+            }
+            return declared;
+        }
+        if declared && self.imports_reach(&cur, home) {
+            return true;
+        }
+        let shown = self.std_named(home, ty);
+        let mut d = Diagnostic::error("E0208", format!("`{shown}`, the type of {what}, is declared in module `{home}`, which this module doesn't import"), span)
+            .with_label(format!("a `{shown}`"));
+        // Where that module imports this one, importing it would be a cycle.
+        d = if stdlib::imports(home, &cur) {
+            d.with_note(format!("module `{home}` imports this module, so this module can't import it"))
+        } else {
+            d.with_help(format!("add `import {home} ({ty})`"))
+        };
+        self.err(d);
+        false
+    }
+
+    /// The type of a literal of kind `kind` at `span`, not a list (whose
+    /// type its elements give): an error, reported, where it isn't in scope
+    /// (`literal_in_scope`).
+    pub fn lit_ty(&mut self, kind: LitKind, span: Span) -> Val {
+        if !self.literal_in_scope(kind, span) {
+            return Val::Error;
+        }
+        match kind {
+            LitKind::Str => self.string(),
+            LitKind::Bytes => self.bytes(),
+            LitKind::Char => self.char_ty(),
+            LitKind::Byte => self.u8_ty(),
+            LitKind::List => unreachable!("a list literal's type is its elements'"),
+        }
+    }
+
+    /// Does module `from` import module `to`, directly or through the
+    /// modules it imports (or is it `to`)?
+    pub fn imports_reach(&self, from: &str, to: &str) -> bool {
+        if from == to {
+            return true;
+        }
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut todo = vec![from];
+        while let Some(m) = todo.pop() {
+            for d in self.module_deps.get(m).into_iter().flatten() {
+                if d == to {
+                    return true;
+                }
+                if seen.insert(d.as_str()) {
+                    todo.push(d.as_str());
+                }
+            }
+        }
+        false
+    }
+
     /// `Bytes`, the alias of `Array U8` (#624).
     pub fn bytes(&self) -> Val {
         match self.g.well_known.bytes {
@@ -4657,7 +4880,7 @@ impl Elab {
                     let rty = self.neg_type(&ty);
                     let _ = unify(&self.g, cx.lvl(), r, &rty);
                 }
-                Tm::PrimApp(Prim::Neg, vec![x])
+                Tm::PrimApp(Prim::Neg, vec![x], crate::core::Pos::NONE)
             }
             (false, SiteOp::Binary(op)) => self.binary_prim(op, x, y, &ty, cx.lvl()),
         };
@@ -4688,7 +4911,7 @@ impl Elab {
             if prim == Prim::Sub {
                 args.push(quote(&self.g, lvl, ty));
             }
-            Tm::PrimApp(prim, args)
+            Tm::PrimApp(prim, args, crate::core::Pos::NONE)
         }
     }
 
@@ -4889,26 +5112,52 @@ pub fn check_module(name_hint: &str, file: &SourceFile, m: &ast::Module, dir: Op
 /// `check_module`; completing at byte `at` (#626), only the body there is
 /// checked, and other modules' signatures.
 pub fn check_module_at(name_hint: &str, file: &SourceFile, m: &ast::Module, dir: Option<&std::path::Path>, at: Option<u32>) -> Elab {
-    let mut e = Elab::new();
-    if let Some(at) = at {
-        let name = m.name.as_ref().map(|q| q.dotted()).unwrap_or_else(|| name_hint.to_string());
-        e.completing = Some((name, at));
-    }
     let name = m.name.as_ref().map(|q| q.dotted()).unwrap_or_else(|| name_hint.to_string());
-    e.base_dir = dir.map(|d| program_root(d, &name));
+    let base = dir.map(|d| program_root(d, &name));
     // A standard-library file, checked by itself, is the standard library
     // (#629); it may be one of the core modules loaded next, so it is
     // indexed from the start.
     let is_std = stdlib::is_std_file(&name, std::path::Path::new(&file.name));
-    e.root = Some(name.clone());
-    if is_std {
+    let fresh = || {
+        let mut e = Elab::new();
+        if let Some(at) = at {
+            e.completing = Some((name.clone(), at));
+        }
+        e.base_dir = base.clone();
+        e.root = Some(name.clone());
+        if is_std {
+            e.index_of = Some(name.clone());
+        }
+        // Core stdlib modules are always loaded: they define well-known types.
+        for core in CORE_MODULES {
+            e.load_stdlib(core);
+        }
         e.index_of = Some(name.clone());
-    }
-    // Core stdlib modules are always loaded: they define well-known types.
-    for core in CORE_MODULES {
-        e.load_stdlib(core);
-    }
-    e.index_of = Some(name.clone());
+        e
+    };
+    // A program's imports are loaded first, as its checking would load them
+    // (`preload`): the state after each step is kept for the next build, and
+    // reused by it, from the last step whose state is kept and made from
+    // the texts there now (#1401). Not while completing, which loads other
+    // modules' signatures only.
+    let mut e = if is_std || at.is_some() {
+        fresh()
+    } else {
+        let (mut e, from) = kept::restore(&name, m, base.as_deref()).unwrap_or_else(|| (fresh(), 0));
+        let mut keep = |e: &Elab, steps: usize| kept::keep(e, &name, m, base.as_deref(), steps);
+        match e.preload(&name, m, from, &mut keep) {
+            Some(_) => {
+                if std::env::var_os("CHECKERS_ELAB_ROUNDTRIP").is_some() {
+                    if let Some(back) = kept::round_trip(&e) {
+                        e = back;
+                    }
+                }
+                e
+            }
+            // An import cycle through the module: checked as before.
+            None => fresh(),
+        }
+    };
     if is_std && e.modules.contains_key(&name) {
         return e;
     }
@@ -4922,12 +5171,35 @@ impl Elab {
     /// and `check`s of declarations with errors, and those that mention a
     /// definition or type with errors (or one that uses such, transitively).
     /// `extra` adds errors not in `diags`: the checked file's syntax errors.
-    pub fn set_aside_broken(&mut self, extra: &[(String, Span)]) {
+    /// Where none is reported, code with a type error anyway (an error term,
+    /// `Tm::Error`) is a checkers bug: it is set aside the same way, never
+    /// run, and each definition or `check` holding it is returned as an
+    /// internal error, by module, so that the program isn't run either.
+    pub fn set_aside_broken(&mut self, extra: &[(String, Span)]) -> Vec<(String, Diagnostic)> {
         let mut errs: Vec<(String, Span)> =
             self.diags.iter().filter(|(_, d)| d.is_error()).map(|(m, d)| (m.clone(), d.span)).collect();
         errs.extend_from_slice(extra);
+        let mut unreported = Vec::new();
         if errs.is_empty() {
-            return;
+            let has_error = |t: &Tm| has_type_error(&self.g, t);
+            let bug = |what: &str, span: Span| {
+                Diagnostic::error("internal", format!("{what} has a type error that no error reports"), span).with_note("this is a bug in checkers: this code is not run")
+            };
+            for (k, info) in self.g.defs.iter().enumerate() {
+                if has_error(&info.ty) || info.body.as_ref().is_some_and(has_error) {
+                    let d = Sym::Def(DefId(k as u32));
+                    let at = self.decl_spans.get(&*info.module).and_then(|v| v.iter().find(|(_, s)| *s == Some(d)).map(|(sp, _)| *sp));
+                    unreported.push((info.module.to_string(), bug(&format!("`{}`", self.named_def(DefId(k as u32))), at.unwrap_or_default())));
+                }
+            }
+            for (m, at, t) in &self.checks {
+                if has_error(t) {
+                    unreported.push((m.clone(), bug("this `check`", *at)));
+                }
+            }
+            if unreported.is_empty() {
+                return unreported;
+            }
         }
         let mut spans: HashMap<String, Vec<Span>> = HashMap::new();
         let mut defs: HashSet<DefId> = HashSet::new();
@@ -4985,11 +5257,18 @@ impl Elab {
                 || o.only_if_nat.as_ref().is_some_and(bad)
                 || o.ctx.iter().any(|l| bad(&l.ty) || l.def.as_ref().is_some_and(bad)))
         });
+        unreported
     }
 }
 
 /// A level above every variable of a value, to quote it for `touches`.
 const ANY_LEVEL: usize = usize::MAX / 2;
+
+/// Whether `t` holds code with a type error: an error term, but for a
+/// `match`'s case left out.
+pub fn has_type_error(g: &Globals, t: &Tm) -> bool {
+    touches(t, g, &HashSet::new(), &HashSet::new())
+}
 
 /// Whether `t` mentions an error, one of `defs`, or one of `tys` or their constructors.
 fn touches(t: &Tm, g: &Globals, defs: &HashSet<DefId>, tys: &HashSet<TyId>) -> bool {
@@ -5008,7 +5287,7 @@ fn touches(t: &Tm, g: &Globals, defs: &HashSet<DefId>, tys: &HashSet<TyId>) -> b
         Tm::Let(_, _, a, b, c) => go(a) || go(b) || go(c),
         Tm::TyConApp(ty, v) => tys.contains(ty) || v.iter().any(go),
         Tm::ConApp(c, v) => con(c) || v.iter().any(go),
-        Tm::TupleTy(v) | Tm::Tuple(v) | Tm::PrimApp(_, v) => v.iter().any(go),
+        Tm::TupleTy(v) | Tm::Tuple(v) | Tm::PrimApp(_, v, _) => v.iter().any(go),
         // A branch that is only `Error` is a case the `match` leaves out
         // (#633 e), not a type error: those are reported where they are.
         Tm::Case(s, c) => {
@@ -5176,5 +5455,33 @@ fn part_of_plain_param(cx: &Cx, t: &Tm, at: usize) -> bool {
         }
         Tm::Field(x, ..) | Tm::Proj(x, ..) => part_of_plain_param(cx, x, at),
         _ => false,
+    }
+}
+
+/// A literal whose type a module of the standard library declares (§6 rule 13).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LitKind {
+    /// `"…"`: `std.string`'s `String`.
+    Str,
+    /// `b"…"`: `std.collection.array`'s `Bytes`.
+    Bytes,
+    /// `[…]`: `std.collection.list`'s `List`.
+    List,
+    /// `c'…'`: `std.core`'s `Char`.
+    Char,
+    /// `'…'`: `std.core`'s `U8`.
+    Byte,
+}
+
+impl LitKind {
+    /// What it is, as a diagnostic says it; its type's name; the module declaring it.
+    pub fn parts(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            LitKind::Str => ("a string literal", "String", "std.string"),
+            LitKind::Bytes => ("a byte-string literal", "Bytes", "std.collection.array"),
+            LitKind::List => ("a list literal", "List", "std.collection.list"),
+            LitKind::Char => ("a character literal", "Char", "std.core"),
+            LitKind::Byte => ("a byte literal", "U8", "std.core"),
+        }
     }
 }

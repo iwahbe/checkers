@@ -1,13 +1,36 @@
+fn power n x =
+    if n == 0
+        1
+    else
+        x * (power (n - 1) x)
+
 fn cube x =
-    x * (x * (x * 1))
+    power[n = 3] x
 
 fn square_of_sum a b =
-    let x = a + b
-    x * (x * 1)
+    power[n = 2] (a + b)
 
 fn from_let x =
-    x * (x * (x * 1))
+    power[n = 3] x
 
-fn read_and_square term =
-    bind (read_line term) (\l -> pure (let x = line_value l; x * (x * 1)))
+fn read_and_square term x =
+    let x1 = read_line term x
+    power[n = 2] (match x1 (Ok y -> match y (None -> 0; Some z -> 7); Err y -> 0))
+
+fn line_value l =
+    match l
+        Ok x ->
+            match x
+                None ->
+                    0
+                Some x1 ->
+                    7
+        Err x ->
+            0
+
+fn power[n = 2] x =
+    x * (x * 1)
+
+fn power[n = 3] x =
+    x * (power[n = 2] x)
 

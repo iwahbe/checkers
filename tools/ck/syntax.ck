@@ -39,7 +39,7 @@ internal record SyntaxError
     message~String
 
 # A scanned token: its kind and where it stops (`i < stop <= e`).
-record Scan i e : i~ghost Nat, e~ghost Nat
+record Scan i e : i~Nat, e~Nat
     kind~Kind
     stop~Nat, i < stop, stop <= e
 
@@ -294,7 +294,7 @@ internal fn is_keyword t : t~Tok
 internal let KEYWORDS = [b"module", b"import", b"as", b"export", b"internal", b"abstract", b"transparent", b"fn",
                          b"enum", b"record", b"type", b"let", b"lemma", b"ensures", b"proof", b"have", b"auto", b"admit",
                          b"check", b"match", b"if", b"then", b"else", b"do", b"decreasing", b"partial",
-                         b"ghost", b"own", b"comptime", b"when", b"using", b"par", b"class", b"instance", b"forall"]
+                         b"ghost", b"own", b"when", b"using", b"par", b"class", b"instance", b"forall"]
 
 # A binary operator (§9.4), including `|` between patterns.
 internal fn is_binop t : t~Tok
@@ -560,7 +560,7 @@ fn opens_block toks -> b : toks~List Tok, b~Bool
     let first = match toks
         t :: _ -> t.text
         []     -> b""
-    let decl = any_head (list.take 4 ws)
+    let decl = any_head (if at_least 4 ws then take 4 ws else ws)
     if last == b"->" or last == b"<-" or last == b"=" or last == b"do"
         True
     else if decl and not (contains ws b"=" and first == b"type")

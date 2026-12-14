@@ -47,8 +47,8 @@ pub enum PlaceKind {
     Expr,
     /// A signature's clause, or `ensures`.
     Cond,
-    /// A type: `start`, directly after `~` (where `ghost`, `own` and
-    /// `comptime` go; a record's field: `ghost` only).
+    /// A type: `start`, directly after `~` (where `ghost` and `own` go; a
+    /// record's field: `ghost` only).
     Type { start: bool, field: bool },
     /// After `x.`.
     Member,
@@ -546,8 +546,6 @@ impl Parser {
             Mult::Ghost
         } else if self.eat_kw(Kw::Own) {
             Mult::Own
-        } else if self.eat_kw(Kw::Comptime) {
-            Mult::Comptime
         } else {
             Mult::Many
         }
@@ -582,11 +580,13 @@ impl Parser {
             };
             self.bump(); // ~
             self.mark(PlaceKind::Type { start: true, field: false });
+            let kw = self.span();
             let mult = self.mult();
+            let kw = if mult == Mult::Many { Span::empty_at(kw.start) } else { kw };
             self.in_type += 1;
             let ty = self.expr();
             self.in_type -= 1;
-            Ok(Constraint::Typed { name, mult, ty: ty? })
+            Ok(Constraint::Typed { name, mult, kw, ty: ty? })
         } else {
             Ok(Constraint::Pred(self.expr()?))
         }
@@ -1911,14 +1911,12 @@ impl Parser {
         }
     }
 
-    /// E0123: `ghost`, `own` or `comptime` where a type can't carry it: on
-    /// a refinement, a function type's result, or (`ghost`, `comptime`) its
-    /// parameter. They were ignored before (#672 b).
+    /// E0123: `ghost` or `own` where a type can't carry it: on a
+    /// refinement, a function type's result, or (`ghost`) its parameter. They were ignored before (#672 b).
     fn refine_mult_error(&mut self, mult: Mult, span: Span, is_param: bool) {
         let word = match mult {
             Mult::Ghost => "ghost",
             Mult::Own => "own",
-            Mult::Comptime => "comptime",
             Mult::Many => return,
         };
         let d = Diagnostic::error("E0123", format!("`{word}` can't be written here, inside a type"), span);

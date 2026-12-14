@@ -95,3 +95,10 @@ impl SourceFile {
         &self.text[span.start as usize..span.end as usize]
     }
 }
+
+mod kept {
+    use super::*;
+    use crate::persist_struct;
+    persist_struct!(Span { start, end });
+    persist_struct!(SourceFile { name, text, line_starts });
+}

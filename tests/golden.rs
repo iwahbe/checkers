@@ -11,20 +11,21 @@
 //! tests/parse/NAME.ck  → NAME.out is the syntax tree, followed by any diagnostics.
 //! tests/check/NAME.ck  → NAME.out is the parse + lint report.
 //! tests/types/NAME.ck  → NAME.out is the full report (type checking included).
-//! tests/stage/NAME.ck  → NAME.out is the staged code (`ckc stage`), or the
+//! tests/stage/NAME.ck  → NAME.out is each function as compiled (`ckc stage`), or the
 //!                         report if checking fails (SPEC §8.9).
-//! tests/run/NAME.args  → run the program named on its first line (SPEC §13.6);
-//!                         NAME.out is its stdout, stderr and exit code, from
-//!                         the `ckc` binary (`ckc run --threads 1`), with the
-//!                         environment variables NAME.env sets (`VAR=value` lines).
-//!                         Every .ck file in tests/run/ is some case's program:
-//!                         modules they import go in subdirectories.
+//! tests/run/NAME.args  → build the program named on its first line with the
+//!                         `ckc` binary (`ckc build`) and run the executable
+//!                         with CHECKERS_THREADS=1 (SPEC §13.6); NAME.out is
+//!                         what the build printed, then the program's stdout,
+//!                         stderr and exit code (or the build's, if it fails),
+//!                         with the environment variables NAME.env sets
+//!                         (`VAR=value` lines). Every .ck file in tests/run/
+//!                         is some case's program: modules they import go in
+//!                         subdirectories.
 //! tests/stress/NAME.args → as a run test, but with 8 threads, several times
-//!                         (CHECKERS_STRESS_RUNS, default 10): once through the
-//!                         JIT (`ckc run --threads 8`), then from one executable
-//!                         built with `ckc build` (CHECKERS_THREADS=8), each in
-//!                         a fresh process; stdout lines are compared sorted,
-//!                         since behaviours that share no cown
+//!                         (CHECKERS_STRESS_RUNS, default 10): one executable,
+//!                         each run in a fresh process; stdout lines are
+//!                         compared sorted, since behaviours that share no cown
 //!                         may print in any order (SPEC §13.5, #566, #559).
 //!                         Every .ck file in tests/stress/ is some case's program.
 //! tests/complete/NAME.ck → each `‸` in it is a cursor: NAME.out is what
@@ -40,7 +41,8 @@
 //!                         (`checkers` is built from tools/checkers.ck with `ckc build`).
 //! tests/tool/NAME.args → each line runs `checkers` with those arguments (`ckc` is
 //!                         this build's), or, if it starts with `ckc `, this build's
-//!                         `ckc` with the rest; NAME.out is their output.
+//!                         `ckc` with the rest, after any `VAR=value` words, which set
+//!                         those variables for it; NAME.out is their output.
 //! tests/doc/NAME/     → a package (`.ck` files): NAME.out is `ckc doc` on each
 //!                         file, then every page `checkers doc` writes for it
 //!                         (with a checkers.json, `checkers doc .` run in NAME/);
@@ -103,7 +105,9 @@
 //! first selected case that runs it; the others wait for it. Each `ckc` the cases
 //! start proves its own modules from scratch (CHECKERS_NO_CACHE) and shares the
 //! standard library's proofs with the others: one directory per run
-//! (CHECKERS_STD_CACHE, for the tests only).
+//! (CHECKERS_STD_CACHE, for the tests only). Each checks its file from the
+//! state of its loaded imports written and read back (CHECKERS_ELAB_ROUNDTRIP,
+//! for the tests only), as a check reusing it would.
 //!
 //! `UPDATE_GOLDEN=1 cargo test --test golden` rewrites the .out files (of the
 //! selected cases only, given a filter).
@@ -128,83 +132,66 @@ fn ck_files(dir: &Path) -> Vec<PathBuf> {
     files_with(dir, "ck")
 }
 
-/// A run case as native code: the `ckc` binary in a subprocess (its
-/// runtime writes to the process's streams), in the case's directory.
-fn run_native(args_path: &Path, threads: usize) -> String {
-    run_case(args_path, threads, None)
-}
-
-/// A stress case's executable and the compiler output preceding each run.
-struct BuiltStress {
-    exe: Removed,
+/// A run or stress case's program, built by the `ckc` binary (`ckc build`)
+/// in the case's directory: the executable, unless the build failed, and
+/// what the build printed.
+struct Built {
+    exe: Option<PathBuf>,
     output: std::process::Output,
+    _dir: RemovedDir,
 }
 
-fn build_stress(args_path: &Path) -> Result<BuiltStress, String> {
+fn build_case(args_path: &Path) -> Built {
     let spec = fs::read_to_string(args_path).unwrap();
     let program = spec.lines().next().unwrap_or_default();
     let vars = fs::read_to_string(args_path.with_extension("env")).unwrap_or_default();
+    let dir = args_path.parent().unwrap();
+    let kind = dir.file_name().unwrap().to_string_lossy();
     let name = args_path.file_stem().unwrap().to_string_lossy();
-    let exe = Removed(std::env::temp_dir().join(format!("checkers-stress-{}-{name}", std::process::id())));
+    // Named as its file is, in a directory of the case's own: a program
+    // may show its own path's last part (`env.executable`).
+    let dir_built = RemovedDir(std::env::temp_dir().join(format!("checkers-{kind}-{}-{name}", std::process::id())));
+    fs::create_dir_all(&dir_built.0).unwrap();
+    let exe = dir_built.0.join(Path::new(program).file_stem().unwrap());
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"))
         .env("CHECKERS_NO_CACHE", "1")
         .env("CHECKERS_NAME_CHECK", "1")
+        // Every operation on values known when compiling is computed then
+        // (§8.9): checked for each program built.
         .env("CHECKERS_RESIDUAL_CHECK", "1")
         .envs(vars.lines().filter_map(|l| l.split_once('=')))
         .args(["build", program, "-o"])
-        .arg(&exe.0)
-        .current_dir(args_path.parent().unwrap())
+        .arg(&exe)
+        .current_dir(dir)
         .output()
-        .expect("build a stress case");
-    if !output.status.success() {
-        return Err(format!("── build stress case {} ──\n{}", args_path.display(), shown(&output)));
-    }
-    Ok(BuiltStress { exe, output })
+        .expect("run ckc build");
+    Built { exe: output.status.success().then_some(exe), output, _dir: dir_built }
 }
 
-/// Run the same fixture through the JIT or its built executable.
-fn run_case(args_path: &Path, threads: usize, built: Option<&BuiltStress>) -> String {
+/// Run a case's built program with `threads` threads, in a fresh process:
+/// what the build printed, then what the program did (or only the build's
+/// output, if it failed).
+fn run_case(args_path: &Path, threads: usize, built: &Built) -> String {
+    let Some(exe) = &built.exe else { return shown(&built.output) };
     let spec = fs::read_to_string(args_path).unwrap();
-    let mut lines = spec.lines();
-    let program = lines.next().unwrap_or_default();
     let stdin = fs::read(args_path.with_extension("in")).unwrap_or_default();
     // `NAME.env`: a variable to set on each line, `NAME=VALUE`.
     let vars = fs::read_to_string(args_path.with_extension("env")).unwrap_or_default();
-    let vars = vars.lines().filter_map(|l| l.split_once('='));
-    let mut command = match built {
-        Some(built) => std::process::Command::new(&built.exe.0),
-        None => {
-            let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"));
-            c.arg("run").args(["--threads", &threads.to_string()]).arg(program);
-            c
-        }
-    };
-    command
-        .env("CHECKERS_NO_CACHE", "1")
-        .env("CHECKERS_NAME_CHECK", "1")
-        // Every operation on values known when compiling is computed then
-        // (§8.9): checked for each program run.
-        .env("CHECKERS_RESIDUAL_CHECK", "1")
-        .envs(vars);
-    if built.is_some() {
-        // As the explicit `--threads` does for the JIT, override any
-        // default thread count inherited from the environment.
-        command.env("CHECKERS_THREADS", threads.to_string());
-    }
-    let mut child = command.args(lines)
+    let mut child = std::process::Command::new(exe)
+        .envs(vars.lines().filter_map(|l| l.split_once('=')))
+        // Override any thread count inherited from the environment.
+        .env("CHECKERS_THREADS", threads.to_string())
+        .args(spec.lines().skip(1))
         .current_dir(args_path.parent().unwrap())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
-        .expect("run ckc");
+        .expect("run the program");
     child.stdin.take().unwrap().write_all(&stdin).unwrap();
     let mut out = child.wait_with_output().unwrap();
-    if let Some(built) = built {
-        // `ckc run` prints compiler diagnostics before the program's output.
-        out.stdout.splice(..0, built.output.stdout.iter().copied());
-        out.stderr.splice(..0, built.output.stderr.iter().copied());
-    }
+    out.stdout.splice(..0, built.output.stdout.iter().copied());
+    out.stderr.splice(..0, built.output.stderr.iter().copied());
     shown(&out)
 }
 
@@ -220,14 +207,20 @@ fn shown(out: &std::process::Output) -> String {
 
 /// Run `exe` with `args` and `stdin`.
 fn run_with(exe: &Path, args: &[&str], stdin: &[u8], dir: &Path) -> std::process::Output {
-    let args: Vec<&std::ffi::OsStr> = args.iter().map(std::ffi::OsStr::new).collect();
-    run_with_os(exe, &args, stdin, dir)
+    run_with_vars(exe, args, stdin, dir, &[])
 }
 
-/// Run `exe` with `args`, which need not be UTF-8, and `stdin`.
-fn run_with_os(exe: &Path, args: &[&std::ffi::OsStr], stdin: &[u8], dir: &Path) -> std::process::Output {
+/// `run_with`, with environment variables `vars` set too.
+fn run_with_vars(exe: &Path, args: &[&str], stdin: &[u8], dir: &Path, vars: &[(&str, &str)]) -> std::process::Output {
+    let args: Vec<&std::ffi::OsStr> = args.iter().map(std::ffi::OsStr::new).collect();
+    run_with_os(exe, &args, stdin, dir, vars)
+}
+
+/// `run_with_vars`, with `args` that need not be UTF-8.
+fn run_with_os(exe: &Path, args: &[&std::ffi::OsStr], stdin: &[u8], dir: &Path, vars: &[(&str, &str)]) -> std::process::Output {
     let mut child = std::process::Command::new(exe)
         .args(args)
+        .envs(vars.iter().copied())
         .env("CKC", env!("CARGO_BIN_EXE_ckc"))
         .env("CHECKERS_NO_CACHE", "1")
         .env("CHECKERS_NAME_CHECK", "1")
@@ -536,8 +529,11 @@ fn run(path: &Path, mode: &str) -> String {
             }
             out
         }
-        // Staged code, or the errors that prevented it.
-        "stage" if c.errors() == 0 => c.staged.clone(),
+        // Each function as compiled, or the errors that prevented it.
+        "stage" if c.errors() == 0 => match checkers::stage(&name, &text, &dir) {
+            Ok((_, shown)) => shown,
+            Err(report) => report,
+        },
         _ => c.report(),
     }
 }
@@ -592,6 +588,14 @@ fn main() -> std::process::ExitCode {
     // process, proves it from scratch.
     let std_cache = RemovedDir(std::env::temp_dir().join(format!("checkers-golden-std-{}", std::process::id())));
     std::env::set_var("CHECKERS_STD_CACHE", &std_cache.0);
+    // Cranelift checks the code `ckc` gives it in every case (its IR
+    // verifier, off in users' builds).
+    std::env::set_var("CHECKERS_VERIFY_NATIVE", "1");
+    // Every `ckc` checks its file from the state of its loaded imports
+    // written and read back, as a later build that reuses it would
+    // (`CHECKERS_ELAB_ROUNDTRIP`, for the tests only): so each case's
+    // output is also what a check reusing that state gives.
+    std::env::set_var("CHECKERS_ELAB_ROUNDTRIP", "1");
 
     let conclusion = libtest_mimic::run(&args, cases());
     if let Some(Ok(exe)) = TOOL.get() {
@@ -642,19 +646,14 @@ fn cases() -> Vec<Trial> {
     for path in files_with(&root.join("tests").join("stress"), "args") {
         cases.push(name(&path), move || {
             let mut failures = Vec::new();
-            // Exercise the JIT too, then stress the scheduler without
-            // checking and compiling the same source on every repetition.
-            let mut seen = vec![sorted_stdout(&run_native(&path, 8))];
-            if runs > 1 {
-                let built = match build_stress(&path) {
-                    Ok(built) => built,
-                    Err(e) => return vec![e],
-                };
-                for _ in 1..runs {
-                    let actual = sorted_stdout(&run_case(&path, 8, Some(&built)));
-                    if !seen.contains(&actual) {
-                        seen.push(actual);
-                    }
+            // Built once: the scheduler is stressed without checking and
+            // compiling the same source on every repetition.
+            let built = build_case(&path);
+            let mut seen: Vec<String> = Vec::new();
+            for _ in 0..runs {
+                let actual = sorted_stdout(&run_case(&path, 8, &built));
+                if !seen.contains(&actual) {
+                    seen.push(actual);
                 }
             }
             if seen.len() > 1 {
@@ -712,13 +711,27 @@ fn cases() -> Vec<Trial> {
                     let mut failures = Vec::new();
                     let mut actual = String::new();
                     for line in fs::read_to_string(&path).unwrap().lines() {
-                        let (tool, rest) = match line.strip_prefix("ckc ") {
+                        // Leading `VAR=value` words set variables for the command.
+                        let mut vars = Vec::new();
+                        let mut cmd = line;
+                        while let Some((word, rest)) = cmd.split_once(' ') {
+                            match word.split_once('=') {
+                                Some((k, v)) if !k.is_empty() && k.chars().all(|c| c.is_ascii_uppercase() || c == '_') => {
+                                    vars.push((k, v));
+                                    cmd = rest;
+                                }
+                                _ => break,
+                            }
+                        }
+                        let (tool, rest) = match cmd.strip_prefix("ckc ") {
                             Some(rest) => ("ckc", rest),
-                            None => ("checkers", line),
+                            None => ("checkers", cmd),
                         };
                         let program = if tool == "ckc" { Path::new(env!("CARGO_BIN_EXE_ckc")) } else { exe };
                         let args: Vec<&str> = rest.split_whitespace().collect();
-                        actual += &format!("$ {tool} {rest}\n{}", shown(&run_with(program, &args, b"", root)));
+                        let set = line[..line.len() - cmd.len()].trim_end();
+                        let echo = if set.is_empty() { format!("{tool} {rest}") } else { format!("{set} {tool} {rest}") };
+                        actual += &format!("$ {echo}\n{}", shown(&run_with_vars(program, &args, b"", root, &vars)));
                     }
                     compare(root, &path.with_extension("out"), &actual, update, &mut failures);
                     failures
@@ -820,7 +833,7 @@ fn cases() -> Vec<Trial> {
     for path in files_with(&run_dir, "args") {
         cases.push(name(&path), move || {
             let mut failures = Vec::new();
-            compare_as(root, &path, &path.with_extension("out"), &run_native(&path, 1), update, &mut failures);
+            compare_as(root, &path, &path.with_extension("out"), &run_case(&path, 1, &build_case(&path)), update, &mut failures);
             failures
         });
     }
@@ -870,48 +883,6 @@ fn cases() -> Vec<Trial> {
                 .filter(|ck| !run.contains(&ck.canonicalize().unwrap()))
                 .map(|ck| format!("── {}: no `.args` runs it (a module the cases import goes in a subdirectory) ──", ck.strip_prefix(root).unwrap().display()))
                 .collect()
-        });
-    }
-
-    // Executables (`ckc build`): built, then run like a run case.
-    for (args_name, program) in [("wc_stdin", "examples/wc.ck"), ("behaviours", "tests/run/behaviours.ck")] {
-        let run_dir = run_dir.clone();
-        cases.push(format!("built/{args_name}"), move || {
-            let exe = Removed(std::env::temp_dir().join(format!("checkers-golden-{}-{args_name}", std::process::id())));
-            let built = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"))
-                .env("CHECKERS_NO_CACHE", "1")
-                .env("CHECKERS_NAME_CHECK", "1")
-                .env("CHECKERS_RESIDUAL_CHECK", "1")
-                .args(["build", program, "-o"])
-                .arg(&exe.0)
-                .current_dir(root)
-                .output()
-                .expect("run ckc build");
-            if !built.status.success() {
-                return vec![format!("── build {program} ──\n{}", String::from_utf8_lossy(&built.stderr))];
-            }
-            let args_path = run_dir.join(format!("{args_name}.args"));
-            let spec = fs::read_to_string(&args_path).unwrap();
-            let stdin = fs::read(args_path.with_extension("in")).unwrap_or_default();
-            let mut child = std::process::Command::new(&exe.0)
-                .args(spec.lines().skip(1))
-                .env("CHECKERS_THREADS", "1")
-                .current_dir(&run_dir)
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .spawn()
-                .expect("run the executable");
-            child.stdin.take().unwrap().write_all(&stdin).unwrap();
-            let out = child.wait_with_output().unwrap();
-            let actual = format!(
-                "-- stdout\n{}-- stderr\n{}-- exit {}\n",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr),
-                out.status.code().unwrap_or(-1)
-            );
-            let expected = fs::read_to_string(args_path.with_extension("out")).unwrap_or_default();
-            if actual == expected { vec![] } else { vec![format!("── built {program} ──\n--- expected\n{expected}\n--- actual\n{actual}")] }
         });
     }
 
@@ -1064,7 +1035,7 @@ fn smt_package(cases: &mut Cases, root: &'static Path, update: bool) {
         #[cfg(unix)]
         {
             use std::os::unix::ffi::OsStrExt;
-            let bad = run_with_os(&exe.0, &[std::ffi::OsStr::from_bytes(b"pa\xffrse")], b"", root);
+            let bad = run_with_os(&exe.0, &[std::ffi::OsStr::from_bytes(b"pa\xffrse")], b"", root, &[]);
             compare(root, &root.join("tests/smt/args/not_utf8.out"), &shown(&bad), update, &mut failures);
         }
         // The reader's reserved spellings are those scripts/reserved.py

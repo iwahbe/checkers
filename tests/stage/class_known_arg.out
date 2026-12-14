@@ -1,0 +1,24 @@
+fn scale d0 n x =
+    d0 n x
+
+fn Scale Int.scale n x =
+    x * n
+
+fn Scale Int =
+    Scale Int.scale
+
+fn Scale String.scale n x =
+    if n == 0
+        ""
+    else
+        x ++ (Scale String.scale (n - 1) x)
+
+fn Scale String =
+    Scale String.scale
+
+fn tripled x =
+    x * 3
+
+fn echoed s =
+    s ++ (s ++ "")
+

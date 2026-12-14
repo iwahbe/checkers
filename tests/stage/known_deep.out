@@ -1,5 +1,32 @@
+fn grow c n =
+    if n == 0
+        c
+    else
+        grow (Link c 1) (n - 1)
+
+fn top c =
+    match c
+        End ->
+            0
+        Link c1 n ->
+            n
+
 fn by_match x =
     1 + x
+
+fn rest c =
+    match c
+        End ->
+            End
+        Link c1 n ->
+            c1
+
+fn length c acc =
+    match c
+        End ->
+            acc
+        Link c1 n ->
+            length c1 (acc + 1)
 
 fn run_on x =
     999999 + x

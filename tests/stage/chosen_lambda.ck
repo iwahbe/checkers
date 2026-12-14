@@ -7,7 +7,7 @@ module chosen_lambda
 fn choose b -> f : b~Bool, f~(Int -> Int)
     if b then \x -> x + 1 else \x -> x + 2
 
-fn apply_all f xs -> ys : f~comptime (Int -> Int), xs~List Int, ys~List Int
+fn apply_all f xs -> ys : f~(Int -> Int), xs~List Int, ys~List Int
     match xs
         []        -> []
         x :: rest -> f x :: apply_all f rest

@@ -23,6 +23,7 @@ import std.html
 import std.string
 import std.bytes
 import std.collection.list
+import std.hash (Hash)
 import ck.syntax (Tok, Line, Name, Upper, Number, Literal, Punct, Comment)
 import ck.syntax
 import ck.jsonrpc as rpc
@@ -455,11 +456,16 @@ internal partial fn is_checkers info : info~String
         []        -> True
 
 partial fn has_attr info a : info~String, a~Bytes
-    contains (list.drop 1 (info_parts info)) a
+    match info_parts info
+        _ :: attrs -> contains attrs a
+        []         -> False
 
 # The error code `compile_fail` names, if any (`E0450`).
 partial fn expected_error info -> r : info~String, r~Bytes
-    match list.head (list.reverse (list.drop 1 (info_parts info)))
+    let last = match info_parts info
+        _ :: attrs -> list.head (list.reverse attrs)
+        []         -> None
+    match last
         Some a -> if len a == 5 and a[0] == 'E' then a else b""
         None   -> b""
 
@@ -624,22 +630,39 @@ partial fn compile c s all fs p -> r : c~Compiler, s~Sample, all~Bytes, fs~Fs, p
                     if ws != [] or has_attr s.info b"no_run" or not (has_main s)
                         pure (Outcome ws b"")
                     else
-                        run c s file all p
+                        run c s file all fs p
 
-partial fn run c s file all p -> r : c~Compiler, s~Sample, file~String, all~Bytes, p~Proc, r~Io Outcome
+# Build the block's program (`ckc build`, the page's blocks as the overlay)
+# and run it. The program is named by what it is built from, so that pages
+# compiled at once in one directory never run each other's.
+partial fn run c s file all fs p -> r : c~Compiler, s~Sample, file~String, all~Bytes, fs~Fs, p~Proc, r~Io Outcome
     let start = match s.lines
         (_, at) :: _ -> at
         []           -> 0
+    let dir = c.work ++ "/.checkers/samples"
+    let key = Hash.hash (string.bytes file ++ b"\n" ++ all)
+    let exe = dir ++ "/" ++ string.format"{key}"
+    let failed = \e -> Outcome [Warning "W034" ("could not run `" ++ readable c.ckc ++ "`: " ++ files.describe e) start ""] b""
     do
-        ran <- proc.run c.ckc (list.map string.bytes (c.flags ++ ["run", "--overlay", "-", "--threads", "1", file])) all p
-        match ran
-            Err e  -> pure (Outcome [Warning "W034" ("could not run `" ++ readable c.ckc ++ "`: " ++ files.describe e) start ""] b"")
+        files.create_dirs (string.bytes dir) fs
+        built <- proc.run c.ckc (list.map string.bytes (c.flags ++ ["build", "--overlay", "-", file, "-o", exe])) all p
+        match built
+            Err e  -> pure (failed e)
             Ok out ->
-                let output = without_dir (bytes.concat [out.stdout, out.stderr]) (string.bytes (c.work ++ "/"))
-                if out.code == 0
-                    pure (Outcome [] output)
+                if out.code != 0
+                    let report = without_dir (bytes.concat [out.stdout, out.stderr]) (string.bytes (c.work ++ "/"))
+                    pure (Outcome [Warning "W034" string.format"this block doesn't build: `ckc build` exits with code {out.code}" start ""] report)
                 else
-                    pure (Outcome [Warning "W034" string.format"this block's `main` exits with code {out.code}" start ""] output)
+                    do
+                        ran <- proc.run (string.bytes exe) [] b"" (proc.with_env [(b"CHECKERS_THREADS", b"1")] p)
+                        match ran
+                            Err e   -> pure (failed e)
+                            Ok done ->
+                                let output = without_dir (bytes.concat [out.stdout, done.stdout, out.stderr, done.stderr]) (string.bytes (c.work ++ "/"))
+                                if done.code == 0
+                                    pure (Outcome [] output)
+                                else
+                                    pure (Outcome [Warning "W034" string.format"this block's `main` exits with code {done.code}" start ""] output)
 
 # `b` without each `dir` in it (the paths of the files a report names).
 partial fn without_dir b dir -> r : b~Bytes, dir~Bytes, r~Bytes
@@ -658,7 +681,8 @@ partial fn diagnostics s lines -> r : s~Sample, lines~List Bytes, r~List Warning
                         let (line, col) = match rpc.at ["start"] j
                             Some (Arr [a, b]) -> (nat_of a, nat_of b)
                             _                 -> (0, 0)
-                        let at = match list.head (list.drop line s.lines)
+                        let entry = if at_least line s.lines then list.head (drop line s.lines) else None
+                        let at = match entry
                             Some (_, a) -> a + col
                             None        -> 0
                         let code = match rpc.str_at ["code"] j

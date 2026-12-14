@@ -82,6 +82,11 @@ pub struct Inliner<'a> {
     /// call and rewritten again, outermost first: none is inlined inside
     /// its own code, so inlining ends.
     pub active: Vec<u32>,
+    /// Whether a function of a cycle may be inlined at all (into a function
+    /// of its cycle). Not in code put in place of a call of a copy
+    /// (`spec::runs_in_place`), where the functions of the recursion stay
+    /// calls, so that the values known there reach their copies.
+    pub cycles: bool,
 }
 
 impl Inliner<'_> {
@@ -188,6 +193,9 @@ impl Inliner<'_> {
         }
         let reach = self.reach(f.0);
         let cycle = reach.contains(&f.0);
+        if cycle && !self.cycles {
+            return None;
+        }
         // A function that calls itself is put into its own code only once;
         // one that doesn't may be, where its argument's code calls it again
         // (a chain of `bind`s, each in the continuation of the one before).
@@ -868,7 +876,7 @@ fn cheap(e: &Ir, arity: &dyn Fn(u32) -> Option<usize>) -> bool {
         Ir::Tuple(xs) | Ir::Con(_, xs) => xs.iter().all(|x| cheap(x, arity)),
         Ir::Proj(x, ..) | Ir::Field(x, _) | Ir::At(_, x) => cheap(x, arity),
         // A comparison, as an `if` chooses by; arithmetic is work.
-        Ir::Prim(op, xs, _) => matches!(op, Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge) && xs.iter().all(|x| cheap(x, arity)),
+        Ir::Prim(op, xs, _, _) => matches!(op, Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge) && xs.iter().all(|x| cheap(x, arity)),
         Ir::Let(v, b) => cheap(v, arity) && cheap(b, arity),
         Ir::Case(s, c) => cheap(s, arity) && c.branches.iter().all(|(_, _, b)| cheap(b, arity)) && c.lits.iter().all(|(_, b)| cheap(b, arity)) && c.default.iter().all(|b| cheap(b, arity)),
         _ => false,
@@ -961,7 +969,7 @@ fn pure(ir: &Ir, pure_call: &dyn Fn(DefId, usize) -> bool) -> bool {
         Ir::Var(_) | Ir::Erased | Ir::Lit(_) | Ir::ConFn(_) | Ir::Lam(..) => true,
         Ir::Tuple(xs) | Ir::Con(_, xs) => xs.iter().all(|x| pure(x, pure_call)),
         Ir::Proj(x, ..) | Ir::Field(x, _) | Ir::At(_, x) => pure(x, pure_call),
-        Ir::Prim(op, xs, nat) => {
+        Ir::Prim(op, xs, nat, _) => {
             let safe = match op {
                 Op::Add | Op::Mul | Op::Neg | Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::Len | Op::Concat | Op::TypeApply => true,
                 Op::Sub => !nat,
@@ -1057,13 +1065,13 @@ mod tests {
         let code = HashMap::new();
         let mut rec = HashMap::new();
         let mut done = HashMap::new();
-        Inliner { code: &code, reach: &mut rec, done: &mut done, owner: &|d| Some(DefId(d)), arity: &|_| None, origin: &|d| d, active: Vec::new() }.program(ir, None)
+        Inliner { code: &code, reach: &mut rec, done: &mut done, owner: &|d| Some(DefId(d)), arity: &|_| None, origin: &|d| d, active: Vec::new(), cycles: true }.program(ir, None)
     }
 
     fn run_with(code: &HashMap<u32, Arc<Ir>>, ir: &Ir) -> Ir {
         let mut rec = HashMap::new();
         let mut done = HashMap::new();
-        Inliner { code, reach: &mut rec, done: &mut done, owner: &|d| Some(DefId(d)), arity: &|_| None, origin: &|d| d, active: Vec::new() }.program(ir, None)
+        Inliner { code, reach: &mut rec, done: &mut done, owner: &|d| Some(DefId(d)), arity: &|_| None, origin: &|d| d, active: Vec::new(), cycles: true }.program(ir, None)
     }
 
     fn calls(ir: &Ir) -> usize {
@@ -1072,7 +1080,7 @@ mod tests {
 
     /// `\x y -> if x <= y then x else y`.
     fn min() -> Arc<Ir> {
-        let le = Ir::Prim(super::super::ir::Op::Le, vec![a(Ir::Var(1)), a(Ir::Var(0))], false);
+        let le = Ir::Prim(super::super::ir::Op::Le, vec![a(Ir::Var(1)), a(Ir::Var(0))], false, crate::core::Pos::NONE);
         let body = Ir::Case(a(le), Arc::new(IrCase { branches: vec![(FALSE, 0, a(Ir::Var(0))), (TRUE, 0, a(Ir::Var(1)))], lits: vec![], default: None }));
         a(Ir::Lam(None, a(Ir::Lam(None, a(body)))))
     }
@@ -1085,7 +1093,7 @@ mod tests {
         code.insert(0, min());
         // `\x y -> min x y`
         code.insert(1, a(Ir::Lam(None, a(Ir::Lam(None, a(Ir::Call(a(Ir::Global(DefId(0))), vec![a(Ir::Var(1)), a(Ir::Var(0))])))))));
-        let add1 = |f: u32| Ir::Prim(super::super::ir::Op::Add, vec![a(Ir::Call(a(Ir::Global(DefId(f))), vec![a(Ir::Var(0)), a(Ir::Var(1))])), a(Ir::Lit(Lit::Num(1)))], false);
+        let add1 = |f: u32| Ir::Prim(super::super::ir::Op::Add, vec![a(Ir::Call(a(Ir::Global(DefId(f))), vec![a(Ir::Var(0)), a(Ir::Var(1))])), a(Ir::Lit(Lit::Num(1)))], false, crate::core::Pos::NONE);
         for f in [0, 1] {
             let out = run_with(&code, &add1(f));
             assert_eq!(calls(&out), 0);
@@ -1102,7 +1110,7 @@ mod tests {
         // `\x -> x + x + … + x`, larger than `CALL_SIZE`.
         let mut big = Ir::Var(0);
         for _ in 0..CALL_SIZE {
-            big = Ir::Prim(super::super::ir::Op::Add, vec![a(big), a(Ir::Var(0))], false);
+            big = Ir::Prim(super::super::ir::Op::Add, vec![a(big), a(Ir::Var(0))], false, crate::core::Pos::NONE);
         }
         code.insert(1, a(Ir::Lam(None, a(big))));
         for f in [0, 1] {
@@ -1120,7 +1128,7 @@ mod tests {
             a(Ir::Var(0)),
             Arc::new(IrCase {
                 branches: vec![
-                    (FALSE, 0, a(Ir::Con(SOME, vec![a(Ir::Tuple(vec![a(Ir::Prim(super::super::ir::Op::Add, vec![a(Ir::Var(0)), a(Ir::Var(1))], false)), a(Ir::Var(1))]))]))),
+                    (FALSE, 0, a(Ir::Con(SOME, vec![a(Ir::Tuple(vec![a(Ir::Prim(super::super::ir::Op::Add, vec![a(Ir::Var(0)), a(Ir::Var(1))], false, crate::core::Pos::NONE)), a(Ir::Var(1))]))]))),
                     (TRUE, 0, a(Ir::Con(NONE, vec![]))),
                 ],
                 lits: vec![],

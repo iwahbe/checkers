@@ -1,0 +1,8 @@
+error[E0206]: module `std.collection.list` has no export named `take`
+ --> qualified_name_in_scope.ck:8:10
+  |
+8 |     list.take 3 xs
+  |          ^^^^
+  = help: `take` is in scope here without a module's name
+
+qualified_name_in_scope.ck: 1 error, 0 warnings

@@ -874,3 +874,51 @@ mod tests {
         assert_eq!(a.reachable(x).len(), a.len());
     }
 }
+
+/// Known values written and read back (`crate::persist`): a value holding
+/// native code (a closure's) isn't.
+mod kept {
+    use super::*;
+    use crate::persist::{Persist, R, W};
+    use crate::{persist_enum, persist_struct};
+
+    persist_struct!(Value { graph, id });
+
+    impl Persist for Code {
+        fn put(&self, w: &mut W) {
+            match self {
+                Code::Def(d) => {
+                    w.u64(0);
+                    d.put(w)
+                }
+                Code::Con(c) => {
+                    w.u64(1);
+                    c.put(w)
+                }
+                Code::Lam(_) => w.refuse("a known closure's native code"),
+            }
+        }
+        fn get(r: &mut R) -> Option<Code> {
+            match r.u64()? {
+                0 => Some(Code::Def(Persist::get(r)?)),
+                1 => Some(Code::Con(Persist::get(r)?)),
+                _ => None,
+            }
+        }
+    }
+
+    persist_enum!(Node { Int(a), Big(a), Str(a), Bytes(a), Unit, Con(a, b), Tuple(a), Array(a, b), Closure(a), Pap(a), Erased });
+
+    impl Persist for Known {
+        fn put(&self, w: &mut W) {
+            let Known { nodes, hashes, names: _ } = self;
+            nodes.put(w);
+            hashes.put(w);
+        }
+        fn get(r: &mut R) -> Option<Known> {
+            let nodes: Vec<Node> = Persist::get(r)?;
+            let hashes: Vec<u128> = Persist::get(r)?;
+            (nodes.len() == hashes.len()).then(|| Known { nodes, hashes, names: Memo::default() })
+        }
+    }
+}

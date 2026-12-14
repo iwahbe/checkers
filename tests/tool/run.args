@@ -1,0 +1,9 @@
+run tests/tool/run.ck
+run tests/tool/run.ck a --threads 2 b.ck
+run --threads 2 tests/tool/run.ck
+run --threads 0 tests/tool/run.ck
+run --release tests/tool/run.ck x
+run --release tests/tool/admitted.ck
+run --frobnicate tests/tool/run.ck
+run
+ckc run tests/tool/run.ck

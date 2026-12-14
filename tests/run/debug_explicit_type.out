@@ -1,0 +1,8 @@
+-- stdout
+"hi"
+b"hi"
+"hi"
+["hi"]
+"a", "b"
+-- stderr
+-- exit 0

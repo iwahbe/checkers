@@ -1,0 +1,20 @@
+fn count n term x =
+    if n == 0
+        0
+    else
+        let x1 = print_line "step" term x
+        let x2 = n - 1
+        let x3 = count x2 term x
+        x3 + n
+
+fn main args sys x =
+    match sys
+        System term fs env proc net clock sched ->
+            let x1 = let y = print_line "step" term x; let z = let z = print_line "step" term x; let w = let w = print_line "step" term x; let x1 = 0; x1 + 1; w + 2; z + 3
+            let x2 = print_line "counted" term x
+            let x3 = print_line "twice" term x
+            if x1 == 6
+                Success
+            else
+                Failure 1
+

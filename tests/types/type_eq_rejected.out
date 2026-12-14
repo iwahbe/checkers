@@ -5,10 +5,10 @@ error[E0295]: `t == List t` can't hold: `t` would contain itself
   |                                 ^^^^^^^^^^^ no type is equal to a type it is part of
 
 error[E0296]: a type equation can only be assumed, not promised
- --> type_eq_rejected.ck:9:43
+ --> type_eq_rejected.ck:9:37
   |
-9 | fn promises x -> r : x~Int, r~ghost Type, r == Int
-  |                                           ^^^^^^^^
+9 | fn promises x -> r : x~Int, r~Type, r == Int
+  |                                     ^^^^^^^^
   = help: state it as a constraint on a parameter
 
 type_eq_rejected.ck: 2 errors, 0 warnings

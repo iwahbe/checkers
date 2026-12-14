@@ -38,7 +38,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0120` | `export` or `internal` on an instance |
 | `E0121` | a class's lemma with a proof, or an instance's lemma with a statement |
 | `E0122` | a keyword where a name belongs |
-| `E0123` | `ghost`, `comptime`, or `own` other than on a function type's parameter, written inside a type |
+| `E0123` | `ghost`, or `own` other than on a function type's parameter, written inside a type |
 | `E0124` | a class's type with parameters (`type Elem b`) |
 | `E0125` | a block (`match`, `when`, `do`, a multi-line `if`, `let`) inside brackets, where lines continue |
 | `E0126` | a `forall` clause that mentions none of its variables, before any clause but their types, so the `forall` would have no conclusion |
@@ -57,6 +57,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0205` | too many arguments: applying something that isn't a function |
 | `E0206` | a module or class has no export or member of that name |
 | `E0207` | a record has no field of that name, or the value isn't a record |
+| `E0208` | a literal in a standard-library module whose type's module that module doesn't import (never reported outside the standard library) |
 | `E0210` | an operator applied to a type it doesn't work on |
 | `E0212` | `auto` or `admit` outside a proof |
 | `E0213` | a module used as a value |
@@ -83,10 +84,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0261` | a `check` stopped with a run-time error |
 | `E0262` | a refinement gained through a type argument of an existing value (`List Int` as `List Nat`) |
 | `E0263` | `==` or `!=` on values that may not compare: functions, values that may contain them, a type without `Eq` |
-| `E0270` | a `comptime` argument that depends on a run-time value |
-| `E0271` | a function with `comptime` parameters not called with all its arguments |
-| `E0272` | `comptime` on a `partial` function or a lemma |
-| `E0273` | compile-time evaluation failed |
+| `E0273` | an operation that fails when it runs, its values known when compiling (possible only in a program that relies on an `admit`) |
 | `E0280` | an instance of something that isn't a class |
 | `E0281` | an instance for a type that isn't a type constructor applied to distinct variables |
 | `E0282` | an instance outside the package of its class and of its types (or with a type variable before its package's type) |
@@ -159,6 +157,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0406` | reading a field would drop a resource in another field |
 | `E0407` | indexing an array of resources |
 | `E0408` | a `match` guard that uses a resource |
+| `E0410` | `ghost` or `own` where it does nothing: on a type's parameter, a function's result, a lemma's parameter that takes no type, or an alias's binder |
 
 ## Proofs
 

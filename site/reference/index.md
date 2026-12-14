@@ -10,7 +10,7 @@ Every example on these pages is compiled when the site is built. An example mark
 2. [Lexical structure](lexical.md): characters, tokens, literals, comments, and how lines and indentation make blocks.
 3. [Modules and packages](modules.md): files, imports, exports, sealing, and packages with dependencies.
 4. [Declarations](declarations.md): functions, enums, records, type aliases, constants, `check`, and the order they are checked in.
-5. [Types and constraints](types.md): constraint lists, the built-in types, refinements, function types, generics, `ghost`, `own` and `comptime`.
+5. [Types and constraints](types.md): constraint lists, the built-in types, refinements, function types, generics, `ghost` and `own`.
 6. [Expressions](expressions.md): blocks, `let`, application, operators, `if`, lambdas, `do` blocks, and what each evaluates to.
 7. [Patterns and `match`](patterns.md): patterns, guards, which cases a `match` must cover, and arms that never run.
 8. [Recursion and termination](termination.md): structural recursion, `decreasing`, guessed measures, and `partial`.
@@ -18,7 +18,7 @@ Every example on these pages is compiled when the site is built. An example mark
 10. [Classes](classes.md): classes, instances, operators through classes, and classes over type constructors.
 11. [Actions and capabilities](effects.md): `main`, actions (`Io`), authority capabilities, resources used exactly once, files and processes.
 12. [Concurrency](concurrency.md): cowns, behaviours, futures and `par`.
-13. [Staging](staging.md): `comptime` parameters and code that runs while compiling.
+13. [Staging](staging.md): code that runs while compiling, and calls with known arguments.
 14. [Documentation comments](documentation.md): descriptions, links to symbols, and code that is compiled.
 15. [Running programs](execution.md): erasure, evaluation order, showing values (`display`, `debug`, `format`), run-time checks and exit codes.
 16. [Diagnostics](diagnostics.md): every error and warning the compiler reports.

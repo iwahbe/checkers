@@ -1,10 +1,23 @@
-fn by_choice xs =
-    apply_all[\x -> x + 1] xs
+fn choose b x =
+    if b
+        x + 1
+    else
+        x + 2
 
-fn apply_all[\x -> x + 1] xs =
+fn apply_all f xs =
     match xs
         [] ->
             []
         x :: xs1 ->
-            ((\x -> x + 1) x) :: apply_all[\x -> x + 1] xs1
+            (f x) :: apply_all f xs1
+
+fn by_choice xs =
+    apply_all[f = choose _, _ = True] xs
+
+fn apply_all[f = choose _, _ = True] xs =
+    match xs
+        [] ->
+            []
+        x :: xs1 ->
+            (x + 1) :: apply_all[f = choose _, _ = True] xs1
 

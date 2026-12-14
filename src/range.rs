@@ -108,3 +108,5 @@ pub fn combine(op: Prim, a: Range, b: Range, nat_sub: bool) -> Range {
         _ => Range::ANY,
     }
 }
+
+crate::persist_struct!(Range { lo, hi });

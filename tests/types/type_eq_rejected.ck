@@ -6,5 +6,5 @@ module type_eq_rejected
 fn loops t -> r : t~ghost Type, t == List t, r~Nat
     0
 
-fn promises x -> r : x~Int, r~ghost Type, r == Int
+fn promises x -> r : x~Int, r~Type, r == Int
     Int
