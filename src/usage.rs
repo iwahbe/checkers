@@ -207,12 +207,16 @@ impl U<'_> {
                             .with_note(format!(
                                 "`{name}` is passed to `{short}.new`; a cown's handle can be shared, so nothing would make sure what it holds is closed"
                             ))
-                            .with_help("keep the resource with one owner, passing it on through calls, `fork` and `join`; a cown may hold the rest of the state")
+                            .with_help(format!(
+                                "keep the resource with one owner, passing it on through calls, `{}` and `{}`; a cown may hold the rest of the state",
+                                self.e.std_named("std.future", "fork"),
+                                self.e.std_named("std.future", "join")
+                            ))
                         }
                         Some((callee, ..)) => d
                             .with_note(format!("`{name}` is passed to `{callee}`, whose parameter is not `own`, so `{callee}` may copy or drop it"))
-                            .with_help(format!("mark that parameter of `{callee}` with `own` (as in `x~own a`) so it can take a resource")),
-                        None if action => d.with_help("an action of type `own (Io …)` is used up when it runs"),
+                            .with_help(format!("mark that parameter of `{callee}` with `own` (as in `{}`) so it can take a resource", self.e.prelude_example("x~own a", true))),
+                        None if action => d.with_help(format!("an action of type `own ({} …)` is used up when it runs", self.e.std_named("std.io", "Io"))),
                         None if func => d.with_help("a function of type `own (…)` is used up by its call"),
                         None if generic => d.with_help("a value built from an `own` value is used up by its use, as the `own` value is"),
                         None if crate::core::plain(ty).contains("own (") => {
@@ -221,7 +225,7 @@ impl U<'_> {
                         None if crate::core::plain(ty).starts_with("Future ") => {
                             d.with_help("join it once: a future of a resource is one too, joined exactly once")
                         }
-                        None => d.with_help("a resource can't be copied: each operation on it gives back the one to use next, `(x, f) <- op f`"),
+                        None => d.with_help(format!("a resource can't be copied: each operation on it gives back the one to use next, `{}`", self.e.prelude_example("(x, f) <- op f", false))),
                     }
                 }
             };
@@ -318,7 +322,7 @@ impl U<'_> {
                     at.unwrap_or(span),
                 )
                 .with_note(format!("the parameter of `{callee}` is not `own`, so `{callee}` may copy or drop what it is given"))
-                .with_help(format!("mark that parameter of `{callee}` with `own` (as in `x~own a`)")),
+                .with_help(format!("mark that parameter of `{callee}` with `own` (as in `{}`)", self.e.prelude_example("x~own a", true))),
                 None => Diagnostic::error(
                     "E0401",
                     format!("`{name}` is `own`, so it must be used exactly once, but `{fname}` may use it more than once"),

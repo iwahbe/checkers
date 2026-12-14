@@ -1725,7 +1725,7 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
                 let d = Diagnostic::error("E0301", format!("{name} uses itself, but no measure found that each use makes smaller, so this is not an induction"), at)
                     .with_label("the induction hypothesis")
                     .with_note(note)
-                    .with_help(format!("use {name} only on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of its proof"));
+                    .with_help(format!("use {name} only on a part of a parameter you matched on, or add `{}` as the first line of its proof", e.prelude_example("decreasing <measure>", false)));
                 v.diags.push(labelled(d));
                 return false;
             }
@@ -1736,7 +1736,7 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
                 d = d.with_note(v.clone());
             }
             d = labelled(d.with_note(note));
-            v.diags.push(d.with_help("add `decreasing <measure>` as the first line of the function, or mark it `partial`"));
+            v.diags.push(d.with_help(format!("add `{}` as the first line of the function, or mark it `partial`", e.prelude_example("decreasing <measure>", false))));
         }
     }
     chosen.is_some()
@@ -1886,7 +1886,7 @@ fn unreachable(e: &Elab, user: &str) -> Vec<Diagnostic> {
             continue;
         }
         let both = never.iter().any(|h| h.0 == span && h.1 != kind && matches!(h.1, ProbeKind::Then | ProbeKind::Else));
-        let src = e.sources.get(user).and_then(|f| f.text.get(span.start as usize..span.end as usize)).unwrap_or("").to_string();
+        let src = &p.ob.text;
         let mut d = match kind {
             ProbeKind::Arm => Diagnostic::warning("W022", "this arm never runs", span)
                 .with_label("no value that can reach this `match` matches it")
@@ -2112,7 +2112,7 @@ fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
                 let pat = nested_pattern(e, &tests, scrut, *c, *n, lvl + 1, &held, &nested, &mut taken);
                 crate::core::show_marked(&e.g, &under, &Tm::PrimApp(crate::core::Prim::Eq, vec![crate::core::shift(scrut, 1, 0), pat], crate::core::Pos::NONE))
             }
-            None => pattern_test(e, &names, t, &held).unwrap_or_else(|| crate::elab::shown_fact(crate::core::show_marked(&e.g, &names, t))),
+            None => pattern_test(e, &names, t, &held).unwrap_or_else(|| crate::elab::shown_fact(&e.g, crate::core::show_marked(&e.g, &names, t))),
         };
         // `True` says nothing (a fact about new cowns of different types).
         if !shown.contains(&s) && !s.contains('$') && crate::core::plain(&s) != "True" {
@@ -2217,16 +2217,21 @@ fn headline(e: &Elab, o: &Obligation) -> (String, String, String) {
         ObKind::NatSub => (
             format!("cannot prove that this `{}` subtraction stays at or above zero", nat(e)),
             format!("`-` on `{}` needs the left side to be at least the right", nat(e)),
-            "check it first (`if a >= b then a - b else …`), or write `a + (-b)` for a signed result".into(),
+            format!(
+                "check it first (`{}`), or write `{}` for a signed result",
+                e.prelude_example("if a >= b then a - b else …", false),
+                e.prelude_example("a + (-b)", false)
+            ),
         ),
         ObKind::Div => (
             "cannot prove that the divisor is not zero".into(),
             "`/` and `%` need a non-zero right side".into(),
-            "check the divisor first, e.g. `if d != 0 then n / d else …`".into(),
+            format!("check the divisor first, e.g. `{}`", e.prelude_example("if d != 0 then n / d else …", false)),
         ),
         ObKind::Index => {
-            // `o.text` is `INDEX < len ARRAY`, as written.
-            let (i, a) = o.text.split_once(" < len ").unwrap_or(("i", "src"));
+            // `o.text` is `INDEX < len ARRAY`, as written (`len` marked).
+            let len = format!(" < {} ", crate::core::std_named(&e.g, e.g.well_known.len, "len"));
+            let (i, a) = o.text.split_once(&len).unwrap_or(("i", "src"));
             let a_shown = if a.contains(' ') { format!("({a})") } else { a.to_string() };
             (
                 format!("cannot prove that the index is in bounds (`{}`)", o.text),

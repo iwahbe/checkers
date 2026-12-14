@@ -2,7 +2,7 @@ error[E0284]: no instance of `string.Display` for `Point`
   --> display_missing.ck:13:16
    |
 13 |     format"at {p}"
-   |                ^ needs `string.Display Point`, for `instance Hole Format a`
+   |                ^ needs `string.Display Point`, for `instance string.Hole string.Format a`
    = help: declare `instance string.Display …` for this type, beside the type
 
 error[E0284]: no instance of `string.Display` for `a`

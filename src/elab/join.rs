@@ -180,7 +180,7 @@ impl Elab {
                 }
             };
             let f = &f;
-            let text = shown_fact(self.show_val(cx, f));
+            let text = shown_fact(&self.g, self.show_val(cx, f));
             // A fact about a name the program never wrote, or `True`, which
             // says nothing.
             if text.contains('$') || crate::core::plain(&text) == "True" {
@@ -369,7 +369,7 @@ impl Elab {
             return skel.clone();
         }
         let base = quote(&self.g, cx.lvl(), skel);
-        let base_text = crate::core::plain(&self.show_val(cx, skel));
+        let base_text = self.show_val(cx, skel);
         let preds = preds.into_iter().map(|(tm, text)| Pred { tm, text, span: Span::default(), is_post: false, alias: None, via: Default::default() }).collect();
         let t = self.anon_alias(cx, subject, &base_text, base, preds);
         self.eval(cx, &t)
@@ -517,13 +517,14 @@ fn operand(text: &str, ops: &[&str]) -> String {
 
 /// A fact as Checkers source: `c` for `c == True`, `not (c)` for `c ==
 /// False` (the marks aside), as the facts in scope are shown.
-pub fn shown_fact(s: String) -> String {
+pub fn shown_fact(g: &crate::core::Globals, s: String) -> String {
     let plain = crate::core::plain(&s);
     let lhs = s.rfind(" == ").map(|i| &s[..i]);
+    let not = || crate::core::std_named(g, g.well_known.not, "not");
     match (plain.ends_with(" == True").then_some(lhs).flatten(), plain.ends_with(" == False").then_some(lhs).flatten()) {
         (Some(t), _) => t.to_string(),
-        (_, Some(f)) if f.starts_with('(') => format!("not {f}"),
-        (_, Some(f)) => format!("not ({f})"),
+        (_, Some(f)) if f.starts_with('(') => format!("{} {f}", not()),
+        (_, Some(f)) => format!("{} ({f})", not()),
         _ => s,
     }
 }

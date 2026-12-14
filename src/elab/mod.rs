@@ -2433,7 +2433,7 @@ impl Elab {
                     self.err(
                         Diagnostic::error("E0201", format!("type mismatch: expected `{e}`, found `{a}`"), span)
                             .with_label(format!("this takes a resource, but `{e}` doesn't take its parameter as `own`"))
-                            .with_help("write `own` on that parameter where the type is declared (for a class's function, `x~own a` in the class)"),
+                            .with_help(format!("write `own` on that parameter where the type is declared (for a class's function, `{}` in the class)", self.prelude_example("x~own a", true))),
                     );
                     return false;
                 }
@@ -2461,7 +2461,7 @@ impl Elab {
                     self.err(
                         Diagnostic::error("E0201", format!("the result type of `{name}` isn't known yet here"), span)
                             .with_label(format!("`{name}` is checked after this, since they call each other"))
-                            .with_help(format!("write `{name}`'s result type in its signature (`-> r : …, r~{e}`)")),
+                            .with_help(format!("write `{name}`'s result type in its signature (`-> {r} : …, {r}~{e}`)", r = crate::core::mark(crate::core::Marked::Local, "r"))),
                     );
                     return false;
                 }
@@ -2813,7 +2813,7 @@ impl Elab {
             Marked::Def(d) => self.g.defs[d.0 as usize].name.clone(),
             Marked::Ty(t) => self.g.tys[t.0 as usize].name.clone(),
             Marked::Con(c) => self.g.cons[c.0 as usize].name.clone(),
-            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } => Name::from(""),
+            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } | Marked::Local => Name::from(""),
         }
     }
 }
@@ -3449,7 +3449,7 @@ impl Elab {
             self.err(
                 Diagnostic::error("E0358", format!("`own` on `{shown}`, which holds no resource"), span)
                     .with_label("`own` has no use here")
-                    .with_help("`own` is for generic parameters that may receive a resource, as in `v~own a`; remove it"),
+                    .with_help(format!("`own` is for generic parameters that may receive a resource, as in `{}`; remove it", self.prelude_example("v~own a", true))),
             );
             true
         } else {
@@ -4097,7 +4097,9 @@ impl Elab {
             return;
         }
         let f = self.false_val();
-        let ob = self.obligation(cx, span, ObKind::Have, String::new(), f, None);
+        // An `if`'s condition, as its warning quotes it.
+        let text = if matches!(kind, ProbeKind::Then | ProbeKind::Else) { self.src_marked(cx, span, false) } else { String::new() };
+        let ob = self.obligation(cx, span, ObKind::Have, text, f, None);
         self.probes.push(Probe { ob, kind, region, before });
     }
 
@@ -4335,7 +4337,7 @@ impl Elab {
     pub fn text_marked(&self, cx: &Cx, n: usize, text: &str, type_pos: bool, plain: &[&str]) -> String {
         let local = |w: &str| {
             if plain.contains(&w) {
-                return Some(w.to_string());
+                return Some(crate::core::mark(crate::core::Marked::Local, w));
             }
             let l = *cx.named.get(w)?.iter().rev().find(|l| **l < n)?;
             Some(crate::core::marked_local(cx, l, &cx.locals[l].name))
