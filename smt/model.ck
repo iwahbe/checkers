@@ -1695,6 +1695,36 @@ export fn definition_axiom n d -> a : n~Nat, d~Def, a~Axiom
     let k = len d.params
     Axiom d.params (App (Prim Eq) [App (Fun n) (params_from k), d.body]) [] 0
 
+# The body of the `n`-th function's definition, if it is a `define-fun`
+# (`Plain`) without parameters, as `ckc` names a `let`'s value: the term
+# the function is. (A recursive one without parameters may have no
+# solution, `f = f + 1`; Z3 5.3.3 answers `sat` to it, so it is left out.)
+export fn constant_body c n -> r : c~Context, n~Nat, r~Option Term
+    match definition (term.defs c) n
+        Some d ->
+            match d.kind
+                Plain     -> if d.params == [] then Some d.body else None
+                Recursive -> None
+        None   -> None
+
+# Where the `n`-th function is defined without parameters as `b`, and its
+# equation holds at no values (every definition's does, in a model that
+# satisfies it: `holds_at` at all values), `(= f b)` is true, if it is a
+# closed term (`boolean`). What `smt.cert`'s `Define` step relies on.
+export lemma constant_holds c m n b : c~Context, m~Model, n~Nat, b~Term, constant_body c n == Some b,
+                                      boolean c (App (Prim Eq) [App (Fun n) [], b]),
+                                      definitions: (forall g d : g~Nat, d~Def, contains (term.defs c) (g, d),
+                                                    holds_at c m (definition_axiom g d) [])
+    ensures holds c m (App (Prim Eq) [App (Fun n) [], b])
+    proof
+        match definition (term.defs c) n
+            Some d ->
+                have definition_listed (term.defs c) n d
+                have definitions n d
+                have term.binder_env_def d.params
+                have params_from 0 == []
+            None   -> auto
+
 # `Var (k - 1)`, …, `Var 0`: the parameters of a binder list of `k`, in
 # order (the last one bound is `Var 0`).
 fn params_from k -> ts : k~Nat, ts~List Term
@@ -6904,7 +6934,7 @@ lemma normal_differ_differs sig dom ix w a b : sig~Sig, dom~(Nat -> List Sort ->
                                 first :: others ->
                                     have sorted_after first others
                                     have after_absent first others
-                                    have drop 1 (first :: others) == others
+                                    have list.drop_cons_head 0 (first :: others) first
                                     have f.stores == [] or all_listed others f.stores
                                     have g.stores == [] or all_listed others g.stores
                                     have listed_first_base others f.stores f.base first
