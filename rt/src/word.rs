@@ -485,6 +485,12 @@ fn free_held(w: W) {
     }
 }
 
+/// Give back the memory of `w`, the only reference to it, whose fields the
+/// caller has taken: what they refer to is the caller's now.
+pub fn free_taken(w: W) {
+    give_back(w)
+}
+
 /// Give back the memory of `w`, whose references are released.
 #[inline(always)]
 fn give_back(w: W) {
