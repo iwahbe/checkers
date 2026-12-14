@@ -11,6 +11,8 @@ pub const TABLE: &[Builtin] = &[
     ("std.terminal.read_line", "ckb_read_line", ckb_read_line),
     ("std.terminal.write", "ckb_write", ckb_write),
     ("std.terminal.write_bytes", "ckb_write_bytes", ckb_write_bytes),
+    ("std.terminal.ewrite", "ckb_ewrite", ckb_ewrite),
+    ("std.terminal.ewrite_bytes", "ckb_ewrite_bytes", ckb_ewrite_bytes),
     ("std.terminal.stdin", "ckb_terminal_stdin", ckb_terminal_stdin),
     ("std.terminal.stdout", "ckb_terminal_stdout", ckb_terminal_stdout),
     ("std.terminal.stderr", "ckb_terminal_stderr", ckb_terminal_stderr),
@@ -40,6 +42,16 @@ builtin!(ckb_write, |a| {
 
 builtin!(ckb_write_bytes, |a| {
     crate::io::write(&b(a[0]));
+    UNIT
+});
+
+builtin!(ckb_ewrite, |a| {
+    crate::io::ewrite(s(a[0]).as_bytes());
+    UNIT
+});
+
+builtin!(ckb_ewrite_bytes, |a| {
+    crate::io::ewrite(&b(a[0]));
     UNIT
 });
 

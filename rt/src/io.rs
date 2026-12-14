@@ -45,10 +45,23 @@ pub fn write(b: &[u8]) {
     let _ = stdout().write_all(b);
 }
 
-pub fn eprint_line(s: &str) {
+/// Write to standard error with `f`, after what was written to standard
+/// output so far is out. Standard output's lock is held throughout, so the
+/// write is atomic too.
+pub fn with_stderr<T>(f: impl FnOnce(&mut dyn Write) -> T) -> T {
     let mut out = stdout();
     let _ = out.flush();
-    let _ = writeln!(std::io::stderr(), "{s}");
+    let r = f(&mut std::io::stderr().lock());
+    drop(out);
+    r
+}
+
+pub fn eprint_line(s: &str) {
+    with_stderr(|e| writeln!(e, "{s}")).ok();
+}
+
+pub fn ewrite(b: &[u8]) {
+    with_stderr(|e| e.write_all(b)).ok();
 }
 
 pub fn read_all() -> std::io::Result<Vec<u8>> {
