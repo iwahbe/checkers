@@ -2398,8 +2398,11 @@ lemma structure_value low mode c m env senv t : low~Lower, mode~Mode, c~Context,
                         have let_value low mode c m env senv binds a
                         have let_value low mode c m env senv binds b
                     IffOf a b     ->
+                        have eq_value low mode c m inner sorts a b
+                        have eq_value low mode c m env senv (Let binds a) (Let binds b)
                         have let_value low mode c m env senv binds a
                         have let_value low mode c m env senv binds b
+                        if binds_ok c senv binds then auto else auto
                     _             -> auto
             _              -> auto
 
