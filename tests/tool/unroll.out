@@ -13,7 +13,7 @@ ckf_3 main (3 params):
     let v8 =
       let v6 =
         let v5 =
-          at def658:
+          at def663:
             let v14 =
               let v16 =
                 let v18 =
@@ -25,7 +25,7 @@ ckf_3 main (3 params):
       Prim(Concat, false)(v6, " ") drop [6]
     let v9 =
       let v7 =
-        at def659:
+        at def664:
           let v22 =
             let v21 =
               Prim(Len, false)(v4)
@@ -45,7 +45,7 @@ ckf_3 main (3 params):
     Prim(Concat, false)(v8, v9) drop [8, 9]
   let v11 =
     Field(0)(v1) drop [1]
-  at def582:
+  at def587:
     let v12 =
       Builtin("ckb_print_line")(v10, v11, v2) drop [2, 10, 11]
     drop v12
@@ -84,7 +84,7 @@ ckf_3 main (3 params):
     let v8 =
       let v6 =
         let v5 =
-          at def658:
+          at def663:
             let v14 =
               call ckf_7(2, dup v3
 v3)
@@ -93,7 +93,7 @@ v3)
       Prim(Concat, false)(v6, " ") drop [6]
     let v9 =
       let v7 =
-        at def659:
+        at def664:
           let v17 =
             let v16 =
               Prim(Len, false)(v4)
@@ -113,7 +113,7 @@ v3)
     Prim(Concat, false)(v8, v9) drop [8, 9]
   let v11 =
     Field(0)(v1) drop [1]
-  at def582:
+  at def587:
     let v12 =
       Builtin("ckb_print_line")(v10, v11, v2) drop [2, 10, 11]
     drop v12

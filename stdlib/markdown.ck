@@ -1133,9 +1133,11 @@ fn list_item src s k nn indent -> r : src~Bytes, s~S, k~Kind, nn~Nat, nn == (adv
     match list_marker src s.ln k nn indent
         Some (data, ln) ->
             let s2 = close_unmatched (with_ln s ln)
+            have s2.ln == ln
             let s3 = match tip_kind s2.opens
                 KList d -> if same_list d data then s2 else add_child s2 (KList data) nn
                 _       -> add_child s2 (KList data) nn
+            have s3.ln == ln
             Container (add_child s3 (KItem data) nn)
         None            -> NoStart
 
