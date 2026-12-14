@@ -10,7 +10,7 @@
 //! diagnostic's text is unmarked once it is complete, when it is filed.
 
 use super::index::Target;
-use super::{Elab, ModuleInfo, Sym};
+use super::{Cx, Elab, ModuleInfo, Sym};
 use crate::core::{marks, show_marked, unmark, Icit, Marked, Scope, Tm, TyId};
 use crate::diag::Diagnostic;
 use crate::source::Span;
@@ -628,18 +628,48 @@ impl Elab {
     /// the text's context, how it is shown (`core::marked_local`, or as
     /// written). A local followed by `.` is one too: its field.
     pub fn mark_written_with(&self, module: &str, text: &str, type_pos: bool, local: &dyn Fn(&str) -> Option<String>) -> String {
+        self.mark_text(module, text, type_pos, local, false)
+    }
+
+    /// `text`, a predicate written in the current module in `cx` (a
+    /// declaration's precondition, invariant, condition or promise), as
+    /// any diagnostic quotes it, in this module or another: each name in
+    /// it that is a declaration marked as this module resolves it, now
+    /// (`mark_written` leaves this module's to the filing, which resolves
+    /// them in the module the diagnostic is in); its locals, the
+    /// declaration's parameters, as written.
+    pub fn text_kept(&self, cx: &Cx, text: &str) -> String {
+        self.mark_text(&self.cur, text, false, &|w| cx.lookup(w).is_some().then(|| w.to_string()), true)
+    }
+
+    /// `mark_written_with`; with `now`, the current module's names are
+    /// resolved as it sees them now, not when the diagnostic is filed.
+    /// Names already marked in `text` (a value shown in it) are kept.
+    fn mark_text(&self, module: &str, text: &str, type_pos: bool, local: &dyn Fn(&str) -> Option<String>, now: bool) -> String {
         // The module being checked: its names are resolved when the
         // diagnostic is filed, once its declarations exist.
         let mi = self.modules.get(module);
         if mi.is_none() && module != self.cur {
             return text.to_string();
         }
+        let later = module == self.cur && !now;
         let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
         let chars: Vec<(usize, char)> = text.char_indices().collect();
         let mut out = String::with_capacity(text.len());
         let mut i = 0;
         while i < chars.len() {
             let (at, c) = chars[i];
+            // A name marked already: as it is.
+            if c == '\u{1}' {
+                let mut j = i;
+                while j < chars.len() && chars[j].1 != '\u{3}' {
+                    j += 1;
+                }
+                let end = chars.get(j + 1).map_or(text.len(), |x| x.0);
+                out.push_str(&text[at..end]);
+                i = j + 1;
+                continue;
+            }
             // A literal: as written.
             if c == '"' || (c == '\'' && (i == 0 || !ident(chars[i - 1].1))) {
                 let mut j = i + 1;
@@ -670,14 +700,14 @@ impl Elab {
             }
             // In the module being checked, its own declarations may not be
             // declared yet: resolved when the diagnostic is filed.
-            let sym = (!qualified && module != self.cur).then(|| mi.and_then(|mi| in_scope(mi, word, type_pos))).flatten();
+            let sym = (!qualified && !later).then(|| mi.and_then(|mi| in_scope(mi, word, type_pos))).flatten();
             match sym {
                 Some(Sym::Def(d)) => out.push_str(&self.named_def(d)),
                 Some(Sym::Ty(t)) => out.push_str(&self.named_ty(t)),
                 Some(Sym::Con(c)) => out.push_str(&self.named_con(c)),
                 // Not a declaration yet (one being declared): resolved when
                 // the diagnostic is filed.
-                None if !qualified && module == self.cur => out.push_str(&crate::core::written(word, type_pos)),
+                None if !qualified && later => out.push_str(&crate::core::written(word, type_pos)),
                 _ => out.push_str(word),
             }
         }
@@ -726,21 +756,20 @@ impl Elab {
         }
     }
 
-    /// The names in `texts` given as `` `name` `` without marks that are
-    /// declarations in scope in `module`.
+    /// The names in `texts` given without marks between backquotes, alone
+    /// (`` `name` ``) or in a text quoted (`` `ok y` ``), that are
+    /// declarations in scope in `module`. A qualified name (`b.T`) and
+    /// words in literals aren't looked at.
     fn unmarked(&self, module: &str, texts: &[&str]) -> Vec<String> {
         let Some(mi) = self.modules.get(module) else { return Vec::new() };
+        // `len` and `Type` are built in: one of each, never marked.
+        let declared = |w: &str| [false, true].into_iter().any(|t| in_scope(mi, w, t).is_some_and(|s| !matches!(s, Sym::Len | Sym::Univ)));
         let mut out = Vec::new();
         for t in texts {
             // Marked names aren't looked at.
             let plain = unmark(t, &mut |_, _| "\u{2}".to_string());
-            for (i, seg) in plain.split('`').enumerate() {
-                let ident = !seg.is_empty() && seg.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.');
-                // `len` and `Type` are built in: one of each, never marked.
-                let declared = |t| in_scope(mi, seg, t).is_some_and(|s| !matches!(s, Sym::Len | Sym::Univ));
-                if i % 2 == 1 && ident && (declared(false) || declared(true)) {
-                    out.push(seg.to_string());
-                }
+            for seg in plain.split('`').skip(1).step_by(2) {
+                out.extend(quoted_words(seg).into_iter().filter(|w| declared(w)).map(str::to_string));
             }
         }
         out
@@ -777,6 +806,41 @@ fn name_unknowns(metas: &[(Marked, String)], shown: &mut BTreeMap<Marked, String
         taken.insert(renamed.clone());
         shown.insert(*m, renamed);
     }
+}
+
+/// The names in `text`, a text quoted in a diagnostic, as `mark_written`
+/// finds them: not a qualified one (`b.T`), its parts, nor a field (`p.x`),
+/// nor words in literals.
+fn quoted_words(text: &str) -> Vec<&str> {
+    let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i].1;
+        if c == '"' || (c == '\'' && (i == 0 || !ident(chars[i - 1].1))) {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].1 != c {
+                j += if chars[j].1 == '\\' { 2 } else { 1 };
+            }
+            i = j + 1;
+            continue;
+        }
+        if !(c.is_alphabetic() || c == '_') || (i > 0 && (ident(chars[i - 1].1) || chars[i - 1].1 == '.')) {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < chars.len() && ident(chars[j].1) {
+            j += 1;
+        }
+        let qualified = chars.get(j).is_some_and(|x| x.1 == '.') && chars.get(j + 1).is_some_and(|x| x.1.is_alphabetic() || x.1 == '_');
+        if !qualified {
+            out.push(&text[chars[i].0..chars.get(j).map_or(text.len(), |x| x.0)]);
+        }
+        i = j;
+    }
+    out
 }
 
 /// What `name` is in `mi`'s scope, as `Elab::resolve` finds it.

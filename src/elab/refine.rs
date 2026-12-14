@@ -983,7 +983,7 @@ impl Elab {
         };
         let text = format!(
             "({subject}~{base_text}, {})",
-            preds.iter().map(|p| p.text.as_str()).chain(teqs.iter().map(|q| q.shown.as_str())).collect::<Vec<_>>().join(", ")
+            preds.iter().map(|p| crate::core::plain(&p.text)).chain(teqs.iter().map(|q| q.shown.clone())).collect::<Vec<_>>().join(", ")
         );
         let did = self.new_def(&text);
         let mut body = rename_free(&base, 0, &pos);
@@ -1266,8 +1266,9 @@ impl Elab {
     fn subst_pred(&self, p: &Pred, env: Vec<Val>, l: usize, cx2: &Cx, x: &Name) -> Pred {
         let v = self.inst_pred(p, env);
         let tm = quote(&self.g, l, &v);
-        let shown = show(&self.g, &Under(cx2, std::slice::from_ref(x)), &tm);
-        let text = if shown.len() <= 2 * p.text.len() + 8 { shown } else { p.text.clone() };
+        let shown = crate::core::show_marked(&self.g, &Under(cx2, std::slice::from_ref(x)), &tm);
+        let len = |t: &str| crate::core::plain(t).len();
+        let text = if len(&shown) <= 2 * len(&p.text) + 8 { shown } else { p.text.clone() };
         Pred { tm, text, ..p.clone() }
     }
 }
