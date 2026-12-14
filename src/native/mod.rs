@@ -549,8 +549,14 @@ pub fn object(
     Ok(crate::phase::time("object file", || gen.m.finish().emit().map_err(|e| e.to_string()))?)
 }
 
-/// Write an executable (`checkers build`).
-pub fn build(g: &Globals, main: DefId, out: &std::path::Path, code: Option<crate::code_cache::Place>) -> Result<(), Stopped> {
+/// Write an executable (`checkers build`) at `out`, linked under the name
+/// `name`.
+///
+/// The name a program is linked under is part of it: macOS's linker signs
+/// the program with it. So `name` is the program's own (its file's), never
+/// `out`'s: a program is the same, byte for byte, wherever it is written
+/// (`-o`, or `.checkers/programs/`, copied to `-o` later).
+pub fn build(g: &Globals, main: DefId, name: &str, out: &std::path::Path, code: Option<crate::code_cache::Place>) -> Result<(), Stopped> {
     let bytes = object(g, main, host_isa()?, code)?;
     let dir = std::env::temp_dir().join(format!("checkers-build-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -559,10 +565,13 @@ pub fn build(g: &Globals, main: DefId, out: &std::path::Path, code: Option<crate
     let lib = runtime_library().ok_or_else(|| {
         "the runtime library (libcheckers_rt.a) was not found next to `ckc`; set CHECKERS_RT_LIB to its path".to_string()
     })?;
-    // Linked beside `out`, then renamed: `out` may be running, or written
-    // by another build at once (two `checkers run`s of one program).
-    let name = out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let linked = out.with_file_name(format!(".{name}.{}", crate::known_cache::unique()));
+    // Linked as `name` in a directory of its own beside `out`, then
+    // renamed: `out` may be running, or written by another build at once
+    // (two `checkers run`s of one program).
+    let out_name = out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let private = out.with_file_name(format!(".{out_name}.{}", crate::known_cache::unique()));
+    std::fs::create_dir(&private).map_err(|e| format!("cannot write `{}`: {e}", out.display()))?;
+    let linked = private.join(name);
     let status = crate::phase::time("linking", || {
         std::process::Command::new(std::env::var("CC").unwrap_or_else(|_| "cc".into()))
             .arg("-o")
@@ -571,18 +580,15 @@ pub fn build(g: &Globals, main: DefId, out: &std::path::Path, code: Option<crate
             .arg(&lib)
             .args(SYSTEM_LIBS)
             .status()
-    })
-    .map_err(|e| format!("running the C compiler to link: {e}"))?;
+    });
     let _ = std::fs::remove_dir_all(&dir);
-    if !status.success() {
-        let _ = std::fs::remove_file(&linked);
-        return Err(format!("linking failed ({status})").into());
-    }
-    std::fs::rename(&linked, out).map_err(|e| {
-        let _ = std::fs::remove_file(&linked);
-        format!("cannot write `{}`: {e}", out.display())
-    })?;
-    Ok(())
+    let placed = match status {
+        Ok(s) if s.success() => std::fs::rename(&linked, out).map_err(|e| format!("cannot write `{}`: {e}", out.display())),
+        Ok(s) => Err(format!("linking failed ({s})")),
+        Err(e) => Err(format!("running the C compiler to link: {e}")),
+    };
+    let _ = std::fs::remove_dir_all(&private);
+    Ok(placed?)
 }
 
 /// The system libraries the runtime (a Rust static library) needs.

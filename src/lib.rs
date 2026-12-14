@@ -924,7 +924,10 @@ impl Ready {
 
     /// Write the program as an executable at `out`: the report (warnings).
     pub fn write(&mut self, out: &std::path::Path, code: Option<code_cache::Place>) -> Result<String, NotWritten> {
-        let built = native::build(&self.e.g, self.main, out, code);
+        // Linked under the file's name, without `.ck`.
+        let path = std::path::Path::new(&self.name);
+        let name = path.file_stem().map_or("program".into(), |n| n.to_string_lossy());
+        let built = native::build(&self.e.g, self.main, &name, out, code);
         phase::report(&self.name);
         match built {
             Ok(()) => Ok(shown_report(&self.c)),
