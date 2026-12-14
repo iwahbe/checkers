@@ -15,7 +15,7 @@ import term (Sort, Term, Context, Var, App, Prim, Num, Boolean, Fun, Con, Is, Se
 import cert (Refutation, Lit, Fact, NotGoal, Structure, Resolve, Refl, Symm, Trans, Cong, Linear, EqLe, EqGe, Split)
 import cert (SelCon, IsCon, Distinct, Inject, Shape, LenNonneg, LenUnit, LenConcat, NthUnit, NthLeft, DivMod, ModNonneg, ModBelow, ModNonnegBy, ModBelowPos, ModBelowNeg,
              MulNonneg, MulNonpos, MulMixed, MulMixedRev, MulAtLeastRight, MulAtLeastLeft,
-             IteThen, IteElse)
+             IteThen, IteElse, Define)
 import model (Model, Value, Truth, Element, ArrayElem, Countable, Constructed)
 import solve (Limits, Proved, GaveUp, Incomplete)
 
@@ -866,6 +866,37 @@ check checks MUL [Fact 0, Fact 1, Fact 2, MulAtLeastRight MX MY, Linear [yes X_A
                   Resolve [] [0, 1, 2, 4, 5, 3, 6]]
 # Without it, the facts have no linear contradiction: refused.
 check not (checks MUL [Fact 0, Fact 1, Fact 2, Linear [yes X_AT_LEAST, yes Y_POS_M, yes BELOW_Y] [1, 1, 1], Resolve [] [0, 1, 2, 3]])
+
+# ── Constants' definitions ───────────────────────────────────────────────────
+
+# `n` is the 0th function; `d`, defined as `(+ n 1)`, the 1st, as `ckc`
+# names a `let`'s value; `s`, defined with a parameter, the 2nd; `r`,
+# defined recursively, the 3rd. The goal is `(> d n)`.
+let DEF = b"(set-logic ALL)(declare-const n Int)(define-fun d () Int (+ n 1))(define-fun s ((x Int)) Int (+ x 1))(define-fun-rec r () Int (+ r 1))(assert (not (> d n)))(check-sat)"
+let DN = App (Fun 0) []
+let DD = App (Fun 1) []
+let D_IS = cert.eq DD (op term.Add DN (int 1))
+
+check parses DEF
+# `Define`'s clause is the equation, from the definition alone…
+check cert.step_clause (context DEF) (goal DEF) (Define 1) == Some [yes D_IS]
+check accepted DEF [Define 1]
+# … and there is none for a function that is declared, defined with
+# parameters, defined recursively, or past the last.
+check cert.step_clause (context DEF) (goal DEF) (Define 0) == None and cert.step_clause (context DEF) (goal DEF) (Define 2) == None
+check cert.step_clause (context DEF) (goal DEF) (Define 3) == None and cert.step_clause (context DEF) (goal DEF) (Define 4) == None
+
+# The clause holds in a model where `d` is `n + 1`, as in every model of
+# the definition, and not in one where `d` is something else: the step
+# rests on `checks_sound`'s `definitions`.
+fn def_model d -> m : d~Int, m~Model
+    model.without_arrays (\f _ -> if f == 0 then Some (model.Integer 4) else Some (model.Integer d)) (\_ -> None) (\_ -> None) (\_ _ _ -> None) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
+
+check holds_with DEF (def_model 5) (Define 1)
+check not (holds_with DEF (def_model 7) (Define 1))
+
+# The search refutes the query with it.
+check solve.verdict (solve.solve (solve.prepare (context DEF)) (goal DEF) (Limits 100000)).answer == Proved
 
 # ── `ite` terms ──────────────────────────────────────────────────────────────
 
