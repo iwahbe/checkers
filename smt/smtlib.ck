@@ -1995,7 +1995,7 @@ fn w_with_goal sig cs ls k g acc -> r : sig~Sig, cs~List Command, term.commands_
                         have commands_drop sig (leaves l) cs
                         let a = b")\n" :: w_group sig l cs [] (b"(assert " :: acc)
                         w_with_goal sig (drop (leaves l) cs) more (k - leaves l) g a
-                    _ -> w_with_goal sig rest (drop 1 ls) (k - 1) g (w_command sig c acc)
+                    _ -> w_with_goal sig rest (if 1 <= len ls then drop 1 ls else []) (k - 1) g (w_command sig c acc)
 
 fn w_groups sig cs ls acc -> r : sig~Sig, cs~List Command, term.commands_ok sig cs, ls~List Layout, acc~List Bytes,
                                  r~List Bytes
@@ -2007,7 +2007,7 @@ fn w_groups sig cs ls acc -> r : sig~Sig, cs~List Command, term.commands_ok sig 
                 l :: more if grouped l cs ->
                     have commands_drop sig (leaves l) cs
                     w_groups sig (drop (leaves l) cs) more (b")\n" :: w_group sig l cs [] (b"(assert " :: acc))
-                _ -> w_groups sig rest (drop 1 ls) (w_command sig c acc)
+                _ -> w_groups sig rest (if 1 <= len ls then drop 1 ls else []) (w_command sig c acc)
 
 # Whether the first commands of `cs` can be written as `l`, as the reader
 # makes it (`split`): two or more of them, at least one an axiom, and
@@ -2046,12 +2046,12 @@ fn fits l cs prems -> r : l~Layout, cs~List Command, prems~List Term, r~Bool
                         None   -> False
                 []     -> False
         Both ps    -> len ps >= 2 and fits_all ps cs prems
-        Unless a b -> fits a cs prems and fits b (drop (leaves a) cs) prems
+        Unless a b -> fits a cs prems and fits b (if leaves a <= len cs then drop (leaves a) cs else []) prems
 
 fn fits_all ps cs prems -> r : ps~List Layout, cs~List Command, prems~List Term, r~Bool
     match ps
         []        -> True
-        p :: rest -> fits p cs prems and fits_all rest (drop (leaves p) cs) prems
+        p :: rest -> fits p cs prems and fits_all rest (if leaves p <= len cs then drop (leaves p) cs else []) prems
 
 fn leaf_fits c prems -> r : c~Command, prems~List Term, r~Bool
     match c
@@ -2109,7 +2109,8 @@ fn w_group sig l cs prems acc -> r : sig~Sig, l~Layout, cs~List Command, term.co
         Both ps    -> b")" :: w_parts sig ps cs prems (b"(and" :: acc)
         Unless a b ->
             have commands_drop sig (leaves a) cs
-            b")" :: w_group sig b (drop (leaves a) cs) prems (b") false " :: w_group sig a cs prems (b"(ite (not " :: acc))
+            let rest = if leaves a <= len cs then drop (leaves a) cs else []
+            b")" :: w_group sig b rest prems (b") false " :: w_group sig a cs prems (b"(ite (not " :: acc))
 
 fn w_parts sig ps cs prems acc -> r : sig~Sig, ps~List Layout, cs~List Command, term.commands_ok sig cs,
                                       prems~List Term, fits_all ps cs prems, acc~List Bytes, r~List Bytes
@@ -2117,7 +2118,8 @@ fn w_parts sig ps cs prems acc -> r : sig~Sig, ps~List Layout, cs~List Command, 
         []        -> acc
         p :: rest ->
             have commands_drop sig (leaves p) cs
-            w_parts sig rest (drop (leaves p) cs) prems (w_group sig p cs prems (b" " :: acc))
+            let after = if leaves p <= len cs then drop (leaves p) cs else []
+            w_parts sig rest after prems (w_group sig p cs prems (b" " :: acc))
 
 # An unnamed fact or axiom, without the premises `prems` already written
 # outside it, inside an assertion.
@@ -2170,7 +2172,7 @@ lemma premise_heads sig c d g : sig~Sig, c~Command, term.command_ok sig c, d~Nat
             _          -> auto
 
 lemma commands_drop sig n cs : sig~Sig, n~Nat, cs~List Command, term.commands_ok sig cs
-    ensures term.commands_ok sig (drop n cs)
+    ensures term.commands_ok sig (if n <= len cs then drop n cs else [])
     proof
         match cs
             []        -> auto

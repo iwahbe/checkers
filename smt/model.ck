@@ -2390,6 +2390,7 @@ lemma structure_value low mode c m env senv t : low~Lower, mode~Mode, c~Context,
                         have implies_value low mode c m env senv (Let binds a) (Let binds b)
                         have let_value low mode c m env senv binds a
                         have let_value low mode c m env senv binds b
+                        if binds_ok c senv binds then auto else auto
                     IteOf p a b   ->
                         have ite_value low mode c m inner sorts p a b
                         have ite_value low mode c m env senv (Let binds p) (Let binds a) (Let binds b)
@@ -6902,6 +6903,8 @@ lemma normal_differ_differs sig dom ix w a b : sig~Sig, dom~(Nat -> List Sort ->
                                     have sorted_after first others
                                     have after_absent first others
                                     have drop 1 (first :: others) == others
+                                    have f.stores == [] or all_listed others f.stores
+                                    have g.stores == [] or all_listed others g.stores
                                     have listed_first_base others f.stores f.base first
                                     have listed_first_base others g.stores g.base first
                         Unbounded ->
@@ -7877,6 +7880,9 @@ lemma completed_gives_arrays c m fuel_of s a b i j x : c~Context, m~Model, fuel_
                 have of_sort_same c cm nm ix i
                 have of_sort_same c cm nm ix j
                 have of_sort_same c cm nm w x
+                have gives_const c cm s x == gives_const c nm s x
+                have gives_sum c cm s a b == gives_sum c nm s a b
+                have gives_store c cm s a j x == gives_store c nm s a j x
                 match nm.select s a i
                     Some v -> have of_sort_same c cm nm w v
                     None   -> auto
