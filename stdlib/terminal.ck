@@ -35,6 +35,14 @@ export fn write s term -> r : s~String, term~Term, r~Io Unit
 export fn write_bytes b term -> r : b~Bytes, term~Term, r~Io Unit
     __builtin
 
+# Write to standard error without adding a newline.
+export fn ewrite s term -> r : s~String, term~Term, r~Io Unit
+    __builtin
+
+# Write `b` to standard error.
+export fn ewrite_bytes b term -> r : b~Bytes, term~Term, r~Io Unit
+    __builtin
+
 # Standard input, output and error as files. Each run of the action gives
 # a new handle; handles to one stream share its buffer with each other and with
 # the functions above, and closing one closes the handle, not the stream.
