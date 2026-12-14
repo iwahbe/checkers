@@ -1,0 +1,5 @@
+-- stdout
+b"new\n"
+No such file or directory
+-- stderr
+-- exit 0

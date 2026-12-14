@@ -218,13 +218,13 @@ impl Linter {
             }
             DeclKind::Const { name, value } => {
                 // An exported `main` is the program's entry (#668).
-                if name.name != "main" || d.export == Export::No {
+                if name.name != "main" || d.export == Export::No || d.internal {
                     self.screaming(name);
                 }
                 self.expr(value);
             }
             DeclKind::Check { expr } => self.expr(expr),
-            DeclKind::Class { name, params, members } => {
+            DeclKind::Class { name, params, members, .. } => {
                 self.camel(name, "class name");
                 params.iter().for_each(|p| self.snake(p, "type parameter"));
                 for m in members {
@@ -288,12 +288,11 @@ impl Linter {
     fn block(&mut self, b: &Block) {
         for s in &b.stmts {
             match s {
-                Stmt::Let(p, e) => {
+                Stmt::Let(p, e) | Stmt::Bind(p, e) => {
                     self.pat(p);
                     self.expr(e);
                 }
-                Stmt::Have(e) | Stmt::Expr(e) | Stmt::HaveType(_, e) | Stmt::GhostLet(_, e) => self.expr(e),
-
+                Stmt::Have(e) | Stmt::Expr(e) | Stmt::Then(e) | Stmt::HaveType(_, e) | Stmt::GhostLet(_, e) => self.expr(e),
             }
         }
         self.expr(&b.result);
@@ -327,7 +326,7 @@ impl Linter {
                 self.expr(a);
                 self.expr(b);
             }
-            ExprKind::Neg(x) | ExprKind::Own(x) | ExprKind::SectionL(_, x) | ExprKind::SectionR(_, x) | ExprKind::Try(x) => self.expr(x),
+            ExprKind::Neg(x) | ExprKind::Own(x) | ExprKind::SectionL(_, x) | ExprKind::SectionR(_, x) => self.expr(x),
             ExprKind::Field(x, _) => self.expr(x),
             ExprKind::Forall(vs, cs) => {
                 vs.iter().for_each(|v| self.snake(v, "variable"));
@@ -356,7 +355,7 @@ impl Linter {
                 ps.iter().for_each(|p| self.pat(p));
                 self.expr(b);
             }
-            ExprKind::Block(b) => self.block(b),
+            ExprKind::Block(b) | ExprKind::Do(b) => self.block(b),
             ExprKind::Template(t, ps) => {
                 self.expr(t);
                 ps.iter().flat_map(|p| p.exprs()).for_each(|x| self.expr(x));

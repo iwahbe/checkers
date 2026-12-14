@@ -1,0 +1,15 @@
+error[E0225]: `Box` depends on itself: `Box` → `small` → `Box`
+ --> cycle_type_uses.ck:6:8
+  |
+6 | record Box
+  |        ^^^
+  = help: a type, signature or constant can't need its own value; break the chain (recursion between function bodies is fine)
+
+error[E0225]: `Shape` depends on itself: `Shape` → `round` → `Shape`
+  --> cycle_type_uses.ck:12:6
+   |
+12 | enum Shape
+   |      ^^^^^
+   = help: a type, signature or constant can't need its own value; break the chain (recursion between function bodies is fine)
+
+cycle_type_uses.ck: 2 errors, 0 warnings

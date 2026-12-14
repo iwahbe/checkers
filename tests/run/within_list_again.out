@@ -1,0 +1,10 @@
+-- stdout
+Ok [Entry b"a" False, Entry b"sub" True]
+Ok [Entry b"a" False, Entry b"sub" True]
+Ok [Entry b"a" False, Entry b"sub" True]
+Ok [Entry b"a" False, Entry b"sub" True]
+Ok [Entry b"a" False, Entry b"sub" True]
+Ok [Entry b"a" False, Entry b"sub" True]
+Ok [Entry b"a" False, Entry b"sub" True]
+-- stderr
+-- exit 0

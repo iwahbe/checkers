@@ -4,6 +4,7 @@
 module resource_parts
 
 import std.files (File)
+import std.io (Io)
 
 record One
     out~File
@@ -16,63 +17,63 @@ record Two
 fn plain t -> m : t~One, m~Nat
     t.lines
 
-fn one_of_two t : t~Two
+fn one_of_two t -> r : t~Two, r~Io Unit
     close t.a
 
 fn replaced t f -> r : t~One, f~File, r~One
     One f t.lines
 
-fn indexed a : a~Array File, len a > 0
+fn indexed a -> r : a~Array File, len a > 0, r~Io Unit
     close a[0]
 
 # Fine: nothing else holds a resource, and `match` takes a record apart.
-fn only t : t~One
+fn only t -> r : t~One, r~Io Unit
     close t.out
 
-fn apart t : t~Two
+fn apart t -> r : t~Two, r~Io Unit
     match t
         Two a b ->
-            close a
-            close b
+            do
+                close a
+                close b
 
 # Specifications read fields freely: they use nothing.
-fn counted t -> r : t~One, r~Nat, r == t.lines
+fn counted t -> r : t~One, r~Io (n~Nat, n == t.lines)
     match t
         One out n ->
-            close out
-            n
+            do
+                close out
+                pure n
 
 # A tuple is taken apart once, whatever its parts.
-fn pair p : p~(File, File)
+fn pair p -> r : p~(File, File), r~Io Unit
     let (a, b) = p
-    close a
-    close b
+    do
+        close a
+        close b
 
-fn half p : p~(File, Nat)
+fn half p -> r : p~(File, Nat), r~Io Unit
     let (a, _) = p
     close a
 
 # A guard before a resource's arm: when it's false, the next arm has the
 # resource, unused.
-fn checked f n : f~File, n~Nat
+fn checked f n -> r : f~File, n~Nat, r~Io Unit
     match f
         g if n > 2 -> close g
         g -> close g
 
-fn ready g -> b : g~File, b~Bool
-    close g
-    True
-
-fn guarded f : f~File
+# `ready` takes the file: a guard can't give it the arm's.
+fn guarded f ready -> r : f~File, ready~(File -> Bool), r~Io Unit
     match f
         g if ready g -> close g
         g -> close g
 
 # A closure can't capture a resource: it may run any number of times, or
 # never.
-fn captured f : f~File
+fn captured f -> r : f~File, r~Io Unit
     let close_it = \u -> close f
-    ()
+    pure ()
 
 # One error for reading a field and then using the record.
 fn then_whole t -> r : t~One, r~One
@@ -80,6 +81,7 @@ fn then_whole t -> r : t~One, r~One
     t
 
 # Close `f`, whatever closing gives.
-fn close f : f~File
-    let _ = files.close f
-    ()
+fn close f -> r : f~File, r~Io Unit
+    do
+        files.close f
+        pure ()

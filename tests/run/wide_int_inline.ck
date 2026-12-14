@@ -6,6 +6,7 @@
 module wide_int_inline
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.string (debug)
@@ -29,16 +30,17 @@ fn ops x y -> s : x~Int, y~Int, y != 0, s~String
 fn down a b -> r : a~Nat, b~Nat, a >= b, r~Nat
     a - b
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let term = sys.term
-    # Given through `blackbox`, or the operations would be computed when
-    # compiling.
-    let big = blackbox 1000000000000000000000000000000
-    line (ops (blackbox 4611686018427387903) 2) term
-    line (ops (blackbox (-4611686018427387904)) (-1)) term
-    line (ops big 10) term
-    line (ops (-big) 7) term
-    line (ops (blackbox 9223372036854775808) (-9223372036854775809)) term
-    line (ops (blackbox (-4611686018427387905)) (-4611686018427387905)) term
-    line (debug (down big (big - 5)) ++ " " ++ debug (down (blackbox 9223372036854775808) 4611686018427387904)) term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let term = sys.term
+        # Given through `blackbox`, or the operations would be computed when
+        # compiling.
+        let big = blackbox 1000000000000000000000000000000
+        line (ops (blackbox 4611686018427387903) 2) term
+        line (ops (blackbox (-4611686018427387904)) (-1)) term
+        line (ops big 10) term
+        line (ops (-big) 7) term
+        line (ops (blackbox 9223372036854775808) (-9223372036854775809)) term
+        line (ops (blackbox (-4611686018427387905)) (-4611686018427387905)) term
+        line (debug (down big (big - 5)) ++ " " ++ debug (down (blackbox 9223372036854775808) 4611686018427387904)) term
+        pure Success

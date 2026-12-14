@@ -28,10 +28,12 @@ fn code_of(st: std::process::ExitStatus) -> usize {
     }
 }
 
+/// The program and its arguments, the operating system's bytes as they are.
 fn command(program: W, args: W) -> std::process::Command {
-    let args: Vec<&str> = list_items(args).into_iter().map(s).collect();
-    let mut c = std::process::Command::new(s(program));
-    c.args(args);
+    use std::os::unix::ffi::OsStrExt;
+    let os = |w: W| std::ffi::OsStr::from_bytes(&b(w)).to_os_string();
+    let mut c = std::process::Command::new(os(program));
+    c.args(list_items(args).into_iter().map(os));
     c
 }
 

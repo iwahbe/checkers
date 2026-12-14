@@ -1,0 +1,19 @@
+{"kind":"diagnostic","phase":"types","path":"$ROOT/tests/json/lib/redefined.ck","start":[5,12],"end":[5,13],"severity":"error","code":"E0350","message":"`A` is defined twice in this module","label":null,"labels":[],"notes":[],"help":null}
+{"kind":"diagnostic","phase":"types","path":"$ROOT/tests/json/redefined_label.ck","start":[6,4],"end":[6,5],"severity":"error","code":"E0201","message":"type mismatch: expected `A`, found `A1`","label":"this expression has type `A1`","labels":[{"path":"$ROOT/tests/json/lib/redefined.ck","start":[2,12],"end":[2,13],"label":"`A` is defined here"},{"path":"$ROOT/tests/json/lib/redefined.ck","start":[5,12],"end":[5,13],"label":"`A1` is the `A` defined again here"}],"notes":[],"help":null}
+{"kind":"done","phase":"types"}
+{"kind":"name","path":"$ROOT/tests/json/redefined_label.ck","start":[3,7],"end":[3,20],"class":"module","def":{"path":"$ROOT/tests/json/lib/redefined.ck","start":[0,0],"end":[0,0]},"type_def":null,"renamable":false,"hover":"module lib.redefined","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/redefined_label.ck","start":[3,22],"end":[3,23],"class":"type","def":{"path":"$ROOT/tests/json/lib/redefined.ck","start":[2,12],"end":[2,13]},"type_def":{"path":"$ROOT/tests/json/lib/redefined.ck","start":[2,12],"end":[2,13]},"renamable":false,"hover":"export enum A","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/redefined_label.ck","start":[3,25],"end":[3,26],"class":"constructor","def":{"path":"$ROOT/tests/json/lib/redefined.ck","start":[6,4],"end":[6,5]},"type_def":{"path":"$ROOT/tests/json/lib/redefined.ck","start":[5,12],"end":[5,13]},"renamable":false,"hover":"Y  (of `A`)","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/redefined_label.ck","start":[5,3],"end":[5,11],"class":"function","def":{"path":"$ROOT/tests/json/redefined_label.ck","start":[5,3],"end":[5,11]},"type_def":{"path":"$ROOT/tests/json/lib/redefined.ck","start":[2,12],"end":[2,13]},"renamable":true,"hover":"fn imported -> r : r~A","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/redefined_label.ck","start":[5,21],"end":[5,22],"class":"type","def":{"path":"$ROOT/tests/json/lib/redefined.ck","start":[2,12],"end":[2,13]},"type_def":{"path":"$ROOT/tests/json/lib/redefined.ck","start":[2,12],"end":[2,13]},"renamable":false,"hover":"export enum A","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/redefined_label.ck","start":[5,15],"end":[5,16],"class":"variable","def":{"path":"$ROOT/tests/json/redefined_label.ck","start":[5,15],"end":[5,16]},"type_def":{"path":"$ROOT/tests/json/lib/redefined.ck","start":[2,12],"end":[2,13]},"renamable":true,"hover":"r : A","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/redefined_label.ck","start":[5,19],"end":[5,20],"class":"variable","def":{"path":"$ROOT/tests/json/redefined_label.ck","start":[5,15],"end":[5,16]},"type_def":{"path":"$ROOT/tests/json/lib/redefined.ck","start":[2,12],"end":[2,13]},"renamable":true,"hover":"r : A","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/redefined_label.ck","start":[6,4],"end":[6,5],"class":"constructor","def":{"path":"$ROOT/tests/json/lib/redefined.ck","start":[6,4],"end":[6,5]},"type_def":{"path":"$ROOT/tests/json/lib/redefined.ck","start":[5,12],"end":[5,13]},"renamable":false,"hover":"Y  (of `A`)","doc":null}
+{"kind":"token","path":"$ROOT/tests/json/redefined_label.ck","start":[0,0],"end":[0,41],"class":"comment"}
+{"kind":"token","path":"$ROOT/tests/json/redefined_label.ck","start":[1,0],"end":[1,6],"class":"keyword"}
+{"kind":"token","path":"$ROOT/tests/json/redefined_label.ck","start":[3,0],"end":[3,6],"class":"keyword"}
+{"kind":"token","path":"$ROOT/tests/json/redefined_label.ck","start":[5,0],"end":[5,2],"class":"keyword"}
+{"kind":"done","phase":"index"}
+{"kind":"done","phase":"checks"}
+{"kind":"done","phase":"proofs"}
+-- exit 1

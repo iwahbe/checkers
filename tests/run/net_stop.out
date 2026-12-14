@@ -1,0 +1,9 @@
+-- stdout
+read: Err Stopped
+write: Err Stopped
+accept: Stopped
+accept again: Stopped
+closed: Ok ()
+connect: Refused, connection refused
+-- stderr
+-- exit 0

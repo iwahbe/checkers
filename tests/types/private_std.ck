@@ -3,8 +3,8 @@
 # (E0204, E0206, E0221).
 module private_std
 
-import std.list (reverse_onto)
-import std.list
+import std.collection.list (reverse_onto)
+import std.collection.list
 
 check reverse_onto [1] [] == [1]
 check list.reverse_onto [1] [] == [1]

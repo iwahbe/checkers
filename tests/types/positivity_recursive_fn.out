@@ -1,0 +1,23 @@
+error[E0354]: `Flipped` occurs in field `kids` as an argument of `flip`, which may use it in a negative position
+  --> positivity_recursive_fn.ck:27:1
+   |
+27 | enum Flipped
+   | ^^^^^^^^^^^^
+   = note: field `kids`'s type is checked with `flip` unfolded to its definition
+   = help: a recursive type may appear only where it is strictly positive; `flip` uses that parameter to the left of an `->`
+
+error[E0354]: `ThroughFlip` occurs in field `x` as an argument of `Flips`, which may use it in a negative position
+  --> positivity_recursive_fn.ck:59:1
+   |
+59 | enum ThroughFlip
+   | ^^^^^^^^^^^^^^^^
+   = help: a recursive type may appear only where it is strictly positive; `Flips` uses that parameter to the left of an `->`
+
+error[E0359]: `PlusFlip` marks `+v`, but field `f` has `v` to the left of an `->`
+  --> positivity_recursive_fn.ck:68:34
+   |
+68 | export abstract record PlusFlip +v : v~Type
+   |                                  ^ declared `+` here
+   = help: importers rely on the mark: change the field, or remove the mark
+
+positivity_recursive_fn.ck: 3 errors, 0 warnings

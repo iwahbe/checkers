@@ -1,0 +1,15 @@
+error[E0450]: cannot prove `[] != xs`, required to call `f`
+  --> pre_empty_list_value.ck:13:7
+   |
+13 |     f []
+   |       ^^ `f` requires `[] != xs`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove `xs != []`, required to call `f`
+  --> pre_empty_list_value.ck:17:7
+   |
+17 |     f []
+   |       ^^ `f` requires `xs != []`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+pre_empty_list_value.ck: 2 errors, 0 warnings

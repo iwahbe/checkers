@@ -4,6 +4,7 @@ module class_type_arg
 # chooses runs.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 
@@ -18,11 +19,12 @@ instance TryFrom String Bool
     fn try_from x t
         if x == "yes" then Some True else None
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let term = sys.term
-    terminal.print_line (debug (try_from "123" Int)) term
-    terminal.print_line (debug (try_from "yes" Bool)) term
-    # Partly applied: the type, and so the instance, comes later.
-    let f = try_from "no"
-    terminal.print_line (debug (f Bool)) term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let term = sys.term
+        terminal.print_line (debug (try_from "123" Int)) term
+        terminal.print_line (debug (try_from "yes" Bool)) term
+        # Partly applied: the type, and so the instance, comes later.
+        let f = try_from "no"
+        terminal.print_line (debug (f Bool)) term
+        pure Success

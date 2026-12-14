@@ -43,8 +43,8 @@
 
 module lia
 
-import std.array
-import std.list
+import std.collection.array
+import std.collection.list
 import term (Term, App, Prim, Num, Le, Lt, Ge, Gt, Add, Sub, Mul, Neg)
 import cert (Lit, Constraint)
 
@@ -241,7 +241,7 @@ fn numbered_all ls names acc left -> r : ls~List Lit, names~Names, acc~List Numb
         l :: rest ->
             match cert.constraints l
                 Some [k] ->
-                    let cost = numbering (names.count + list.length k.terms + 1) k.terms
+                    let cost = numbering (names.count + len k.terms + 1) k.terms
                     if cost > left
                         Numbering names [] 0 False
                     else
@@ -271,14 +271,14 @@ fn index_of ts t n -> r : ts~List Term, t~Term, n~Nat, r~Option Nat
         u :: rest -> if n == 0 then None else if u == t then Some (n - 1) else index_of rest t (n - 1)
 
 # What making the rows costs: per literal a unit, its `k` terms times the
-# bits of `k` (sorting them: `std.list.sort_as` is a merge sort, `k log k`
+# bits of `k` (sorting them: `std.collection.list.sort_as` is a merge sort, `k log k`
 # comparisons), and twice its numbers' costs (`term.number_cost`:
 # adding them, and dividing by their greatest common divisor).
 fn rows_cost ns -> r : ns~List Numbered, r~Nat
     match ns
         []        -> 0
         x :: rest ->
-            let k = list.length x.terms
+            let k = len x.terms
             1 + k * term.numeral_bits k + 2 * (term_costs x.terms + term.number_cost (magnitude x.bound)) + rows_cost rest
 
 # Each literal's row (the `i`th first): its constraint alone, in order.
@@ -307,7 +307,7 @@ fn eliminate ls n rows left -> r : ls~List Lit, n~Nat, rows~List Row, left~Nat, 
         match contradictory
             row :: others ->
                 # Picking the literals: `ls` and `how` walked once.
-                let picking = scan + list.length ls + list.length row.how
+                let picking = scan + len ls + len row.how
                 if picking > left
                     Searched NoWork 0
                 else
@@ -398,7 +398,7 @@ record Table
     buckets~Array (List (Nat, Row)), len buckets >= 1
 
 fn distinct rows budget -> r : rows~List Row, budget~Nat, r~Kept, r.left <= budget
-    let n = list.length rows
+    let n = len rows
     if n <= 1
         Kept rows budget True
     else
@@ -409,7 +409,7 @@ fn distinct rows budget -> r : rows~List Row, budget~Nat, r~Kept, r.left <= budg
         else
             let t = entered rows 0 (Table (array.repeat size [])) (budget - making)
             if t.done
-                let entries = list.sort_as (\(p, _) -> p) (gathered (array.to_list t.table.buckets))
+                let entries = list.sort_as (\(p, _) -> p) (gathered (list.from t.table.buckets))
                 Kept (list.map (\(_, x) -> x) entries) t.left True
             else
                 Kept [] 0 False
@@ -515,7 +515,7 @@ fn combinations ls rows acc left -> r : ls~List Lit, rows~List Row, acc~List Com
     match rows
         []        -> More (list.reverse acc) False left
         x :: rest ->
-            let picking = list.length ls + list.length x.how
+            let picking = len ls + len x.how
             if picking > left
                 More (list.reverse acc) False left
             else
@@ -571,7 +571,7 @@ export fn farkas_cost ls ks -> r : ls~List Lit, ks~List Nat, r~Nat
     let c = term.words_cost (larger (term.bits_words top) (term.bits_words (longest ks 0)))
     let z = sizes ls + terms
     let s = if z > nodes then z - nodes else 0
-    making + list.length ls + terms * (1 + s + 2 * c)
+    making + len ls + terms * (1 + s + 2 * c)
 
 # Making the constraints of `ls` (`made`), their terms, their nodes, and
 # the bits of the largest number they meet, added to the others.
@@ -631,7 +631,7 @@ fn how_costs hs -> r : hs~List (Nat, Nat), r~Nat
 fn making t up down -> r : t~Nat, up~List Row, down~List Row, r~Nat
     let (wu, au) = weights t up 0 0
     let (wd, bd) = weights t down 0 0
-    list.length up * list.length down + 2 * (wu * bd + wd * au)
+    len up * len down + 2 * (wu * bd + wd * au)
 
 # The rows' weights summed, and the words of their coefficients of `t`.
 fn weights t rows w a -> r : t~Nat, rows~List Row, w~Nat, a~Nat, r~(Nat, Nat)
@@ -710,7 +710,7 @@ fn scaled k ts -> r : k~Nat, ts~List (Nat, Int), r~List (Nat, Int)
 
 # The sum of two rows' terms, each in increasing order of number.
 fn summed xs ys -> r : xs~List (Nat, Int), ys~List (Nat, Int), r~List (Nat, Int)
-    decreasing list.length xs + list.length ys
+    decreasing len xs + len ys
     match (xs, ys)
         ((i, x) :: xr, (j, y) :: yr) ->
             if i < j
@@ -730,7 +730,7 @@ fn times k ns -> r : k~Nat, ns~List (Nat, Nat), r~List (Nat, Nat)
 
 # The sum of two coefficient lists, each in increasing order of index.
 fn added xs ys -> r : xs~List (Nat, Nat), ys~List (Nat, Nat), r~List (Nat, Nat)
-    decreasing list.length xs + list.length ys
+    decreasing len xs + len ys
     match (xs, ys)
         ((i, x) :: xr, (j, y) :: yr) ->
             if i < j
@@ -763,7 +763,7 @@ fn gcd a b -> r : a~Nat, b~Nat, r~Nat
     if b == 0 then a else gcd b (a % b)
 
 # The elements of `xs` `p` holds for, in order: written here until
-# `std.list` has a filter (#805).
+# `std.collection.list` has a filter (#805).
 fn keep p xs -> r : p~(a -> Bool), xs~List a, r~List a
     match xs
         []        -> []
@@ -801,7 +801,7 @@ fn termless n -> rs : n~Nat, rs~List Row
     decreasing n
     if n == 0 then [] else Row [] 1 [(n, 1)] :: termless (n - 1)
 
-check (distinct (termless 40) 100000).left == 100000 - (81 + 40 * (1 + term.numeral_bits 40)) - list.length (termless 40)
+check (distinct (termless 40) 100000).left == 100000 - (81 + 40 * (1 + term.numeral_bits 40)) - len (termless 40)
       - size (termless 40)
 check (distinct (termless 40) 100000).rows == []
 # A conflict made in the same round as a duplicate: both found.

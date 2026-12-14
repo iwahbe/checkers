@@ -1,0 +1,51 @@
+(module package_visible)
+(internal fn twice (x) -> y
+  (: (x~Int) (y~Int))
+  (+ x x))
+(internal-abstract record Token ()
+  (field id Nat))
+(internal-transparent fn thrice (x) -> y
+  (: (x~Int) (y~Int))
+  (+ (+ x x) x))
+(internal fn both (x) -> y
+  (: (x~Int) (y~Int))
+  x)
+(export fn both_again (x) -> y
+  (: (x~Int) (y~Int))
+  x)
+(internal-abstract fn not_a_type (x) -> y
+  (: (x~Int) (y~Int))
+  x)
+(internal-transparent lemma not_a_fn (x)
+  (: (x~Int))
+  (ensures (== x x)))
+
+error[E0129]: a declaration is either `export` or `internal`, not both
+  --> package_visible.ck:14:10
+   |
+14 | internal export fn both x -> y : x~Int, y~Int
+   | -------- `internal` here
+   |          ^^^^^^ `export` too
+   = help: keep one: `export` shows it to every importer, `internal` only to the other modules of its package
+
+error[E0129]: a declaration is either `export` or `internal`, not both
+  --> package_visible.ck:17:8
+   |
+17 | export internal fn both_again x -> y : x~Int, y~Int
+   | ------ `export` here
+   |        ^^^^^^^^ `internal` too
+   = help: keep one: `export` shows it to every importer, `internal` only to the other modules of its package
+
+error[E0104]: `internal abstract` applies only to `enum` and `record`
+  --> package_visible.ck:20:1
+   |
+20 | internal abstract fn not_a_type x -> y : x~Int, y~Int
+   | ^^^^^^^^
+
+error[E0105]: `internal transparent` applies only to `fn`
+  --> package_visible.ck:23:1
+   |
+23 | internal transparent lemma not_a_fn x : x~Int
+   | ^^^^^^^^
+
+package_visible.ck: 4 errors, 0 warnings

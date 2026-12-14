@@ -4,7 +4,8 @@
 //! replaced by its value, as static data: a primitive, a field or
 //! component, a `match` on a constructor (its arm), a `let` of static data
 //! (its value), and a call of a function or builtin with all its
-//! arguments. The compiler computes arithmetic and comparisons of numbers
+//! arguments (given more, that call, its value then applied to the rest).
+//! The compiler computes arithmetic and comparisons of numbers
 //! itself; anything else runs as compile-time evaluation runs code
 //! (`eval`), once per operation and arguments, and its value is kept
 //! across builds as the type checker's known values are
@@ -72,11 +73,16 @@ pub fn checking() -> bool {
 /// arguments the call then passes (`Folder::fold_def`).
 pub type CopyFn<'a> = dyn FnMut(u32, &[Arc<Ir>]) -> Option<(DefId, Vec<Arc<Ir>>)> + 'a;
 
-/// What folding a definition's code needs: the program's copies, and how
-/// to make one.
+/// How many arguments a definition's native function takes, if it is a
+/// function (a builtin: its parameters).
+pub type ArityFn<'a> = dyn Fn(u32) -> Option<usize> + 'a;
+
+/// What folding a definition's code needs: the program's copies, how to
+/// make one, and how many arguments each definition's function takes.
 struct Cx<'a, 'b> {
     specs: &'a RefCell<Specs>,
     copy: &'a mut CopyFn<'b>,
+    arity: &'a ArityFn<'b>,
 }
 
 /// Folds code: one per program, so each operation is computed once.
@@ -104,13 +110,15 @@ impl<'g> Folder<'g> {
     /// `ir` folded, for a program whose copies are `specs`. A call of a
     /// definition passing static data and other values calls the copy
     /// `copy` gives for that data, if any, passing the arguments it gives
-    /// (§8.9, `spec::specialize_folded`).
-    pub fn fold_def(&mut self, ir: &Arc<Ir>, specs: &RefCell<Specs>, copy: &mut CopyFn) -> Arc<Ir> {
+    /// (§8.9, `spec::specialize_folded`). `arity` says how many arguments
+    /// each definition's function takes, so that a call with more is that
+    /// call, then its value applied to the rest.
+    pub fn fold_def(&mut self, ir: &Arc<Ir>, specs: &RefCell<Specs>, copy: &mut CopyFn, arity: &ArityFn) -> Arc<Ir> {
         self.kept.clear();
         if let Some(ev) = &mut self.ev {
             ev.mirror(&specs.borrow());
         }
-        self.fold(ir, &mut Cx { specs, copy })
+        self.fold(ir, &mut Cx { specs, copy, arity })
     }
 
     fn fold(&mut self, ir: &Arc<Ir>, specs: &mut Cx) -> Arc<Ir> {
@@ -175,41 +183,55 @@ impl<'g> Folder<'g> {
             }
             Ir::Call(h, args) => {
                 let h = self.fold(h, specs);
-                let args: Vec<Arc<Ir>> = args.iter().map(|a| self.fold(a, specs)).collect();
-                let node = Arc::new(Ir::Call(h, args));
-                let Ir::Call(h, args) = &*node else { unreachable!() };
-                // The definitions the function runs: a definition's, or
-                // those a closure known when compiling holds.
-                let defs = match &**h {
-                    Ir::Global(d) => vec![d.0],
-                    Ir::Static(v, id) => match v.globals(*id) {
-                        Some(ds) => ds,
-                        None => return node,
-                    },
-                    Ir::ConFn(_) => Vec::new(),
-                    _ => return node,
-                };
-                if !args.iter().all(|a| is_static(g, a)) {
-                    // Some arguments are static data: the copy for them.
-                    if let Ir::Global(d) = &**h {
-                        if args.iter().any(|a| is_static(g, a)) {
-                            if let Some((c, rest)) = (specs.copy)(d.0, args) {
-                                return Arc::new(Ir::Call(Arc::new(Ir::Global(c)), rest));
-                            }
-                        }
-                    }
-                    return node;
+                let mut args: Vec<Arc<Ir>> = args.iter().map(|a| self.fold(a, specs)).collect();
+                // More arguments than the definition's function takes
+                // (`adder 3 x`): the call with those it takes, whose value
+                // is then applied to the rest.
+                if let Some(n) = over_applied(&h, args.len(), specs.arity) {
+                    let rest = args.split_off(n);
+                    let inner = self.call(h, args, specs);
+                    return self.call(inner, rest, specs);
                 }
-                let r = match self.g.fold_work.get() {
-                    None => Err(Kept::Unproved),
-                    Some(_) => match defs.iter().try_for_each(|d| self.pure_def(DefId(specs.specs.borrow().origin(*d)))) {
-                        Err(k) => Err(k),
-                        Ok(()) => self.run(&node, &specs.specs.borrow()),
-                    },
-                };
-                self.settle(node, r)
+                self.call(h, args, specs)
             }
         }
+    }
+
+    /// The call of folded `h` on folded `args`, folded.
+    fn call(&mut self, h: Arc<Ir>, args: Vec<Arc<Ir>>, specs: &mut Cx) -> Arc<Ir> {
+        let g = self.g;
+        let node = Arc::new(Ir::Call(h, args));
+        let Ir::Call(h, args) = &*node else { unreachable!() };
+        // The definitions the function runs: a definition's, or
+        // those a closure known when compiling holds.
+        let defs = match &**h {
+            Ir::Global(d) => vec![d.0],
+            Ir::Static(v, id) => match v.globals(*id) {
+                Some(ds) => ds,
+                None => return node,
+            },
+            Ir::ConFn(_) => Vec::new(),
+            _ => return node,
+        };
+        if !args.iter().all(|a| is_static(g, a)) {
+            // Some arguments are static data: the copy for them.
+            if let Ir::Global(d) = &**h {
+                if args.iter().any(|a| is_static(g, a)) {
+                    if let Some((c, rest)) = (specs.copy)(d.0, args) {
+                        return Arc::new(Ir::Call(Arc::new(Ir::Global(c)), rest));
+                    }
+                }
+            }
+            return node;
+        }
+        let r = match self.g.fold_work.get() {
+            None => Err(Kept::Unproved),
+            Some(_) => match defs.iter().try_for_each(|d| self.pure_def(DefId(specs.specs.borrow().origin(*d)))) {
+                Err(k) => Err(k),
+                Ok(()) => self.run(&node, &specs.specs.borrow()),
+            },
+        };
+        self.settle(node, r)
     }
 
     /// `node`'s value where it has one, else `node`, kept.
@@ -324,6 +346,15 @@ impl<'g> Folder<'g> {
     }
 }
 
+/// How many of a call's `n` arguments definition `h`'s function takes, if
+/// the call passes more: the rest are applied to its value.
+fn over_applied(h: &Ir, n: usize, arity: &ArityFn) -> Option<usize> {
+    match h {
+        Ir::Global(d) => arity(d.0).filter(|k| *k < n),
+        _ => None,
+    }
+}
+
 /// Does `t` wait on a cown (`when`)?
 fn waits(t: &Tm) -> bool {
     matches!(t, Tm::PrimApp(crate::core::Prim::When, _)) || t.any_sub(|x, _| waits(x))
@@ -403,20 +434,41 @@ fn choose(g: &Globals, s: &Arc<Ir>, c: &IrCase) -> Option<Ir> {
             None => shift(c.default.as_ref()?, fields.len(), 0),
         });
     }
-    if let Ir::Lit(l) = &**s {
-        let arm = c.lits.iter().find(|(x, _)| same_lit(x, l)).map(|(_, b)| b).or(c.default.as_ref())?;
-        return Some(shift(arm, 0, 0));
-    }
-    None
+    let v = scalar(s)?;
+    let arm = c.lits.iter().find(|(x, _)| lit_scalar(x).as_ref() == Some(&v)).map(|(_, b)| b).or(c.default.as_ref())?;
+    Some(shift(arm, 0, 0))
 }
 
-fn same_lit(a: &Lit, b: &Lit) -> bool {
-    match (a, b) {
-        (Lit::Num(x), Lit::Num(y)) => x == y,
-        (Lit::Big(x), Lit::Big(y)) => x == y,
-        (Lit::Str(x), Lit::Str(y)) => x == y,
-        (Lit::Bytes(x), Lit::Bytes(y)) => x == y,
-        _ => false,
+/// A number, or a string's or bytes' bytes: what a literal pattern
+/// compares, whichever form the value has (a literal, or static data such
+/// as a number past a word that folding computed).
+#[derive(PartialEq)]
+enum Scalar<'a> {
+    Num(num_bigint::BigInt),
+    Bytes(&'a [u8]),
+}
+
+fn lit_scalar(l: &Lit) -> Option<Scalar<'_>> {
+    Some(match l {
+        Lit::Num(n) => Scalar::Num((*n).into()),
+        Lit::Big(d) => Scalar::Num(d.parse().ok()?),
+        Lit::Str(x) => Scalar::Bytes(x.as_bytes()),
+        Lit::Bytes(x) => Scalar::Bytes(x),
+    })
+}
+
+/// Static `s` as a literal pattern compares it, if it is a number, a
+/// string or bytes.
+fn scalar(s: &Ir) -> Option<Scalar<'_>> {
+    match s {
+        Ir::Lit(l) => lit_scalar(l),
+        Ir::Static(v, id) => match v.node(*id) {
+            SNode::Word(x) if w::is_int(*x) => Some(Scalar::Num(w::int_of(*x).into())),
+            SNode::Big(n) => Some(Scalar::Num(n.clone())),
+            SNode::Bytes(b) => Some(Scalar::Bytes(b)),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -639,9 +691,11 @@ pub fn from_word(v: w::W, code: &mut dyn FnMut(w::W) -> Option<crate::known::Cod
 }
 
 /// Each operation in `ir` on static data alone that `kept` doesn't keep:
-/// a primitive computed when compiling, or a call of a definition or of
-/// another function known when compiling.
-pub fn residuals<'i>(g: &Globals, ir: &'i Ir, kept: &[(Arc<Ir>, Kept)], out: &mut Vec<&'i Ir>) {
+/// a primitive computed when compiling; a call of a definition or of
+/// another function known when compiling, or of a definition with more
+/// arguments than its function (`arity`) takes, those it takes static; a
+/// `match` on static data; a field or component of it.
+pub fn residuals<'i>(g: &Globals, ir: &'i Ir, kept: &[(Arc<Ir>, Kept)], arity: &ArityFn, out: &mut Vec<&'i Ir>) {
     let is_kept = |x: &Ir| kept.iter().any(|(k, _)| std::ptr::eq(x, Arc::as_ptr(k)));
     let mut stack = vec![ir];
     while let Some(x) = stack.pop() {
@@ -654,8 +708,12 @@ pub fn residuals<'i>(g: &Globals, ir: &'i Ir, kept: &[(Arc<Ir>, Kept)], out: &mu
                     Ir::Static(..) | Ir::ConFn(_) => true,
                     _ => false,
                 };
-                computed && args.iter().all(|a| is_static(g, a))
+                let n = over_applied(h, args.len(), arity).unwrap_or(args.len());
+                computed && args[..n].iter().all(|a| is_static(g, a))
             }
+            Ir::Case(s, _) => is_static(g, s),
+            Ir::Field(e, _) => is_static(g, e),
+            Ir::Proj(e, _, false) => is_static(g, e),
             _ => false,
         };
         if operation && !is_kept(x) {
@@ -672,6 +730,13 @@ pub fn describe(g: &Globals, specs: Option<&crate::native::spec::Specs>, ir: &Ir
         Ir::Lit(Lit::Num(n)) => n.to_string(),
         Ir::Lit(Lit::Big(s)) => s.to_string(),
         Ir::Lit(Lit::Str(s)) => format!("{s:?}"),
+        Ir::Con(c, xs) if xs.is_empty() => format!("`{}`", g.cons[c.0 as usize].name),
+        Ir::ConFn(c) => format!("`{}`", g.cons[c.0 as usize].name),
+        Ir::Static(..) => match scalar(a) {
+            Some(Scalar::Num(n)) => n.to_string(),
+            Some(Scalar::Bytes(b)) => format!("{:?}", String::from_utf8_lossy(b)),
+            None => "…".to_string(),
+        },
         _ => "…".to_string(),
     };
     match ir {
@@ -712,6 +777,9 @@ pub fn describe(g: &Globals, specs: Option<&crate::native::spec::Specs>, ir: &Ir
             };
             format!("a call of {f} on {}", args.iter().map(|a| arg(a)).collect::<Vec<_>>().join(", "))
         }
+        Ir::Case(s, _) => format!("a `match` on {}", arg(s)),
+        Ir::Field(e, i) => format!("field {i} of {}", arg(e)),
+        Ir::Proj(e, i, _) => format!("component {i} of {}", arg(e)),
         _ => "an operation".to_string(),
     }
 }

@@ -1,0 +1,22 @@
+;; work 4829
+sat
+((|#lines#0| (let ((a!1 (|#ck.syntax.Line|
+             11797
+             (|#std.collection.list.Cons|
+               (|#ck.syntax.Tok| |#ck.syntax.Punct| (seq.unit 2) 0 8365 false)
+               (as |#std.collection.list.Nil|
+                   (|#std.collection.list.List| |#ck.syntax.Tok|)))
+             |#std.core.None|)))
+  (|#std.collection.list.Cons|
+    a!1
+    (as |#std.collection.list.Nil|
+        (|#std.collection.list.List| |#ck.syntax.Line|)))))
+ (|#st#1| (|#ck.syntax.State|
+  (as |#std.collection.list.Nil|
+      (|#std.collection.list.List| (Tuple2 Int Bool)))
+  30612
+  (|#std.core.Some| (|#ck.syntax.Tok| |#ck.syntax.Punct| (seq.unit 4) 0 0 false))
+  5853
+  28100
+  1142
+  false)))

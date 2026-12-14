@@ -441,7 +441,7 @@ impl Elab {
     pub fn module_proved(&self, m: &str) -> bool {
         // A module with errors isn't proved: its broken declarations'
         // obligations are set aside only once the program is checked.
-        if self.loading.iter().any(|l| l == m) || self.proving.borrow().contains(m) || self.diags.iter().any(|(at, d)| at == m && d.is_error()) {
+        if self.is_loading(m) || self.proving.borrow().contains(m) || self.diags.iter().any(|(at, d)| at == m && d.is_error()) {
             return false;
         }
         !crate::verify::proved(self, m).diags.iter().any(|d| d.is_error())
@@ -559,7 +559,7 @@ impl Elab {
         info.ty = Tm::Univ(0);
         info.free = true;
         self.alias_preds.insert(did, preds);
-        self.alias_subject.insert(did, Rc::from("n"));
+        self.g.alias_subject.insert(did, Rc::from("n"));
         self.g.well_known.layouts.push((did, layout_for(r)));
         self.ranges.insert((r.lo, r.hi), did);
         eval(&self.g, &crate::core::Env::new(), &Tm::Def(did))
@@ -591,6 +591,17 @@ impl Elab {
 
     /// The type of `lt op rt` (#616): `ty` is the operands' shared
     /// type, `lty` and `rty` their own.
+    /// The type of `-x` for a number `x` of type `ty`: its bounds, negated.
+    pub fn neg_type(&mut self, ty: &Val) -> Val {
+        match self.type_range(ty) {
+            Some(r) if r.lo.is_some() || r.hi.is_some() => {
+                let neg = |b: Option<i128>| b.and_then(|b| b.checked_neg());
+                self.range_type(Range { lo: neg(r.hi), hi: neg(r.lo) })
+            }
+            _ => self.int(),
+        }
+    }
+
     pub fn arith_type(&mut self, op: Prim, lc: Option<i128>, rc: Option<i128>, ty: &Val, lty: &Val, rty: &Val) -> Val {
         let nat_sub = op == Prim::Sub && crate::core::is_nat(&self.g, ty);
         match (self.operand_range(lc, lty), self.operand_range(rc, rty)) {

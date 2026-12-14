@@ -1,6 +1,6 @@
 module smt_well_founded
 
-import std.array
+import std.collection.array
 
 # Types whose values reach the type again only through an array or a
 # function. Each has values (an empty array, a function from an empty type),
@@ -31,7 +31,7 @@ lemma rebuilt b : b~Board
     ensures b == Board b.rows
 
 lemma wide g : g~Grid, 0 < width g
-    ensures g != Cells (array.from_list [])
+    ensures g != Cells (array.from [])
 
 lemma first_row b : b~Board, 0 < len b.rows
     ensures b.rows[0] == Board b.rows[0].rows

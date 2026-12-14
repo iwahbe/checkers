@@ -9,7 +9,7 @@ class Sized f
 
 class Pick a f
     type Error
-    fn pick x a -> r : Sized f, x~f Int, a~ghost Type, r~Result (a, f Int) Error,
+    fn pick x a -> r : Sized f, x~f Int, a~ghost Type, r~Result Error (a, f Int),
                        match r
         Ok (_, y) -> Sized.count y <= Sized.count x
         Err _     -> True

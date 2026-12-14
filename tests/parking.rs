@@ -83,3 +83,30 @@ fn sleepers_hold_no_thread() {
     let out = child.wait_with_output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout), "awake\n", "{}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn sockets_hold_no_thread() {
+    // Four behaviours wait in `accept`, then in `read_some`, for a client
+    // the main behaviour connects and writes only once they wait
+    // (tests/parking/net_waiters.ck). `std.net`'s proofs are done once, by
+    // the first run, and kept for the others.
+    let std_cache = std::env::temp_dir().join(format!("checkers-parking-std-{}", std::process::id()));
+    for threads in ["1", "2", "3"] {
+        let child = ckc()
+            .env("CHECKERS_STD_CACHE", &std_cache)
+            .args(["run", "--threads", threads, "tests/parking/net_waiters.ck"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run ckc");
+        watchdog(child.id(), Duration::from_secs(120));
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "[b\"1\", b\"2\", b\"3\", b\"4\"]\n",
+            "threads {threads}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let _ = std::fs::remove_dir_all(&std_cache);
+}

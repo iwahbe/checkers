@@ -3,7 +3,8 @@ error[E0450]: cannot prove `r >= 0`, the postcondition of `returned`
    |
 16 | fn returned b -> r : b~Box, r~Nat
    |                  ^ promised here
-   = note: for the value returned on line 17: `pos b (-5)`
+17 |     pos b (-5)
+   |     ---------- the value returned
    = note: counterexample: b = Box 2
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 

@@ -1,0 +1,23 @@
+error[E0450]: cannot prove lemma `differ`
+  --> fun_eq_fun_domain.ck:17:13
+   |
+17 |     ensures probe != zero
+   |             ^^^^^^^^^^^^^ `probe != zero`
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `differ_above`
+  --> fun_eq_fun_domain.ck:29:13
+   |
+29 |     ensures probe_above n != zero_above n
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `probe_above n != zero_above n`
+   = note: counterexample: n = 0
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `differ_pair`
+  --> fun_eq_fun_domain.ck:42:13
+   |
+42 |     ensures probe_pair != zero_pair
+   |             ^^^^^^^^^^^^^^^^^^^^^^^ `probe_pair != zero_pair`
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+fun_eq_fun_domain.ck: 3 errors, 0 warnings

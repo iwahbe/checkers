@@ -6,8 +6,9 @@ module template
 # given, with positional holes of different types.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
-import std.list
+import std.collection.list
 import std.string (Template, Hole, debug)
 import std.html
 
@@ -30,7 +31,7 @@ instance Template Page
 instance Hole Page String
     type Options = Mode
     fn hole p x os
-        Page ((if list.contains os Raw then x else html.escape x) :: p.parts)
+        Page ((if contains os Raw then x else html.escape x) :: p.parts)
 
 # A query: its text, with a placeholder for each value, and the values.
 record Query
@@ -59,7 +60,7 @@ instance Template Building
 instance Hole Building Int
     fn hole b x os
         let mark = match b.dialect
-            Numbered -> "$" ++ debug (list.length b.params + 1)
+            Numbered -> "$" ++ debug (len b.params + 1)
             Marks    -> "?"
         Building b.dialect (b.sql ++ mark) (x :: b.params)
 
@@ -82,23 +83,24 @@ instance Hole Sizes a
     fn hole s x os
         s
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let t = sys.term
-    let name = "<Ann>"
-    let body = "<b>hi</b>"
-    terminal.print_line page"<p>{name}</p>{body | Raw}" t
-    terminal.print_line (page"<li>{}</li>" name) t
-    let item = page"<li>{| Raw}</li>"
-    terminal.print_line (item body) t
-    terminal.print_line page"{{{name}}}" t
-    let q = query Numbered
-    let id = 7
-    let r = q"select * from t where id = {id} and n < {id + 1}"
-    terminal.print_line r.sql t
-    terminal.print_line (debug r.params) t
-    let m = query Marks
-    terminal.print_line m"id = {id}".sql t
-    terminal.print_line (debug sizes"ab{1}c\u{e9}{{{2}") t
-    terminal.print_line (debug sizes"") t
-    terminal.print_line (debug (sizes"{} and {}" "a" 2)) t
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let t = sys.term
+        let name = "<Ann>"
+        let body = "<b>hi</b>"
+        terminal.print_line page"<p>{name}</p>{body | Raw}" t
+        terminal.print_line (page"<li>{}</li>" name) t
+        let item = page"<li>{| Raw}</li>"
+        terminal.print_line (item body) t
+        terminal.print_line page"{{{name}}}" t
+        let q = query Numbered
+        let id = 7
+        let r = q"select * from t where id = {id} and n < {id + 1}"
+        terminal.print_line r.sql t
+        terminal.print_line (debug r.params) t
+        let m = query Marks
+        terminal.print_line m"id = {id}".sql t
+        terminal.print_line (debug sizes"ab{1}c\u{e9}{{{2}") t
+        terminal.print_line (debug sizes"") t
+        terminal.print_line (debug (sizes"{} and {}" "a" 2)) t
+        pure Success

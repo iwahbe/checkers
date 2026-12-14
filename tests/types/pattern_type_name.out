@@ -1,0 +1,50 @@
+error[E0293]: `debug` shows values of type `a`, so `a` must be known when the program is compiled
+  --> pattern_type_name.ck:14:22
+   |
+14 |         AnyOf t v -> debug v                    # error E0293
+   |                      ^^^^^ `a` is `t` here, a type known only when the program runs
+
+error[E0293]: `debug` shows values of type `a`, so `a` must be known when the program is compiled
+  --> pattern_type_name.ck:18:22
+   |
+18 |         AnyOf _ v -> debug v                    # error E0293
+   |                      ^^^^^ `a` is `any.t` here, a type known only when the program runs
+
+error[E0293]: `debug` shows values of type `a`, so `a` must be known when the program is compiled
+  --> pattern_type_name.ck:22:22
+   |
+22 |         AnyOf t v -> debug [v]                  # error E0293
+   |                      ^^^^^ `a` is `List t` here, which depends on `t`
+
+error[E0201]: type mismatch: expected `Int`, found `t`
+  --> pattern_type_name.ck:26:22
+   |
+26 |         AnyOf t v -> v                          # error E0201
+   |                      ^ this expression has type `t`
+
+error[E0201]: type mismatch: expected `Int`, found `any.t`
+  --> pattern_type_name.ck:30:22
+   |
+30 |         AnyOf _ v -> v                          # error E0201
+   |                      ^ this expression has type `any.t`
+
+error[E0201]: type mismatch: expected `t1`, found `t`
+  --> pattern_type_name.ck:35:22
+   |
+35 |         AnyOf t v -> v                          # error E0201
+   |                      ^ this expression has type `t`
+   = note: `t1` is an outer `t`, hidden here by another `t`
+
+error[E0201]: type mismatch: expected `Int`, found `(id x).t`
+  --> pattern_type_name.ck:40:22
+   |
+40 |         AnyOf _ v -> v                          # error E0201
+   |                      ^ this expression has type `(id x).t`
+
+error[E0201]: type mismatch: expected `Int`, found `b.inner.t`
+  --> pattern_type_name.ck:51:28
+   |
+51 |         Box (AnyOf _ v) -> v                    # error E0201
+   |                            ^ this expression has type `b.inner.t`
+
+pattern_type_name.ck: 8 errors, 0 warnings

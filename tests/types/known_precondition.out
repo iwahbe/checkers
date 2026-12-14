@@ -11,7 +11,8 @@ error[E0450]: cannot prove `r >= 0`, the postcondition of `outside`
    |
 11 | fn outside -> r : r~Nat
    |               ^ promised here
-   = note: for the value returned on line 12: `next 0`
+12 |     next 0
+   |     ------ the value returned
    = note: `next` is sealed in `known.domain`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 

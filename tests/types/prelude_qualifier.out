@@ -1,0 +1,8 @@
+error[E0204]: unknown name `prelude`
+ --> prelude_qualifier.ck:5:21
+  |
+5 | fn twice x -> r : x~prelude.Int, r~Int
+  |                     ^^^^^^^
+  = help: `prelude` is a standard library module; add `import std.prelude`
+
+prelude_qualifier.ck: 1 error, 0 warnings

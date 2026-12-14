@@ -31,6 +31,7 @@ impl fmt::Display for Span {
 }
 
 /// A source file with precomputed line starts for span → line/column lookup.
+#[derive(Debug)]
 pub struct SourceFile {
     pub name: String,
     pub text: String,

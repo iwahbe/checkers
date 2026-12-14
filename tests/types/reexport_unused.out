@@ -1,0 +1,8 @@
+warning[W020]: function `unused` is never used
+ --> tests/types/reexport_unused/a.ck:6:13
+  |
+6 | internal fn unused -> n : n~Nat
+  |             ^^^^^^ nothing exported reaches it
+  = help: remove it, or export it if other modules should use it
+
+reexport_unused.ck: 0 errors, 1 warning

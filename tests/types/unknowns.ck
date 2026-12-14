@@ -22,7 +22,7 @@ fn two n -> b : n~Nat, b~Bool
     size n == 0
 
 # `a` is this function's own type parameter: no `?`.
-fn three xs -> b : xs~List a, b~Bool
+fn three xs -> b : Eq a, xs~List a, b~Bool
     first xs == 5
 
 # Not a type constructor's: the unknown is still named.

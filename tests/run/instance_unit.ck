@@ -4,6 +4,7 @@ module instance_unit
 # tuples recurses over `(a, b)` down to `()`.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 
@@ -31,7 +32,8 @@ instance Name ()
         "unit"
 
 export fn main args sys -> code
-    let System { term } = sys
-    terminal.print_line (debug (size (True, (False, ())))) term
-    terminal.print_line (name ()) term
-    Success
+    do
+        let System { term } = sys
+        terminal.print_line (debug (size (True, (False, ())))) term
+        terminal.print_line (name ()) term
+        pure Success

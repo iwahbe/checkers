@@ -3,7 +3,9 @@ error[E0450]: cannot prove `r == 0`, the postcondition of `by_let`
    |
 16 | fn by_let k -> r : k~Int, r~Int, r == 0
    |                                  ^^^^^^ promised here
-   = note: for the value returned on line 18: `k + y - 5`
+17 |     let y = if k == 0 then f k else 5
+18 |     if k == 0 then y else k + y - 5
+   |                           --------- the value returned
    = note: facts in scope: `not (k == 0)`
    = note: counterexample: k = -1
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
@@ -29,7 +31,9 @@ error[E0450]: cannot prove `r == 0`, the postcondition of `by_let_through`
    |
 50 | fn by_let_through k -> r : k~Int, r~Int, r == 0
    |                                          ^^^^^^ promised here
-   = note: for the value returned on line 52: `k + y - 5`
+51 |     let y = if k == 0 then pass_on k else 5
+52 |     if k == 0 then y else k + y - 5
+   |                           --------- the value returned
    = note: facts in scope: `not (k == 0)`
    = note: counterexample: k = -1
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`

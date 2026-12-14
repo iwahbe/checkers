@@ -4,13 +4,13 @@
 # with.
 module constructor_field_index
 
-record Index
+export record Index
     key~Nat
 
-enum At n : n~ghost Nat
+export enum At n : n~ghost Nat
     Here
 
-enum Box i : i~ghost Index
+export enum Box i : i~ghost Index
     Wrap x : x~At i.key
 
 export fn wrap i x -> r : i~Index, x~At i.key, r~Box i
@@ -22,7 +22,7 @@ fn keep i b -> r : i~ghost Index, b~Box i, r~Box i
 export fn wrap_arg i x -> r : i~Index, x~At i.key, r~Box i
     keep i (Wrap x)
 
-let ZERO = Index 0
+export let ZERO = Index 0
 
 export fn sample -> r : r~Box ZERO
     wrap ZERO Here

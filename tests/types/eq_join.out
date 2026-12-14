@@ -1,0 +1,15 @@
+error[E0450]: cannot prove lemma `ne_nat_first`
+  --> eq_join.ck:19:13
+   |
+19 |     ensures ident != clamp_int
+   |             ^^^^^^^^^^^^^^^^^^ `ident != clamp_int`
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `ne_int_first`
+  --> eq_join.ck:22:13
+   |
+22 |     ensures clamp_int != ident
+   |             ^^^^^^^^^^^^^^^^^^ `clamp_int != ident`
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+eq_join.ck: 2 errors, 0 warnings

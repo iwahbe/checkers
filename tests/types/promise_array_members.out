@@ -1,0 +1,16 @@
+warning[W022]: this condition is always false
+  --> promise_array_members.ck:56:8
+   |
+56 |     if len b > 0 and b[0] > 255 then 1 else 0
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^ `len b > 0 and b[0] > 255` can't be true here
+   = help: remove the `if`, keeping its `else` branch
+
+error[E0450]: `auto` cannot prove `False`
+  --> promise_array_members.ck:61:9
+   |
+61 |         have from_promise_bytes first first_clamp
+   |         ^^^^ the goal here
+   = note: facts in scope: `(at first_clamp) == (at first)`
+   = help: split into cases with `match`, or add facts with `have`
+
+promise_array_members.ck: 1 error, 1 warning

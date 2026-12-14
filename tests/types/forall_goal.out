@@ -3,8 +3,8 @@ error[E0450]: `auto` cannot prove `y < 3 and (forall t : t~Nat, p t implies t > 
    |
 40 |         have at_least p y
    |         ^^^^ the goal here
-   = note: facts in scope: `forall ((t~Nat) -> p t implies t >= y)`
-   = note: counterexample: t = 0, y = 0
+   = note: facts in scope: `forall ((t1~Nat) -> p t1 implies t1 >= y)`
+   = note: counterexample: p = \x -> True, t = 0, y = 0
    = help: split into cases with `match`, or add facts with `have`
 
 forall_goal.ck: 1 error, 0 warnings

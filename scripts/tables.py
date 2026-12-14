@@ -107,8 +107,11 @@ def string_tables():
 
 
 def html_tables():
-    names = sorted(n for n in html.entities.html5 if n.endswith(";"))
-    items = ["(%s, %s)" % (string(n[:-1]), string(html.entities.html5[n])) for n in names]
+    # In the order of `<=` on `String`, their UTF-8 bytes, which `entity`'s
+    # binary search uses: of the names without their `;`, since a `;` sorts
+    # after a digit (`sup;` after `sup2;`, but `sup` before `sup2`).
+    names = sorted((n[:-1] for n in html.entities.html5 if n.endswith(";")), key=lambda n: n.encode())
+    items = ["(%s, %s)" % (string(n), string(html.entities.html5[n + ";"])) for n in names]
     return section([
         table("ENTITIES",
               ["HTML5's named character references, by name (without its `;`), in",

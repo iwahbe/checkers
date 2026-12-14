@@ -15,7 +15,8 @@ error[E0450]: cannot prove `r > 5`, the postcondition of `unproven`
    |
 21 | fn unproven x -> r : x~Nat, r~Nat, r > 5
    |                                    ^^^^^ promised here
-   = note: for the value returned on line 22: `x`
+22 |     x
+   |     - the value returned
    = note: counterexample: x = 0
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 

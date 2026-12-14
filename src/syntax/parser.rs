@@ -26,6 +26,7 @@ pub fn parse_with_place(tokens: Vec<Token>) -> (Module, Vec<Diagnostic>, Option<
         keyword_params: Vec::new(),
         templates: false,
         brackets: 0,
+        do_block: false,
     };
     let m = p.module();
     (m, p.diags, p.place)
@@ -36,7 +37,7 @@ pub fn parse_with_place(tokens: Vec<Token>) -> (Module, Vec<Diagnostic>, Option<
 pub enum PlaceKind {
     /// The start of a declaration; `first`: none before it (so `import` too).
     Top { first: bool },
-    /// After `export`.
+    /// After `export` or `internal`.
     Export,
     /// The start of a statement; `first`: a function body's first (`decreasing`).
     Stmt { first: bool },
@@ -55,7 +56,7 @@ pub enum PlaceKind {
     Pattern,
     /// A module path after `import`, with the parts before the cursor.
     Import(Vec<String>),
-    /// A name in an import's list: `import std.list (so‸`, the module's path.
+    /// A name in an import's list: `import std.collection.list (so‸`, the module's path.
     ImportItem(Vec<String>),
     /// A lemma's body before `ensures`.
     LemmaBody,
@@ -105,6 +106,8 @@ struct Parser {
     /// How many brackets the parser is inside: lines continue there
     /// (§9.1), so no block can start.
     brackets: usize,
+    /// The next block is a `do` block's (#1008): its lines bind.
+    do_block: bool,
 }
 
 impl Parser {
@@ -320,7 +323,7 @@ impl Parser {
             None
         };
         let mut imports = Vec::new();
-        while self.at_kw(Kw::Import) {
+        while self.at_import() {
             match self.import() {
                 Ok(i) => imports.push(i),
                 Err(_) => self.recover_top(),
@@ -338,7 +341,7 @@ impl Parser {
                 self.recover_top();
                 continue;
             }
-            if self.at_kw(Kw::Import) {
+            if self.at_import() {
                 let span = self.span();
                 self.diags.push(Diagnostic::error(
                     "E0103",
@@ -370,8 +373,20 @@ impl Parser {
         Ok(QName { parts, span })
     }
 
+    /// At an import: `import`, or `export import`/`internal import` (a
+    /// re-export, §6 rule 12).
+    fn at_import(&self) -> bool {
+        self.at_kw(Kw::Import) || matches!(self.peek(), Tok::Kw(Kw::Export | Kw::Internal)) && *self.peek_at(1) == Tok::Kw(Kw::Import)
+    }
+
     fn import(&mut self) -> PResult<Import> {
+        let reexport = match self.peek() {
+            Tok::Kw(Kw::Export) => Some((Reexport::Export, self.bump().span)),
+            Tok::Kw(Kw::Internal) => Some((Reexport::Internal, self.bump().span)),
+            _ => None,
+        };
         let start = self.bump().span; // import
+        let start = reexport.map_or(start, |(_, k)| k);
         // The path, noting the parts before the cursor (#626).
         self.mark(PlaceKind::Import(Vec::new()));
         let first = self.ident("a module name")?;
@@ -403,12 +418,24 @@ impl Parser {
         let alias = if self.eat_kw(Kw::As) { Some(self.ident("an alias")?) } else { None };
         let span = start.to(self.prev_span());
         self.end_line()?;
-        Ok(Import { path, items, alias, span })
+        Ok(Import { path, items, alias, span, reexport })
     }
 
     fn decl(&mut self) -> PResult<Decl> {
         let start = self.span();
-        let export = if self.eat_kw(Kw::Export) {
+        // `export` or `internal` (§6 rule 10), and which was written.
+        let vis = [Kw::Export, Kw::Internal].into_iter().find(|k| self.eat_kw(*k)).map(|k| (k, self.prev_span()));
+        let export = if let Some((kw, at)) = vis {
+            // Both, in either order: one error, the first kept.
+            let other = if kw == Kw::Export { Kw::Internal } else { Kw::Export };
+            if self.eat_kw(other) {
+                self.diags.push(
+                    Diagnostic::error("E0129", "a declaration is either `export` or `internal`, not both", self.prev_span())
+                        .with_label(format!("`{}` too", other.as_str()))
+                        .with_secondary(at, format!("`{}` here", kw.as_str()))
+                        .with_help("keep one: `export` shows it to every importer, `internal` only to the other modules of its package"),
+                );
+            }
             self.mark(PlaceKind::Export);
             if self.eat_kw(Kw::Abstract) {
                 Export::Abstract
@@ -420,6 +447,7 @@ impl Parser {
         } else {
             Export::No
         };
+        let keyword = vis.map_or("export", |(k, _)| k.as_str());
         let kind = match self.peek() {
             Tok::Kw(Kw::Fn) | Tok::Kw(Kw::Partial) => self.fn_decl()?,
             Tok::Kw(Kw::Enum) => self.enum_decl()?,
@@ -436,10 +464,12 @@ impl Parser {
                 DeclKind::Check { expr }
             }
             Tok::Kw(Kw::Instance) => {
-                self.diags.push(
-                    Diagnostic::error("E0120", "an instance is not exported: it is visible wherever its class and type are", start)
-                        .with_help("remove `export`"),
-                );
+                let msg = if keyword == "export" {
+                    "an instance is not exported: it is visible wherever its class and type are"
+                } else {
+                    "an instance is not `internal`: it is visible wherever its class and type are"
+                };
+                self.diags.push(Diagnostic::error("E0120", msg, start).with_help(format!("remove `{keyword}`")));
                 self.instance_decl()?
             }
             _ => return Err(self.error_here("a declaration (`fn`, `enum`, `record`, `type`, `lemma`, `let`, `class`, `instance`, `check`)")),
@@ -447,14 +477,15 @@ impl Parser {
         if matches!(export, Export::Abstract) && !matches!(kind, DeclKind::Enum { .. } | DeclKind::Record { .. }) {
             self.diags.push(Diagnostic::error(
                 "E0104",
-                "`export abstract` applies only to `enum` and `record`",
+                format!("`{keyword} abstract` applies only to `enum` and `record`"),
                 start,
             ));
         }
         if matches!(export, Export::Transparent) && !matches!(kind, DeclKind::Fn { .. }) {
-            self.diags.push(Diagnostic::error("E0105", "`export transparent` applies only to `fn`", start));
+            self.diags.push(Diagnostic::error("E0105", format!("`{keyword} transparent` applies only to `fn`"), start));
         }
-        Ok(Decl { export, kind, span: start.to(self.prev_span()) })
+        let internal = vis.is_some_and(|(k, _)| k == Kw::Internal);
+        Ok(Decl { export, internal, kind, span: start.to(self.prev_span()) })
     }
 
     fn names_until_header_end(&mut self) -> Vec<Ident> {
@@ -748,6 +779,19 @@ impl Parser {
         while matches!(self.tok().tok, Tok::LName(_)) {
             params.push(self.ident("a type parameter")?);
         }
+        // Clauses on its parameters (#1272), as an instance's context.
+        let mut context = Vec::new();
+        if self.eat(&Tok::Colon) {
+            context.push(self.expr()?);
+            while self.eat(&Tok::Comma) {
+                context.push(self.expr()?);
+            }
+        }
+        // A class with no functions (`Eq`): no block.
+        if !(self.at(&Tok::Newline) && *self.peek_at(1) == Tok::Indent) {
+            self.end_line()?;
+            return Ok(DeclKind::Class { name, params, context, members: Vec::new() });
+        }
         self.open_block("list of the class's functions and lemmas")?;
         // A member that fails to parse is reported and skipped; the class
         // keeps its other members, so its instances are still checked.
@@ -760,13 +804,13 @@ impl Parser {
                     self.recover_stmt(level);
                     if self.indent < level {
                         self.last_dedent = true;
-                        return Ok(DeclKind::Class { name, params, members });
+                        return Ok(DeclKind::Class { name, params, context, members });
                     }
                 }
             }
         }
         self.bump(); // dedent
-        Ok(DeclKind::Class { name, params, members })
+        Ok(DeclKind::Class { name, params, context, members })
     }
 
     /// One member of a class: a type, a function (with its default, #338)
@@ -999,12 +1043,13 @@ impl Parser {
     /// parsing goes on at the block's next statement (#626 e): the rest of
     /// the body is still checked.
     fn block_rest(&mut self) -> PResult<Block> {
+        let is_do = std::mem::take(&mut self.do_block);
         let start = self.span();
         let level = self.indent;
         let mut stmts = Vec::new();
         loop {
             let (had_place, before) = (self.place.is_some(), stmts.len());
-            match self.block_step(&mut stmts, start) {
+            match self.block_step(&mut stmts, start, is_do) {
                 Ok(Some(b)) => return Ok(b),
                 Ok(None) => {}
                 Err(Failed) => {
@@ -1060,8 +1105,41 @@ impl Parser {
         }
     }
 
+    /// Whether the logical line from here binds (`pat <- e`, #1008): a
+    /// `<-` outside brackets before its end (a block the line opens starts
+    /// after its end).
+    fn line_binds(&self) -> bool {
+        let mut depth = 0usize;
+        for t in &self.toks[self.pos..] {
+            match t.tok {
+                Tok::Newline | Tok::Indent | Tok::Dedent | Tok::Eof => return false,
+                Tok::LParen | Tok::LBracket | Tok::LBrace => depth += 1,
+                Tok::RParen | Tok::RBracket | Tok::RBrace => depth = depth.saturating_sub(1),
+                Tok::LArrow if depth == 0 => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// A `let`'s or a bind's right-hand side: an expression ending the
+    /// line, or an indented block.
+    fn rhs(&mut self) -> PResult<Expr> {
+        if self.at(&Tok::Newline) && *self.peek_at(1) == Tok::Indent {
+            self.open_block("expression")?;
+            let b = self.block_rest()?;
+            let span = b.span;
+            Ok(Expr { kind: ExprKind::Block(b), span })
+        } else {
+            let e = self.expr()?;
+            self.end_line()?;
+            Ok(e)
+        }
+    }
+
     /// One statement of a block, or its last expression (the block, done).
-    fn block_step(&mut self, stmts: &mut Vec<Stmt>, start: Span) -> PResult<Option<Block>> {
+    /// `is_do`: the block is a `do` block's, whose lines bind (#1008).
+    fn block_step(&mut self, stmts: &mut Vec<Stmt>, start: Span, is_do: bool) -> PResult<Option<Block>> {
         {
             let first = std::mem::replace(&mut self.body_start, false);
             self.mark(PlaceKind::Stmt { first });
@@ -1072,19 +1150,7 @@ impl Parser {
                 let p = self.pattern()?;
                 self.expect(Tok::Eq, "`=`")?;
                 let at = self.span();
-                let parsed = (|| {
-                    if self.at(&Tok::Newline) && *self.peek_at(1) == Tok::Indent {
-                        self.open_block("expression")?;
-                        let b = self.block_rest()?;
-                        let span = b.span;
-                        Ok(Expr { kind: ExprKind::Block(b), span })
-                    } else {
-                        let e = self.expr()?;
-                        self.end_line()?;
-                        Ok(e)
-                    }
-                })();
-                let e = match parsed {
+                let e = match self.rhs() {
                     Ok(e) => e,
                     Err(Failed) => {
                         // Still bound, to a hole, for what follows.
@@ -1122,17 +1188,63 @@ impl Parser {
                 }
                 return Ok(None);
             }
+            if self.line_binds() {
+                return self.bind_line(stmts, start, is_do);
+            }
             let e = self.expr()?;
             self.end_line()?;
             if !self.at(&Tok::Dedent) {
-                // A `Unit` statement (#527); the type checker rejects other types.
-                stmts.push(Stmt::Expr(e));
+                // In a `do` block, a computation whose result is thrown
+                // away; elsewhere a `Unit` statement (#527), and the type
+                // checker rejects other types.
+                stmts.push(if is_do { Stmt::Then(e) } else { Stmt::Expr(e) });
                 return Ok(None);
             }
             self.bump(); // dedent
             let span = start.to(self.prev_span());
             Ok(Some(Block { stmts: std::mem::take(stmts), result: Box::new(e), span }))
         }
+    }
+
+    /// `pat <- e` (#1008): binds in a `do` block; elsewhere E0127, and the
+    /// pattern is bound to a hole for what follows. A `do` block's last line
+    /// is its value, so a bind can't be it (E0128).
+    fn bind_line(&mut self, stmts: &mut Vec<Stmt>, start: Span, is_do: bool) -> PResult<Option<Block>> {
+        let p = self.pattern()?;
+        let arrow = self.span();
+        self.expect(Tok::LArrow, "`<-`")?;
+        let at = self.span();
+        let e = match self.rhs() {
+            Ok(e) => e,
+            Err(Failed) => {
+                stmts.push(Stmt::Let(p, Expr { kind: ExprKind::Error, span: Span { start: at.start, end: at.start } }));
+                return Err(Failed);
+            }
+        };
+        if !is_do {
+            self.diags.push(
+                Diagnostic::error("E0127", "`<-` binds a computation's result only in a `do` block", arrow)
+                    .with_label("not in a `do` block")
+                    .with_help("write `do` at the end of the line before this block, or `let x = …` for a value that is not a computation"),
+            );
+            if !self.at(&Tok::Dedent) {
+                stmts.push(Stmt::Let(p, Expr { kind: ExprKind::Error, span: e.span }));
+                return Ok(None);
+            }
+        } else if !self.at(&Tok::Dedent) {
+            stmts.push(Stmt::Bind(p, e));
+            return Ok(None);
+        } else {
+            self.diags.push(
+                Diagnostic::error("E0128", "a `do` block can't end with a bind", p.span.to(e.span))
+                    .with_label("the block's last line is its value")
+                    .with_help("end the block with a computation that uses what this line binds, such as `pure x`"),
+            );
+        }
+        // The block's last line: its value is the computation.
+        self.bump(); // dedent
+        let span = start.to(self.prev_span());
+        Ok(Some(Block { stmts: std::mem::take(stmts), result: Box::new(e), span }))
     }
 
     /// `when x = c, … using sched` NL INDENT block DEDENT (#529)
@@ -1200,6 +1312,7 @@ impl Parser {
             let help = match self.peek() {
                 Tok::Kw(Kw::Match) => Some(("a `match`", "bind it on a line before this one, `let x = match …`, and use `x` here")),
                 Tok::Kw(Kw::When) => Some(("a `when`", "write the `when` on a line of its own")),
+                Tok::Kw(Kw::Do) => Some(("a `do` block", "bind it on a line before this one, `let x = do`, and use `x` here")),
                 Tok::Kw(Kw::Let) => Some((
                     "a `let`",
                     "bind what needs it on a line before this one: a lambda as `let f = \\x ->` and its block, then use `f` here",
@@ -1233,11 +1346,13 @@ impl Parser {
                 let span = start.to(body.span);
                 Ok(Expr { kind: ExprKind::Lambda(pats, Box::new(body)), span })
             }
-            Tok::Kw(Kw::Try) => {
+            Tok::Kw(Kw::Do) => {
                 self.bump();
-                let e = self.expr()?;
-                let span = start.to(e.span);
-                Ok(Expr { kind: ExprKind::Try(Box::new(e)), span })
+                self.open_block("`do` block")?;
+                self.do_block = true;
+                let b = self.block_rest()?;
+                let span = start.to(self.prev_span());
+                Ok(Expr { kind: ExprKind::Do(b), span })
             }
             Tok::Kw(Kw::Have) => {
                 // `have L args` as an expression (e.g. a match-arm body in a proof): `have` then implicit `auto`.
@@ -1410,7 +1525,7 @@ impl Parser {
     fn starts_tail_expr(&self) -> bool {
         matches!(
             self.peek(),
-            Tok::Kw(Kw::When) | Tok::Kw(Kw::If) | Tok::Kw(Kw::Match) | Tok::Backslash | Tok::Kw(Kw::Try) | Tok::Kw(Kw::Forall)
+            Tok::Kw(Kw::When) | Tok::Kw(Kw::If) | Tok::Kw(Kw::Match) | Tok::Backslash | Tok::Kw(Kw::Do) | Tok::Kw(Kw::Forall)
         )
     }
 
@@ -1619,6 +1734,7 @@ impl Parser {
             templates: false,
             // A hole is inside its `{…}`.
             brackets: 1,
+            do_block: false,
         };
         let r = f(&mut p).ok().filter(|_| {
             if p.pos == last {
@@ -1980,14 +2096,14 @@ fn expr_mentions(e: &Expr, names: &[String]) -> bool {
         ExprKind::Var(n) => names.contains(n),
         ExprKind::Tuple(xs) | ExprKind::List(xs) | ExprKind::Par(xs) => xs.iter().any(go),
         ExprKind::App(a, b) | ExprKind::Binary(_, a, b) | ExprKind::Arrow(a, b) | ExprKind::Index(a, b) => go(a) || go(b),
-        ExprKind::Neg(a) | ExprKind::Own(a) | ExprKind::SectionL(_, a) | ExprKind::SectionR(_, a) | ExprKind::Field(a, _) | ExprKind::Try(a) => go(a),
+        ExprKind::Neg(a) | ExprKind::Own(a) | ExprKind::SectionL(_, a) | ExprKind::SectionR(_, a) | ExprKind::Field(a, _) => go(a),
         ExprKind::If(a, b, c) => go(a) || go(b) || go(c),
         ExprKind::Match(a, arms) => go(a) || arms.iter().any(|arm| go(&arm.body) || arm.guard.as_ref().is_some_and(go)),
         ExprKind::Lambda(_, b) => go(b),
         ExprKind::Template(t, ps) => go(t) || ps.iter().any(|p| p.exprs().any(go)),
         ExprKind::Refine(r) => r.types().into_iter().any(go) || r.preds.iter().any(go),
         ExprKind::Forall(_, cs) => cs.iter().any(|c| constraint_mentions(c, names)),
-        ExprKind::Block(b) => go(&b.result),
+        ExprKind::Block(b) | ExprKind::Do(b) => go(&b.result),
         _ => false,
     }
 }

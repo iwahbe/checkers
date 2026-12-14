@@ -23,6 +23,7 @@ pub mod overflow;
 pub mod poll;
 pub mod prog;
 pub mod sched;
+pub mod size;
 pub mod word;
 
 pub use prog::{bug, fatal};
@@ -52,6 +53,7 @@ pub fn symbols() -> Vec<(&'static str, *const u8)> {
         ("ck_concat_after", ops::ck_concat_after as *const u8),
         ("ck_concat_after_all", ops::ck_concat_after_all as *const u8),
         ("ck_len", ops::ck_len as *const u8),
+        ("ck_chars", ops::ck_chars as *const u8),
         ("ck_index", ops::ck_index as *const u8),
         ("ck_big_lit", ops::ck_big_lit as *const u8),
         ("ck_fail", prog::ck_fail as *const u8),

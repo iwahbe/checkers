@@ -9,7 +9,12 @@ pub fn module(m: &Module) -> String {
         None => out += "(module ?)\n",
     }
     for i in &m.imports {
-        out += &format!("(import {}", i.path.dotted());
+        let kw = match i.reexport {
+            Some((Reexport::Export, _)) => "export-import",
+            Some((Reexport::Internal, _)) => "internal-import",
+            None => "import",
+        };
+        out += &format!("({kw} {}", i.path.dotted());
         if let Some(items) = &i.items {
             out += &format!(" ({})", names(items));
         }
@@ -34,11 +39,14 @@ fn ind(n: usize) -> String {
 }
 
 fn decl(d: &Decl) -> String {
-    let ex = match d.export {
-        Export::No => "",
-        Export::Yes => "export ",
-        Export::Abstract => "export-abstract ",
-        Export::Transparent => "export-transparent ",
+    let ex = match (d.export, d.internal) {
+        (Export::No, _) => "",
+        (Export::Yes, false) => "export ",
+        (Export::Abstract, false) => "export-abstract ",
+        (Export::Transparent, false) => "export-transparent ",
+        (Export::Yes, true) => "internal ",
+        (Export::Abstract, true) => "internal-abstract ",
+        (Export::Transparent, true) => "internal-transparent ",
     };
     match &d.kind {
         DeclKind::Fn { partial, name, params, result, constraints, decreasing, body } => {
@@ -100,8 +108,11 @@ fn decl(d: &Decl) -> String {
         }
         DeclKind::Const { name, value } => format!("({ex}const {} {})", name.name, expr(value, 1)),
         DeclKind::Check { expr: e } => format!("(check {})", expr(e, 1)),
-        DeclKind::Class { name, params, members } => {
+        DeclKind::Class { name, params, context, members } => {
             let mut s = format!("({ex}class {} {}", name.name, names(params));
+            if !context.is_empty() {
+                s += &format!(" (: {})", list(context, 1));
+            }
             for m in members {
                 match m {
                     ClassMember::Type { name, default, constraints, .. } => {
@@ -223,6 +234,12 @@ fn cons(cs: &[Constraint], depth: usize) -> String {
 }
 
 fn block(b: &Block, depth: usize) -> String {
+    block_as("block", b, depth)
+}
+
+/// A block's statements as `(head …)`; a plain block of one expression is
+/// that expression.
+fn block_as(head: &str, b: &Block, depth: usize) -> String {
     let mut parts = Vec::new();
     for s in &b.stmts {
         parts.push(match s {
@@ -231,14 +248,15 @@ fn block(b: &Block, depth: usize) -> String {
             Stmt::HaveType(x, t) => format!("(have-type {} {})", x.name, expr(t, depth + 1)),
             Stmt::GhostLet(x, e) => format!("(ghost-let {} {})", x.name, expr(e, depth + 1)),
             Stmt::Expr(e) => expr(e, depth + 1),
-
+            Stmt::Bind(p, e) => format!("(<- {} {})", pat(p), expr(e, depth + 1)),
+            Stmt::Then(e) => format!("(then {})", expr(e, depth + 1)),
         });
     }
     parts.push(expr(&b.result, depth + 1));
-    if parts.len() == 1 {
+    if parts.len() == 1 && head == "block" {
         return parts.pop().unwrap();
     }
-    format!("(do\n{}{})", ind(depth + 1), parts.join(&format!("\n{}", ind(depth + 1))))
+    format!("({head}\n{}{})", ind(depth + 1), parts.join(&format!("\n{}", ind(depth + 1))))
 }
 
 fn lit(l: &Lit) -> String {
@@ -338,8 +356,8 @@ pub fn expr(e: &Expr, depth: usize) -> String {
             ps.iter().map(pat).collect::<Vec<_>>().join(" "),
             expr(b, depth)
         ),
-        ExprKind::Try(x) => format!("(try {})", expr(x, depth)),
         ExprKind::Block(b) => block(b, depth),
+        ExprKind::Do(b) => block_as("do", b, depth),
         ExprKind::Auto => "auto".into(),
         ExprKind::Admit => "admit".into(),
         ExprKind::Error => "<error>".into(),

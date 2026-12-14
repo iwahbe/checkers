@@ -100,7 +100,7 @@ const COUNT_1_1: &str = "module count\n\nexport fn double n -> m : n~Nat, m~Nat,
 
 const SHARED: &str = "module text.greet\n\nimport util.count\nimport std.string (format)\n\nexport fn greeting name n -> s : name~String, n~Nat, s~String\n    format\"hello, {name} {count.double n}\"\n\nexport fn at_least n -> m : n~Nat, m~Nat, m >= n\n    n + 1\n";
 
-const MAIN: &str = "module main\n\nimport std.system (System, ExitCode)\nimport std.terminal\nimport shared.text.greet\n\nexport fn main args sys -> code : args~List String, sys~System, code~ExitCode\n    let System { term } = sys\n    terminal.print_line (greet.greeting \"you\" 2) term\n    Success\n";
+const MAIN: &str = "module main\n\nimport std.system (System, ExitCode)\nimport std.io (Io)\nimport std.terminal\nimport shared.text.greet\n\nexport fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode\n    let System { term } = sys\n    do\n        terminal.print_line (greet.greeting \"you\" 2) term\n        pure Success\n";
 
 fn manifest(name: &str, deps: &[String]) -> String {
     format!(
@@ -196,7 +196,7 @@ fn only_declared_dependencies_can_be_imported() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         errors(&out),
-        "error[E0227]: `util` is not a dependency of this program\n --> main.ck:6:8\n  |\n6 | import util.count\n  |        ^^^^^^^^^^ this program doesn't list `util` in its `dependencies`\n  = help: add `util` to `dependencies` in checkers.json\n\nmain.ck: 1 error, 0 warnings\n"
+        "error[E0227]: `util` is not a dependency of this program\n --> main.ck:7:8\n  |\n7 | import util.count\n  |        ^^^^^^^^^^ this program doesn't list `util` in its `dependencies`\n  = help: add `util` to `dependencies` in checkers.json\n\nmain.ck: 1 error, 0 warnings\n"
     );
 }
 
@@ -254,8 +254,8 @@ fn ckc(w: &World, dir: &str, args: &[&str]) -> Output {
 #[test]
 fn ckc_package_flags_and_messages() {
     let w = World::new("ckc");
-    w.write("lib/a.ck", "module wrong\n");
-    w.write("lib/b.ck", "module b\n\nimport lib.c\nimport nothing\n");
+    w.write("lib/a.ck", "module wrong\n\nexport fn one -> n : n~Nat\n    1\n");
+    w.write("lib/b.ck", "module b\n\nimport lib.c\nimport nothing\n\nexport fn two -> n : n~Nat\n    2\n");
     w.write("prog/p.ck", "module p\n\nimport lib.a\nimport lib.b\n");
     let out = ckc(&w, "prog", &["check", "--package", "lib=../lib", "--uses", ".=lib", "p.ck"]);
     assert_eq!(out.status.code(), Some(1));
@@ -273,7 +273,8 @@ fn ckc_package_flags_and_messages() {
 }
 
 /// A total function may not call a dependency's `partial` function, as it
-/// may not call one of its own module (E0302).
+/// may not call one of its own module (E0302). `down` is imported only
+/// through its module, so the message names it `loop.down` (SPEC §6 rule 8).
 #[test]
 fn a_dependencys_partial_function() {
     let w = World::new("partial");
@@ -283,13 +284,13 @@ fn a_dependencys_partial_function() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         text(&out.stderr),
-        "error[E0302]: `down` is `partial`, so `total` cannot call it\n --> p.ck:6:5\n  |\n6 |     loop.down n\n  |     ^^^^^^^^^\n  = help: mark `total` as `partial fn` too\n\np.ck: 1 error, 0 warnings\n"
+        "error[E0302]: `loop.down` is `partial`, so `total` cannot call it\n --> p.ck:6:5\n  |\n6 |     loop.down n\n  |     ^^^^^^^^^\n  = help: mark `total` as `partial fn` too\n\np.ck: 1 error, 0 warnings\n"
     );
 }
 
 /// A name another package declares without exporting gets a `note:`, not
 /// advice to change that package; within the dependency itself, the `help:`
-/// to export it is still given (SPEC §6).
+/// to mark it `internal` is still given (SPEC §6).
 #[test]
 fn another_packages_private_names_get_a_note() {
     let w = World::new("private");
@@ -306,10 +307,93 @@ fn another_packages_private_names_get_a_note() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         text(&out.stderr),
-        "error[E0206]: module `lib.shape` has no export named `secret`\n --> <lib>/twice.ck:6:11\n  |\n6 |     shape.secret (n + n)\n  |           ^^^^^^\n  = help: `lib.shape` declares `secret` but doesn't export it; mark it `export` there to use it here\n\n\
+        "error[E0206]: module `lib.shape` has no export named `secret`\n --> <lib>/twice.ck:6:11\n  |\n6 |     shape.secret (n + n)\n  |           ^^^^^^\n  = help: `lib.shape` keeps `secret` private; mark it `internal` there to use it here\n\n\
          error[E0204]: unknown name `Measured`\n --> p.ck:8:5\n  |\n8 |     Measured 3\n  |     ^^^^^^^^ not found\n  = note: `Size` is abstract: its values come only from `lib.shape`'s functions\n\n\
          error[E0206]: module `lib.shape` has no export named `secret`\n  --> p.ck:10:13\n   |\n10 | check shape.secret 1 == 1\n   |             ^^^^^^\n   = note: `secret` is private to `lib.shape`\n\n\
          p.ck: 3 errors, 0 warnings\n"
+    );
+}
+
+/// A package's `internal` declarations are seen by its own modules, as
+/// exports are, and are private to every other package: an unknown name
+/// whose note says it is internal to its package. A transparent body that
+/// calls an `internal` function shows that function's body only where it is
+/// `internal transparent` itself, as for an export (SPEC §6 rule 10).
+#[test]
+fn internal_declarations_stay_in_their_package() {
+    let w = World::new("internal");
+    w.write(
+        "lib/shape.ck",
+        "module shape\n\ninternal fn twice n -> m : n~Nat, m~Nat\n    n + n\n\ninternal transparent fn thrice n -> m : n~Nat, m~Nat\n    n + n + n\n\ninternal record Size\n    n~Nat\n\nexport transparent fn quad n -> m : n~Nat, m~Nat\n    twice (twice n)\n\nexport transparent fn six n -> m : n~Nat, m~Nat\n    thrice (n + n)\n",
+    );
+    w.write(
+        "lib/area.ck",
+        "module area\n\nimport shape (twice, Size)\nimport shape as s\n\nexport fn area n -> m : n~Nat, m~Nat\n    let z = Size n\n    twice z.n\n\ncheck s.twice 2 == 4\n",
+    );
+    w.write(
+        "prog/p.ck",
+        "module p\n\nimport lib.shape (twice)\nimport lib.shape\nimport lib.area\n\ncheck shape.twice 1 == 2\ncheck shape.Size 1 == shape.Size 1\ncheck area.area 1 == 2\n\nlemma quadrupled n : n~Nat\n    ensures shape.quad n == 4 * n\n\nlemma sixfold n : n~Nat\n    ensures shape.six n == 6 * n\n",
+    );
+    let out = ckc(&w, "prog", &["check", "--package", "lib=../lib", "--uses", ".=lib", "p.ck"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        text(&out.stderr),
+        "error[E0221]: module `lib.shape` has no export named `twice`\n --> p.ck:3:19\n  |\n3 | import lib.shape (twice)\n  |                   ^^^^^\n  = note: `twice` is internal to `lib`\n\n\
+         error[E0206]: module `lib.shape` has no export named `twice`\n --> p.ck:7:13\n  |\n7 | check shape.twice 1 == 2\n  |             ^^^^^\n  = note: `twice` is internal to `lib`\n\n\
+         error[E0206]: module `lib.shape` has no export named `Size`\n --> p.ck:8:13\n  |\n8 | check shape.Size 1 == shape.Size 1\n  |             ^^^^\n  = note: `Size` is internal to `lib`\n\n\
+         error[E0206]: module `lib.shape` has no export named `Size`\n --> p.ck:8:29\n  |\n8 | check shape.Size 1 == shape.Size 1\n  |                             ^^^^\n  = note: `Size` is internal to `lib`\n\n\
+         error[E0450]: cannot prove lemma `quadrupled`\n  --> p.ck:12:13\n   |\n12 |     ensures shape.quad n == 4 * n\n   |             ^^^^^^^^^^^^^^^^^^^^^ `shape.quad n == 4 * n`\n   = note: counterexample: n = 0\n   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs\n\n\
+         p.ck: 5 errors, 0 warnings\n"
+    );
+}
+
+/// A dependency's `export` signature can't name its own `internal`
+/// declarations (E0374, SPEC §6 rule 2), reported in the dependency; this
+/// package's `internal` and `export` signatures may name its exports.
+#[test]
+fn export_signatures_name_no_internal_declarations() {
+    let w = World::new("exposed");
+    w.write(
+        "lib/shape.ck",
+        "module shape\n\ninternal record Size\n    n~Nat\n\nexport record Box\n    n~Nat\n\nexport fn size n -> s : n~Nat, s~Size\n    Size n\n\nexport fn boxed n -> b : n~Nat, b~Box\n    Box n\n",
+    );
+    w.write(
+        "prog/p.ck",
+        "module p\n\nimport lib.shape (Box, boxed)\n\ninternal fn inside n -> b : n~Nat, b~Box\n    boxed n\n\nexport fn outside n -> b : n~Nat, b~Box\n    inside n\n",
+    );
+    let out = ckc(&w, "prog", &["check", "--package", "lib=../lib", "--uses", ".=lib", "p.ck"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        text(&out.stderr),
+        "error[E0374]: `size` is exported, but its signature names `Size`, which is `internal` to the package\n --> <lib>/shape.ck:9:34\n  |\n3 | internal record Size\n  |                 ---- declared `internal` here\n...\n9 | export fn size n -> s : n~Nat, s~Size\n  |                                  ^^^^ `internal`\n  = help: export `Size` instead of `internal` (`export abstract record Size` keeps its fields private), or make `size` `internal`\n\n\
+         p.ck: 1 error, 0 warnings\n"
+    );
+}
+
+/// A dependency's `internal` declarations re-exported with `export import`
+/// (SPEC §6 rule 12) are reachable from another package through the module
+/// re-exporting them, and only through it: by name, through its qualifier,
+/// with their postconditions; their own module keeps them `internal`. A
+/// diagnostic names them through the module re-exporting them (rules 8, 9).
+#[test]
+fn internal_declarations_reexported() {
+    let w = World::new("reexported");
+    w.write(
+        "lib/shape.ck",
+        "module shape\n\ninternal fn twice n -> m : n~Nat, m~Nat, m == n + n\n    n + n\n\ninternal record Radius\n    r~Nat\n\ninternal fn grow r -> s : r~Radius, s~Radius\n    Radius (r.r + 1)\n\nexport fn one -> n : n~Nat\n    1\n",
+    );
+    w.write("lib/api.ck", "module api\n\nexport import shape (twice, grow, Radius)\n");
+    w.write(
+        "prog/p.ck",
+        "module p\n\nimport lib.api (twice)\nimport lib.api\nimport lib.shape\n\ncheck twice 2 == api.twice 2\ncheck api.grow (api.Radius 1) == api.Radius 2\ncheck shape.twice 1 == 2\n\nlemma doubled n : n~Nat\n    ensures twice n == n + n\n\nfn wrong -> n : n~Nat\n    api.grow\n",
+    );
+    let out = ckc(&w, "prog", &["check", "--package", "lib=../lib", "--uses", ".=lib", "p.ck"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        text(&out.stderr),
+        "error[E0206]: module `lib.shape` has no export named `twice`\n --> p.ck:9:13\n  |\n9 | check shape.twice 1 == 2\n  |             ^^^^^\n  = note: `twice` is internal to `lib`\n\n\
+         error[E0201]: type mismatch: expected `Nat`, found `(r~api.Radius) -> api.Radius`\n  --> p.ck:15:5\n   |\n15 |     api.grow\n   |     ^^^^^^^^ this expression has type `(r~api.Radius) -> api.Radius`\n\n\
+         p.ck: 2 errors, 0 warnings\n"
     );
 }
 
@@ -350,12 +434,13 @@ fn instance_orphan_rule_by_any_type() {
                 .to_string()
         )
     );
-    // Overlaps the dependency's `instance Hole Page a`: reported here.
+    // Overlaps the dependency's `instance Hole Page a`: reported here, with
+    // that instance shown in its file.
     assert_eq!(
         check("overlap", "instance Hole Page Mine\n    fn hole p m\n        p.title\n"),
         (
             Some(1),
-            "error[E0283]: `instance Hole Page Mine` overlaps another instance\n --> overlap.ck:8:1\n  |\n8 | instance Hole Page Mine\n  | ^^^^^^^^^^^^^^^^^^^^^^^ `Hole Page a` is already declared at lib.hole:15\n  = help: no two instances of a class may match the same types; make one of them for other types\n\noverlap.ck: 1 error, 0 warnings\n"
+            "error[E0283]: `instance Hole Page Mine` overlaps another instance\n  --> overlap.ck:8:1\n   |\n 8 | instance Hole Page Mine\n   | ^^^^^^^^^^^^^^^^^^^^^^^ overlaps `Hole Page a`\n  ::: <lib>/hole.ck:15:1\n   |\n15 | instance Hole Page a\n   | -------------------- `Hole Page a` is declared here\n   = help: no two instances of a class may match the same types; make one of them for other types\n\noverlap.ck: 1 error, 0 warnings\n"
                 .to_string()
         )
     );
@@ -389,7 +474,7 @@ fn a_runtime_error_names_the_function_the_program_called() {
     let w = World::new("runtime");
     w.write(
         "lib/pick.ck",
-        "module pick\n\nimport std.list\n\n\
+        "module pick\n\nimport std.collection.list\n\n\
          export fn at xs i -> x : xs~Array Int, i~Nat, i < len xs, x~Int\n    element xs i\n\n\
          export fn first xs -> x : xs~Array Int, len xs > 0, x~Int\n    element xs 0\n\n\
          export fn every xs is -> ys : xs~Array Int, is~List Nat, ys~List Int\n    list.map (element xs) is\n\n\
@@ -402,9 +487,9 @@ fn a_runtime_error_names_the_function_the_program_called() {
     // the first also calls `first` on an array where it holds.
     let program = |elems: &str, call: &str| {
         format!(
-            "module p\n\nimport std.system (System, ExitCode)\nimport std.terminal\nimport std.string (debug)\nimport std.array\nimport lib.pick\n\n\
+            "module p\n\nimport std.system (System, ExitCode)\nimport std.io (Io)\nimport std.terminal\nimport std.string (debug)\nimport std.collection.array\nimport lib.pick\n\n\
              lemma assumed xs : xs~Array Int\n    ensures len xs > 5\n    proof\n        admit\n\n\
-             export fn main args sys -> code : args~List String, sys~System, code~ExitCode\n    let xs = array.from_list {elems}\n    have assumed xs\n    terminal.print_line (debug ({call})) sys.term\n    Success\n"
+             export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode\n    let xs = array.from {elems}\n    have assumed xs\n    do\n        terminal.print_line (debug ({call})) sys.term\n        pure Success\n"
         )
     };
     for (elems, call, error) in [

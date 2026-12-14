@@ -48,7 +48,7 @@ instance Hole (List a) a
 
 # A function that doesn't mention `h`: a use couldn't tell the instance.
 class Pick s h
-    fn pick tag -> r : tag~s, r~h
+    fn pick tag -> r : tag~s, r~Int
 
 # No instance for `Plain` and `Bool`.
 fn no_instance -> r : r~String

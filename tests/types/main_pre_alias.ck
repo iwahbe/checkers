@@ -2,8 +2,9 @@
 module main_pre_alias
 
 import std.system (System, ExitCode)
+import std.io (Io)
 
-type Some = a~List String, a != []
+type Some = a~List Bytes, a != []
 
-export fn main args sys -> code : args~Some, sys~System, code~ExitCode
-    Success
+export fn main args sys -> code : args~Some, sys~System, code~Io ExitCode
+    pure Success

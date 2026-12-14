@@ -13,20 +13,20 @@ instance Parse Bool s
 
 instance Parse Int s
     fn parse xs a
-        Some (Seq.size xs)
+        Some (Seq.len xs)
 
 fn at_list xs -> r : xs~List Int, r~Option Int
     parse xs Int
 
 class Weigh w
-    fn weigh by xs -> n : Seq s, by~w, xs~s, n~Int, n <= Seq.size xs
+    fn weigh by xs -> n : Seq s, by~w, xs~s, n~Int, n <= Seq.len xs
 
 instance Weigh Bool
     fn weigh by xs
-        if by then Seq.size xs else 0
+        if by then Seq.len xs else 0
 
-fn known xs -> n : xs~List Int, n~Int, n <= 1 + Seq.size xs
+fn known xs -> n : xs~List Int, n~Int, n <= 1 + Seq.len xs
     weigh True xs
 
-fn by_clause b xs -> n : Weigh w, Seq s, b~w, xs~s, n~Int, n <= 1 + Seq.size xs
+fn by_clause b xs -> n : Weigh w, Seq s, b~w, xs~s, n~Int, n <= 1 + Seq.len xs
     weigh b xs

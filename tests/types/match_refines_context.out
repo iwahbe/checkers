@@ -1,19 +1,19 @@
 error[E0201]: type mismatch: expected `Int`, found `values s Int`
-  --> match_refines_context.ck:48:17
+  --> match_refines_context.ck:49:17
    |
-48 |         One  -> x
+49 |         One  -> x
    |                 ^ this expression has type `values s Int`
 
 error[E0201]: type mismatch: expected `Int`, found `values s Int`
-  --> match_refines_context.ck:56:5
+  --> match_refines_context.ck:57:5
    |
-56 |     x + k
+57 |     x + k
    |     ^ this expression has type `values s Int`
 
 error[E0401]: `h` holds a resource (`handle s`), so it must be used exactly once, but `forget` never uses it
-  --> match_refines_context.ck:70:13
+  --> match_refines_context.ck:71:13
    |
-70 | fn forget s h -> r : s~Shape, h~handle s, r~Unit
+71 | fn forget s h -> r : s~Shape, h~handle s, r~Io Unit
    |             ^
    = help: close it, or pass it on
 

@@ -1,18 +1,18 @@
 # Running programs
 
-`checkers run FILE.ck ARGS…` checks a program, compiles it to native code in memory, and runs its `main` with the arguments after the file name. `checkers build FILE.ck -o PROGRAM` writes an executable instead. A program with any error, an obligation the prover couldn't prove among them, is neither run nor built (exit status 2): every program is proved before it runs.
+`checkers run FILE.ck ARGS…` checks a program, compiles it to native code in memory, and runs the action its `main` gives for the arguments after the file name. `checkers build FILE.ck -o PROGRAM` writes an executable instead. A program with any error, an obligation the prover couldn't prove among them, is neither run nor built (exit status 2): every program is proved before it runs.
 
 ## Erasure
 
-Before a program runs, it is staged ([Staging](staging.md)) and then **erased**: types, type arguments, `ghost` parameters and fields, predicates, lemmas, `have`s and proofs are removed. What remains is a functional program over numbers, strings, arrays, constructors, tuples, closures and capabilities. Proofs therefore cost nothing at run time, and a refinement such as `U8` is not checked when the program runs: it was proved. A type with one constructor whose fields keep one value when the program runs, such as `record Meters` with `m~Int`, is stored as that value, so wrapping a value in it costs nothing; `String` is stored as its bytes.
+Before a program runs, it is staged ([Staging](staging.md)) and then **erased**: types, type arguments, `ghost` parameters and fields, predicates, lemmas, `have`s and proofs are removed. What remains is a functional program over numbers, strings, arrays, constructors, tuples, closures, actions and capabilities. Proofs therefore cost nothing at run time, and a refinement such as `U8` is not checked when the program runs: it was proved. A type with one constructor whose fields keep one value when the program runs, such as `record Meters` with `m~Int`, is stored as that value, so wrapping a value in it costs nothing; `String` is stored as its bytes.
 
 ## Evaluation
 
 - Evaluation is strict: a call evaluates its arguments, left to right, then the body.
-- A block runs its lines in order, so effects happen in the order the program writes them.
+- A block evaluates its lines in order. Effects happen only when the runtime runs an action ([Actions](effects.md#actions)), and a `do` block's action runs its lines' actions in the order the block writes them.
 - `and`, `or`, `implies`, `if` and `match` evaluate only what they need.
 - `Int` and `Nat` have no limit: a result that doesn't fit a machine word becomes a larger number, never a wrong one. `/` and `%` are Euclidean.
-- A call in tail position doesn't grow the stack, so a loop written as tail recursion runs in constant space. Other recursion may go deep: each behaviour, `main` included, has a stack of 256 MiB, used only as needed.
+- A call in tail position doesn't grow the stack, so a loop written as tail recursion runs in constant space. Other recursion may go deep: each behaviour, `main`'s action included, has a stack of 256 MiB, used only as needed.
 - Memory is managed by reference counting, with no pauses for collection. Since values are immutable they can't form cycles; a value that isn't shared may be reused in place when a new one of the same shape is built from it.
 
 ## Showing values
@@ -52,7 +52,7 @@ Where two options conflict, the later one wins. Containers (`List`, `Option`, tu
 | a constructor | its name and fields: `True`, `Some (Ok 1)`, `Point 1 2` |
 | a list, an array | `[1, 2]` |
 | a tuple, `()` | `(1, "a")`, `()` |
-| a function, a capability | `<function>`, `<Fs>`, … |
+| a function, an action, a capability | `<function>`, `<action>`, `<Fs>`, … |
 
 ```checkers
 import std.string (debug)
@@ -77,7 +77,7 @@ Every obligation is proved before a program runs, so in a program that checks wi
 | `a / b`, `a % b` | `b != 0` |
 | `a[i]` | `i < len a` |
 | a `match` reaching a case its arms leave out | always fails |
-| `main` returning `Failure n` | `1 <= n <= 255` |
+| `main`'s action giving `Failure n` | `1 <= n <= 255` |
 | `when` naming two or more cowns | they are different cowns |
 
 A failed check stops the program with a message naming the operation and the function, and exit status 70:
@@ -92,12 +92,12 @@ Other conditions (a postcondition, a value staying within `U8`) aren't checked a
 
 | Status | When |
 |---|---|
-| 0 | `main` returned `Success` |
-| `n` | `main` returned `Failure n` |
+| 0 | `main`'s action gave `Success` |
+| `n` | `main`'s action gave `Failure n` |
 | 2 | `checkers run` found errors, and didn't run the program |
 | 70 | a run-time check failed |
 
-If `main` returns a `Future ExitCode`, the status is the future's value, once every behaviour has finished ([Concurrency](concurrency.md#ending-the-program)).
+The program ends with that status once every behaviour has finished ([Concurrency](concurrency.md#ending-the-program)).
 
 ## Release builds
 

@@ -1,6 +1,7 @@
 # system.ck — the root capability and exit codes (SPEC §8.2).
 module std.system
 
+import std.core (U8)
 import std.terminal (Term)
 import std.files (Fs)
 import std.cown (Sched)

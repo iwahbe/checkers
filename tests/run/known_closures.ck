@@ -6,6 +6,7 @@ module known_closures
 # program runs.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.string (debug)
 
@@ -32,9 +33,10 @@ fn apply_all steps x -> r : steps~List Step, x~Int, r~(String, Int)
             let (names, y) = apply_all rest (s.run x)
             (s.name ++ " " ++ names, y)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let term = sys.term
-    terminal.print_line (debug (ADD_TEN 1)) term
-    terminal.print_line (debug (apply_all STEPS 4)) term
-    terminal.print_line (debug (WRAP 2)) term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let term = sys.term
+        terminal.print_line (debug (ADD_TEN 1)) term
+        terminal.print_line (debug (apply_all STEPS 4)) term
+        terminal.print_line (debug (WRAP 2)) term
+        pure Success

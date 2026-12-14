@@ -1,0 +1,14 @@
+warning[W031]: `helper` isn't exported, so it has no documentation to link to
+ --> package_unused.ck:6:9
+  |
+6 | # Calls [helper].
+  |         ^^^^^^^^ not exported
+
+warning[W020]: function `unused` is never used
+  --> package_unused.ck:13:13
+   |
+13 | internal fn unused x -> y : x~Int, y~Int
+   |             ^^^^^^ nothing exported reaches it
+   = help: remove it, or export it if other modules should use it
+
+package_unused.ck: 0 errors, 2 warnings

@@ -1,0 +1,29 @@
+error[E0127]: `<-` binds a computation's result only in a `do` block
+ --> do_lines.ck:6:7
+  |
+6 |     x <- a
+  |       ^^ not in a `do` block
+  = help: write `do` at the end of the line before this block, or `let x = …` for a value that is not a computation
+
+error[E0128]: a `do` block can't end with a bind
+  --> do_lines.ck:12:9
+   |
+12 |         y <- a
+   |         ^^^^^^ the block's last line is its value
+   = help: end the block with a computation that uses what this line binds, such as `pure x`
+
+error[E0125]: a `do` block can't be inside brackets
+  --> do_lines.ck:15:21
+   |
+15 |     list.map (\x -> do
+   |                     ^^ inside brackets lines continue, so no block can start here
+   = help: bind it on a line before this one, `let x = do`, and use `x` here
+
+error[E0127]: `<-` binds a computation's result only in a `do` block
+  --> do_lines.ck:21:6
+   |
+21 |     x<-1
+   |      ^^ not in a `do` block
+   = help: write `do` at the end of the line before this block, or `let x = …` for a value that is not a computation
+
+do_lines.ck: 4 errors, 0 warnings

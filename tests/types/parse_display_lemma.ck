@@ -7,9 +7,9 @@ module parse_display_lemma
 import std.parse (Parsable)
 import std.string (NumberError, display)
 
-fn alone n -> r : n~Int, r~Result (Int, Bytes) NumberError, r == Ok (n, b"")
+fn alone n -> r : n~Int, r~Result NumberError (Int, Bytes), r == Ok (n, b"")
     Parsable.parse (display n []).bytes Int Int
 
-fn read_back n -> r : n~Int, r~Result (Int, Bytes) NumberError, r == Ok (n, b",")
+fn read_back n -> r : n~Int, r~Result NumberError (Int, Bytes), r == Ok (n, b",")
     have string.parse_display n b","
     Parsable.parse ((display n []).bytes ++ b",") Int Int

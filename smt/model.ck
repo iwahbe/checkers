@@ -261,7 +261,7 @@
 
 module model
 
-import std.list
+import std.collection.list
 import term (Name, Sort, Bool, Int, Seq, Arr, Data, Unin, Param, Ctor, FunDecl, Def, Axiom, Context, Sig)
 import term (Witness, WTrue, WZero, WEmpty, WElement, WConst, WParam, WCon, WOf)
 import term (Op, Not, And, Or, Implies, Ite, Eq, Add, Sub, Neg, Mul, Div, Mod, Lt, Le, Gt, Ge, Select, Store, MapAdd)
@@ -421,14 +421,14 @@ fn fields_of_sort c m ss vs -> r : c~Context, m~Model, ss~List Sort, vs~List Val
         _                  -> False
 
 # What the model said, `got`, for a term of sort `s` that needs `h`.
-fn given c m s h got -> r : c~Context, m~Model, s~Sort, h~Head, got~Option Value, r~Result Value Unknown
+fn given c m s h got -> r : c~Context, m~Model, s~Sort, h~Head, got~Option Value, r~Result Unknown Value
     match got
         None   -> Err (NotGiven h)
         Some v -> if of_sort c m s v then Ok v else Err WrongSort
 
 # The array of sort `s` the model named, `got`; `missing` if none.
 fn given_array c m s missing got -> r : c~Context, m~Model, s~Sort, missing~Unknown, got~Option Nat,
-                                        r~Result Value Unknown
+                                        r~Result Unknown Value
     match got
         None   -> Err missing
         Some k -> if m.array_in s k then Ok (ArrayElem k) else Err WrongSort
@@ -521,7 +521,7 @@ fn kept_at sig konst e args vs -> r : sig~Sig, konst~(Sort -> Value -> Option Na
                                       r~Option Value
     decreasing (e, witness_size (if e < len sig.values then sig.values[e] else WTrue) + 1)
     if e < len sig.values and e < len sig.datatypes
-        witness_value sig konst e args vs sig.values[e] (Data e (term.params_of (list.length sig.datatypes[e].params) 0))
+        witness_value sig konst e args vs sig.values[e] (Data e (term.params_of (len sig.datatypes[e].params) 0))
     else
         None
 
@@ -608,7 +608,7 @@ lemma values_sort c m konst ss : c~Context, m~Model, konst~(Sort -> Value -> Opt
 # is a value of `(e args)`.
 lemma kept_sort c m konst e args vs : c~Context, m~Model, konst~(Sort -> Value -> Option Nat), e~Nat, args~List Sort,
                                       vs~List Value, e < len (term.signature c).datatypes,
-                                      list.length args == list.length (term.signature c).datatypes[e].params,
+                                      len args == len (term.signature c).datatypes[e].params,
                                       closed: term.sorts_ok (term.signature c) 0 args, fields_of_sort c m args vs,
                                       constants: forall i w v : i~Sort, w~Sort, v~Value,
                                       term.sort_ok (term.signature c) 0 (Arr i w) and of_sort c m w v implies konst_in m (Arr i w) (konst (Arr i w) v)
@@ -616,7 +616,7 @@ lemma kept_sort c m konst e args vs : c~Context, m~Model, konst~(Sort -> Value -
     proof
         decreasing (e, witness_size (if e < len (term.signature c).values then (term.signature c).values[e] else WTrue) + 2)
         let sig = term.signature c
-        let n = list.length sig.datatypes[e].params
+        let n = len sig.datatypes[e].params
         have term.datatypes_hold c e
         have term.datatype_ok_def sig e
         have term.instantiate_params args n 0
@@ -628,7 +628,7 @@ lemma kept_sort c m konst e args vs : c~Context, m~Model, konst~(Sort -> Value -
 # of `t` at `args`.
 lemma witness_sort c m konst d args vs w t : c~Context, m~Model, konst~(Sort -> Value -> Option Nat), d~Nat,
                                              args~List Sort, vs~List Value, w~Witness, t~Sort,
-                                             term.fits (term.signature c) d (list.length args) w t,
+                                             term.fits (term.signature c) d (len args) w t,
                                              closed: term.sort_ok (term.signature c) 0 (term.instantiate args t),
                                              fields_of_sort c m args vs,
                                              constants: forall i w2 v : i~Sort, w2~Sort, v~Value,
@@ -637,7 +637,7 @@ lemma witness_sort c m konst d args vs w t : c~Context, m~Model, konst~(Sort -> 
     proof
         decreasing (d, witness_size w + 1)
         let sig = term.signature c
-        have term.fits_def sig d (list.length args) w t
+        have term.fits_def sig d (len args) w t
         have term.instantiate_def args t
         match (w, t)
             (WConst v, Arr i e)       ->
@@ -656,16 +656,16 @@ lemma witness_sort c m konst d args vs w t : c~Context, m~Model, konst~(Sort -> 
                         let fields = term.field_sorts k_ctor.fields
                         have term.datatypes_hold c e
                         have term.datatype_ok_def sig e
-                        have term.ctor_fields_ok sig (list.length targs) sig.datatypes[e].ctors k k_ctor
+                        have term.ctor_fields_ok sig (len targs) sig.datatypes[e].ctors k k_ctor
                         have term.instantiate_twice_all sig targs args fields
-                        have term.instantiates_ok sig (list.length targs) (list.map (term.instantiate args) targs) fields
+                        have term.instantiates_ok sig (len targs) (list.map (term.instantiate args) targs) fields
                         have witness_sorts c m konst d args vs fs (list.map (term.instantiate targs) fields)
                         match witness_values sig konst d args vs fs (list.map (term.instantiate targs) fields)
                             Some xs ->
                                 have of_sort c m (Data e (list.map (term.instantiate args) targs)) (Constructed k xs)
                                     == fields_of_sort c m (list.map (term.instantiate (list.map (term.instantiate args) targs)) fields) xs
             (WOf e ws, Data _ targs)  ->
-                have list.length_map (term.instantiate args) targs
+                have list.len_map (term.instantiate args) targs
                 have witness_sorts c m konst d args vs ws targs
                 match witness_values sig konst d args vs ws targs
                     Some xs -> have kept_sort c m konst e (list.map (term.instantiate args) targs) xs
@@ -675,7 +675,7 @@ lemma witness_sort c m konst d args vs w t : c~Context, m~Model, konst~(Sort -> 
 
 lemma witness_sorts c m konst d args vs ws ts : c~Context, m~Model, konst~(Sort -> Value -> Option Nat), d~Nat,
                                                 args~List Sort, vs~List Value, ws~List Witness, ts~List Sort,
-                                                term.fits_all (term.signature c) d (list.length args) ws ts,
+                                                term.fits_all (term.signature c) d (len args) ws ts,
                                                 closed: term.sorts_ok (term.signature c) 0 (list.map (term.instantiate args) ts),
                                                 fields_of_sort c m args vs,
                                                 constants: forall i w2 v : i~Sort, w2~Sort, v~Value,
@@ -685,7 +685,7 @@ lemma witness_sorts c m konst d args vs ws ts : c~Context, m~Model, konst~(Sort 
         None    -> False
     proof
         decreasing (d, witnesses_size ws + 1)
-        have term.fits_all_def (term.signature c) d (list.length args) ws ts
+        have term.fits_all_def (term.signature c) d (len args) ws ts
         match (ws, ts)
             ([], [])           -> auto
             (w :: wr, t :: tr) ->
@@ -703,7 +703,7 @@ lemma zero_in dom u args : dom~(Nat -> List Sort -> Domain), u~Nat, args~List So
 
 # The `k`-th of values of sorts `ss` is of the `k`-th sort.
 lemma field_at c m ss vs k : c~Context, m~Model, ss~List Sort, vs~List Value, k~Nat, fields_of_sort c m ss vs,
-                             k < list.length ss
+                             k < len ss
     ensures match (list.head (list.drop k ss), list.head (list.drop k vs))
         (Some s, Some v) -> of_sort c m s v
         _                -> False
@@ -733,7 +733,7 @@ fn number_of ds acc -> n : ds~List Nat, acc~Nat, n~Nat
         d :: rest -> number_of rest (acc * 256 + d)
 
 fn form_bytes f -> bs : f~Form, bs~List Nat
-    value_bytes f.base ++ nat_bytes (list.length f.stores) ++ stores_bytes f.stores
+    value_bytes f.base ++ nat_bytes (len f.stores) ++ stores_bytes f.stores
 
 fn stores_bytes st -> bs : st~List (Value, Value), bs~List Nat
     match st
@@ -744,8 +744,8 @@ fn value_bytes v -> bs : v~Value, bs~List Nat
     match v
         Truth b          -> [0, if b then 1 else 0]
         Integer n        -> if n >= 0 then 1 :: 0 :: nat_bytes n else 1 :: 1 :: nat_bytes (0 - n)
-        Sequence xs      -> 2 :: nat_bytes (list.length xs) ++ values_bytes xs
-        Constructed k fs -> 3 :: nat_bytes k ++ nat_bytes (list.length fs) ++ values_bytes fs
+        Sequence xs      -> 2 :: nat_bytes (len xs) ++ values_bytes xs
+        Constructed k fs -> 3 :: nat_bytes k ++ nat_bytes (len fs) ++ values_bytes fs
         Element n        -> 4 :: nat_bytes n
         ArrayElem k      -> 5 :: nat_bytes k
 
@@ -775,7 +775,7 @@ fn digits_of n acc -> ds : n~Nat, acc~List Nat, ds~List Nat
 # Whether reading left `rest` shorter than `bs`.
 fn shorter r bs -> b : r~Option (a, List Nat), bs~List Nat, b~Bool
     match r
-        Some (_, rest) -> list.length rest < list.length bs
+        Some (_, rest) -> len rest < len bs
         None           -> True
 
 fn read_form bs -> r : bs~List Nat, r~Option (Form, List Nat)
@@ -803,7 +803,7 @@ fn read_nat bs -> r : bs~List Nat, r~Option (Nat, List Nat), shorter r bs
                 None
 
 fn read_value bs -> r : bs~List Nat, r~Option (Value, List Nat), shorter r bs
-    decreasing (list.length bs, 1)
+    decreasing (len bs, 1)
     match bs
         0 :: b :: rest -> if b == 0 then Some (Truth False, rest) else if b == 1 then Some (Truth True, rest) else None
         1 :: s :: rest ->
@@ -838,7 +838,7 @@ fn read_value bs -> r : bs~List Nat, r~Option (Value, List Nat), shorter r bs
         _              -> None
 
 fn read_values n bs -> r : n~Nat, bs~List Nat, r~Option (List Value, List Nat), shorter r bs or n == 0
-    decreasing (list.length bs, 2)
+    decreasing (len bs, 2)
     if n == 0
         Some ([], bs)
     else
@@ -850,7 +850,7 @@ fn read_values n bs -> r : n~Nat, bs~List Nat, r~Option (List Value, List Nat), 
             None           -> None
 
 fn read_stores n bs -> r : n~Nat, bs~List Nat, r~Option (List (Value, Value), List Nat)
-    decreasing list.length bs
+    decreasing len bs
     if n == 0
         Some ([], bs)
     else
@@ -1000,7 +1000,7 @@ fn max_int vs -> r : vs~List Value, r~Int
 fn max_length vs -> r : vs~List Value, r~Nat
     match vs
         []                  -> 0
-        Sequence xs :: rest -> if list.length xs > max_length rest then list.length xs else max_length rest
+        Sequence xs :: rest -> if len xs > max_length rest then len xs else max_length rest
         _ :: rest           -> max_length rest
 
 fn repeat n x -> r : n~Nat, x~Value, r~List Value
@@ -1030,7 +1030,7 @@ fn canonical sig dom i base stores -> r : sig~Sig, dom~(Nat -> List Sort -> Doma
 fn all_listed es st -> r : es~List Value, st~List (Value, Value), r~Bool
     match st
         []             -> True
-        (j, _) :: rest -> list.contains es j and all_listed es rest
+        (j, _) :: rest -> contains es j and all_listed es rest
 
 fn sorted_stores st -> r : st~List (Value, Value), r~Bool
     match st
@@ -1292,7 +1292,7 @@ export fn select_array a j -> r : a~Value, j~Value, r~Option Value
         _           -> None
 
 # Kleene's `and` of two answers.
-fn both p q -> r : p~Result Bool Unknown, q~Result Bool Unknown, r~Result Bool Unknown
+fn both p q -> r : p~Result Unknown Bool, q~Result Unknown Bool, r~Result Unknown Bool
     match (p, q)
         (Ok False, _)      -> Ok False
         (_, Ok False)      -> Ok False
@@ -1311,7 +1311,7 @@ export enum Mode
 # What evaluation at one level uses: `value`, evaluation one level down (a
 # definition's body, in `Unfolding`).
 record Lower
-    value~(List (Result Value Unknown) -> List Sort -> Term -> Result Value Unknown)
+    value~(List (Result Unknown Value) -> List Sort -> Term -> Result Unknown Value)
 
 # Evaluation `fuel` levels deep at most.
 fn level mode c m fuel -> low : mode~Mode, c~Context, m~Model, fuel~Nat, low~Lower
@@ -1322,8 +1322,8 @@ fn level mode c m fuel -> low : mode~Mode, c~Context, m~Model, fuel~Nat, low~Low
 
 # The value of `t`, where `env` gives the values of its variables (`Var 0`
 # first) and `senv` their sorts.
-fn value low mode c m env senv t -> r : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
-                                        senv~List Sort, t~Term, r~Result Value Unknown
+fn value low mode c m env senv t -> r : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
+                                        senv~List Sort, t~Term, r~Result Unknown Value
     match t
         Var i          ->
             match list.head (list.drop i env)
@@ -1342,41 +1342,43 @@ fn value low mode c m env senv t -> r : low~Lower, mode~Mode, c~Context, m~Model
         # The array the model names for this `lambda` and the values of
         # the variables around it.
         Lam _ x body   ->
-            let s = try sort_here c senv t
-            let vs = try all_known env
-            given_array c m s LambdaNotGiven (m.lambda s vs senv x body)
+            do
+                s <- sort_here c senv t
+                vs <- all_known env
+                given_array c m s LambdaNotGiven (m.lambda s vs senv x body)
 
-fn bound low mode c m env senv binds -> rs : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
-                                             senv~List Sort, binds~List (Name, Term), rs~List (Result Value Unknown)
+fn bound low mode c m env senv binds -> rs : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
+                                             senv~List Sort, binds~List (Name, Term), rs~List (Result Unknown Value)
     match binds
         []             -> []
         (_, t) :: rest -> value low mode c m env senv t :: bound low mode c m env senv rest
 
-fn values low mode c m env senv ts -> rs : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
-                                           senv~List Sort, ts~List Term, rs~List (Result Value Unknown)
+fn values low mode c m env senv ts -> rs : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
+                                           senv~List Sort, ts~List Term, rs~List (Result Unknown Value)
     match ts
         []        -> []
         t :: rest -> value low mode c m env senv t :: values low mode c m env senv rest
 
 # Every result, if each is a value.
-fn all_known rs -> r : rs~List (Result Value Unknown), r~Result (List Value) Unknown
+fn all_known rs -> r : rs~List (Result Unknown Value), r~Result Unknown (List Value)
     match rs
         []           -> Ok []
         Ok v :: rest ->
-            let vs = try all_known rest
-            Ok (v :: vs)
+            do
+                vs <- all_known rest
+                Ok (v :: vs)
         Err e :: _   -> Err e
 
 # The sort of `t` (whose head is applied here).
-fn sort_here c senv t -> r : c~Context, senv~List Sort, t~Term, r~Result Sort Unknown
+fn sort_here c senv t -> r : c~Context, senv~List Sort, t~Term, r~Result Unknown Sort
     match term.sort_of (term.signature c) senv t
         Ok s  -> Ok s
         Err _ -> Err IllSorted
 
 # `h` applied to `args`; `t` is the whole application.
 fn apply low mode c m env senv t h args -> r : low~Lower, mode~Mode, c~Context, m~Model,
-                                               env~List (Result Value Unknown), senv~List Sort, t~Term, h~Head,
-                                               args~List Term, r~Result Value Unknown
+                                               env~List (Result Unknown Value), senv~List Sort, t~Term, h~Head,
+                                               args~List Term, r~Result Unknown Value
     match h
         Prim op    -> prim low mode c m env senv t op args
         Num n      -> Ok (Integer n)
@@ -1385,14 +1387,16 @@ fn apply low mode c m env senv t h args -> r : low~Lower, mode~Mode, c~Context, 
         ConstArr s ->
             match values low mode c m env senv args
                 [v] ->
-                    let x = try v
-                    given_array c m s (NotGiven h) (m.const s x)
+                    do
+                        x <- v
+                        given_array c m s (NotGiven h) (m.const s x)
                 _   -> Err IllSorted
         # The datatype `d` is not needed: a well-sorted term applies a
         # tester or selector only to values of its own datatype.
         Con _ k _  ->
-            let vs = try all_known (values low mode c m env senv args)
-            Ok (Constructed k vs)
+            do
+                vs <- all_known (values low mode c m env senv args)
+                Ok (Constructed k vs)
         Is _ k     ->
             match values low mode c m env senv args
                 [v] ->
@@ -1411,24 +1415,26 @@ fn apply low mode c m env senv t h args -> r : low~Lower, mode~Mode, c~Context, 
                                     Some x -> Ok x
                                     None   -> Err IllSorted
                             else
-                                let s = try sort_here c senv a
-                                let fs_sort = try sort_here c senv t
-                                match s
-                                    Data _ sargs -> given c m fs_sort h (m.wrong_sel d k j sargs (Constructed l fs))
-                                    _            -> Err IllSorted
+                                do
+                                    s <- sort_here c senv a
+                                    fs_sort <- sort_here c senv t
+                                    match s
+                                        Data _ sargs -> given c m fs_sort h (m.wrong_sel d k j sargs (Constructed l fs))
+                                        _            -> Err IllSorted
                         Ok _                  -> Err IllSorted
                         Err e                 -> Err e
                 _          -> Err IllSorted
         Fun f      -> call low mode c m senv t f (values low mode c m env senv args)
 
-# The definition of the `f`-th function, if it has one.
+# The definition of the `f`-th function, if it has one:
+# `std.collection.list.lookup`, written out (to be replaced, #1412).
 fn definition ds f -> r : ds~List (Nat, Def), f~Nat, r~Option Def
     match ds
         []             -> None
         (g, d) :: rest -> if g == f then Some d else definition rest f
 
 lemma definition_listed ds f d : ds~List (Nat, Def), f~Nat, d~Def, definition ds f == Some d
-    ensures list.contains ds (f, d)
+    ensures contains ds (f, d)
     proof
         match ds
             []             -> auto
@@ -1436,35 +1442,36 @@ lemma definition_listed ds f d : ds~List (Nat, Def), f~Nat, d~Def, definition ds
 
 # The `f`-th function at arguments `rs`.
 fn call low mode c m senv t f rs -> r : low~Lower, mode~Mode, c~Context, m~Model, senv~List Sort, t~Term, f~Nat,
-                                        rs~List (Result Value Unknown), r~Result Value Unknown
+                                        rs~List (Result Unknown Value), r~Result Unknown Value
     match (mode, definition (term.defs c) f)
         (Unfolding, Some d) ->
             if unfolds d then low.value (list.reverse rs) (term.binder_env d.params) d.body else Err NotTerminating
         _                   ->
-            let vs = try all_known rs
-            let s = try sort_here c senv t
-            given c m s (Fun f) (m.funs f vs)
+            do
+                vs <- all_known rs
+                s <- sort_here c senv t
+                given c m s (Fun f) (m.funs f vs)
 
-fn as_bool r -> b : r~Result Value Unknown, b~Result Bool Unknown
+fn as_bool r -> b : r~Result Unknown Value, b~Result Unknown Bool
     match r
         Ok (Truth x) -> Ok x
         Ok _         -> Err IllSorted
         Err e        -> Err e
 
-fn as_int r -> n : r~Result Value Unknown, n~Result Int Unknown
+fn as_int r -> n : r~Result Unknown Value, n~Result Unknown Int
     match r
         Ok (Integer x) -> Ok x
         Ok _           -> Err IllSorted
         Err e          -> Err e
 
-fn truth r -> v : r~Result Bool Unknown, v~Result Value Unknown
+fn truth r -> v : r~Result Unknown Bool, v~Result Unknown Value
     match r
         Ok b  -> Ok (Truth b)
         Err e -> Err e
 
 # Kleene's `and` of `ts`, left to right, stopping at a definite `False`.
-fn conj low mode c m env senv ts -> r : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
-                                        senv~List Sort, ts~List Term, r~Result Bool Unknown
+fn conj low mode c m env senv ts -> r : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
+                                        senv~List Sort, ts~List Term, r~Result Unknown Bool
     match ts
         []        -> Ok True
         t :: rest ->
@@ -1473,8 +1480,8 @@ fn conj low mode c m env senv ts -> r : low~Lower, mode~Mode, c~Context, m~Model
                 first    -> both first (conj low mode c m env senv rest)
 
 # Kleene's `or` of `ts`, left to right, stopping at a definite `True`.
-fn disj low mode c m env senv ts -> r : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
-                                        senv~List Sort, ts~List Term, r~Result Bool Unknown
+fn disj low mode c m env senv ts -> r : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
+                                        senv~List Sort, ts~List Term, r~Result Unknown Bool
     match ts
         []        -> Ok False
         t :: rest ->
@@ -1483,7 +1490,7 @@ fn disj low mode c m env senv ts -> r : low~Lower, mode~Mode, c~Context, m~Model
                 first   -> either first (disj low mode c m env senv rest)
 
 # Kleene's `or` of two answers.
-fn either p q -> r : p~Result Bool Unknown, q~Result Bool Unknown, r~Result Bool Unknown
+fn either p q -> r : p~Result Unknown Bool, q~Result Unknown Bool, r~Result Unknown Bool
     match (p, q)
         (Ok True, _)         -> Ok True
         (_, Ok True)         -> Ok True
@@ -1491,36 +1498,38 @@ fn either p q -> r : p~Result Bool Unknown, q~Result Bool Unknown, r~Result Bool
         (Err e, _)           -> Err e
         (_, Err e)           -> Err e
 
-fn negate r -> s : r~Result Bool Unknown, s~Result Bool Unknown
+fn negate r -> s : r~Result Unknown Bool, s~Result Unknown Bool
     match r
         Ok b  -> Ok (not b)
         Err e -> Err e
 
 # Integers `x` and `y`, both known, combined by `f`.
-fn ints rx ry f -> r : rx~Result Value Unknown, ry~Result Value Unknown, f~(Int -> Int -> Result Value Unknown),
-                       r~Result Value Unknown
-    let x = try as_int rx
-    let y = try as_int ry
-    f x y
+fn ints rx ry f -> r : rx~Result Unknown Value, ry~Result Unknown Value, f~(Int -> Int -> Result Unknown Value),
+                       r~Result Unknown Value
+    do
+        x <- as_int rx
+        y <- as_int ry
+        f x y
 
-fn items r -> xs : r~Result Value Unknown, xs~Result (List Value) Unknown
+fn items r -> xs : r~Result Unknown Value, xs~Result Unknown (List Value)
     match r
         Ok (Sequence ys) -> Ok ys
         Ok _             -> Err IllSorted
         Err e            -> Err e
 
-fn concat_all rs -> r : rs~List (Result Value Unknown), r~Result (List Value) Unknown
+fn concat_all rs -> r : rs~List (Result Unknown Value), r~Result Unknown (List Value)
     match rs
         []        -> Ok []
         x :: rest ->
-            let xs = try items x
-            let ys = try concat_all rest
-            Ok (xs ++ ys)
+            do
+                xs <- items x
+                ys <- concat_all rest
+                Ok (xs ++ ys)
 
 # The built-in operation `op` applied to `args`; `t` is the whole term.
 fn prim low mode c m env senv t op args -> r : low~Lower, mode~Mode, c~Context, m~Model,
-                                               env~List (Result Value Unknown), senv~List Sort, t~Term, op~Op,
-                                               args~List Term, r~Result Value Unknown
+                                               env~List (Result Unknown Value), senv~List Sort, t~Term, op~Op,
+                                               args~List Term, r~Result Unknown Value
     match (op, args)
         (Not, [a])              -> truth (negate (as_bool (value low mode c m env senv a)))
         (And, _)                -> truth (conj low mode c m env senv args)
@@ -1535,15 +1544,17 @@ fn prim low mode c m env senv t op args -> r : low~Lower, mode~Mode, c~Context, 
                 Ok False -> value low mode c m env senv b
                 Err e    -> Err e
         (Eq, [a, b])            ->
-            let x = try value low mode c m env senv a
-            let y = try value low mode c m env senv b
-            Ok (Truth (x == y))
+            do
+                x <- value low mode c m env senv a
+                y <- value low mode c m env senv b
+                Ok (Truth (x == y))
         (Add, [a, b])           -> ints (value low mode c m env senv a) (value low mode c m env senv b) (\x y -> Ok (Integer (x + y)))
         (Sub, [a, b])           -> ints (value low mode c m env senv a) (value low mode c m env senv b) (\x y -> Ok (Integer (x - y)))
         (Mul, [a, b])           -> ints (value low mode c m env senv a) (value low mode c m env senv b) (\x y -> Ok (Integer (x * y)))
         (Neg, [a])              ->
-            let x = try as_int (value low mode c m env senv a)
-            Ok (Integer (0 - x))
+            do
+                x <- as_int (value low mode c m env senv a)
+                Ok (Integer (0 - x))
         # Euclidean, as SMT-LIB's `Ints` theory defines `div` and `mod` (the
         # remainder is never negative), and as Checkers' `/` and `%` are. By
         # zero, they are what the model says.
@@ -1556,63 +1567,72 @@ fn prim low mode c m env senv t op args -> r : low~Lower, mode~Mode, c~Context, 
         (Gt, [a, b])            -> ints (value low mode c m env senv a) (value low mode c m env senv b) (\x y -> Ok (Truth (x > y)))
         (Ge, [a, b])            -> ints (value low mode c m env senv a) (value low mode c m env senv b) (\x y -> Ok (Truth (x >= y)))
         (Select, [a, i])        ->
-            let x = try value low mode c m env senv a
-            let j = try value low mode c m env senv i
-            let s = try sort_here c senv a
-            let w = try sort_here c senv t
-            match x
-                ArrayElem k -> given c m w (Prim Select) (m.select s k j)
-                _           -> Err IllSorted
+            do
+                x <- value low mode c m env senv a
+                j <- value low mode c m env senv i
+                s <- sort_here c senv a
+                w <- sort_here c senv t
+                match x
+                    ArrayElem k -> given c m w (Prim Select) (m.select s k j)
+                    _           -> Err IllSorted
         (Store, [a, i, v])      ->
-            let x = try value low mode c m env senv a
-            let j = try value low mode c m env senv i
-            let y = try value low mode c m env senv v
-            let s = try sort_here c senv t
-            match x
-                ArrayElem k -> given_array c m s (NotGiven (Prim Store)) (m.store s k j y)
-                _           -> Err IllSorted
+            do
+                x <- value low mode c m env senv a
+                j <- value low mode c m env senv i
+                y <- value low mode c m env senv v
+                s <- sort_here c senv t
+                match x
+                    ArrayElem k -> given_array c m s (NotGiven (Prim Store)) (m.store s k j y)
+                    _           -> Err IllSorted
         (MapAdd, [a, b])        ->
-            let x = try value low mode c m env senv a
-            let y = try value low mode c m env senv b
-            let s = try sort_here c senv t
-            match (x, y)
-                (ArrayElem p, ArrayElem q) -> given_array c m s (NotGiven (Prim MapAdd)) (m.sum s p q)
-                _                          -> Err IllSorted
+            do
+                x <- value low mode c m env senv a
+                y <- value low mode c m env senv b
+                s <- sort_here c senv t
+                match (x, y)
+                    (ArrayElem p, ArrayElem q) -> given_array c m s (NotGiven (Prim MapAdd)) (m.sum s p q)
+                    _                          -> Err IllSorted
         (SeqLen, [a])           ->
-            let xs = try items (value low mode c m env senv a)
-            Ok (Integer (list.length xs))
+            do
+                xs <- items (value low mode c m env senv a)
+                Ok (Integer (len xs))
         # Inside the sequence, its element; outside, what the model says
         # (Z3 leaves `seq.nth` out of range unspecified).
         (SeqNth, [a, i])        ->
-            let xs = try items (value low mode c m env senv a)
-            let n = try as_int (value low mode c m env senv i)
-            if 0 <= n and n < list.length xs
-                match list.head (list.drop n xs)
-                    Some x -> Ok x
-                    None   -> Err IllSorted
-            else
-                let s = try sort_here c senv t
-                given c m s (Prim SeqNth) (m.nth_out s xs n)
+            do
+                xs <- items (value low mode c m env senv a)
+                n <- as_int (value low mode c m env senv i)
+                if 0 <= n and n < len xs
+                    match list.head (list.drop n xs)
+                        Some x -> Ok x
+                        None   -> Err IllSorted
+                else
+                    do
+                        s <- sort_here c senv t
+                        given c m s (Prim SeqNth) (m.nth_out s xs n)
         (SeqUnit, [a])          ->
-            let x = try value low mode c m env senv a
-            Ok (Sequence [x])
+            do
+                x <- value low mode c m env senv a
+                Ok (Sequence [x])
         (SeqConcat, _)          ->
-            let xs = try concat_all (values low mode c m env senv args)
-            Ok (Sequence xs)
+            do
+                xs <- concat_all (values low mode c m env senv args)
+                Ok (Sequence xs)
         # `n` elements from `i`, as many as there are; empty unless
         # `0 <= i < len` and `0 < n` (SMT-LIB's `str.substr`, and Z3's
         # `seq.extract`).
         (SeqExtract, [a, i, n]) ->
-            let xs = try items (value low mode c m env senv a)
-            let from = try as_int (value low mode c m env senv i)
-            let count = try as_int (value low mode c m env senv n)
-            if 0 <= from and from < list.length xs and 0 < count
-                Ok (Sequence (list.take count (list.drop from xs)))
-            else
-                Ok (Sequence [])
+            do
+                xs <- items (value low mode c m env senv a)
+                from <- as_int (value low mode c m env senv i)
+                count <- as_int (value low mode c m env senv n)
+                if 0 <= from and from < len xs and 0 < count
+                    Ok (Sequence (list.take count (list.drop from xs)))
+                else
+                    Ok (Sequence [])
         _                       -> Err IllSorted
 
-fn int_given got h -> r : got~Option Int, h~Head, r~Result Value Unknown
+fn int_given got h -> r : got~Option Int, h~Head, r~Result Unknown Value
     match got
         Some n -> Ok (Integer n)
         None   -> Err (NotGiven h)
@@ -1621,7 +1641,7 @@ fn int_given got h -> r : got~Option Int, h~Head, r~Result Value Unknown
 
 # The value of `t` in `m`, if `t` is a term of `c` without free variables
 # (else `IllSorted`).
-export fn eval c m t -> r : c~Context, m~Model, t~Term, r~Result Value Unknown
+export fn eval c m t -> r : c~Context, m~Model, t~Term, r~Result Unknown Value
     if closed c t
         value (level AsGiven c m m.fuel) AsGiven c m [] [] t
     else
@@ -1671,7 +1691,7 @@ export fn holds_at c m a vs -> r : c~Context, m~Model, a~Axiom, vs~List Value, r
 # this fact, so a model satisfies `d` when `holds_at` is true for it at all
 # values.
 export fn definition_axiom n d -> a : n~Nat, d~Def, a~Axiom
-    let k = list.length d.params
+    let k = len d.params
     Axiom d.params (App (Prim Eq) [App (Fun n) (params_from k), d.body]) [] 0
 
 # `Var (k - 1)`, …, `Var 0`: the parameters of a binder list of `k`, in
@@ -1681,7 +1701,7 @@ fn params_from k -> ts : k~Nat, ts~List Term
 
 # The value of `t` with each definition `refutes` may run (`unfolds`) run
 # as its own body, if `t` is a term of `c` without free variables (else `IllSorted`).
-export fn eval_unfolding c m t -> r : c~Context, m~Model, t~Term, r~Result Value Unknown
+export fn eval_unfolding c m t -> r : c~Context, m~Model, t~Term, r~Result Unknown Value
     if closed c t
         value (level Unfolding c m m.fuel) Unfolding c m [] [] t
     else
@@ -1787,14 +1807,14 @@ export fn refutes c goal m -> r : c~Context, goal~Term, m~Model, r~Bool
 export lemma refutes_is c goal m : c~Context, goal~Term, m~Model, refutes c goal m
     ensures term.sort_of (term.signature c) [] goal == Ok Bool and term.axioms c == [] and buildable c m goal
         and eval_unfolding c (normal_arrays (term.signature c) m) goal == Ok (Truth False)
-        and (forall t : t~Term, list.contains (term.facts c) t
+        and (forall t : t~Term, contains (term.facts c) t
              implies buildable c m t and eval_unfolding c (normal_arrays (term.signature c) m) t == Ok (Truth True))
     proof
         have goal_bool c goal
         have facts_all c m (normal_arrays (term.signature c) m) (term.facts c)
 
 lemma facts_all c m n ts : c~Context, m~Model, n~Model, ts~List Term, all_buildable c m ts, facts_hold_unfolding c n ts
-    ensures forall t : t~Term, list.contains ts t implies buildable c m t and eval_unfolding c n t == Ok (Truth True)
+    ensures forall t : t~Term, contains ts t implies buildable c m t and eval_unfolding c n t == Ok (Truth True)
     proof
         have facts_listed c m n ts t
 
@@ -1807,7 +1827,7 @@ lemma goal_bool c goal : c~Context, goal~Term, term.fact_ok c goal
             Ok s -> auto
 
 lemma facts_listed c m n ts t : c~Context, m~Model, n~Model, ts~List Term, t~Term, all_buildable c m ts,
-                                facts_hold_unfolding c n ts, list.contains ts t
+                                facts_hold_unfolding c n ts, contains ts t
     ensures buildable c m t and eval_unfolding c n t == Ok (Truth True)
     proof
         match ts
@@ -1954,7 +1974,7 @@ fn sorts_array_free sig todo seen steps -> r : sig~Sig, todo~List Sort, seen~Lis
         s :: rest ->
             if steps == 0
                 False
-            else if list.contains seen s
+            else if contains seen s
                 sorts_array_free sig rest seen (steps - 1)
             else
                 match s
@@ -2262,8 +2282,8 @@ fn binds_ok c senv binds -> r : c~Context, senv~List Sort, binds~List (Name, Ter
             Err _ -> False
 
 # The environment the body of `Let binds` is evaluated in, and its sorts.
-fn inner_env low mode c m env senv binds -> e : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
-                                                senv~List Sort, binds~List (Name, Term), e~List (Result Value Unknown)
+fn inner_env low mode c m env senv binds -> e : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
+                                                senv~List Sort, binds~List (Name, Term), e~List (Result Unknown Value)
     list.reverse (bound low mode c m env senv binds) ++ env
 
 fn inner_sorts c senv binds -> e : c~Context, senv~List Sort, binds~List (Name, Term), e~List Sort
@@ -2271,14 +2291,14 @@ fn inner_sorts c senv binds -> e : c~Context, senv~List Sort, binds~List (Name, 
         Ok ss -> list.reverse ss ++ senv
         Err _ -> senv
 
-lemma let_value low mode c m env senv binds t : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma let_value low mode c m env senv binds t : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                                 senv~List Sort, binds~List (Name, Term), t~Term
     ensures value low mode c m env senv (Let binds t)
         == (if binds_ok c senv binds then value low mode c m (inner_env low mode c m env senv binds) (inner_sorts c senv binds) t else Err IllSorted)
     proof
         auto
 
-lemma conj_under low mode c m env senv binds ps : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma conj_under low mode c m env senv binds ps : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                                   senv~List Sort, binds~List (Name, Term), ps~List Term, binds_ok c senv binds
     ensures conj low mode c m env senv (list.map (\p -> Let binds p) ps)
         == conj low mode c m (inner_env low mode c m env senv binds) (inner_sorts c senv binds) ps
@@ -2289,7 +2309,7 @@ lemma conj_under low mode c m env senv binds ps : low~Lower, mode~Mode, c~Contex
                 have let_value low mode c m env senv binds p
                 have conj_under low mode c m env senv binds rest
 
-lemma conj_not_ok low mode c m env senv binds ps : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma conj_not_ok low mode c m env senv binds ps : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                                    senv~List Sort, binds~List (Name, Term), ps~List Term, ps != [],
                                                    not (binds_ok c senv binds)
     ensures conj low mode c m env senv (list.map (\p -> Let binds p) ps) == Err IllSorted
@@ -2302,7 +2322,7 @@ lemma conj_not_ok low mode c m env senv binds ps : low~Lower, mode~Mode, c~Conte
                 else
                     auto
 
-lemma disj_under low mode c m env senv binds ps : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma disj_under low mode c m env senv binds ps : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                                   senv~List Sort, binds~List (Name, Term), ps~List Term, binds_ok c senv binds
     ensures disj low mode c m env senv (list.map (\p -> Let binds p) ps)
         == disj low mode c m (inner_env low mode c m env senv binds) (inner_sorts c senv binds) ps
@@ -2313,7 +2333,7 @@ lemma disj_under low mode c m env senv binds ps : low~Lower, mode~Mode, c~Contex
                 have let_value low mode c m env senv binds p
                 have disj_under low mode c m env senv binds rest
 
-lemma disj_not_ok low mode c m env senv binds ps : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma disj_not_ok low mode c m env senv binds ps : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                                    senv~List Sort, binds~List (Name, Term), ps~List Term, ps != [],
                                                    not (binds_ok c senv binds)
     ensures disj low mode c m env senv (list.map (\p -> Let binds p) ps) == Err IllSorted
@@ -2338,7 +2358,7 @@ lemma parts_nonempty t ps : t~Term, ps~List Term
                     _        -> auto
             _              -> auto
 
-lemma structure_value low mode c m env senv t : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma structure_value low mode c m env senv t : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                                 senv~List Sort, t~Term
     ensures value low mode c m env senv t == value low mode c m env senv (connective_term t (term.structure t))
     proof
@@ -2358,14 +2378,20 @@ lemma structure_value low mode c m env senv t : low~Lower, mode~Mode, c~Context,
                     OrOf ps       ->
                         have parts_nonempty body ps
                         if binds_ok c senv binds
+                            have or_value low mode c m inner sorts ps
+                            have or_value low mode c m env senv (list.map (\p -> Let binds p) ps)
                             have disj_under low mode c m env senv binds ps
                         else
                             have disj_not_ok low mode c m env senv binds ps
                     NotOf a       -> have let_value low mode c m env senv binds a
                     ImpliesOf a b ->
+                        have implies_value low mode c m inner sorts a b
+                        have implies_value low mode c m env senv (Let binds a) (Let binds b)
                         have let_value low mode c m env senv binds a
                         have let_value low mode c m env senv binds b
                     IteOf p a b   ->
+                        have ite_value low mode c m inner sorts p a b
+                        have ite_value low mode c m env senv (Let binds p) (Let binds a) (Let binds b)
                         have let_value low mode c m env senv binds p
                         have let_value low mode c m env senv binds a
                         have let_value low mode c m env senv binds b
@@ -2399,7 +2425,7 @@ export transparent fn booleans c ts -> r : c~Context, ts~List Term, r~Bool
 # A narrower shape asks it only at the reads of a finite set of terms
 # (`rs`, a `List Read`):
 #
-#     total: forall r : r~Read, list.contains rs r, model.gives c m r
+#     total: forall r : r~Read, contains rs r, model.gives c m r
 #
 # No theorem uses that shape yet. `rs` would depend on the model as well
 # as the terms: a `FunAt f vs` carries the values of `f`'s arguments in
@@ -2451,7 +2477,7 @@ fn gives_fun c m f vs -> r : c~Context, m~Model, f~Nat, vs~List Value, r~Bool
 
 # `(seq.nth xs i)` for `xs` of elements of sort `e` and `i` outside it.
 fn gives_nth_out c m e xs i -> r : c~Context, m~Model, e~Sort, xs~List Value, i~Int, r~Bool
-    if term.sort_ok (term.signature c) 0 e and all_of_sort c m e xs and not (0 <= i and i < list.length xs)
+    if term.sort_ok (term.signature c) 0 e and all_of_sort c m e xs and not (0 <= i and i < len xs)
         answers_with c m e (m.nth_out e xs i)
     else
         True
@@ -2528,69 +2554,69 @@ export lemma two_valued c m t : c~Context, m~Model, t~Term, boolean c t, has_val
             Err _ -> auto
 
 # `ite`'s value: `x` if `r` is true, `y` if false.
-fn choose r x y -> v : r~Result Bool Unknown, x~Result Value Unknown, y~Result Value Unknown, v~Result Value Unknown
+fn choose r x y -> v : r~Result Unknown Bool, x~Result Unknown Value, y~Result Unknown Value, v~Result Unknown Value
     match r
         Ok True  -> x
         Ok False -> y
         Err e    -> Err e
 
 # `=`'s value.
-fn equal x y -> v : x~Result Value Unknown, y~Result Value Unknown, v~Result Value Unknown
+fn equal x y -> v : x~Result Unknown Value, y~Result Unknown Value, v~Result Unknown Value
     match (x, y)
         (Ok a, Ok b) -> Ok (Truth (a == b))
         (Err e, _)   -> Err e
         (_, Err e)   -> Err e
 
 # One step of evaluation, for any `low`.
-lemma app_value low mode c m env senv h args : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma app_value low mode c m env senv h args : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                                senv~List Sort, h~Head, args~List Term
     ensures value low mode c m env senv (App h args) == apply low mode c m env senv (App h args) h args
 
-lemma not_value low mode c m env senv a : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma not_value low mode c m env senv a : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                           senv~List Sort, a~Term
     ensures value low mode c m env senv (App (Prim Not) [a]) == truth (negate (as_bool (value low mode c m env senv a)))
     proof
         have app_value low mode c m env senv (Prim Not) [a]
 
-lemma and_value low mode c m env senv ps : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma and_value low mode c m env senv ps : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                            senv~List Sort, ps~List Term
     ensures value low mode c m env senv (App (Prim And) ps) == truth (conj low mode c m env senv ps)
     proof
         have app_value low mode c m env senv (Prim And) ps
 
-lemma or_value low mode c m env senv ps : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma or_value low mode c m env senv ps : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                           senv~List Sort, ps~List Term
     ensures value low mode c m env senv (App (Prim Or) ps) == truth (disj low mode c m env senv ps)
     proof
         have app_value low mode c m env senv (Prim Or) ps
 
-lemma implies_value low mode c m env senv a b : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma implies_value low mode c m env senv a b : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                                 senv~List Sort, a~Term, b~Term
     ensures value low mode c m env senv (App (Prim Implies) [a, b])
         == (if as_bool (value low mode c m env senv a) == Ok False then Ok (Truth True) else truth (either (negate (as_bool (value low mode c m env senv a))) (as_bool (value low mode c m env senv b))))
     proof
         have app_value low mode c m env senv (Prim Implies) [a, b]
 
-lemma ite_value low mode c m env senv p a b : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma ite_value low mode c m env senv p a b : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                               senv~List Sort, p~Term, a~Term, b~Term
     ensures value low mode c m env senv (App (Prim Ite) [p, a, b])
         == choose (as_bool (value low mode c m env senv p)) (value low mode c m env senv a) (value low mode c m env senv b)
     proof
         have app_value low mode c m env senv (Prim Ite) [p, a, b]
 
-lemma eq_value low mode c m env senv a b : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma eq_value low mode c m env senv a b : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                            senv~List Sort, a~Term, b~Term
     ensures value low mode c m env senv (App (Prim Eq) [a, b])
         == equal (value low mode c m env senv a) (value low mode c m env senv b)
     proof
         have app_value low mode c m env senv (Prim Eq) [a, b]
 
-lemma conj_cons low mode c m env senv p ps : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma conj_cons low mode c m env senv p ps : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                              senv~List Sort, p~Term, ps~List Term
     ensures conj low mode c m env senv (p :: ps)
         == (if as_bool (value low mode c m env senv p) == Ok False then Ok False else both (as_bool (value low mode c m env senv p)) (conj low mode c m env senv ps))
 
-lemma disj_cons low mode c m env senv p ps : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma disj_cons low mode c m env senv p ps : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                              senv~List Sort, p~Term, ps~List Term
     ensures disj low mode c m env senv (p :: ps)
         == (if as_bool (value low mode c m env senv p) == Ok True then Ok True else either (as_bool (value low mode c m env senv p)) (disj low mode c m env senv ps))
@@ -2598,7 +2624,7 @@ lemma disj_cons low mode c m env senv p ps : low~Lower, mode~Mode, c~Context, m~
 # Each connective's value, for any `low`: what `structure_value` and one
 # step of evaluation give.
 lemma const_structure low mode c m env senv t b : low~Lower, mode~Mode, c~Context, m~Model,
-                                                  env~List (Result Value Unknown), senv~List Sort, t~Term, b~Bool,
+                                                  env~List (Result Unknown Value), senv~List Sort, t~Term, b~Bool,
                                                   term.structure t == ConstOf b
     ensures value low mode c m env senv t == Ok (Truth b)
     proof
@@ -2606,7 +2632,7 @@ lemma const_structure low mode c m env senv t b : low~Lower, mode~Mode, c~Contex
         have app_value low mode c m env senv (Boolean b) []
 
 lemma not_structure low mode c m env senv t a : low~Lower, mode~Mode, c~Context, m~Model,
-                                                env~List (Result Value Unknown), senv~List Sort, t~Term, a~Term,
+                                                env~List (Result Unknown Value), senv~List Sort, t~Term, a~Term,
                                                 term.structure t == NotOf a
     ensures value low mode c m env senv t == truth (negate (as_bool (value low mode c m env senv a)))
     proof
@@ -2614,7 +2640,7 @@ lemma not_structure low mode c m env senv t a : low~Lower, mode~Mode, c~Context,
         have not_value low mode c m env senv a
 
 lemma and_structure low mode c m env senv t ps : low~Lower, mode~Mode, c~Context, m~Model,
-                                                 env~List (Result Value Unknown), senv~List Sort, t~Term, ps~List Term,
+                                                 env~List (Result Unknown Value), senv~List Sort, t~Term, ps~List Term,
                                                  term.structure t == AndOf ps
     ensures value low mode c m env senv t == truth (conj low mode c m env senv ps)
     proof
@@ -2622,7 +2648,7 @@ lemma and_structure low mode c m env senv t ps : low~Lower, mode~Mode, c~Context
         have and_value low mode c m env senv ps
 
 lemma or_structure low mode c m env senv t ps : low~Lower, mode~Mode, c~Context, m~Model,
-                                                env~List (Result Value Unknown), senv~List Sort, t~Term, ps~List Term,
+                                                env~List (Result Unknown Value), senv~List Sort, t~Term, ps~List Term,
                                                 term.structure t == OrOf ps
     ensures value low mode c m env senv t == truth (disj low mode c m env senv ps)
     proof
@@ -2630,7 +2656,7 @@ lemma or_structure low mode c m env senv t ps : low~Lower, mode~Mode, c~Context,
         have or_value low mode c m env senv ps
 
 lemma implies_structure low mode c m env senv t a b : low~Lower, mode~Mode, c~Context, m~Model,
-                                                      env~List (Result Value Unknown), senv~List Sort, t~Term, a~Term,
+                                                      env~List (Result Unknown Value), senv~List Sort, t~Term, a~Term,
                                                       b~Term, term.structure t == ImpliesOf a b
     ensures value low mode c m env senv t
         == (if as_bool (value low mode c m env senv a) == Ok False then Ok (Truth True) else truth (either (negate (as_bool (value low mode c m env senv a))) (as_bool (value low mode c m env senv b))))
@@ -2639,7 +2665,7 @@ lemma implies_structure low mode c m env senv t a b : low~Lower, mode~Mode, c~Co
         have implies_value low mode c m env senv a b
 
 lemma ite_structure low mode c m env senv t p a b : low~Lower, mode~Mode, c~Context, m~Model,
-                                                    env~List (Result Value Unknown), senv~List Sort, t~Term, p~Term, a~Term,
+                                                    env~List (Result Unknown Value), senv~List Sort, t~Term, p~Term, a~Term,
                                                     b~Term, term.structure t == IteOf p a b
     ensures value low mode c m env senv t
         == choose (as_bool (value low mode c m env senv p)) (value low mode c m env senv a) (value low mode c m env senv b)
@@ -2648,7 +2674,7 @@ lemma ite_structure low mode c m env senv t p a b : low~Lower, mode~Mode, c~Cont
         have ite_value low mode c m env senv p a b
 
 lemma iff_structure low mode c m env senv t a b : low~Lower, mode~Mode, c~Context, m~Model,
-                                                  env~List (Result Value Unknown), senv~List Sort, t~Term, a~Term, b~Term,
+                                                  env~List (Result Unknown Value), senv~List Sort, t~Term, a~Term, b~Term,
                                                   term.structure t == IffOf a b
     ensures value low mode c m env senv t == equal (value low mode c m env senv a) (value low mode c m env senv b)
     proof
@@ -2656,7 +2682,7 @@ lemma iff_structure low mode c m env senv t a b : low~Lower, mode~Mode, c~Contex
         have eq_value low mode c m env senv a b
 
 # Kleene's `and` of a list, one part at a time, for any `low`.
-lemma conj_step low mode c m env senv p ps : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma conj_step low mode c m env senv p ps : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                              senv~List Sort, p~Term, ps~List Term
     ensures (conj low mode c m env senv (p :: ps) == Ok True)
             == (value low mode c m env senv p == Ok (Truth True) and conj low mode c m env senv ps == Ok True)
@@ -2665,7 +2691,7 @@ lemma conj_step low mode c m env senv p ps : low~Lower, mode~Mode, c~Context, m~
     proof
         have conj_cons low mode c m env senv p ps
 
-lemma disj_step low mode c m env senv p ps : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma disj_step low mode c m env senv p ps : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                              senv~List Sort, p~Term, ps~List Term
     ensures (disj low mode c m env senv (p :: ps) == Ok False)
             == (value low mode c m env senv p == Ok (Truth False) and disj low mode c m env senv ps == Ok False)
@@ -2674,11 +2700,11 @@ lemma disj_step low mode c m env senv p ps : low~Lower, mode~Mode, c~Context, m~
     proof
         have disj_cons low mode c m env senv p ps
 
-lemma conj_nil low mode c m env senv : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma conj_nil low mode c m env senv : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                        senv~List Sort
     ensures conj low mode c m env senv [] == Ok True
 
-lemma disj_nil low mode c m env senv : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma disj_nil low mode c m env senv : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                        senv~List Sort
     ensures disj low mode c m env senv [] == Ok False
 
@@ -2691,22 +2717,22 @@ export lemma holds_is c m t : c~Context, m~Model, t~Term
 
 # What `truth`, `negate`, `as_bool`, `either`, `choose` and `equal` give
 # at Booleans.
-lemma truth_of r : r~Result Bool Unknown
+lemma truth_of r : r~Result Unknown Bool
     ensures (truth r == Ok (Truth True)) == (r == Ok True) and (truth r == Ok (Truth False)) == (r == Ok False)
 
-lemma bool_of r : r~Result Value Unknown
+lemma bool_of r : r~Result Unknown Value
     ensures (as_bool r == Ok True) == (r == Ok (Truth True)) and (as_bool r == Ok False) == (r == Ok (Truth False))
         and (negate (as_bool r) == Ok True) == (r == Ok (Truth False))
         and (negate (as_bool r) == Ok False) == (r == Ok (Truth True))
 
-lemma either_of p q : p~Result Bool Unknown, q~Result Bool Unknown
+lemma either_of p q : p~Result Unknown Bool, q~Result Unknown Bool
     ensures (p == Ok True implies either p q == Ok True) and (q == Ok True implies either p q == Ok True)
         and (p == Ok False and q == Ok False implies either p q == Ok False)
 
-lemma choose_of r x y : r~Result Bool Unknown, x~Result Value Unknown, y~Result Value Unknown
+lemma choose_of r x y : r~Result Unknown Bool, x~Result Unknown Value, y~Result Unknown Value
     ensures (r == Ok True implies choose r x y == x) and (r == Ok False implies choose r x y == y)
 
-lemma equal_of x y : x~Result Value Unknown, y~Result Value Unknown
+lemma equal_of x y : x~Result Unknown Value, y~Result Unknown Value
     ensures (x == Ok (Truth True) and y == Ok (Truth True) implies equal x y == Ok (Truth True))
         and (x == Ok (Truth False) and y == Ok (Truth False) implies equal x y == Ok (Truth True))
         and (x == Ok (Truth True) and y == Ok (Truth False) implies equal x y == Ok (Truth False))
@@ -2838,7 +2864,7 @@ export lemma iff_meaning c m t a b : c~Context, m~Model, t~Term, a~Term, b~Term,
 # steps rest on these.
 
 # The value of each of `ts`, in order.
-export transparent fn evals c m ts -> rs : c~Context, m~Model, ts~List Term, rs~List (Result Value Unknown)
+export transparent fn evals c m ts -> rs : c~Context, m~Model, ts~List Term, rs~List (Result Unknown Value)
     match ts
         []        -> []
         t :: rest -> eval c m t :: evals c m rest
@@ -2924,7 +2950,7 @@ export lemma int_meaning c m op a b v : c~Context, m~Model, op~Op, a~Term, b~Ter
 
 # The same at one level of evaluation.
 lemma int2_value low mode c m env senv op a b v : low~Lower, mode~Mode, c~Context, m~Model,
-                                                  env~List (Result Value Unknown), senv~List Sort, op~Op, a~Term, b~Term,
+                                                  env~List (Result Unknown Value), senv~List Sort, op~Op, a~Term, b~Term,
                                                   v~Value, int_op op 0 0 != None,
                                                   value low mode c m env senv (App (Prim op) [a, b]) == Ok v
     ensures match (value low mode c m env senv a, value low mode c m env senv b)
@@ -2960,7 +2986,7 @@ export lemma neg_meaning c m a v : c~Context, m~Model, a~Term, v~Value, eval c m
                 have neg_value (level AsGiven c m m.fuel) AsGiven c m [] [] a v
             Err _ -> auto
 
-lemma neg_value low mode c m env senv a v : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma neg_value low mode c m env senv a v : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                             senv~List Sort, a~Term, v~Value,
                                             value low mode c m env senv (App (Prim Neg) [a]) == Ok v
     ensures match value low mode c m env senv a
@@ -2980,7 +3006,7 @@ export lemma num_meaning c m n v : c~Context, m~Model, n~Nat, v~Value, eval c m 
         have eval_is c m (App (Num n) [])
         have num_value (level AsGiven c m m.fuel) AsGiven c m [] [] n
 
-lemma num_value low mode c m env senv n : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma num_value low mode c m env senv n : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                           senv~List Sort, n~Nat
     ensures value low mode c m env senv (App (Num n) []) == Ok (Integer n)
     proof
@@ -2989,7 +3015,7 @@ lemma num_value low mode c m env senv n : low~Lower, mode~Mode, c~Context, m~Mod
 # ── Sequence lengths ─────────────────────────────────────────────────────────
 # What `smt.cert`'s length steps (`LenNonneg`, `LenUnit`, `LenConcat`)
 # rely on: each step's one atom is true wherever it has a value. A
-# sequence is a `Sequence` of values, and `seq.len` its `list.length`, so
+# sequence is a `Sequence` of values, and `seq.len` its `len`, so
 # these hold in every model, and `checks_sound` needs no premise for them.
 
 # `(seq.len s)`.
@@ -3036,16 +3062,16 @@ export lemma len_concat c m xs : c~Context, m~Model, xs~List Term,
         have concat_value (level AsGiven c m m.fuel) AsGiven c m [] [] xs
 
 # `(seq.len s)` is the length of `s`'s items.
-lemma len_value low mode c m env senv s : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma len_value low mode c m env senv s : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                           senv~List Sort, s~Term
     ensures value low mode c m env senv (len_of s)
         == match items (value low mode c m env senv s)
-            Ok xs -> Ok (Integer (list.length xs))
+            Ok xs -> Ok (Integer (len xs))
             Err e -> Err e
     proof
         have app_value low mode c m env senv (Prim SeqLen) [s]
 
-lemma nonneg_value low mode c m env senv s : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma nonneg_value low mode c m env senv s : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                              senv~List Sort, s~Term
     ensures match value low mode c m env senv (App (Prim Ge) [len_of s, App (Num 0) []])
         Ok v  -> v == Truth True
@@ -3055,7 +3081,7 @@ lemma nonneg_value low mode c m env senv s : low~Lower, mode~Mode, c~Context, m~
         have len_value low mode c m env senv s
         have num_value low mode c m env senv 0
 
-lemma unit_value low mode c m env senv x : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma unit_value low mode c m env senv x : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                            senv~List Sort, x~Term
     ensures match value low mode c m env senv (App (Prim Eq) [len_of (App (Prim SeqUnit) [x]), App (Num 1) []])
         Ok v  -> v == Truth True
@@ -3066,7 +3092,7 @@ lemma unit_value low mode c m env senv x : low~Lower, mode~Mode, c~Context, m~Mo
         have num_value low mode c m env senv 1
         have app_value low mode c m env senv (Prim Eq) [len_of (App (Prim SeqUnit) [x]), App (Num 1) []]
 
-lemma concat_value low mode c m env senv xs : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma concat_value low mode c m env senv xs : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                               senv~List Sort, xs~List Term
     ensures match value low mode c m env senv (App (Prim Eq) [len_of (App (Prim SeqConcat) xs), lengths xs])
         Ok v  -> v == Truth True
@@ -3079,10 +3105,10 @@ lemma concat_value low mode c m env senv xs : low~Lower, mode~Mode, c~Context, m
 
 # Where the parts' items are all known, `lengths` is the length of their
 # concatenation.
-lemma lengths_value low mode c m env senv xs : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma lengths_value low mode c m env senv xs : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                                senv~List Sort, xs~List Term
     ensures match concat_all (values low mode c m env senv xs)
-        Ok ys -> value low mode c m env senv (lengths xs) == Ok (Integer (list.length ys))
+        Ok ys -> value low mode c m env senv (lengths xs) == Ok (Integer (len ys))
         Err _ -> True
     proof
         match xs
@@ -3097,7 +3123,7 @@ lemma lengths_value low mode c m env senv xs : low~Lower, mode~Mode, c~Context, 
                                 have lengths_value low mode c m env senv rest
                                 have app_value low mode c m env senv (Prim Add) [len_of x, lengths rest]
                                 match concat_all (values low mode c m env senv rest)
-                                    Ok ws -> have list.length_append zs ws
+                                    Ok ws -> have list.len_append zs ws
                                     Err _ -> auto
                     Err _ -> auto
 
@@ -3135,7 +3161,7 @@ export lemma nth_unit c m x : c~Context, m~Model, x~Term, has_value c m (nth_uni
         have eval_is c m (nth_unit_atom x)
         have nth_unit_value (level AsGiven c m m.fuel) AsGiven c m [] [] x
 
-lemma nth_unit_value low mode c m env senv x : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma nth_unit_value low mode c m env senv x : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                                senv~List Sort, x~Term
     ensures match value low mode c m env senv (nth_unit_atom x)
         Ok v  -> v == Truth True
@@ -3164,7 +3190,7 @@ export lemma nth_left c m xs x i : c~Context, m~Model, xs~List Term, x~Term, i~T
             Ok v  -> have eval c m t == Ok v
             Err _ -> auto
 
-lemma nth_left_value low mode c m env senv xs x i : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma nth_left_value low mode c m env senv xs x i : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                                     senv~List Sort, xs~List Term, x~Term, i~Term, list.head xs == Some x
     ensures match (value low mode c m env senv (nth_from_atom i), value low mode c m env senv (nth_below_atom x i),
                    value low mode c m env senv (nth_left_atom xs x i))
@@ -3177,7 +3203,7 @@ lemma nth_left_value low mode c m env senv xs x i : low~Lower, mode~Mode, c~Cont
                        as_int (value low mode c m env senv i))
                     (Ok ys, Ok zs, Ok n) ->
                         have bounds_value low mode c m env senv x i
-                        if 0 <= n and n < list.length ys
+                        if 0 <= n and n < len ys
                             have concat_items low mode c m env senv y rest ys zs
                             have list.drop_append_within n ys zs
                             have nth_in low mode c m env senv (App (Prim SeqConcat) xs) i (ys ++ zs) n
@@ -3192,12 +3218,12 @@ lemma nth_left_value low mode c m env senv xs x i : low~Lower, mode~Mode, c~Cont
 
 # Where `(<= 0 i)` and `(< i (seq.len x))` are true, `i` and `x` have
 # values, the index inside `x`'s items.
-lemma bounds_value low mode c m env senv x i : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma bounds_value low mode c m env senv x i : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                                senv~List Sort, x~Term, i~Term
     ensures match (value low mode c m env senv (nth_from_atom i), value low mode c m env senv (nth_below_atom x i))
         (Ok (Truth True), Ok (Truth True)) ->
             match (as_int (value low mode c m env senv i), items (value low mode c m env senv x))
-                (Ok n, Ok ys) -> 0 <= n and n < list.length ys
+                (Ok n, Ok ys) -> 0 <= n and n < len ys
                 _             -> False
         _                                  -> True
     proof
@@ -3208,7 +3234,7 @@ lemma bounds_value low mode c m env senv x i : low~Lower, mode~Mode, c~Context, 
 
 # Where the first part or the rest has no items, or the index no integer,
 # the equality has no value or the bounds aren't both true.
-lemma nth_left_failed low mode c m env senv y rest i : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma nth_left_failed low mode c m env senv y rest i : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                                        senv~List Sort, y~Term, rest~List Term, i~Term
     ensures match (items (value low mode c m env senv y), concat_all (values low mode c m env senv rest),
                    as_int (value low mode c m env senv i))
@@ -3226,7 +3252,7 @@ lemma nth_left_failed low mode c m env senv y rest i : low~Lower, mode~Mode, c~C
         have app_value low mode c m env senv (Prim Eq) [nth_of (App (Prim SeqConcat) (y :: rest)) i, nth_of y i]
 
 # A concatenation's items are its first part's, then the rest's.
-lemma concat_items low mode c m env senv y rest ys zs : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma concat_items low mode c m env senv y rest ys zs : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                                         senv~List Sort, y~Term, rest~List Term, ys~List Value, zs~List Value,
                                                         items (value low mode c m env senv y) == Ok ys,
                                                         concat_all (values low mode c m env senv rest) == Ok zs
@@ -3235,10 +3261,10 @@ lemma concat_items low mode c m env senv y rest ys zs : low~Lower, mode~Mode, c~
         have app_value low mode c m env senv (Prim SeqConcat) (y :: rest)
 
 # Inside its items, `(seq.nth s i)` is the element there.
-lemma nth_in low mode c m env senv s i ys n : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma nth_in low mode c m env senv s i ys n : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                               senv~List Sort, s~Term, i~Term, ys~List Value, n~Int,
                                               items (value low mode c m env senv s) == Ok ys,
-                                              as_int (value low mode c m env senv i) == Ok n, 0 <= n, n < list.length ys
+                                              as_int (value low mode c m env senv i) == Ok n, 0 <= n, n < len ys
     ensures match list.head (list.drop n ys)
         Some v -> value low mode c m env senv (nth_of s i) == Ok v
         None   -> False
@@ -3300,7 +3326,7 @@ export lemma mod_below c m x k : c~Context, m~Model, x~Term, k~Int, k != 0, has_
         have eval_is c m (mod_below_atom x k)
         have mod_below_value (level AsGiven c m m.fuel) AsGiven c m [] [] x k
 
-lemma numeral_value low mode c m env senv k : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma numeral_value low mode c m env senv k : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                               senv~List Sort, k~Int
     ensures value low mode c m env senv (numeral k) == Ok (Integer k)
     proof
@@ -3312,7 +3338,7 @@ lemma numeral_value low mode c m env senv k : low~Lower, mode~Mode, c~Context, m
 
 # The values of `(div x k)` and `(mod x k)`, where `x` has an integer one.
 lemma quotient_value low mode c m env senv x k : low~Lower, mode~Mode, c~Context, m~Model,
-                                                 env~List (Result Value Unknown), senv~List Sort, x~Term, k~Int, k != 0
+                                                 env~List (Result Unknown Value), senv~List Sort, x~Term, k~Int, k != 0
     ensures match value low mode c m env senv x
         Ok (Integer n) -> value low mode c m env senv (div_of x k) == Ok (Integer (n / k))
                           and value low mode c m env senv (mod_of x k) == Ok (Integer (n % k))
@@ -3322,7 +3348,7 @@ lemma quotient_value low mode c m env senv x k : low~Lower, mode~Mode, c~Context
         have app_value low mode c m env senv (Prim Div) [x, numeral k]
         have app_value low mode c m env senv (Prim Mod) [x, numeral k]
 
-lemma div_mod_value low mode c m env senv x k : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma div_mod_value low mode c m env senv x k : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                                 senv~List Sort, x~Term, k~Int, k != 0
     ensures match value low mode c m env senv (div_mod_atom x k)
         Ok v  -> v == Truth True
@@ -3350,7 +3376,7 @@ lemma euclid n k : n~Int, k~Int, k != 0
     ensures n == k * (n / k) + n % k
 
 lemma mod_nonneg_value low mode c m env senv x k : low~Lower, mode~Mode, c~Context, m~Model,
-                                                   env~List (Result Value Unknown), senv~List Sort, x~Term, k~Int, k != 0
+                                                   env~List (Result Unknown Value), senv~List Sort, x~Term, k~Int, k != 0
     ensures match value low mode c m env senv (mod_nonneg_atom x k)
         Ok v  -> v == Truth True
         Err _ -> True
@@ -3360,7 +3386,7 @@ lemma mod_nonneg_value low mode c m env senv x k : low~Lower, mode~Mode, c~Conte
         have app_value low mode c m env senv (Prim Ge) [mod_of x k, App (Num 0) []]
 
 lemma mod_below_value low mode c m env senv x k : low~Lower, mode~Mode, c~Context, m~Model,
-                                                  env~List (Result Value Unknown), senv~List Sort, x~Term, k~Int, k != 0
+                                                  env~List (Result Unknown Value), senv~List Sort, x~Term, k~Int, k != 0
     ensures match value low mode c m env senv (mod_below_atom x k)
         Ok v  -> v == Truth True
         Err _ -> True
@@ -3414,7 +3440,7 @@ lemma mod_by_meaning c m x k r : c~Context, m~Model, x~Term, k~Term, r~Value, ev
             _            -> auto
 
 lemma mod_by_value low mode c m env senv x k r : low~Lower, mode~Mode, c~Context, m~Model,
-                                                 env~List (Result Value Unknown), senv~List Sort, x~Term, k~Term,
+                                                 env~List (Result Unknown Value), senv~List Sort, x~Term, k~Term,
                                                  r~Value, value low mode c m env senv (mod_by x k) == Ok r
     ensures match (value low mode c m env senv x, value low mode c m env senv k)
         (Ok (Integer n), Ok (Integer d)) -> d == 0 or r == Integer (n % d)
@@ -3709,7 +3735,7 @@ lemma evals_values c m ts ss : c~Context, m~Model, ts~List Term, ss~List Sort,
                 match ss
                     _ :: sr -> have evals_values c m rest sr
 
-lemma conj_cong low mode c m env senv xs ys : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma conj_cong low mode c m env senv xs ys : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                               senv~List Sort, xs~List Term, ys~List Term,
                                               values low mode c m env senv xs == values low mode c m env senv ys
     ensures conj low mode c m env senv xs == conj low mode c m env senv ys
@@ -3718,7 +3744,7 @@ lemma conj_cong low mode c m env senv xs ys : low~Lower, mode~Mode, c~Context, m
             (_ :: xr, _ :: yr) -> have conj_cong low mode c m env senv xr yr
             _                  -> auto
 
-lemma disj_cong low mode c m env senv xs ys : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma disj_cong low mode c m env senv xs ys : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                               senv~List Sort, xs~List Term, ys~List Term,
                                               values low mode c m env senv xs == values low mode c m env senv ys
     ensures disj low mode c m env senv xs == disj low mode c m env senv ys
@@ -3728,7 +3754,7 @@ lemma disj_cong low mode c m env senv xs ys : low~Lower, mode~Mode, c~Context, m
             _                  -> auto
 
 lemma prim_cong low mode c m env senv t1 t2 op xs ys ss : low~Lower, mode~Mode, c~Context, m~Model,
-                                                          env~List (Result Value Unknown), senv~List Sort, t1~Term,
+                                                          env~List (Result Unknown Value), senv~List Sort, t1~Term,
                                                           t2~Term, op~Op, xs~List Term, ys~List Term, ss~List Sort,
                                                           values low mode c m env senv xs == values low mode c m env senv ys,
                                                           term.sorts_of (term.signature c) senv xs == Ok ss,
@@ -3752,7 +3778,7 @@ lemma prim_cong low mode c m env senv t1 t2 op xs ys ss : low~Lower, mode~Mode, 
                     _                            -> auto
 
 lemma apply_cong low mode c m env senv t1 t2 h xs ys ss : low~Lower, mode~Mode, c~Context, m~Model,
-                                                          env~List (Result Value Unknown), senv~List Sort, t1~Term,
+                                                          env~List (Result Unknown Value), senv~List Sort, t1~Term,
                                                           t2~Term, h~Head, xs~List Term, ys~List Term, ss~List Sort,
                                                           values low mode c m env senv xs == values low mode c m env senv ys,
                                                           term.sorts_of (term.signature c) senv xs == Ok ss,
@@ -3832,7 +3858,7 @@ lemma given_fuel c m n : c~Context, m~Model, n~Nat
             None   -> auto
 
 lemma value_fuel low low2 c m n env senv t : low~Lower, low2~Lower, c~Context, m~Model, n~Nat,
-                                             env~List (Result Value Unknown), senv~List Sort, t~Term
+                                             env~List (Result Unknown Value), senv~List Sort, t~Term
     ensures value low AsGiven c m env senv t == value low2 AsGiven c (with_fuel m n) env senv t
     proof
         have sorts_fuel c m n
@@ -3848,7 +3874,7 @@ lemma value_fuel low low2 c m n env senv t : low~Lower, low2~Lower, c~Context, m
             _              -> auto
 
 lemma apply_fuel low low2 c m n env senv t h args : low~Lower, low2~Lower, c~Context, m~Model, n~Nat,
-                                                    env~List (Result Value Unknown), senv~List Sort, t~Term, h~Head,
+                                                    env~List (Result Unknown Value), senv~List Sort, t~Term, h~Head,
                                                     args~List Term
     ensures apply low AsGiven c m env senv t h args == apply low2 AsGiven c (with_fuel m n) env senv t h args
     proof
@@ -3874,7 +3900,7 @@ lemma apply_fuel low low2 c m n env senv t h args : low~Lower, low2~Lower, c~Con
             Fun f      -> have call_fuel low low2 c m n senv t f (values low AsGiven c m env senv args)
 
 lemma call_fuel low low2 c m n senv t f rs : low~Lower, low2~Lower, c~Context, m~Model, n~Nat, senv~List Sort, t~Term,
-                                             f~Nat, rs~List (Result Value Unknown)
+                                             f~Nat, rs~List (Result Unknown Value)
     ensures call low AsGiven c m senv t f rs == call low2 AsGiven c (with_fuel m n) senv t f rs
     proof
         match (all_known rs, sort_here c senv t)
@@ -3883,7 +3909,7 @@ lemma call_fuel low low2 c m n senv t f rs : low~Lower, low2~Lower, c~Context, m
             _             -> auto
 
 lemma prim_fuel low low2 c m n env senv t op args : low~Lower, low2~Lower, c~Context, m~Model, n~Nat,
-                                                    env~List (Result Value Unknown), senv~List Sort, t~Term, op~Op,
+                                                    env~List (Result Unknown Value), senv~List Sort, t~Term, op~Op,
                                                     args~List Term
     ensures prim low AsGiven c m env senv t op args == prim low2 AsGiven c (with_fuel m n) env senv t op args
     proof
@@ -3917,7 +3943,7 @@ lemma prim_fuel low low2 c m n env senv t op args : low~Lower, low2~Lower, c~Con
             _         -> auto
 
 lemma values_fuel low low2 c m n env senv ts : low~Lower, low2~Lower, c~Context, m~Model, n~Nat,
-                                               env~List (Result Value Unknown), senv~List Sort, ts~List Term
+                                               env~List (Result Unknown Value), senv~List Sort, ts~List Term
     ensures values low AsGiven c m env senv ts == values low2 AsGiven c (with_fuel m n) env senv ts
     proof
         match ts
@@ -3927,7 +3953,7 @@ lemma values_fuel low low2 c m n env senv ts : low~Lower, low2~Lower, c~Context,
                 have values_fuel low low2 c m n env senv rest
 
 lemma bound_fuel low low2 c m n env senv bs : low~Lower, low2~Lower, c~Context, m~Model, n~Nat,
-                                              env~List (Result Value Unknown), senv~List Sort, bs~List (Name, Term)
+                                              env~List (Result Unknown Value), senv~List Sort, bs~List (Name, Term)
     ensures bound low AsGiven c m env senv bs == bound low2 AsGiven c (with_fuel m n) env senv bs
     proof
         match bs
@@ -3937,7 +3963,7 @@ lemma bound_fuel low low2 c m n env senv bs : low~Lower, low2~Lower, c~Context, 
                 have bound_fuel low low2 c m n env senv rest
 
 lemma conj_fuel low low2 c m n env senv ts : low~Lower, low2~Lower, c~Context, m~Model, n~Nat,
-                                             env~List (Result Value Unknown), senv~List Sort, ts~List Term
+                                             env~List (Result Unknown Value), senv~List Sort, ts~List Term
     ensures conj low AsGiven c m env senv ts == conj low2 AsGiven c (with_fuel m n) env senv ts
     proof
         match ts
@@ -3947,7 +3973,7 @@ lemma conj_fuel low low2 c m n env senv ts : low~Lower, low2~Lower, c~Context, m
                 have conj_fuel low low2 c m n env senv rest
 
 lemma disj_fuel low low2 c m n env senv ts : low~Lower, low2~Lower, c~Context, m~Model, n~Nat,
-                                             env~List (Result Value Unknown), senv~List Sort, ts~List Term
+                                             env~List (Result Unknown Value), senv~List Sort, ts~List Term
     ensures disj low AsGiven c m env senv ts == disj low2 AsGiven c (with_fuel m n) env senv ts
     proof
         match ts
@@ -4182,13 +4208,13 @@ export transparent fn integer_said r -> v : r~Option Int, v~Option Value
         None   -> None
 
 # Whether `r2` is `r1` wherever `r1` is a value.
-fn refines r1 r2 -> b : r1~Result Value Unknown, r2~Result Value Unknown, b~Bool
+fn refines r1 r2 -> b : r1~Result Unknown Value, r2~Result Unknown Value, b~Bool
     match r1
         Ok v  -> r2 == Ok v
         Err _ -> True
 
 # Whether each of `e2` refines the one in the same place of `e1`.
-fn envs_refine e1 e2 -> b : e1~List (Result Value Unknown), e2~List (Result Value Unknown), b~Bool
+fn envs_refine e1 e2 -> b : e1~List (Result Unknown Value), e2~List (Result Unknown Value), b~Bool
     match (e1, e2)
         ([], [])           -> True
         (x :: xr, y :: yr) -> refines x y and envs_refine xr yr
@@ -4234,12 +4260,12 @@ lemma fields_of_sort_mono c m n ss vs : c~Context, m~Model, n~Model, ss~List Sor
                 have fields_of_sort_mono c m n sr vr
             _                  -> auto
 
-fn at e i -> r : e~List (Result Value Unknown), i~Nat, r~Result Value Unknown
+fn at e i -> r : e~List (Result Unknown Value), i~Nat, r~Result Unknown Value
     match list.head (list.drop i e)
         Some v -> v
         None   -> Err IllSorted
 
-fn lists_refine p q -> b : p~Result (List Value) Unknown, q~Result (List Value) Unknown, b~Bool
+fn lists_refine p q -> b : p~Result Unknown (List Value), q~Result Unknown (List Value), b~Bool
     match p
         Ok x  -> q == Ok x
         Err _ -> True
@@ -4249,7 +4275,7 @@ fn opts_refine p q -> b : p~Option Value, q~Option Value, b~Bool
         Some x -> q == Some x
         None   -> True
 
-fn bools_refine p q -> b : p~Result Bool Unknown, q~Result Bool Unknown, b~Bool
+fn bools_refine p q -> b : p~Result Unknown Bool, q~Result Unknown Bool, b~Bool
     match p
         Ok x  -> q == Ok x
         Err _ -> True
@@ -4306,22 +4332,22 @@ lemma given_sorted c m n s h q : c~Context, m~Model, n~Model, s~Sort, h~Head, q~
                     auto
             None   -> auto
 
-lemma at_mono e1 e2 i : e1~List (Result Value Unknown), e2~List (Result Value Unknown), i~Nat, envs_refine e1 e2
+lemma at_mono e1 e2 i : e1~List (Result Unknown Value), e2~List (Result Unknown Value), i~Nat, envs_refine e1 e2
     ensures refines (at e1 i) (at e2 i)
     proof
         match (e1, e2)
             (_ :: xr, _ :: yr) -> if i == 0 then auto else have at_mono xr yr (i - 1)
             _                  -> auto
 
-lemma known_mono e1 e2 : e1~List (Result Value Unknown), e2~List (Result Value Unknown), envs_refine e1 e2
+lemma known_mono e1 e2 : e1~List (Result Unknown Value), e2~List (Result Unknown Value), envs_refine e1 e2
     ensures lists_refine (all_known e1) (all_known e2)
     proof
         match (e1, e2)
             (_ :: xr, _ :: yr) -> have known_mono xr yr
             _                  -> auto
 
-lemma reverse_mono a b e1 e2 : a~List (Result Value Unknown), b~List (Result Value Unknown), e1~List (Result Value Unknown),
-                               e2~List (Result Value Unknown), envs_refine a b, envs_refine e1 e2
+lemma reverse_mono a b e1 e2 : a~List (Result Unknown Value), b~List (Result Unknown Value), e1~List (Result Unknown Value),
+                               e2~List (Result Unknown Value), envs_refine a b, envs_refine e1 e2
     ensures envs_refine (list.reverse a ++ e1) (list.reverse b ++ e2)
     proof
         match (a, b)
@@ -4342,9 +4368,9 @@ lemma given_mono c m n s h x y : c~Context, m~Model, n~Model, s~Sort, h~Head, x~
             Some v -> if of_sort c m s v then have of_sort_mono c m n s v else auto
             None   -> auto
 
-lemma value_mono lm ln mode c m n e1 e2 senv t : lm~Lower, ln~Lower, mode~Mode, c~Context, m~Model, n~Model, e1~List (Result Value Unknown),
-                                                 e2~List (Result Value Unknown), senv~List Sort, t~Term, envs_refine e1 e2,
-                                                 lows: (forall f1 f2 s2 u : f1~List (Result Value Unknown), f2~List (Result Value Unknown), s2~List Sort, u~Term, envs_refine f1 f2,
+lemma value_mono lm ln mode c m n e1 e2 senv t : lm~Lower, ln~Lower, mode~Mode, c~Context, m~Model, n~Model, e1~List (Result Unknown Value),
+                                                 e2~List (Result Unknown Value), senv~List Sort, t~Term, envs_refine e1 e2,
+                                                 lows: (forall f1 f2 s2 u : f1~List (Result Unknown Value), f2~List (Result Unknown Value), s2~List Sort, u~Term, envs_refine f1 f2,
                                                         mode == Unfolding implies refines (lm.value f1 s2 u) (ln.value f2 s2 u)),
                                                  said: (forall q x : q~Asked, x~Value, said m q == Some x, said_ok c m q x, said n q == Some x),
                                                  arrays: (forall t k : t~Sort, k~Nat, m.array_in t k, n.array_in t k),
@@ -4375,9 +4401,9 @@ lemma value_mono lm ln mode c m n e1 e2 senv t : lm~Lower, ln~Lower, mode~Mode, 
                             None   -> auto
                     _             -> auto
 
-lemma values_mono lm ln mode c m n e1 e2 senv ts : lm~Lower, ln~Lower, mode~Mode, c~Context, m~Model, n~Model, e1~List (Result Value Unknown),
-                                                   e2~List (Result Value Unknown), senv~List Sort, ts~List Term, envs_refine e1 e2,
-                                                   lows: (forall f1 f2 s2 u : f1~List (Result Value Unknown), f2~List (Result Value Unknown), s2~List Sort, u~Term, envs_refine f1 f2,
+lemma values_mono lm ln mode c m n e1 e2 senv ts : lm~Lower, ln~Lower, mode~Mode, c~Context, m~Model, n~Model, e1~List (Result Unknown Value),
+                                                   e2~List (Result Unknown Value), senv~List Sort, ts~List Term, envs_refine e1 e2,
+                                                   lows: (forall f1 f2 s2 u : f1~List (Result Unknown Value), f2~List (Result Unknown Value), s2~List Sort, u~Term, envs_refine f1 f2,
                                                           mode == Unfolding implies refines (lm.value f1 s2 u) (ln.value f2 s2 u)),
                                                    said: (forall q x : q~Asked, x~Value, said m q == Some x, said_ok c m q x, said n q == Some x),
                                                    arrays: (forall t k : t~Sort, k~Nat, m.array_in t k, n.array_in t k),
@@ -4391,9 +4417,9 @@ lemma values_mono lm ln mode c m n e1 e2 senv ts : lm~Lower, ln~Lower, mode~Mode
                 have value_mono lm ln mode c m n e1 e2 senv t
                 have values_mono lm ln mode c m n e1 e2 senv rest
 
-lemma bound_mono lm ln mode c m n e1 e2 senv bs : lm~Lower, ln~Lower, mode~Mode, c~Context, m~Model, n~Model, e1~List (Result Value Unknown),
-                                                  e2~List (Result Value Unknown), senv~List Sort, bs~List (term.Name, Term), envs_refine e1 e2,
-                                                  lows: (forall f1 f2 s2 u : f1~List (Result Value Unknown), f2~List (Result Value Unknown), s2~List Sort, u~Term, envs_refine f1 f2,
+lemma bound_mono lm ln mode c m n e1 e2 senv bs : lm~Lower, ln~Lower, mode~Mode, c~Context, m~Model, n~Model, e1~List (Result Unknown Value),
+                                                  e2~List (Result Unknown Value), senv~List Sort, bs~List (term.Name, Term), envs_refine e1 e2,
+                                                  lows: (forall f1 f2 s2 u : f1~List (Result Unknown Value), f2~List (Result Unknown Value), s2~List Sort, u~Term, envs_refine f1 f2,
                                                          mode == Unfolding implies refines (lm.value f1 s2 u) (ln.value f2 s2 u)),
                                                   said: (forall q x : q~Asked, x~Value, said m q == Some x, said_ok c m q x, said n q == Some x),
                                                   arrays: (forall t k : t~Sort, k~Nat, m.array_in t k, n.array_in t k),
@@ -4407,9 +4433,9 @@ lemma bound_mono lm ln mode c m n e1 e2 senv bs : lm~Lower, ln~Lower, mode~Mode,
                 have value_mono lm ln mode c m n e1 e2 senv t
                 have bound_mono lm ln mode c m n e1 e2 senv rest
 
-lemma conj_mono lm ln mode c m n e1 e2 senv ts : lm~Lower, ln~Lower, mode~Mode, c~Context, m~Model, n~Model, e1~List (Result Value Unknown),
-                                                 e2~List (Result Value Unknown), senv~List Sort, ts~List Term, envs_refine e1 e2,
-                                                 lows: (forall f1 f2 s2 u : f1~List (Result Value Unknown), f2~List (Result Value Unknown), s2~List Sort, u~Term, envs_refine f1 f2,
+lemma conj_mono lm ln mode c m n e1 e2 senv ts : lm~Lower, ln~Lower, mode~Mode, c~Context, m~Model, n~Model, e1~List (Result Unknown Value),
+                                                 e2~List (Result Unknown Value), senv~List Sort, ts~List Term, envs_refine e1 e2,
+                                                 lows: (forall f1 f2 s2 u : f1~List (Result Unknown Value), f2~List (Result Unknown Value), s2~List Sort, u~Term, envs_refine f1 f2,
                                                         mode == Unfolding implies refines (lm.value f1 s2 u) (ln.value f2 s2 u)),
                                                  said: (forall q x : q~Asked, x~Value, said m q == Some x, said_ok c m q x, said n q == Some x),
                                                  arrays: (forall t k : t~Sort, k~Nat, m.array_in t k, n.array_in t k),
@@ -4423,9 +4449,9 @@ lemma conj_mono lm ln mode c m n e1 e2 senv ts : lm~Lower, ln~Lower, mode~Mode, 
                 have value_mono lm ln mode c m n e1 e2 senv t
                 have conj_mono lm ln mode c m n e1 e2 senv rest
 
-lemma disj_mono lm ln mode c m n e1 e2 senv ts : lm~Lower, ln~Lower, mode~Mode, c~Context, m~Model, n~Model, e1~List (Result Value Unknown),
-                                                 e2~List (Result Value Unknown), senv~List Sort, ts~List Term, envs_refine e1 e2,
-                                                 lows: (forall f1 f2 s2 u : f1~List (Result Value Unknown), f2~List (Result Value Unknown), s2~List Sort, u~Term, envs_refine f1 f2,
+lemma disj_mono lm ln mode c m n e1 e2 senv ts : lm~Lower, ln~Lower, mode~Mode, c~Context, m~Model, n~Model, e1~List (Result Unknown Value),
+                                                 e2~List (Result Unknown Value), senv~List Sort, ts~List Term, envs_refine e1 e2,
+                                                 lows: (forall f1 f2 s2 u : f1~List (Result Unknown Value), f2~List (Result Unknown Value), s2~List Sort, u~Term, envs_refine f1 f2,
                                                         mode == Unfolding implies refines (lm.value f1 s2 u) (ln.value f2 s2 u)),
                                                  said: (forall q x : q~Asked, x~Value, said m q == Some x, said_ok c m q x, said n q == Some x),
                                                  arrays: (forall t k : t~Sort, k~Nat, m.array_in t k, n.array_in t k),
@@ -4462,10 +4488,10 @@ lemma sel_sort_here c senv d k j a sargs e s v : c~Context, senv~List Sort, d~Na
         have term.sorts_of_nil sig senv
         have term.apply_sel sig d k j [Data e sargs]
 
-lemma apply_mono lm ln mode c m n e1 e2 senv t h args : lm~Lower, ln~Lower, mode~Mode, c~Context, m~Model, n~Model, e1~List (Result Value Unknown),
-                                                        e2~List (Result Value Unknown), senv~List Sort, t~Term, h~Head, args~List Term, envs_refine e1 e2,
+lemma apply_mono lm ln mode c m n e1 e2 senv t h args : lm~Lower, ln~Lower, mode~Mode, c~Context, m~Model, n~Model, e1~List (Result Unknown Value),
+                                                        e2~List (Result Unknown Value), senv~List Sort, t~Term, h~Head, args~List Term, envs_refine e1 e2,
                                                         t == App h args,
-                                                        lows: (forall f1 f2 s2 u : f1~List (Result Value Unknown), f2~List (Result Value Unknown), s2~List Sort, u~Term, envs_refine f1 f2,
+                                                        lows: (forall f1 f2 s2 u : f1~List (Result Unknown Value), f2~List (Result Unknown Value), s2~List Sort, u~Term, envs_refine f1 f2,
                                                                mode == Unfolding implies refines (lm.value f1 s2 u) (ln.value f2 s2 u)),
                                                         said: (forall q x : q~Asked, x~Value, said m q == Some x, said_ok c m q x, said n q == Some x),
                                                         arrays: (forall t k : t~Sort, k~Nat, m.array_in t k, n.array_in t k),
@@ -4517,16 +4543,16 @@ lemma apply_mono lm ln mode c m n e1 e2 senv t h args : lm~Lower, ln~Lower, mode
                     _                         -> auto
             _          -> auto
 
-lemma concat_mono r1 r2 : r1~List (Result Value Unknown), r2~List (Result Value Unknown), envs_refine r1 r2
+lemma concat_mono r1 r2 : r1~List (Result Unknown Value), r2~List (Result Unknown Value), envs_refine r1 r2
     ensures lists_refine (concat_all r1) (concat_all r2)
     proof
         match (r1, r2)
             (_ :: xr, _ :: yr) -> have concat_mono xr yr
             _                  -> auto
 
-lemma prim_mono lm ln mode c m n e1 e2 senv t op args : lm~Lower, ln~Lower, mode~Mode, c~Context, m~Model, n~Model, e1~List (Result Value Unknown),
-                                                        e2~List (Result Value Unknown), senv~List Sort, t~Term, op~Op, args~List Term, envs_refine e1 e2,
-                                                        lows: (forall f1 f2 s2 u : f1~List (Result Value Unknown), f2~List (Result Value Unknown), s2~List Sort, u~Term, envs_refine f1 f2,
+lemma prim_mono lm ln mode c m n e1 e2 senv t op args : lm~Lower, ln~Lower, mode~Mode, c~Context, m~Model, n~Model, e1~List (Result Unknown Value),
+                                                        e2~List (Result Unknown Value), senv~List Sort, t~Term, op~Op, args~List Term, envs_refine e1 e2,
+                                                        lows: (forall f1 f2 s2 u : f1~List (Result Unknown Value), f2~List (Result Unknown Value), s2~List Sort, u~Term, envs_refine f1 f2,
                                                                mode == Unfolding implies refines (lm.value f1 s2 u) (ln.value f2 s2 u)),
                                                         said: (forall q x : q~Asked, x~Value, said m q == Some x, said_ok c m q x, said n q == Some x),
                                                         arrays: (forall t k : t~Sort, k~Nat, m.array_in t k, n.array_in t k),
@@ -4600,7 +4626,7 @@ lemma prim_mono lm ln mode c m n e1 e2 senv t op args : lm~Lower, ln~Lower, mode
                 have value_mono lm ln mode c m n e1 e2 senv d
             _                  -> auto
 
-lemma refines_ok r1 r2 v : r1~Result Value Unknown, r2~Result Value Unknown, v~Value, refines r1 r2, r1 == Ok v
+lemma refines_ok r1 r2 v : r1~Result Unknown Value, r2~Result Unknown Value, v~Value, refines r1 r2, r1 == Ok v
     ensures r2 == Ok v
 
 lemma eval_is c m t : c~Context, m~Model, t~Term
@@ -4634,7 +4660,7 @@ lemma levels_more c m n k l : c~Context, m~Model, n~Model, k~Nat, l~Nat, k <= l,
                               arrays: (forall s a : s~Sort, a~Nat, m.array_in s a, n.array_in s a),
                               domains: (forall u args e : u~Nat, args~List Sort, e~Nat, of_sort c m (Unin u args) (Element e),
                                         of_sort c n (Unin u args) (Element e))
-    ensures forall e1 e2 senv t : e1~List (Result Value Unknown), e2~List (Result Value Unknown), senv~List Sort, t~Term, envs_refine e1 e2
+    ensures forall e1 e2 senv t : e1~List (Result Unknown Value), e2~List (Result Unknown Value), senv~List Sort, t~Term, envs_refine e1 e2
                                   implies refines ((level Unfolding c m k).value e1 senv t) ((level Unfolding c n l).value e2 senv t)
     proof
         if k == 0
@@ -4673,7 +4699,7 @@ export lemma unfolding_more_fuel c m t v k l : c~Context, m~Model, t~Term, v~Val
 # ── In a total model every term has a value ──────────────────────────────────
 
 # Whether each of `rs` is a value of the sort in the same place of `ss`.
-fn results_of_sorts c m rs ss -> r : c~Context, m~Model, rs~List (Result Value Unknown), ss~List Sort, r~Bool
+fn results_of_sorts c m rs ss -> r : c~Context, m~Model, rs~List (Result Unknown Value), ss~List Sort, r~Bool
     match (rs, ss)
         ([], [])              -> True
         (Ok v :: rr, s :: sr) -> of_sort c m s v and results_of_sorts c m rr sr
@@ -4708,7 +4734,7 @@ lemma all_of_sort_drop c m s n xs : c~Context, m~Model, s~Sort, n~Nat, xs~List V
                     _ -> have all_of_sort_drop c m s (n - 1) rest
 
 lemma all_of_sort_nth c m s xs i : c~Context, m~Model, s~Sort, xs~List Value, i~Nat, all_of_sort c m s xs,
-                                   i < list.length xs
+                                   i < len xs
     ensures match list.head (list.drop i xs)
         Some x -> of_sort c m s x
         None   -> False
@@ -4720,15 +4746,15 @@ lemma all_of_sort_nth c m s xs i : c~Context, m~Model, s~Sort, xs~List Value, i~
                     0 -> auto
                     _ -> have all_of_sort_nth c m s rest (i - 1)
 
-lemma results_reverse c m rs ss env senv : c~Context, m~Model, rs~List (Result Value Unknown), ss~List Sort,
-                                           env~List (Result Value Unknown), senv~List Sort, results_of_sorts c m rs ss,
+lemma results_reverse c m rs ss env senv : c~Context, m~Model, rs~List (Result Unknown Value), ss~List Sort,
+                                           env~List (Result Unknown Value), senv~List Sort, results_of_sorts c m rs ss,
                                            results_of_sorts c m env senv
     ensures results_of_sorts c m (list.reverse rs ++ env) (list.reverse ss ++ senv)
     proof
         match (rs, ss)
             ([], [])           ->
-                have list.length_reverse rs
-                have list.length_reverse ss
+                have list.len_reverse rs
+                have list.len_reverse ss
             (r :: rr, s :: sr) ->
                 have list.reverse_cons_append rr r env
                 have list.reverse_cons_append sr s senv
@@ -4736,12 +4762,12 @@ lemma results_reverse c m rs ss env senv : c~Context, m~Model, rs~List (Result V
             _                  -> auto
 
 # Whether `r` is a value of sort `s`.
-fn result_of_sort c m s r -> b : c~Context, m~Model, s~Sort, r~Result Value Unknown, b~Bool
+fn result_of_sort c m s r -> b : c~Context, m~Model, s~Sort, r~Result Unknown Value, b~Bool
     match r
         Ok v  -> of_sort c m s v
         Err _ -> False
 
-lemma results_nth c m rs ss i : c~Context, m~Model, rs~List (Result Value Unknown), ss~List Sort, i~Nat,
+lemma results_nth c m rs ss i : c~Context, m~Model, rs~List (Result Unknown Value), ss~List Sort, i~Nat,
                                 results_of_sorts c m rs ss
     ensures match list.head (list.drop i ss)
         Some s ->
@@ -4757,7 +4783,7 @@ lemma results_nth c m rs ss i : c~Context, m~Model, rs~List (Result Value Unknow
                     _ -> have results_nth c m rr sr (i - 1)
             _                  -> auto
 
-lemma all_known_total c m rs ss : c~Context, m~Model, rs~List (Result Value Unknown), ss~List Sort,
+lemma all_known_total c m rs ss : c~Context, m~Model, rs~List (Result Unknown Value), ss~List Sort,
                                   results_of_sorts c m rs ss
     ensures match all_known rs
         Ok vs -> fields_of_sort c m ss vs
@@ -4777,8 +4803,8 @@ lemma fields_reverse c m ss vs acc_s acc_v : c~Context, m~Model, ss~List Sort, v
                 have list.reverse_cons_append vr v acc_v
                 have fields_reverse c m sr vr (s :: acc_s) (v :: acc_v)
             _                  ->
-                have list.length_reverse ss
-                have list.length_reverse vs
+                have list.len_reverse ss
+                have list.len_reverse vs
 
 lemma fields_nth c m ss vs j : c~Context, m~Model, ss~List Sort, vs~List Value, j~Nat, fields_of_sort c m ss vs
     ensures match list.head (list.drop j ss)
@@ -4808,7 +4834,7 @@ lemma field_sort_nth args fs j : args~List Sort, fs~List term.Field, j~Nat
                     _ -> have field_sort_nth args rest (j - 1)
 
 # The pieces of a `seq.++` whose arguments are sequences of `e`.
-lemma concat_total c m e rs ss : c~Context, m~Model, e~Sort, rs~List (Result Value Unknown), ss~List Sort,
+lemma concat_total c m e rs ss : c~Context, m~Model, e~Sort, rs~List (Result Unknown Value), ss~List Sort,
                                  results_of_sorts c m rs ss, list.all (\s -> s == Seq e) ss
     ensures match concat_all rs
         Ok xs -> all_of_sort c m e xs
@@ -4843,7 +4869,7 @@ lemma sorts_of_each sig senv ts ss : sig~Sig, senv~List Sort, ts~List Term, ss~L
 # the context whose variables have values of their sorts has a value of its
 # sort. `strict` asks totality of stores only at storable sorts, and of no
 # `lambda`, for a term that has no other (`built`: `buildable`'s test).
-lemma value_total low strict c m env senv t s : low~Lower, strict~Bool, c~Context, m~Model, env~List (Result Value Unknown), senv~List Sort,
+lemma value_total low strict c m env senv t s : low~Lower, strict~Bool, c~Context, m~Model, env~List (Result Unknown Value), senv~List Sort,
                                                 t~Term, s~Sort, results_of_sorts c m env senv,
                                                 term.sorts_ok (term.signature c) 0 senv,
                                                 term.sort_of (term.signature c) senv t == Ok s,
@@ -4889,7 +4915,7 @@ lemma value_total low strict c m env senv t s : low~Lower, strict~Bool, c~Contex
                         have list.append_nil (list.reverse vs)
                         have lambdas s vs senv xs body
 
-lemma apply_total low strict c m env senv t h args s found : low~Lower, strict~Bool, c~Context, m~Model, env~List (Result Value Unknown),
+lemma apply_total low strict c m env senv t h args s found : low~Lower, strict~Bool, c~Context, m~Model, env~List (Result Unknown Value),
                                                              senv~List Sort, t~Term, h~Head, args~List Term, s~Sort,
                                                              found~List Sort, t == App h args, results_of_sorts c m env senv,
                                                              term.sorts_ok (term.signature c) 0 senv,
@@ -4943,7 +4969,7 @@ lemma apply_total low strict c m env senv t h args s found : low~Lower, strict~B
                 match all_known rs
                     Ok vs -> have total (FunAt f vs)
 
-lemma prim_total low strict c m env senv t op args s found : low~Lower, strict~Bool, c~Context, m~Model, env~List (Result Value Unknown),
+lemma prim_total low strict c m env senv t op args s found : low~Lower, strict~Bool, c~Context, m~Model, env~List (Result Unknown Value),
                                                              senv~List Sort, t~Term, op~Op, args~List Term, s~Sort,
                                                              found~List Sort, t == App (Prim op) args,
                                                              results_of_sorts c m env senv,
@@ -4995,7 +5021,7 @@ lemma prim_total low strict c m env senv t op args s found : low~Lower, strict~B
             (SeqNth, [a, i], [Seq e, _])           ->
                 match (value low AsGiven c m env senv a, value low AsGiven c m env senv i)
                     (Ok (Sequence xs), Ok (Integer n)) ->
-                        if 0 <= n and n < list.length xs
+                        if 0 <= n and n < len xs
                             have all_of_sort_nth c m e xs n
                         else
                             have total (NthOutAt e xs n)
@@ -5003,7 +5029,7 @@ lemma prim_total low strict c m env senv t op args s found : low~Lower, strict~B
             (SeqExtract, [a, i, n], [Seq e, _, _]) ->
                 match (value low AsGiven c m env senv a, value low AsGiven c m env senv i, value low AsGiven c m env senv n)
                     (Ok (Sequence xs), Ok (Integer from), Ok (Integer count)) ->
-                        if 0 <= from and from < list.length xs and 0 < count
+                        if 0 <= from and from < len xs and 0 < count
                             have all_of_sort_drop c m e from xs
                             have all_of_sort_take c m e count (list.drop from xs)
                         else
@@ -5011,7 +5037,7 @@ lemma prim_total low strict c m env senv t op args s found : low~Lower, strict~B
                     _                                                         -> auto
             _                                      -> auto
 
-lemma values_total low strict c m env senv ts ss : low~Lower, strict~Bool, c~Context, m~Model, env~List (Result Value Unknown), senv~List Sort,
+lemma values_total low strict c m env senv ts ss : low~Lower, strict~Bool, c~Context, m~Model, env~List (Result Unknown Value), senv~List Sort,
                                                    ts~List Term, ss~List Sort, results_of_sorts c m env senv,
                                                    term.sorts_ok (term.signature c) 0 senv,
                                                    sorted_each (term.signature c) senv ts ss,
@@ -5031,7 +5057,7 @@ lemma values_total low strict c m env senv ts ss : low~Lower, strict~Bool, c~Con
                 have values_total low strict c m env senv tr sr
             _                  -> auto
 
-lemma bound_total low strict c m env senv bs ss : low~Lower, strict~Bool, c~Context, m~Model, env~List (Result Value Unknown), senv~List Sort,
+lemma bound_total low strict c m env senv bs ss : low~Lower, strict~Bool, c~Context, m~Model, env~List (Result Unknown Value), senv~List Sort,
                                                   bs~List (Name, Term), ss~List Sort, results_of_sorts c m env senv,
                                                   term.sorts_ok (term.signature c) 0 senv,
                                                   sorted_each (term.signature c) senv (term.bind_terms bs) ss,
@@ -5051,7 +5077,7 @@ lemma bound_total low strict c m env senv bs ss : low~Lower, strict~Bool, c~Cont
                 have bound_total low strict c m env senv rest sr
             _                         -> auto
 
-lemma conj_total low strict c m env senv ts ss : low~Lower, strict~Bool, c~Context, m~Model, env~List (Result Value Unknown), senv~List Sort,
+lemma conj_total low strict c m env senv ts ss : low~Lower, strict~Bool, c~Context, m~Model, env~List (Result Unknown Value), senv~List Sort,
                                                  ts~List Term, ss~List Sort, results_of_sorts c m env senv,
                                                  term.sorts_ok (term.signature c) 0 senv,
                                                  sorted_each (term.signature c) senv ts ss, list.all (\x -> x == Bool) ss,
@@ -5073,7 +5099,7 @@ lemma conj_total low strict c m env senv ts ss : low~Lower, strict~Bool, c~Conte
                 have conj_total low strict c m env senv tr sr
             _                  -> auto
 
-lemma disj_total low strict c m env senv ts ss : low~Lower, strict~Bool, c~Context, m~Model, env~List (Result Value Unknown), senv~List Sort,
+lemma disj_total low strict c m env senv ts ss : low~Lower, strict~Bool, c~Context, m~Model, env~List (Result Unknown Value), senv~List Sort,
                                                  ts~List Term, ss~List Sort, results_of_sorts c m env senv,
                                                  term.sorts_ok (term.signature c) 0 senv,
                                                  sorted_each (term.signature c) senv ts ss, list.all (\x -> x == Bool) ss,
@@ -5142,20 +5168,20 @@ lemma totals_lambda c m : c~Context, m~Model,
 # ── Every value is of its term's sort ────────────────────────────────────────
 
 # Whether `r`, if it is a value, is one of sort `s`.
-fn ok_of_sort c m s r -> b : c~Context, m~Model, s~Sort, r~Result Value Unknown, b~Bool
+fn ok_of_sort c m s r -> b : c~Context, m~Model, s~Sort, r~Result Unknown Value, b~Bool
     match r
         Ok v  -> of_sort c m s v
         Err _ -> True
 
 # Whether each of `rs` that is a value is one of the sort in the same place
 # of `ss`; an error may be anywhere.
-fn oks_of_sorts c m rs ss -> r : c~Context, m~Model, rs~List (Result Value Unknown), ss~List Sort, r~Bool
+fn oks_of_sorts c m rs ss -> r : c~Context, m~Model, rs~List (Result Unknown Value), ss~List Sort, r~Bool
     match (rs, ss)
         ([], [])           -> True
         (x :: rr, s :: sr) -> ok_of_sort c m s x and oks_of_sorts c m rr sr
         _                  -> False
 
-lemma oks_nth c m rs ss i : c~Context, m~Model, rs~List (Result Value Unknown), ss~List Sort, i~Nat, oks_of_sorts c m rs ss
+lemma oks_nth c m rs ss i : c~Context, m~Model, rs~List (Result Unknown Value), ss~List Sort, i~Nat, oks_of_sorts c m rs ss
     ensures match list.head (list.drop i ss)
         Some s ->
             match list.head (list.drop i rs)
@@ -5170,22 +5196,22 @@ lemma oks_nth c m rs ss i : c~Context, m~Model, rs~List (Result Value Unknown), 
                     _ -> have oks_nth c m rr sr (i - 1)
             _                  -> auto
 
-lemma oks_reverse c m rs ss env senv : c~Context, m~Model, rs~List (Result Value Unknown), ss~List Sort,
-                                       env~List (Result Value Unknown), senv~List Sort, oks_of_sorts c m rs ss,
+lemma oks_reverse c m rs ss env senv : c~Context, m~Model, rs~List (Result Unknown Value), ss~List Sort,
+                                       env~List (Result Unknown Value), senv~List Sort, oks_of_sorts c m rs ss,
                                        oks_of_sorts c m env senv
     ensures oks_of_sorts c m (list.reverse rs ++ env) (list.reverse ss ++ senv)
     proof
         match (rs, ss)
             ([], [])           ->
-                have list.length_reverse rs
-                have list.length_reverse ss
+                have list.len_reverse rs
+                have list.len_reverse ss
             (r :: rr, s :: sr) ->
                 have list.reverse_cons_append rr r env
                 have list.reverse_cons_append sr s senv
                 have oks_reverse c m rr sr (r :: env) (s :: senv)
             _                  -> auto
 
-lemma all_known_sorted c m rs ss : c~Context, m~Model, rs~List (Result Value Unknown), ss~List Sort, oks_of_sorts c m rs ss
+lemma all_known_sorted c m rs ss : c~Context, m~Model, rs~List (Result Unknown Value), ss~List Sort, oks_of_sorts c m rs ss
     ensures match all_known rs
         Ok vs -> fields_of_sort c m ss vs
         Err _ -> True
@@ -5195,7 +5221,7 @@ lemma all_known_sorted c m rs ss : c~Context, m~Model, rs~List (Result Value Unk
             _                  -> auto
 
 # The pieces of a `seq.++` whose arguments are sequences of `e`.
-lemma concat_sorted c m e rs ss : c~Context, m~Model, e~Sort, rs~List (Result Value Unknown), ss~List Sort,
+lemma concat_sorted c m e rs ss : c~Context, m~Model, e~Sort, rs~List (Result Unknown Value), ss~List Sort,
                                   oks_of_sorts c m rs ss, list.all (\s -> s == Seq e) ss
     ensures match concat_all rs
         Ok xs -> all_of_sort c m e xs
@@ -5218,11 +5244,11 @@ lemma concat_sorted c m e rs ss : c~Context, m~Model, e~Sort, rs~List (Result Va
 # its items), is an `Integer` the model gave for a division by zero (an
 # `Int` by `div_zero`'s and `mod_zero`'s types), or is another answer of the
 # model, which `given` and `given_array` check against the sort asked.
-lemma value_sorted low mode c m env senv t s : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown), senv~List Sort,
+lemma value_sorted low mode c m env senv t s : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value), senv~List Sort,
                                                t~Term, s~Sort, oks_of_sorts c m env senv,
                                                term.sorts_ok (term.signature c) 0 senv,
                                                term.sort_of (term.signature c) senv t == Ok s,
-                                               lows: (forall e2 s2 u r : e2~List (Result Value Unknown), s2~List Sort, u~Term, r~Sort,
+                                               lows: (forall e2 s2 u r : e2~List (Result Unknown Value), s2~List Sort, u~Term, r~Sort,
                                                       oks_of_sorts c m e2 s2, term.sorts_ok (term.signature c) 0 s2, term.sort_of (term.signature c) s2 u == Ok r,
                                                       mode == Unfolding implies ok_of_sort c m r (low.value e2 s2 u))
     ensures ok_of_sort c m s (value low mode c m env senv t)
@@ -5250,14 +5276,14 @@ lemma value_sorted low mode c m env senv t s : low~Lower, mode~Mode, c~Context, 
             Lam x xs body  ->
                 have term.sort_of_lam sig senv x xs body
 
-lemma apply_sorted low mode c m env senv t h args s found : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma apply_sorted low mode c m env senv t h args s found : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                                             senv~List Sort, t~Term, h~Head, args~List Term, s~Sort,
                                                             found~List Sort, t == App h args, oks_of_sorts c m env senv,
                                                             term.sorts_ok (term.signature c) 0 senv,
                                                             term.sort_of (term.signature c) senv t == Ok s,
                                                             term.sorts_of (term.signature c) senv args == Ok found,
                                                             term.apply_sort (term.signature c) h found == Ok s,
-                                                            lows: (forall e2 s2 u r : e2~List (Result Value Unknown), s2~List Sort, u~Term, r~Sort,
+                                                            lows: (forall e2 s2 u r : e2~List (Result Unknown Value), s2~List Sort, u~Term, r~Sort,
                                                                    oks_of_sorts c m e2 s2, term.sorts_ok (term.signature c) 0 s2, term.sort_of (term.signature c) s2 u == Ok r,
                                                                    mode == Unfolding implies ok_of_sort c m r (low.value e2 s2 u))
     ensures ok_of_sort c m s (apply low mode c m env senv t h args)
@@ -5306,7 +5332,7 @@ lemma apply_sorted low mode c m env senv t h args s found : low~Lower, mode~Mode
                         if unfolds d then have lows (list.reverse rs) (term.binder_env d.params) d.body d.result else auto
                     _                   -> auto
 
-lemma prim_sorted low mode c m env senv t op args s found : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma prim_sorted low mode c m env senv t op args s found : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                                             senv~List Sort, t~Term, op~Op, args~List Term, s~Sort,
                                                             found~List Sort, t == App (Prim op) args,
                                                             oks_of_sorts c m env senv,
@@ -5315,7 +5341,7 @@ lemma prim_sorted low mode c m env senv t op args s found : low~Lower, mode~Mode
                                                             sorted_each (term.signature c) senv args found,
                                                             term.sorts_ok (term.signature c) 0 found,
                                                             term.apply_sort (term.signature c) (Prim op) found == Ok s,
-                                                            lows: (forall e2 s2 u r : e2~List (Result Value Unknown), s2~List Sort, u~Term, r~Sort,
+                                                            lows: (forall e2 s2 u r : e2~List (Result Unknown Value), s2~List Sort, u~Term, r~Sort,
                                                                    oks_of_sorts c m e2 s2, term.sorts_ok (term.signature c) 0 s2, term.sort_of (term.signature c) s2 u == Ok r,
                                                                    mode == Unfolding implies ok_of_sort c m r (low.value e2 s2 u))
     ensures ok_of_sort c m s (prim low mode c m env senv t op args)
@@ -5328,7 +5354,7 @@ lemma prim_sorted low mode c m env senv t op args s found : low~Lower, mode~Mode
             (SeqNth, [a, i], [Seq e, _])           ->
                 match (value low mode c m env senv a, value low mode c m env senv i)
                     (Ok (Sequence xs), Ok (Integer n)) ->
-                        if 0 <= n and n < list.length xs
+                        if 0 <= n and n < len xs
                             have all_of_sort_nth c m e xs n
                         else
                             auto
@@ -5336,7 +5362,7 @@ lemma prim_sorted low mode c m env senv t op args s found : low~Lower, mode~Mode
             (SeqExtract, [a, i, n], [Seq e, _, _]) ->
                 match (value low mode c m env senv a, value low mode c m env senv i, value low mode c m env senv n)
                     (Ok (Sequence xs), Ok (Integer from), Ok (Integer count)) ->
-                        if 0 <= from and from < list.length xs and 0 < count
+                        if 0 <= from and from < len xs and 0 < count
                             have all_of_sort_drop c m e from xs
                             have all_of_sort_take c m e count (list.drop from xs)
                         else
@@ -5344,11 +5370,11 @@ lemma prim_sorted low mode c m env senv t op args s found : low~Lower, mode~Mode
                     _                                                         -> auto
             _                                      -> auto
 
-lemma values_sorted low mode c m env senv ts ss : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown), senv~List Sort,
+lemma values_sorted low mode c m env senv ts ss : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value), senv~List Sort,
                                                   ts~List Term, ss~List Sort, oks_of_sorts c m env senv,
                                                   term.sorts_ok (term.signature c) 0 senv,
                                                   sorted_each (term.signature c) senv ts ss,
-                                                  lows: (forall e2 s2 u r : e2~List (Result Value Unknown), s2~List Sort, u~Term, r~Sort,
+                                                  lows: (forall e2 s2 u r : e2~List (Result Unknown Value), s2~List Sort, u~Term, r~Sort,
                                                          oks_of_sorts c m e2 s2, term.sorts_ok (term.signature c) 0 s2, term.sort_of (term.signature c) s2 u == Ok r,
                                                          mode == Unfolding implies ok_of_sort c m r (low.value e2 s2 u))
     ensures oks_of_sorts c m (values low mode c m env senv ts) ss
@@ -5359,11 +5385,11 @@ lemma values_sorted low mode c m env senv ts ss : low~Lower, mode~Mode, c~Contex
                 have values_sorted low mode c m env senv tr sr
             _                  -> auto
 
-lemma bound_sorted low mode c m env senv bs ss : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown), senv~List Sort,
+lemma bound_sorted low mode c m env senv bs ss : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value), senv~List Sort,
                                                  bs~List (Name, Term), ss~List Sort, oks_of_sorts c m env senv,
                                                  term.sorts_ok (term.signature c) 0 senv,
                                                  sorted_each (term.signature c) senv (term.bind_terms bs) ss,
-                                                 lows: (forall e2 s2 u r : e2~List (Result Value Unknown), s2~List Sort, u~Term, r~Sort,
+                                                 lows: (forall e2 s2 u r : e2~List (Result Unknown Value), s2~List Sort, u~Term, r~Sort,
                                                         oks_of_sorts c m e2 s2, term.sorts_ok (term.signature c) 0 s2, term.sort_of (term.signature c) s2 u == Ok r,
                                                         mode == Unfolding implies ok_of_sort c m r (low.value e2 s2 u))
     ensures oks_of_sorts c m (bound low mode c m env senv bs) ss
@@ -5377,7 +5403,7 @@ lemma bound_sorted low mode c m env senv bs ss : low~Lower, mode~Mode, c~Context
 # Unfolding at `k` levels gives, where it gives a value, one of the term's
 # sort: a definition's body has its result sort (`term.def_of_context`).
 lemma levels_sorted c m k : c~Context, m~Model, k~Nat
-    ensures forall e2 s2 u r : e2~List (Result Value Unknown), s2~List Sort, u~Term, r~Sort,
+    ensures forall e2 s2 u r : e2~List (Result Unknown Value), s2~List Sort, u~Term, r~Sort,
                                oks_of_sorts c m e2 s2 and term.sorts_ok (term.signature c) 0 s2
                                and term.sort_of (term.signature c) s2 u == Ok r
                                implies ok_of_sort c m r ((level Unfolding c m k).value e2 s2 u)
@@ -5410,7 +5436,7 @@ export lemma eval_constructed c m t d args v : c~Context, m~Model, t~Term, d~Nat
     ensures match v
         Constructed k fs ->
             match term.ctor (term.signature c) d k
-                Some con -> list.length fs == list.length con.fields
+                Some con -> len fs == len con.fields
                 None     -> False
         _                -> False
     proof
@@ -5420,20 +5446,20 @@ export lemma eval_constructed c m t d args v : c~Context, m~Model, t~Term, d~Nat
                 match term.ctor (term.signature c) d k
                     Some con ->
                         have fields_length c m (list.map (term.instantiate args) (term.field_sorts con.fields)) fs
-                        have list.length_map (term.instantiate args) (term.field_sorts con.fields)
+                        have list.len_map (term.instantiate args) (term.field_sorts con.fields)
                         have field_sorts_length con.fields
                     None     -> auto
             _                -> auto
 
 lemma fields_length c m ss vs : c~Context, m~Model, ss~List Sort, vs~List Value, fields_of_sort c m ss vs
-    ensures list.length vs == list.length ss
+    ensures len vs == len ss
     proof
         match (ss, vs)
             (_ :: sr, _ :: vr) -> have fields_length c m sr vr
             _                  -> auto
 
 lemma field_sorts_length fs : fs~List term.Field
-    ensures list.length (term.field_sorts fs) == list.length fs
+    ensures len (term.field_sorts fs) == len fs
     proof
         match fs
             []        -> auto
@@ -5515,14 +5541,14 @@ export lemma sel_meaning c m d k j a w : c~Context, m~Model, d~Nat, k~Nat, j~Nat
 # One step of evaluating a constructor's application, a tester's and a
 # selector's (at its own constructor's value), for any `low`.
 lemma con_apply low mode c m env senv t d k args xs : low~Lower, mode~Mode, c~Context, m~Model,
-                                                      env~List (Result Value Unknown), senv~List Sort, t~Term, d~Nat,
+                                                      env~List (Result Unknown Value), senv~List Sort, t~Term, d~Nat,
                                                       k~Nat, args~List Sort, xs~List Term
     ensures apply low mode c m env senv t (Con d k args) xs
         == match all_known (values low mode c m env senv xs)
             Ok vs -> Ok (Constructed k vs)
             Err e -> Err e
 
-lemma is_apply low mode c m env senv t d l a : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Value Unknown),
+lemma is_apply low mode c m env senv t d l a : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                                senv~List Sort, t~Term, d~Nat, l~Nat, a~Term
     ensures apply low mode c m env senv t (Is d l) [a]
         == match value low mode c m env senv a
@@ -5531,7 +5557,7 @@ lemma is_apply low mode c m env senv t d l a : low~Lower, mode~Mode, c~Context, 
             Err e                -> Err e
 
 lemma sel_apply low mode c m env senv t d k j a : low~Lower, mode~Mode, c~Context, m~Model,
-                                                  env~List (Result Value Unknown), senv~List Sort, t~Term, d~Nat, k~Nat,
+                                                  env~List (Result Unknown Value), senv~List Sort, t~Term, d~Nat, k~Nat,
                                                   j~Nat, a~Term
     ensures match value low mode c m env senv a
         Ok (Constructed l fs) ->
@@ -5544,7 +5570,7 @@ lemma sel_apply low mode c m env senv t d k j a : low~Lower, mode~Mode, c~Contex
         Err e                 -> apply low mode c m env senv t (Sel d k j) [a] == Err e
 
 # Results `all_known` gives values of: those values.
-lemma all_known_oks rs vs : rs~List (Result Value Unknown), vs~List Value, all_known rs == Ok vs
+lemma all_known_oks rs vs : rs~List (Result Unknown Value), vs~List Value, all_known rs == Ok vs
     ensures rs == list.map (\v -> Ok v) vs
     proof
         match rs
@@ -5567,28 +5593,28 @@ export lemma has_value_def c m t : c~Context, m~Model, t~Term
 # The parameters of a binder list, `Var (k - 1)` … `Var 0`, have its sorts,
 # in order.
 lemma params_sorted sig ss e : sig~Sig, ss~List Sort, e~List Sort
-    ensures term.sorts_of sig (list.reverse ss ++ e) (params_from (list.length ss)) == Ok ss
+    ensures term.sorts_of sig (list.reverse ss ++ e) (params_from (len ss)) == Ok ss
     proof
         match ss
             []        -> have term.sorts_of_nil sig e
             x :: rest ->
                 let env = list.reverse rest ++ (x :: e)
                 have list.reverse_cons_append rest x e
-                have list.length_reverse rest
+                have list.len_reverse rest
                 have list.drop_append (list.reverse rest) (x :: e)
-                have term.sort_of_var sig env (list.length rest)
+                have term.sort_of_var sig env (len rest)
                 have params_sorted sig rest (x :: e)
-                have term.sorts_of_cons sig env (Var (list.length rest)) (params_from (list.length rest))
+                have term.sorts_of_cons sig env (Var (len rest)) (params_from (len rest))
 
 # The equation of a definition of `c` is well-sorted in `c`: `holds_at`
 # asks it at values, and is false of an axiom that isn't.
-export lemma definition_axiom_ok c n d : c~Context, n~Nat, d~Def, list.contains (term.defs c) (n, d)
+export lemma definition_axiom_ok c n d : c~Context, n~Nat, d~Def, contains (term.defs c) (n, d)
     ensures term.axiom_ok c (definition_axiom n d)
     proof
         let sig = term.signature c
         let env = term.binder_env d.params
         let ss = term.var_sorts d.params
-        let ps = params_from (list.length d.params)
+        let ps = params_from (len d.params)
         let lhs = App (Fun n) ps
         have term.def_of_context c n d
         have term.def_ok_def c n d
@@ -5610,7 +5636,7 @@ export lemma definition_axiom_ok c n d : c~Context, n~Nat, d~Def, list.contains 
 
 # Every definition's equation is an axiom of the context, all at once.
 export lemma definitions_ok c : c~Context
-    ensures forall n d : n~Nat, d~Def, list.contains (term.defs c) (n, d), term.axiom_ok c (definition_axiom n d)
+    ensures forall n d : n~Nat, d~Def, contains (term.defs c) (n, d), term.axiom_ok c (definition_axiom n d)
     proof
         have definition_axiom_ok c n d
 
@@ -5699,23 +5725,23 @@ lemma read_value_bytes v rest : v~Value, rest~List Nat
                 else
                     have read_nat_bytes (0 - n) rest
             Sequence xs      ->
-                have list.append_assoc (nat_bytes (list.length xs)) (values_bytes xs) rest
-                have read_nat_bytes (list.length xs) (values_bytes xs ++ rest)
+                have list.append_assoc (nat_bytes (len xs)) (values_bytes xs) rest
+                have read_nat_bytes (len xs) (values_bytes xs ++ rest)
                 have read_values_bytes xs rest
             Constructed k fs ->
-                have list.append_assoc (nat_bytes (list.length fs)) (values_bytes fs) rest
-                have list.append_assoc (nat_bytes k) (nat_bytes (list.length fs) ++ values_bytes fs) rest
+                have list.append_assoc (nat_bytes (len fs)) (values_bytes fs) rest
+                have list.append_assoc (nat_bytes k) (nat_bytes (len fs) ++ values_bytes fs) rest
                 let tail = values_bytes fs ++ rest
-                let after = nat_bytes (list.length fs) ++ tail
-                have list.append_assoc (nat_bytes k) (nat_bytes (list.length fs)) (values_bytes fs)
+                let after = nat_bytes (len fs) ++ tail
+                have list.append_assoc (nat_bytes k) (nat_bytes (len fs)) (values_bytes fs)
                 have read_nat_bytes k after
-                have read_nat_bytes (list.length fs) tail
+                have read_nat_bytes (len fs) tail
                 have read_values_bytes fs rest
             Element n        -> have read_nat_bytes n rest
             ArrayElem k      -> have read_nat_bytes k rest
 
 lemma read_values_bytes vs rest : vs~List Value, rest~List Nat
-    ensures read_values (list.length vs) (values_bytes vs ++ rest) == Some (vs, rest)
+    ensures read_values (len vs) (values_bytes vs ++ rest) == Some (vs, rest)
     proof
         decreasing values_size vs
         match vs
@@ -5726,7 +5752,7 @@ lemma read_values_bytes vs rest : vs~List Value, rest~List Nat
                 have read_values_bytes more rest
 
 lemma read_stores_bytes st rest : st~List (Value, Value), rest~List Nat
-    ensures read_stores (list.length st) (stores_bytes st ++ rest) == Some (st, rest)
+    ensures read_stores (len st) (stores_bytes st ++ rest) == Some (st, rest)
     proof
         match st
             []             -> auto
@@ -5743,10 +5769,10 @@ lemma read_form_bytes f : f~Form
     ensures read_form (form_bytes f) == Some (f, [])
     proof
         let after = stores_bytes f.stores
-        have list.append_assoc (value_bytes f.base) (nat_bytes (list.length f.stores)) after
+        have list.append_assoc (value_bytes f.base) (nat_bytes (len f.stores)) after
         have list.append_nil after
-        have read_value_bytes f.base (nat_bytes (list.length f.stores) ++ after)
-        have read_nat_bytes (list.length f.stores) after
+        have read_value_bytes f.base (nat_bytes (len f.stores) ++ after)
+        have read_nat_bytes (len f.stores) after
         have read_stores_bytes f.stores []
 
 lemma bytes_small_append xs ys : xs~List Nat, ys~List Nat, list.all (\d -> d < 256) xs, list.all (\d -> d < 256) ys
@@ -5770,15 +5796,15 @@ lemma value_bytes_small v : v~Value
             Truth _          -> auto
             Integer n        -> if n >= 0 then have nat_bytes_small n else have nat_bytes_small (0 - n)
             Sequence xs      ->
-                have nat_bytes_small (list.length xs)
+                have nat_bytes_small (len xs)
                 have values_bytes_small xs
-                have bytes_small_append (nat_bytes (list.length xs)) (values_bytes xs)
+                have bytes_small_append (nat_bytes (len xs)) (values_bytes xs)
             Constructed k fs ->
                 have nat_bytes_small k
-                have nat_bytes_small (list.length fs)
+                have nat_bytes_small (len fs)
                 have values_bytes_small fs
-                have bytes_small_append (nat_bytes k) (nat_bytes (list.length fs))
-                have bytes_small_append (nat_bytes k ++ nat_bytes (list.length fs)) (values_bytes fs)
+                have bytes_small_append (nat_bytes k) (nat_bytes (len fs))
+                have bytes_small_append (nat_bytes k ++ nat_bytes (len fs)) (values_bytes fs)
             Element n        -> have nat_bytes_small n
             ArrayElem k      -> have nat_bytes_small k
 
@@ -5809,10 +5835,10 @@ lemma form_bytes_small f : f~Form
     ensures list.all (\d -> d < 256) (form_bytes f)
     proof
         have value_bytes_small f.base
-        have nat_bytes_small (list.length f.stores)
+        have nat_bytes_small (len f.stores)
         have stores_bytes_small f.stores
-        have bytes_small_append (value_bytes f.base) (nat_bytes (list.length f.stores))
-        have bytes_small_append (value_bytes f.base ++ nat_bytes (list.length f.stores)) (stores_bytes f.stores)
+        have bytes_small_append (value_bytes f.base) (nat_bytes (len f.stores))
+        have bytes_small_append (value_bytes f.base ++ nat_bytes (len f.stores)) (stores_bytes f.stores)
 
 lemma digits_acc n acc : n~Nat, acc~List Nat
     ensures digits_of n acc == digits_of n [] ++ acc
@@ -5893,14 +5919,14 @@ lemma inner_below v es acc : v~Value, es~List Nat, acc~Nat, acc >= 1
         decreasing value_size v
         match v
             Sequence xs      ->
-                let head = 2 :: nat_bytes (list.length xs)
+                let head = 2 :: nat_bytes (len xs)
                 have value_bytes v == head ++ values_bytes xs
                 have list.append_assoc head (values_bytes xs) es
                 have number_append head (values_bytes xs ++ es) acc
                 have number_at_least head acc
                 have all_inner_below xs es (number_of head acc)
             Constructed k fs ->
-                let head = 3 :: nat_bytes k ++ nat_bytes (list.length fs)
+                let head = 3 :: nat_bytes k ++ nat_bytes (len fs)
                 have list.append_assoc head (values_bytes fs) es
                 have number_append head (values_bytes fs ++ es) acc
                 have number_at_least head acc
@@ -5953,7 +5979,7 @@ lemma stores_inner_below st es acc : st~List (Value, Value), es~List Nat, acc~Na
 lemma form_below f : f~Form
     ensures arrays_below f.base (code f) and stores_below f.stores (code f)
     proof
-        let n = nat_bytes (list.length f.stores)
+        let n = nat_bytes (len f.stores)
         let st = stores_bytes f.stores
         have list.append_assoc (value_bytes f.base) n st
         have inner_below f.base (n ++ st) 1
@@ -6108,7 +6134,7 @@ lemma sorted_after e rest : e~Value, rest~List Value, list.sorted_by before (e :
                         have sorted_after f more
 
 lemma after_absent p es : p~Value, es~List Value, list.all (\x -> before p x) es
-    ensures not (list.contains es p)
+    ensures not (contains es p)
     proof
         match es
             []        -> auto
@@ -6117,7 +6143,7 @@ lemma after_absent p es : p~Value, es~List Value, list.all (\x -> before p x) es
                 have after_absent p rest
 
 lemma listed_absent es st base a j : es~List Value, st~List (Value, Value), base~Value, a~Value, j~Value,
-                                     not (list.contains es j)
+                                     not (contains es j)
     ensures read_stores_at (listed_stores es st base a) a j == a
     proof
         match es
@@ -6125,7 +6151,7 @@ lemma listed_absent es st base a j : es~List Value, st~List (Value, Value), base
             _ :: rest -> have listed_absent rest st base a j
 
 lemma listed_read es st base a j : es~List Value, st~List (Value, Value), base~Value, a~Value, j~Value,
-                                   list.sorted_by before es, list.contains es j
+                                   list.sorted_by before es, contains es j
     ensures read_stores_at (listed_stores es st base a) a j == read_stores_at st base j
     proof
         match es
@@ -6185,7 +6211,7 @@ lemma listed_sorted sig dom i es : sig~Sig, dom~(Nat -> List Sort -> Domain), i~
 # at an index sort that isn't listed, else one of the listed ones.
 fn indexed sig dom i j -> r : sig~Sig, dom~(Nat -> List Sort -> Domain), i~Sort, j~Value, r~Bool
     match index_kind sig dom i
-        Listed es -> list.contains es j
+        Listed es -> contains es j
         _         -> True
 
 lemma normalize_ok sig dom i base stores f j : sig~Sig, dom~(Nat -> List Sort -> Domain), i~Sort, base~Value,
@@ -6204,7 +6230,7 @@ lemma normalize_ok sig dom i base stores f j : sig~Sig, dom~(Nat -> List Sort ->
                         have listed_canonical others stores base a
                         have after_absent first others
                         have listed_absent others stores base a first
-                        if list.contains others j then have listed_read others stores base a j else auto
+                        if contains others j then have listed_read others stores base a j else auto
                     []              -> auto
             Unbounded ->
                 have sorted_sort stores
@@ -6214,7 +6240,7 @@ lemma normalize_ok sig dom i base stores f j : sig~Sig, dom~(Nat -> List Sort ->
             Opaque    -> auto
 
 lemma elements_has k count n : k~Nat, count~Nat, n~Nat, k <= n, n < k + count
-    ensures list.contains (elements_from k count) (Element n)
+    ensures contains (elements_from k count) (Element n)
     proof
         decreasing count
         if n == k then auto else have elements_has (k + 1) (count - 1) n
@@ -6234,7 +6260,7 @@ lemma index_indexed c m i j : c~Context, m~Model, i~Sort, j~Value, of_sort c m i
 # one of their indices, and `first_difference` finds such an index.
 
 lemma first_difference_finds sa sb base is j : sa~List (Value, Value), sb~List (Value, Value), base~Value, is~List Value,
-                                               j~Value, list.contains is j,
+                                               j~Value, contains is j,
                                                read_stores_at sa base j != read_stores_at sb base j
     ensures read_stores_at sa base (first_difference sa sb base is) != read_stores_at sb base (first_difference sa sb base is)
     proof
@@ -6270,7 +6296,7 @@ fn diff_key sa sb -> d : sa~List (Value, Value), sb~List (Value, Value), d~Value
         ([], (k, _) :: _)            -> k
         ([], [])                     -> Truth False
 
-lemma after_has_not j st d : j~Value, st~List (Value, Value), d~Value, all_after j st, list.contains (list.keys st) d
+lemma after_has_not j st d : j~Value, st~List (Value, Value), d~Value, all_after j st, contains (list.keys st) d
     ensures d != j
     proof
         match st
@@ -6282,7 +6308,7 @@ lemma after_has_not j st d : j~Value, st~List (Value, Value), d~Value, all_after
 lemma diff_key_differs sa sb base : sa~List (Value, Value), sb~List (Value, Value), base~Value,
                                     sorted_stores sa, sorted_stores sb, no_store_of base sa, no_store_of base sb, sa != sb
     ensures read_stores_at sa base (diff_key sa sb) != read_stores_at sb base (diff_key sa sb)
-        and list.contains (list.keys sa ++ list.keys sb) (diff_key sa sb)
+        and contains (list.keys sa ++ list.keys sb) (diff_key sa sb)
     proof
         match (sa, sb)
             ((j, x) :: ra, (k, y) :: rb) ->
@@ -6299,7 +6325,7 @@ lemma diff_key_differs sa sb base : sa~List (Value, Value), sb~List (Value, Valu
                         have diff_key_differs ra rb base
                         have list.contains_append (list.keys ra) (list.keys rb) d
                         have list.contains_append (list.keys sa) (list.keys sb) d
-                        if list.contains (list.keys ra) d then have after_has_not j ra d else have after_has_not k rb d
+                        if contains (list.keys ra) d then have after_has_not j ra d else have after_has_not k rb d
                 else if before j k
                     have after_absent_store j k rb base
                     have list.contains_append (list.keys sa) (list.keys sb) j
@@ -6336,7 +6362,7 @@ lemma const_normal_in sig dom i w v : sig~Sig, dom~(Nat -> List Sort -> Domain),
     proof
         have decode_code (Form v [])
 
-lemma read_absent st b i : st~List (Value, Value), b~Value, i~Value, not (list.contains (list.keys st) i)
+lemma read_absent st b i : st~List (Value, Value), b~Value, i~Value, not (contains (list.keys st) i)
     ensures read_stores_at st b i == b
     proof
         match st
@@ -6347,7 +6373,7 @@ lemma read_absent st b i : st~List (Value, Value), b~Value, i~Value, not (list.c
 # store elsewhere.
 lemma sums_read sa sb ba bb is st i x y : sa~List (Value, Value), sb~List (Value, Value), ba~Value, bb~Value, is~List Value,
                                           st~List (Value, Value), i~Value, x~Int, y~Int, ba == Integer x, bb == Integer y,
-                                          sums_at sa sb ba bb is == Some st, list.contains is i
+                                          sums_at sa sb ba bb is == Some st, contains is i
     ensures match (read_stores_at sa ba i, read_stores_at sb bb i)
         (Integer p, Integer q) -> read_stores_at st (Integer (x + y)) i == Integer (p + q)
         _                      -> False
@@ -6361,7 +6387,7 @@ lemma sums_read sa sb ba bb is st i x y : sa~List (Value, Value), sb~List (Value
 
 lemma sums_elsewhere sa sb ba bb is st i x y : sa~List (Value, Value), sb~List (Value, Value), ba~Value, bb~Value,
                                                is~List Value, st~List (Value, Value), i~Value, x~Int, y~Int,
-                                               sums_at sa sb ba bb is == Some st, not (list.contains is i)
+                                               sums_at sa sb ba bb is == Some st, not (contains is i)
     ensures read_stores_at st (Integer (x + y)) i == Integer (x + y)
     proof
         match is
@@ -6394,7 +6420,7 @@ lemma normal_sum_read sig dom ix w a b l i : sig~Sig, dom~(Nat -> List Sort -> D
                                         have normal_select b i == Some (read_stores_at g.stores g.base i)
                                         have normalize_ok sig dom ix (Integer (x + y)) st h i
                                         have list.contains_append (list.keys f.stores) (list.keys g.stores) i
-                                        if list.contains is i
+                                        if contains is i
                                             have sums_read f.stores g.stores f.base g.base is st i x y
                                         else
                                             have sums_elsewhere f.stores g.stores f.base g.base is st i x y
@@ -6747,35 +6773,35 @@ lemma normal_sum_in sig dom ix a b l : sig~Sig, dom~(Nat -> List Sort -> Domain)
 
 # Two different normal forms read differently where `normal_differ` looks.
 
-lemma max_int_above used n : used~List Value, n~Int, list.contains used (Integer n)
+lemma max_int_above used n : used~List Value, n~Int, contains used (Integer n)
     ensures n <= max_int used
     proof
         match used
             []        -> auto
             _ :: rest -> if list.head used == Some (Integer n) then auto else have max_int_above rest n
 
-lemma max_element_above used n : used~List Value, n~Nat, list.contains used (Element n)
+lemma max_element_above used n : used~List Value, n~Nat, contains used (Element n)
     ensures n <= max_element used
     proof
         match used
             []        -> auto
             _ :: rest -> if list.head used == Some (Element n) then auto else have max_element_above rest n
 
-lemma max_length_above used xs : used~List Value, xs~List Value, list.contains used (Sequence xs)
-    ensures list.length xs <= max_length used
+lemma max_length_above used xs : used~List Value, xs~List Value, contains used (Sequence xs)
+    ensures len xs <= max_length used
     proof
         match used
             []        -> auto
             _ :: rest -> if list.head used == Some (Sequence xs) then auto else have max_length_above rest xs
 
 lemma length_repeat n x : n~Nat, x~Value
-    ensures list.length (repeat n x) == n
+    ensures len (repeat n x) == n
     proof
         decreasing n
         if n == 0 then auto else have length_repeat (n - 1) x
 
-lemma bases_has used k f : used~List Value, k~Nat, f~Form, list.contains used (ArrayElem k), decode k == Some f
-    ensures list.contains (bases used) f.base
+lemma bases_has used k f : used~List Value, k~Nat, f~Form, contains used (ArrayElem k), decode k == Some f
+    ensures contains (bases used) f.base
     proof
         match used
             []        -> auto
@@ -6793,14 +6819,14 @@ lemma bases_has used k f : used~List Value, k~Nat, f~Form, list.contains used (A
 # At an unbounded index sort, `fresh` gives a value none of `used` is.
 lemma fresh_new sig dom s used : sig~Sig, dom~(Nat -> List Sort -> Domain), s~Sort, used~List Value, unbounded sig dom s
     ensures match fresh sig s used
-        Some v -> not (list.contains used v)
+        Some v -> not (contains used v)
         None   -> False
     proof
         match s
             Int      ->
-                if list.contains used (Integer (1 + max_int used)) then have max_int_above used (1 + max_int used) else auto
+                if contains used (Integer (1 + max_int used)) then have max_int_above used (1 + max_int used) else auto
             Unin _ _ ->
-                if list.contains used (Element (1 + max_element used))
+                if contains used (Element (1 + max_element used))
                     have max_element_above used (1 + max_element used)
                 else
                     auto
@@ -6809,7 +6835,7 @@ lemma fresh_new sig dom s used : sig~Sig, dom~(Nat -> List Sort -> Domain), s~So
                     Some d ->
                         let xs = repeat (1 + max_length used) d
                         have length_repeat (1 + max_length used) d
-                        if list.contains used (Sequence xs) then have max_length_above used xs else auto
+                        if contains used (Sequence xs) then have max_length_above used xs else auto
                     None   -> auto
             Arr _ w  ->
                 have fresh_new sig dom w (bases used)
@@ -6817,14 +6843,14 @@ lemma fresh_new sig dom s used : sig~Sig, dom~(Nat -> List Sort -> Domain), s~So
                     Some b ->
                         let k = code (Form b [])
                         have decode_code (Form b [])
-                        if list.contains used (ArrayElem k) then have bases_has used k (Form b []) else auto
+                        if contains used (ArrayElem k) then have bases_has used k (Form b []) else auto
             _        -> auto
 
 lemma kind_unbounded sig dom i : sig~Sig, dom~(Nat -> List Sort -> Domain), i~Sort, index_kind sig dom i == Unbounded
     ensures unbounded sig dom i
 
-lemma all_listed_keys es st j : es~List Value, st~List (Value, Value), j~Value, all_listed es st, not (list.contains es j)
-    ensures not (list.contains (list.keys st) j)
+lemma all_listed_keys es st j : es~List Value, st~List (Value, Value), j~Value, all_listed es st, not (contains es j)
+    ensures not (contains (list.keys st) j)
     proof
         match st
             []        -> auto
@@ -6843,7 +6869,7 @@ lemma listed_nonempty sig dom i es : sig~Sig, dom~(Nat -> List Sort -> Domain), 
 
 # A canonical form at a listed sort stores nothing at the first element.
 lemma listed_first_base others st base first : others~List Value, st~List (Value, Value), base~Value, first~Value,
-                                               st == [] or all_listed others st, not (list.contains others first)
+                                               st == [] or all_listed others st, not (contains others first)
     ensures read_stores_at st base first == base
     proof
         if st == []
@@ -7065,9 +7091,9 @@ lemma fresh_sorted c m s used : c~Context, m~Model, s~Sort, used~List Value, ter
             _        -> auto
 
 lemma first_difference_in sa sb base is j : sa~List (Value, Value), sb~List (Value, Value), base~Value, is~List Value,
-                                            j~Value, list.contains is j,
+                                            j~Value, contains is j,
                                             read_stores_at sa base j != read_stores_at sb base j
-    ensures list.contains is (first_difference sa sb base is)
+    ensures contains is (first_difference sa sb base is)
     proof
         match is
             []        -> auto
@@ -7078,7 +7104,7 @@ lemma first_difference_in sa sb base is j : sa~List (Value, Value), sb~List (Val
                     have first_difference_in sa sb base rest j
 
 lemma contains_normal sig dom s xs v b : sig~Sig, dom~(Nat -> List Sort -> Domain), s~Sort, xs~List Value, v~Value,
-                                         b~Nat, normal_values sig dom s xs b, list.contains xs v
+                                         b~Nat, normal_values sig dom s xs b, contains xs v
     ensures normal_value sig dom s v b
     proof
         match xs
@@ -7364,7 +7390,11 @@ export lemma normal_sum_total c m s a b : c~Context, m~Model, s~Sort, a~Nat, b~N
                                     have index_of (Arr ix Int) == Some ix
                                     have normal_sum sig dom (Arr ix Int) a b == numbered (normalize sig dom ix (Integer (x + y)) st)
                                     match normalize sig dom ix (Integer (x + y)) st
-                                        Some h -> have normal_sum_in sig dom ix a b (code h)
+                                        Some h ->
+                                            have normal_sum sig dom (Arr ix Int) a b == Some (code h)
+                                            have normal_sum_in sig dom ix a b (code h)
+                                            have n.sum s a b == Some (code h)
+                                            have n.array_in s (code h)
                 else
                     auto
             _          -> auto
@@ -7494,7 +7524,7 @@ lemma base_same c m : c~Context, m~Model
 # terminating), and `Err IllSorted` if `f` is no definition or `vs` aren't
 # of those sorts. That a call of `f` evaluated at fuel `k + 1` gives this
 # value at level `k` is step (4)'s to state.
-export fn unfolded c m f vs k -> r : c~Context, m~Model, f~Nat, vs~List Value, k~Nat, r~Result Value Unknown
+export fn unfolded c m f vs k -> r : c~Context, m~Model, f~Nat, vs~List Value, k~Nat, r~Result Unknown Value
     match definition (term.defs c) f
         Some d ->
             let n = completed_base c m
@@ -7512,7 +7542,7 @@ export transparent fn unfolds_within c m f vs k -> r : c~Context, m~Model, f~Nat
         Ok _  -> True
         Err _ -> False
 
-lemma envs_refine_self e : e~List (Result Value Unknown)
+lemma envs_refine_self e : e~List (Result Unknown Value)
     ensures envs_refine e e
     proof
         match e
@@ -7592,14 +7622,14 @@ lemma args_bound c m d vs : c~Context, m~Model, d~Def, vs~List Value, fields_of_
         have oks_reversed c m (list.map (\v -> Ok v) vs) (term.var_sorts d.params)
         have term.binder_env_def d.params
 
-lemma oks_reversed c m rs ss : c~Context, m~Model, rs~List (Result Value Unknown), ss~List Sort, oks_of_sorts c m rs ss
+lemma oks_reversed c m rs ss : c~Context, m~Model, rs~List (Result Unknown Value), ss~List Sort, oks_of_sorts c m rs ss
     ensures oks_of_sorts c m (list.reverse rs) (list.reverse ss)
     proof
         have oks_reverse c m rs ss [] []
         have list.append_nil (list.reverse rs)
         have list.append_nil (list.reverse ss)
 
-lemma definition_keys ds f : ds~List (Nat, Def), f~Nat, not (list.contains (list.keys ds) f)
+lemma definition_keys ds f : ds~List (Nat, Def), f~Nat, not (contains (list.keys ds) f)
     ensures definition ds f == None
     proof
         match ds
@@ -7647,10 +7677,10 @@ export lemma completed_is c m fuel_of f vs s k l i j x v env senv xs body z e ws
         and (completed c m fuel_of).mod_zero z == (completed_base c m).mod_zero z
         and (completed c m fuel_of).nth_out e ws z == (completed_base c m).nth_out e ws z
         and (completed c m fuel_of).wrong_sel d ctor field args v == (completed_base c m).wrong_sel d ctor field args v
-        and (not (list.contains (list.keys (term.defs c)) f)
+        and (not (contains (list.keys (term.defs c)) f)
              implies (completed c m fuel_of).funs f vs == (completed_base c m).funs f vs)
     proof
-        if list.contains (list.keys (term.defs c)) f
+        if contains (list.keys (term.defs c)) f
             auto
         else
             have definition_keys (term.defs c) f
@@ -7663,7 +7693,7 @@ lemma field_sort_ok c d args k j kc fd : c~Context, d~Nat, args~List Sort, k~Nat
     ensures term.sort_ok (term.signature c) 0 (term.instantiate args fd.sort)
     proof
         let sig = term.signature c
-        let np = list.length sig.datatypes[d].params
+        let np = len sig.datatypes[d].params
         have term.datatypes_hold c d
         have term.datatype_ok_def sig d
         have term.ctor_fields_ok sig np sig.datatypes[d].ctors k kc
@@ -7761,7 +7791,7 @@ lemma completed_gives_def c m fuel_of f d vs : c~Context, m~Model, fuel_of~(Nat 
 # an array can meet it and have no solution in SMT-LIB (two examples at
 # `defs_array_free`, which `refutes` asks so that this doesn't matter).
 export lemma completed_total c m fuel_of r : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat), r~Read,
-                                             terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, list.contains (term.defs c) (n, d),
+                                             terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, contains (term.defs c) (n, d),
                                                           values_of_sorts c (completed_base c m) (term.var_sorts d.params) vs,
                                                           unfolds_within c m n vs (fuel_of n vs))
     ensures gives c (completed c m fuel_of) r
@@ -7822,7 +7852,7 @@ export lemma completed_total c m fuel_of r : c~Context, m~Model, fuel_of~(Nat ->
 
 # The completed model answers every read, as one fact.
 lemma completed_total_all c m fuel_of : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat),
-                                        terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, list.contains (term.defs c) (n, d),
+                                        terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, contains (term.defs c) (n, d),
                                                      values_of_sorts c (completed_base c m) (term.var_sorts d.params) vs,
                                                      unfolds_within c m n vs (fuel_of n vs))
     ensures forall r : r~Read, gives c (completed c m fuel_of) r
@@ -8000,7 +8030,7 @@ lemma completed_ext_law c m fuel_of s a b : c~Context, m~Model, fuel_of~(Nat -> 
 # (`completed_total`), and every array `buildable` allows
 # (`normal_arrays_total`).
 export lemma completed_has_value c m fuel_of t s : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat), t~Term, s~Sort,
-                                                   terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, list.contains (term.defs c) (n, d),
+                                                   terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, contains (term.defs c) (n, d),
                                                                 values_of_sorts c (completed_base c m) (term.var_sorts d.params) vs,
                                                                 unfolds_within c m n vs (fuel_of n vs)),
                                                    term.sort_of (term.signature c) [] t == Ok s, buildable c m t
@@ -8016,31 +8046,31 @@ export lemma completed_has_value c m fuel_of t s : c~Context, m~Model, fuel_of~(
 # ── Unfolding in the base completion agrees with the meaning in `completed`
 
 # Whether `r1` and `r2` are the same value wherever both are values.
-fn agree r1 r2 -> b : r1~Result Value Unknown, r2~Result Value Unknown, b~Bool
+fn agree r1 r2 -> b : r1~Result Unknown Value, r2~Result Unknown Value, b~Bool
     match (r1, r2)
         (Ok x, Ok y) -> x == y
         _            -> True
 
-fn envs_agree e1 e2 -> b : e1~List (Result Value Unknown), e2~List (Result Value Unknown), b~Bool
+fn envs_agree e1 e2 -> b : e1~List (Result Unknown Value), e2~List (Result Unknown Value), b~Bool
     match (e1, e2)
         ([], [])           -> True
         (x :: xr, y :: yr) -> agree x y and envs_agree xr yr
         _                  -> False
 
-fn bools_agree p q -> b : p~Result Bool Unknown, q~Result Bool Unknown, b~Bool
+fn bools_agree p q -> b : p~Result Unknown Bool, q~Result Unknown Bool, b~Bool
     match (p, q)
         (Ok x, Ok y) -> x == y
         _            -> True
 
-lemma at_agree e1 e2 i : e1~List (Result Value Unknown), e2~List (Result Value Unknown), i~Nat, envs_agree e1 e2
+lemma at_agree e1 e2 i : e1~List (Result Unknown Value), e2~List (Result Unknown Value), i~Nat, envs_agree e1 e2
     ensures agree (at e1 i) (at e2 i)
     proof
         match (e1, e2)
             (_ :: xr, _ :: yr) -> if i == 0 then auto else have at_agree xr yr (i - 1)
             _                  -> auto
 
-lemma agree_reverse a b e1 e2 : a~List (Result Value Unknown), b~List (Result Value Unknown), e1~List (Result Value Unknown),
-                                e2~List (Result Value Unknown), envs_agree a b, envs_agree e1 e2
+lemma agree_reverse a b e1 e2 : a~List (Result Unknown Value), b~List (Result Unknown Value), e1~List (Result Unknown Value),
+                                e2~List (Result Unknown Value), envs_agree a b, envs_agree e1 e2
     ensures envs_agree (list.reverse a ++ e1) (list.reverse b ++ e2)
     proof
         match (a, b)
@@ -8049,11 +8079,11 @@ lemma agree_reverse a b e1 e2 : a~List (Result Value Unknown), b~List (Result Va
                 have list.reverse_cons_append br y e2
                 have agree_reverse ar br (x :: e1) (y :: e2)
             _                  ->
-                have list.length_reverse a
-                have list.length_reverse b
+                have list.len_reverse a
+                have list.len_reverse b
 
 # Where both lists are values, they are the same.
-lemma known_agree e1 e2 : e1~List (Result Value Unknown), e2~List (Result Value Unknown), envs_agree e1 e2
+lemma known_agree e1 e2 : e1~List (Result Unknown Value), e2~List (Result Unknown Value), envs_agree e1 e2
     ensures match (all_known e1, all_known e2)
         (Ok v1, Ok v2) -> v1 == v2
         _              -> True
@@ -8062,7 +8092,7 @@ lemma known_agree e1 e2 : e1~List (Result Value Unknown), e2~List (Result Value 
             (_ :: xr, _ :: yr) -> have known_agree xr yr
             _                  -> auto
 
-lemma concat_agree e1 e2 : e1~List (Result Value Unknown), e2~List (Result Value Unknown), envs_agree e1 e2
+lemma concat_agree e1 e2 : e1~List (Result Unknown Value), e2~List (Result Unknown Value), envs_agree e1 e2
     ensures match (concat_all e1, concat_all e2)
         (Ok v1, Ok v2) -> v1 == v2
         _              -> True
@@ -8083,7 +8113,7 @@ lemma given_same c m fuel_of s h got : c~Context, m~Model, fuel_of~(Nat -> List 
 # Where a call reads the model (the meaning, or a function that is no
 # definition), it is what the model answers, or an error.
 lemma call_read low mode c n senv t f rs : low~Lower, mode~Mode, c~Context, n~Model, senv~List Sort, t~Term, f~Nat,
-                                           rs~List (Result Value Unknown), mode == AsGiven or definition (term.defs c) f == None
+                                           rs~List (Result Unknown Value), mode == AsGiven or definition (term.defs c) f == None
     ensures match (all_known rs, sort_here c senv t)
         (Ok vs, Ok s) -> call low mode c n senv t f rs == given c n s (Fun f) (n.funs f vs)
         _             ->
@@ -8094,14 +8124,14 @@ lemma call_read low mode c n senv t f rs : low~Lower, mode~Mode, c~Context, n~Mo
 # Unfolding a call of a definition runs its body, if it is one `refutes`
 # runs.
 lemma call_unfold low c n senv t f rs d : low~Lower, c~Context, n~Model, senv~List Sort, t~Term, f~Nat,
-                                          rs~List (Result Value Unknown), d~Def, definition (term.defs c) f == Some d
+                                          rs~List (Result Unknown Value), d~Def, definition (term.defs c) f == Some d
     ensures call low Unfolding c n senv t f rs
         == (if unfolds d then low.value (list.reverse rs) (term.binder_env d.params) d.body else Err NotTerminating)
 
 # A body's value within `k` levels is its value within any number of
 # levels, where that gives one, at arguments that refine.
-lemma body_levels c b j k e1 e2 senv t u : c~Context, b~Model, j~Nat, k~Nat, e1~List (Result Value Unknown),
-                                           e2~List (Result Value Unknown), senv~List Sort, t~Term, u~Value, envs_refine e1 e2,
+lemma body_levels c b j k e1 e2 senv t u : c~Context, b~Model, j~Nat, k~Nat, e1~List (Result Unknown Value),
+                                           e2~List (Result Unknown Value), senv~List Sort, t~Term, u~Value, envs_refine e1 e2,
                                            value (level Unfolding c b k) Unfolding c b e2 senv t == Ok u
     ensures agree ((level Unfolding c b j).value e1 senv t) (Ok u)
     proof
@@ -8132,7 +8162,7 @@ lemma body_levels c b j k e1 e2 senv t u : c~Context, b~Model, j~Nat, k~Nat, e1~
 lemma completed_def_answer c m fuel_of f d vs : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat), f~Nat, d~Def,
                                                 vs~List Value, definition (term.defs c) f == Some d,
                                                 fields_of_sort c (completed c m fuel_of) (term.var_sorts d.params) vs,
-                                                terminates: (forall n e ws : n~Nat, e~Def, ws~List Value, list.contains (term.defs c) (n, e),
+                                                terminates: (forall n e ws : n~Nat, e~Def, ws~List Value, contains (term.defs c) (n, e),
                                                              values_of_sorts c (completed_base c m) (term.var_sorts e.params) ws,
                                                              unfolds_within c m n ws (fuel_of n ws))
     ensures match unfolded c m f vs (fuel_of f vs)
@@ -8157,7 +8187,7 @@ lemma completed_def_answer c m fuel_of f d vs : c~Context, m~Model, fuel_of~(Nat
 
 # Arguments that agree with arguments that are all values refine them,
 # reversed as a body binds them.
-lemma agree_env r1 r2 vs : r1~List (Result Value Unknown), r2~List (Result Value Unknown), vs~List Value, envs_agree r1 r2,
+lemma agree_env r1 r2 vs : r1~List (Result Unknown Value), r2~List (Result Unknown Value), vs~List Value, envs_agree r1 r2,
                            all_known r2 == Ok vs
     ensures envs_refine (list.reverse r1) (list.reverse r2)
     proof
@@ -8166,7 +8196,7 @@ lemma agree_env r1 r2 vs : r1~List (Result Value Unknown), r2~List (Result Value
         have list.append_nil (list.reverse r1)
         have list.append_nil (list.reverse r2)
 
-lemma agree_known r1 r2 vs : r1~List (Result Value Unknown), r2~List (Result Value Unknown), vs~List Value, envs_agree r1 r2,
+lemma agree_known r1 r2 vs : r1~List (Result Unknown Value), r2~List (Result Unknown Value), vs~List Value, envs_agree r1 r2,
                              all_known r2 == Ok vs
     ensures envs_refine r1 r2
     proof
@@ -8190,14 +8220,14 @@ lemma completed_fun_none c m fuel_of f vs : c~Context, m~Model, fuel_of~(Nat -> 
 # within `j`; with more levels the value is the same (`levels_more`).
 lemma meaning_call j lc c m fuel_of senv t f args r1 r2 s found : j~Nat, lc~Lower, c~Context, m~Model,
                                                                   fuel_of~(Nat -> List Value -> Nat), senv~List Sort, t~Term,
-                                                                  f~Nat, args~List Term, r1~List (Result Value Unknown),
-                                                                  r2~List (Result Value Unknown), s~Sort, found~List Sort,
+                                                                  f~Nat, args~List Term, r1~List (Result Unknown Value),
+                                                                  r2~List (Result Unknown Value), s~Sort, found~List Sort,
                                                                   t == App (Fun f) args, envs_agree r1 r2,
                                                                   oks_of_sorts c (completed c m fuel_of) r2 found,
                                                                   term.sort_of (term.signature c) senv t == Ok s,
                                                                   term.sorts_of (term.signature c) senv args == Ok found,
                                                                   terminates: (forall n d vs : n~Nat, d~Def, vs~List Value,
-                                                                               list.contains (term.defs c) (n, d),
+                                                                               contains (term.defs c) (n, d),
                                                                                values_of_sorts c (completed_base c m) (term.var_sorts d.params) vs,
                                                                                unfolds_within c m n vs (fuel_of n vs))
     ensures agree (call (level Unfolding c (completed_base c m) j) Unfolding c (completed_base c m) senv t f r1) (call lc AsGiven c (completed c m fuel_of) senv t f r2)
@@ -8279,12 +8309,12 @@ lemma integers_same x y : x~Option Int, y~Option Int, integer_said x == integer_
 # are values, where `b` and `cm` say the same but at functions and calls
 # agree (`calls`).
 
-lemma agree_value lb lc c b cm e1 e2 senv t s : lb~Lower, lc~Lower, c~Context, b~Model, cm~Model, e1~List (Result Value Unknown), e2~List (Result Value Unknown), senv~List Sort, t~Term, s~Sort,
+lemma agree_value lb lc c b cm e1 e2 senv t s : lb~Lower, lc~Lower, c~Context, b~Model, cm~Model, e1~List (Result Unknown Value), e2~List (Result Unknown Value), senv~List Sort, t~Term, s~Sort,
                                                 term.sort_of (term.signature c) senv t == Ok s,
                                                 envs_agree e1 e2, oks_of_sorts c cm e2 senv, term.sorts_ok (term.signature c) 0 senv, b.domain == cm.domain,
                                                 saids: (forall q : q~Asked, same_said b cm q),
                                                 arrays: (forall u k : u~Sort, k~Nat, b.array_in u k == cm.array_in u k),
-                                                calls: (forall senv2 t2 f args r1 r2 s2 found : senv2~List Sort, t2~Term, f~Nat, args~List Term, r1~List (Result Value Unknown), r2~List (Result Value Unknown), s2~Sort, found~List Sort,
+                                                calls: (forall senv2 t2 f args r1 r2 s2 found : senv2~List Sort, t2~Term, f~Nat, args~List Term, r1~List (Result Unknown Value), r2~List (Result Unknown Value), s2~Sort, found~List Sort,
                                                         t2 == App (Fun f) args, envs_agree r1 r2, oks_of_sorts c cm r2 found, term.sort_of (term.signature c) senv2 t2 == Ok s2,
                                                         term.sorts_of (term.signature c) senv2 args == Ok found, agree (call lb Unfolding c b senv2 t2 f r1) (call lc AsGiven c cm senv2 t2 f r2))
     ensures agree (value lb Unfolding c b e1 senv t) (value lc AsGiven c cm e2 senv t)
@@ -8319,12 +8349,12 @@ lemma agree_value lb lc c b cm e1 e2 senv t s : lb~Lower, lc~Lower, c~Context, b
                         have given_array_agrees c b cm s2 LambdaNotGiven (b.lambda s2 vs senv x body)
                     _                    -> auto
 
-lemma agree_each lb lc c b cm e1 e2 senv ts ss : lb~Lower, lc~Lower, c~Context, b~Model, cm~Model, e1~List (Result Value Unknown), e2~List (Result Value Unknown), senv~List Sort, ts~List Term, ss~List Sort,
+lemma agree_each lb lc c b cm e1 e2 senv ts ss : lb~Lower, lc~Lower, c~Context, b~Model, cm~Model, e1~List (Result Unknown Value), e2~List (Result Unknown Value), senv~List Sort, ts~List Term, ss~List Sort,
                                                  sorted_each (term.signature c) senv ts ss,
                                                  envs_agree e1 e2, oks_of_sorts c cm e2 senv, term.sorts_ok (term.signature c) 0 senv, b.domain == cm.domain,
                                                  saids: (forall q : q~Asked, same_said b cm q),
                                                  arrays: (forall u k : u~Sort, k~Nat, b.array_in u k == cm.array_in u k),
-                                                 calls: (forall senv2 t2 f args r1 r2 s2 found : senv2~List Sort, t2~Term, f~Nat, args~List Term, r1~List (Result Value Unknown), r2~List (Result Value Unknown), s2~Sort, found~List Sort,
+                                                 calls: (forall senv2 t2 f args r1 r2 s2 found : senv2~List Sort, t2~Term, f~Nat, args~List Term, r1~List (Result Unknown Value), r2~List (Result Unknown Value), s2~Sort, found~List Sort,
                                                          t2 == App (Fun f) args, envs_agree r1 r2, oks_of_sorts c cm r2 found, term.sort_of (term.signature c) senv2 t2 == Ok s2,
                                                          term.sorts_of (term.signature c) senv2 args == Ok found, agree (call lb Unfolding c b senv2 t2 f r1) (call lc AsGiven c cm senv2 t2 f r2))
     ensures envs_agree (values lb Unfolding c b e1 senv ts) (values lc AsGiven c cm e2 senv ts)
@@ -8335,12 +8365,12 @@ lemma agree_each lb lc c b cm e1 e2 senv ts ss : lb~Lower, lc~Lower, c~Context, 
                 have agree_each lb lc c b cm e1 e2 senv tr sr
             _                  -> auto
 
-lemma agree_conj lb lc c b cm e1 e2 senv ts ss : lb~Lower, lc~Lower, c~Context, b~Model, cm~Model, e1~List (Result Value Unknown), e2~List (Result Value Unknown), senv~List Sort, ts~List Term, ss~List Sort,
+lemma agree_conj lb lc c b cm e1 e2 senv ts ss : lb~Lower, lc~Lower, c~Context, b~Model, cm~Model, e1~List (Result Unknown Value), e2~List (Result Unknown Value), senv~List Sort, ts~List Term, ss~List Sort,
                                                  sorted_each (term.signature c) senv ts ss,
                                                  envs_agree e1 e2, oks_of_sorts c cm e2 senv, term.sorts_ok (term.signature c) 0 senv, b.domain == cm.domain,
                                                  saids: (forall q : q~Asked, same_said b cm q),
                                                  arrays: (forall u k : u~Sort, k~Nat, b.array_in u k == cm.array_in u k),
-                                                 calls: (forall senv2 t2 f args r1 r2 s2 found : senv2~List Sort, t2~Term, f~Nat, args~List Term, r1~List (Result Value Unknown), r2~List (Result Value Unknown), s2~Sort, found~List Sort,
+                                                 calls: (forall senv2 t2 f args r1 r2 s2 found : senv2~List Sort, t2~Term, f~Nat, args~List Term, r1~List (Result Unknown Value), r2~List (Result Unknown Value), s2~Sort, found~List Sort,
                                                          t2 == App (Fun f) args, envs_agree r1 r2, oks_of_sorts c cm r2 found, term.sort_of (term.signature c) senv2 t2 == Ok s2,
                                                          term.sorts_of (term.signature c) senv2 args == Ok found, agree (call lb Unfolding c b senv2 t2 f r1) (call lc AsGiven c cm senv2 t2 f r2))
     ensures bools_agree (conj lb Unfolding c b e1 senv ts) (conj lc AsGiven c cm e2 senv ts)
@@ -8351,12 +8381,12 @@ lemma agree_conj lb lc c b cm e1 e2 senv ts ss : lb~Lower, lc~Lower, c~Context, 
                 have agree_conj lb lc c b cm e1 e2 senv tr sr
             _                  -> auto
 
-lemma agree_disj lb lc c b cm e1 e2 senv ts ss : lb~Lower, lc~Lower, c~Context, b~Model, cm~Model, e1~List (Result Value Unknown), e2~List (Result Value Unknown), senv~List Sort, ts~List Term, ss~List Sort,
+lemma agree_disj lb lc c b cm e1 e2 senv ts ss : lb~Lower, lc~Lower, c~Context, b~Model, cm~Model, e1~List (Result Unknown Value), e2~List (Result Unknown Value), senv~List Sort, ts~List Term, ss~List Sort,
                                                  sorted_each (term.signature c) senv ts ss,
                                                  envs_agree e1 e2, oks_of_sorts c cm e2 senv, term.sorts_ok (term.signature c) 0 senv, b.domain == cm.domain,
                                                  saids: (forall q : q~Asked, same_said b cm q),
                                                  arrays: (forall u k : u~Sort, k~Nat, b.array_in u k == cm.array_in u k),
-                                                 calls: (forall senv2 t2 f args r1 r2 s2 found : senv2~List Sort, t2~Term, f~Nat, args~List Term, r1~List (Result Value Unknown), r2~List (Result Value Unknown), s2~Sort, found~List Sort,
+                                                 calls: (forall senv2 t2 f args r1 r2 s2 found : senv2~List Sort, t2~Term, f~Nat, args~List Term, r1~List (Result Unknown Value), r2~List (Result Unknown Value), s2~Sort, found~List Sort,
                                                          t2 == App (Fun f) args, envs_agree r1 r2, oks_of_sorts c cm r2 found, term.sort_of (term.signature c) senv2 t2 == Ok s2,
                                                          term.sorts_of (term.signature c) senv2 args == Ok found, agree (call lb Unfolding c b senv2 t2 f r1) (call lc AsGiven c cm senv2 t2 f r2))
     ensures bools_agree (disj lb Unfolding c b e1 senv ts) (disj lc AsGiven c cm e2 senv ts)
@@ -8367,12 +8397,12 @@ lemma agree_disj lb lc c b cm e1 e2 senv ts ss : lb~Lower, lc~Lower, c~Context, 
                 have agree_disj lb lc c b cm e1 e2 senv tr sr
             _                  -> auto
 
-lemma agree_bound lb lc c b cm e1 e2 senv bs ss : lb~Lower, lc~Lower, c~Context, b~Model, cm~Model, e1~List (Result Value Unknown), e2~List (Result Value Unknown), senv~List Sort, bs~List (term.Name, Term), ss~List Sort,
+lemma agree_bound lb lc c b cm e1 e2 senv bs ss : lb~Lower, lc~Lower, c~Context, b~Model, cm~Model, e1~List (Result Unknown Value), e2~List (Result Unknown Value), senv~List Sort, bs~List (term.Name, Term), ss~List Sort,
                                                   sorted_each (term.signature c) senv (term.bind_terms bs) ss,
                                                   envs_agree e1 e2, oks_of_sorts c cm e2 senv, term.sorts_ok (term.signature c) 0 senv, b.domain == cm.domain,
                                                   saids: (forall q : q~Asked, same_said b cm q),
                                                   arrays: (forall u k : u~Sort, k~Nat, b.array_in u k == cm.array_in u k),
-                                                  calls: (forall senv2 t2 f args r1 r2 s2 found : senv2~List Sort, t2~Term, f~Nat, args~List Term, r1~List (Result Value Unknown), r2~List (Result Value Unknown), s2~Sort, found~List Sort,
+                                                  calls: (forall senv2 t2 f args r1 r2 s2 found : senv2~List Sort, t2~Term, f~Nat, args~List Term, r1~List (Result Unknown Value), r2~List (Result Unknown Value), s2~Sort, found~List Sort,
                                                           t2 == App (Fun f) args, envs_agree r1 r2, oks_of_sorts c cm r2 found, term.sort_of (term.signature c) senv2 t2 == Ok s2,
                                                           term.sorts_of (term.signature c) senv2 args == Ok found, agree (call lb Unfolding c b senv2 t2 f r1) (call lc AsGiven c cm senv2 t2 f r2))
     ensures envs_agree (bound lb Unfolding c b e1 senv bs) (bound lc AsGiven c cm e2 senv bs)
@@ -8383,14 +8413,14 @@ lemma agree_bound lb lc c b cm e1 e2 senv bs ss : lb~Lower, lc~Lower, c~Context,
                 have agree_bound lb lc c b cm e1 e2 senv rest sr
             _                         -> auto
 
-lemma agree_apply lb lc c b cm e1 e2 senv t h args s found : lb~Lower, lc~Lower, c~Context, b~Model, cm~Model, e1~List (Result Value Unknown), e2~List (Result Value Unknown), senv~List Sort, t~Term, h~Head, args~List Term, s~Sort, found~List Sort,
+lemma agree_apply lb lc c b cm e1 e2 senv t h args s found : lb~Lower, lc~Lower, c~Context, b~Model, cm~Model, e1~List (Result Unknown Value), e2~List (Result Unknown Value), senv~List Sort, t~Term, h~Head, args~List Term, s~Sort, found~List Sort,
                                                              t == App h args,
                                                              term.sort_of (term.signature c) senv t == Ok s,
                                                              term.sorts_of (term.signature c) senv args == Ok found,
                                                              envs_agree e1 e2, oks_of_sorts c cm e2 senv, term.sorts_ok (term.signature c) 0 senv, b.domain == cm.domain,
                                                              saids: (forall q : q~Asked, same_said b cm q),
                                                              arrays: (forall u k : u~Sort, k~Nat, b.array_in u k == cm.array_in u k),
-                                                             calls: (forall senv2 t2 f args r1 r2 s2 found : senv2~List Sort, t2~Term, f~Nat, args~List Term, r1~List (Result Value Unknown), r2~List (Result Value Unknown), s2~Sort, found~List Sort,
+                                                             calls: (forall senv2 t2 f args r1 r2 s2 found : senv2~List Sort, t2~Term, f~Nat, args~List Term, r1~List (Result Unknown Value), r2~List (Result Unknown Value), s2~Sort, found~List Sort,
                                                                      t2 == App (Fun f) args, envs_agree r1 r2, oks_of_sorts c cm r2 found, term.sort_of (term.signature c) senv2 t2 == Ok s2,
                                                                      term.sorts_of (term.signature c) senv2 args == Ok found, agree (call lb Unfolding c b senv2 t2 f r1) (call lc AsGiven c cm senv2 t2 f r2))
     ensures agree (apply lb Unfolding c b e1 senv t h args) (apply lc AsGiven c cm e2 senv t h args)
@@ -8424,13 +8454,13 @@ lemma agree_apply lb lc c b cm e1 e2 senv t h args s found : lb~Lower, lc~Lower,
             Fun f      -> have calls senv t f args r1 r2 s found
             _          -> auto
 
-lemma agree_prim lb lc c b cm e1 e2 senv t op args s found : lb~Lower, lc~Lower, c~Context, b~Model, cm~Model, e1~List (Result Value Unknown), e2~List (Result Value Unknown), senv~List Sort, t~Term, op~Op, args~List Term, s~Sort, found~List Sort,
+lemma agree_prim lb lc c b cm e1 e2 senv t op args s found : lb~Lower, lc~Lower, c~Context, b~Model, cm~Model, e1~List (Result Unknown Value), e2~List (Result Unknown Value), senv~List Sort, t~Term, op~Op, args~List Term, s~Sort, found~List Sort,
                                                              t == App (Prim op) args,
                                                              sorted_each (term.signature c) senv args found,
                                                              envs_agree e1 e2, oks_of_sorts c cm e2 senv, term.sorts_ok (term.signature c) 0 senv, b.domain == cm.domain,
                                                              saids: (forall q : q~Asked, same_said b cm q),
                                                              arrays: (forall u k : u~Sort, k~Nat, b.array_in u k == cm.array_in u k),
-                                                             calls: (forall senv2 t2 f args r1 r2 s2 found : senv2~List Sort, t2~Term, f~Nat, args~List Term, r1~List (Result Value Unknown), r2~List (Result Value Unknown), s2~Sort, found~List Sort,
+                                                             calls: (forall senv2 t2 f args r1 r2 s2 found : senv2~List Sort, t2~Term, f~Nat, args~List Term, r1~List (Result Unknown Value), r2~List (Result Unknown Value), s2~Sort, found~List Sort,
                                                                      t2 == App (Fun f) args, envs_agree r1 r2, oks_of_sorts c cm r2 found, term.sort_of (term.signature c) senv2 t2 == Ok s2,
                                                                      term.sorts_of (term.signature c) senv2 args == Ok found, agree (call lb Unfolding c b senv2 t2 f r1) (call lc AsGiven c cm senv2 t2 f r2))
     ensures agree (prim lb Unfolding c b e1 senv t op args) (prim lc AsGiven c cm e2 senv t op args)
@@ -8492,20 +8522,20 @@ lemma completed_array_in c m fuel_of : c~Context, m~Model, fuel_of~(Nat -> List 
 
 # Calls agree (`meaning_call`), as `agree_value` asks.
 lemma meaning_calls j lc c m fuel_of : j~Nat, lc~Lower, c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat),
-                                       terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, list.contains (term.defs c) (n, d),
+                                       terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, contains (term.defs c) (n, d),
                                                     values_of_sorts c (completed_base c m) (term.var_sorts d.params) vs,
                                                     unfolds_within c m n vs (fuel_of n vs))
-    ensures forall senv2 t2 f args r1 r2 s2 found : senv2~List Sort, t2~Term, f~Nat, args~List Term, r1~List (Result Value Unknown), r2~List (Result Value Unknown), s2~Sort, found~List Sort, t2 == App (Fun f) args and envs_agree r1 r2 and oks_of_sorts c (completed c m fuel_of) r2 found and term.sort_of (term.signature c) senv2 t2 == Ok s2 and term.sorts_of (term.signature c) senv2 args == Ok found implies agree (call (level Unfolding c (completed_base c m) j) Unfolding c (completed_base c m) senv2 t2 f r1) (call lc AsGiven c (completed c m fuel_of) senv2 t2 f r2)
+    ensures forall senv2 t2 f args r1 r2 s2 found : senv2~List Sort, t2~Term, f~Nat, args~List Term, r1~List (Result Unknown Value), r2~List (Result Unknown Value), s2~Sort, found~List Sort, t2 == App (Fun f) args and envs_agree r1 r2 and oks_of_sorts c (completed c m fuel_of) r2 found and term.sort_of (term.signature c) senv2 t2 == Ok s2 and term.sorts_of (term.signature c) senv2 args == Ok found implies agree (call (level Unfolding c (completed_base c m) j) Unfolding c (completed_base c m) senv2 t2 f r1) (call lc AsGiven c (completed c m fuel_of) senv2 t2 f r2)
     proof
         have meaning_call j lc c m fuel_of senv2 t2 f args r1 r2 s2 found
 
 # Unfolding a term in the base completion, within `j` levels, and its
 # meaning in `completed` are the same wherever both are values, where the
 # term is of its sort and its variables' values in `completed` of theirs.
-lemma meaning_value j lc c m fuel_of e1 e2 senv t s : j~Nat, lc~Lower, c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat), e1~List (Result Value Unknown), e2~List (Result Value Unknown), senv~List Sort, t~Term, s~Sort,
+lemma meaning_value j lc c m fuel_of e1 e2 senv t s : j~Nat, lc~Lower, c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat), e1~List (Result Unknown Value), e2~List (Result Unknown Value), senv~List Sort, t~Term, s~Sort,
                                                       term.sort_of (term.signature c) senv t == Ok s,
                                                       envs_agree e1 e2, oks_of_sorts c (completed c m fuel_of) e2 senv, term.sorts_ok (term.signature c) 0 senv,
-                                                      terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, list.contains (term.defs c) (n, d),
+                                                      terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, contains (term.defs c) (n, d),
                                                                    values_of_sorts c (completed_base c m) (term.var_sorts d.params) vs,
                                                                    unfolds_within c m n vs (fuel_of n vs))
     ensures agree (value (level Unfolding c (completed_base c m) j) Unfolding c (completed_base c m) e1 senv t) (value lc AsGiven c (completed c m fuel_of) e2 senv t)
@@ -8516,7 +8546,7 @@ lemma meaning_value j lc c m fuel_of e1 e2 senv t s : j~Nat, lc~Lower, c~Context
         have agree_value (level Unfolding c (completed_base c m) j) lc c (completed_base c m) (completed c m fuel_of) e1 e2 senv t s
 
 # Results that agree, where both are values, are the same value.
-lemma agree_ok x y v : x~Result Value Unknown, y~Result Value Unknown, v~Value, agree x y, x == Ok v
+lemma agree_ok x y v : x~Result Unknown Value, y~Result Unknown Value, v~Value, agree x y, x == Ok v
     ensures match y
         Ok w  -> w == v
         Err _ -> True
@@ -8525,7 +8555,7 @@ lemma agree_ok x y v : x~Result Value Unknown, y~Result Value Unknown, v~Value, 
 # evaluates, are the meaning's answers in `completed`, at a term it can
 # build (`buildable`).
 export lemma completed_refines c m fuel_of t v : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat), t~Term, v~Value,
-                                                 terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, list.contains (term.defs c) (n, d),
+                                                 terminates: (forall n d vs : n~Nat, d~Def, vs~List Value, contains (term.defs c) (n, d),
                                                               values_of_sorts c (completed_base c m) (term.var_sorts d.params) vs,
                                                               unfolds_within c m n vs (fuel_of n vs)),
                                                  buildable c m t, eval_unfolding c (normal_arrays (term.signature c) m) t == Ok v
@@ -8545,15 +8575,15 @@ export lemma completed_refines c m fuel_of t v : c~Context, m~Model, fuel_of~(Na
 
 # ── Every definition's equation holds in `completed` ─────────────────────────
 
-lemma keys_listed ds n d : ds~List (Nat, Def), n~Nat, d~Def, list.contains ds (n, d)
-    ensures list.contains (list.keys ds) n
+lemma keys_listed ds n d : ds~List (Nat, Def), n~Nat, d~Def, contains ds (n, d)
+    ensures contains (list.keys ds) n
     proof
         match ds
             []        -> auto
             _ :: rest -> if list.head ds == Some (n, d) then auto else have keys_listed rest n d
 
 # Where no number is defined twice, a listed definition is its number's.
-lemma definition_unique ds n d : ds~List (Nat, Def), n~Nat, d~Def, list.unique (list.keys ds), list.contains ds (n, d)
+lemma definition_unique ds n d : ds~List (Nat, Def), n~Nat, d~Def, list.unique (list.keys ds), contains ds (n, d)
     ensures definition ds n == Some d
     proof
         match ds
@@ -8565,7 +8595,7 @@ lemma definition_unique ds n d : ds~List (Nat, Def), n~Nat, d~Def, list.unique (
                     have keys_listed rest n d
                     if g == n then auto else have definition_unique rest n d
 
-lemma defs_lambda_free_listed ds n d : ds~List (Nat, Def), n~Nat, d~Def, defs_lambda_free ds, list.contains ds (n, d)
+lemma defs_lambda_free_listed ds n d : ds~List (Nat, Def), n~Nat, d~Def, defs_lambda_free ds, contains ds (n, d)
     ensures lambda_free d.body
     proof
         match ds
@@ -8573,7 +8603,7 @@ lemma defs_lambda_free_listed ds n d : ds~List (Nat, Def), n~Nat, d~Def, defs_la
             _ :: rest -> if list.head ds == Some (n, d) then auto else have defs_lambda_free_listed rest n d
 
 lemma defs_stores_listed sig dom ds n d : sig~Sig, dom~(Nat -> List Sort -> Domain), ds~List (Nat, Def), n~Nat, d~Def,
-                                          defs_stores_normal sig dom ds, list.contains ds (n, d)
+                                          defs_stores_normal sig dom ds, contains ds (n, d)
     ensures stores_normal sig dom (term.binder_env d.params) d.body
     proof
         match ds
@@ -8589,26 +8619,26 @@ lemma known_oks vs : vs~List Value
 
 # The parameters `Var (k - 1)` … `Var 0` of a binder list of `k`, where
 # its values are bound, last one first, are those values, in order.
-lemma values_params low mode c m rs tail senv : low~Lower, mode~Mode, c~Context, m~Model, rs~List (Result Value Unknown),
-                                                tail~List (Result Value Unknown), senv~List Sort
-    ensures values low mode c m (list.reverse rs ++ tail) senv (params_from (list.length rs)) == rs
+lemma values_params low mode c m rs tail senv : low~Lower, mode~Mode, c~Context, m~Model, rs~List (Result Unknown Value),
+                                                tail~List (Result Unknown Value), senv~List Sort
+    ensures values low mode c m (list.reverse rs ++ tail) senv (params_from (len rs)) == rs
     proof
         match rs
             []      -> auto
             r :: rr ->
                 have list.reverse_cons_append rr r tail
-                have list.length_reverse rr
+                have list.len_reverse rr
                 have list.drop_append (list.reverse rr) (r :: tail)
                 have values_params low mode c m rr (r :: tail) senv
 
-lemma oks_same_length c m rs ss : c~Context, m~Model, rs~List (Result Value Unknown), ss~List Sort, oks_of_sorts c m rs ss
-    ensures list.length rs == list.length ss
+lemma oks_same_length c m rs ss : c~Context, m~Model, rs~List (Result Unknown Value), ss~List Sort, oks_of_sorts c m rs ss
+    ensures len rs == len ss
     proof
         match (rs, ss)
             (_ :: rr, _ :: sr) -> have oks_same_length c m rr sr
             _                  -> auto
 
-lemma results_reversed c m rs ss : c~Context, m~Model, rs~List (Result Value Unknown), ss~List Sort, results_of_sorts c m rs ss
+lemma results_reversed c m rs ss : c~Context, m~Model, rs~List (Result Unknown Value), ss~List Sort, results_of_sorts c m rs ss
     ensures results_of_sorts c m (list.reverse rs) (list.reverse ss)
     proof
         have results_reverse c m rs ss [] []
@@ -8625,15 +8655,15 @@ lemma results_bound c m d vs : c~Context, m~Model, d~Def, vs~List Value, fields_
         have term.binder_env_def d.params
 
 # The sorts in a definition's equation, where its parameters are bound.
-lemma definition_sides c n d : c~Context, n~Nat, d~Def, list.contains (term.defs c) (n, d)
-    ensures term.sort_of (term.signature c) (term.binder_env d.params) (App (Fun n) (params_from (list.length d.params))) == Ok d.result
+lemma definition_sides c n d : c~Context, n~Nat, d~Def, contains (term.defs c) (n, d)
+    ensures term.sort_of (term.signature c) (term.binder_env d.params) (App (Fun n) (params_from (len d.params))) == Ok d.result
         and term.sort_of (term.signature c) (term.binder_env d.params) d.body == Ok d.result
         and term.sorts_ok (term.signature c) 0 (term.binder_env d.params)
     proof
         let sig = term.signature c
         let env = term.binder_env d.params
         let ss = term.var_sorts d.params
-        let ps = params_from (list.length d.params)
+        let ps = params_from (len d.params)
         have term.def_of_context c n d
         have term.def_ok_def c n d
         have term.def_fun_params d
@@ -8654,7 +8684,7 @@ lemma results_of_values c m ss vs : c~Context, m~Model, ss~List Sort, vs~List Va
             (_ :: sr, _ :: vr) -> have results_of_values c m sr vr
             _                  -> auto
 
-lemma agree_self e : e~List (Result Value Unknown)
+lemma agree_self e : e~List (Result Unknown Value)
     ensures envs_agree e e
     proof
         match e
@@ -8665,7 +8695,7 @@ lemma agree_self e : e~List (Result Value Unknown)
 # values of its parameters' sorts, where `refutes` would run it (no
 # `lambda`, every store storable).
 lemma body_total c m fuel_of d vs : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat), d~Def, vs~List Value,
-                                    terminates: (forall n2 d2 ws : n2~Nat, d2~Def, ws~List Value, list.contains (term.defs c) (n2, d2),
+                                    terminates: (forall n2 d2 ws : n2~Nat, d2~Def, ws~List Value, contains (term.defs c) (n2, d2),
                                                  values_of_sorts c (completed_base c m) (term.var_sorts d2.params) ws,
                                                  unfolds_within c m n2 ws (fuel_of n2 ws)),
                                     values_of_sorts c (completed c m fuel_of) (term.var_sorts d.params) vs, lambda_free d.body,
@@ -8685,7 +8715,7 @@ lemma body_total c m fuel_of d vs : c~Context, m~Model, fuel_of~(Nat -> List Val
         have value_total (level AsGiven c cm cm.fuel) True c cm (list.reverse (list.map (\v -> Ok v) vs)) (term.binder_env d.params) d.body d.result
 
 # An equation whose two sides are one value is true.
-lemma equation_true low c n e senv f ps body vs r u : low~Lower, c~Context, n~Model, e~List (Result Value Unknown), senv~List Sort,
+lemma equation_true low c n e senv f ps body vs r u : low~Lower, c~Context, n~Model, e~List (Result Unknown Value), senv~List Sort,
                                                       f~Nat, ps~List Term, body~Term, vs~List Value, r~Sort, u~Value,
                                                       values low AsGiven c n e senv ps == list.map (\v -> Ok v) vs,
                                                       term.sort_of (term.signature c) senv (App (Fun f) ps) == Ok r,
@@ -8700,17 +8730,17 @@ lemma equation_true low c n e senv f ps body vs r u : low~Lower, c~Context, n~Mo
 # parameters.
 export lemma completed_defines c m fuel_of goal n d vs : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat), goal~Term, n~Nat,
                                                          d~Def, vs~List Value, refutes c goal m,
-                                                         terminates: (forall n2 d2 ws : n2~Nat, d2~Def, ws~List Value, list.contains (term.defs c) (n2, d2),
+                                                         terminates: (forall n2 d2 ws : n2~Nat, d2~Def, ws~List Value, contains (term.defs c) (n2, d2),
                                                                       values_of_sorts c (completed_base c m) (term.var_sorts d2.params) ws,
                                                                       unfolds_within c m n2 ws (fuel_of n2 ws)),
-                                                         list.contains (term.defs c) (n, d)
+                                                         contains (term.defs c) (n, d)
     ensures holds_at c (completed c m fuel_of) (definition_axiom n d) vs
     proof
         let sig = term.signature c
         let b = completed_base c m
         let cm = completed c m fuel_of
         let env = term.binder_env d.params
-        let ps = params_from (list.length d.params)
+        let ps = params_from (len d.params)
         let e = list.reverse (list.map (\v -> Ok v) vs)
         let lc = level AsGiven c cm cm.fuel
         have definition_axiom_ok c n d

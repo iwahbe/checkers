@@ -1,9 +1,11 @@
 error[E0371]: `h` requires `c == Int`, which class `E` doesn't
   --> instance_param_type_teq.ck:28:49
    |
+25 |     fn h p x y -> r : p~t b, x~b, y~c, r~c
+   |     -------------------------------------- declared in class `E`
+...
 28 |     fn h p x y -> r : p~OfInt b, x~b, y~c, r~c, c == Int
    |                                                 ^^^^^^^^ not implied by the class's signature
-   = note: class `E` declares `fn h p x y -> r : p~t b, x~b, y~c, r~c`
    = help: a call through class `E` needn't establish it: remove it
 
 instance_param_type_teq.ck: 1 error, 0 warnings

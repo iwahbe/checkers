@@ -1,0 +1,8 @@
+fn used x =
+    let q = quot 7 0
+    \_ -> (x * 2) + q
+
+fn unused x =
+    let q = quot 7 0
+    x * 2
+

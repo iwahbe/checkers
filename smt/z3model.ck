@@ -48,7 +48,7 @@
 
 module z3model
 
-import std.list
+import std.collection.list
 import std.bytes
 import printed
 import printed (Names, Def, Defs)
@@ -60,7 +60,7 @@ import model (Model, Domain, UpTo, Unsized)
 
 # A definition the model gives, checked, with its rank: it calls only
 # definitions of lower rank.
-record Printed
+export record Printed
     name~Name
     params~List Sort
     result~Sort
@@ -90,13 +90,14 @@ record Items src : src~Bytes
     # The cardinality constraints' variables.
     vars~List Name
 
-fn params_from sig es -> r : sig~Sig, es~List (SExpr src), r~Result (List (Name, Sort)) Bytes
+fn params_from sig es -> r : sig~Sig, es~List (SExpr src), r~Result Bytes (List (Name, Sort))
     match es
         []                                      -> Ok []
         Node [Leaf (Symbol n _) _, s] _ :: rest ->
-            let sort = try printed.sort_from sig s
-            let more = try params_from sig rest
-            if list.all (\(m, _) -> m != n) more then Ok ((n, sort) :: more) else Err (b"a definition whose parameters share a name: " ++ n)
+            do
+                sort <- printed.sort_from sig s
+                more <- params_from sig rest
+                if list.all (\(m, _) -> m != n) more then Ok ((n, sort) :: more) else Err (b"a definition whose parameters share a name: " ++ n)
         _                                       -> Err b"a parameter that isn't `(NAME SORT)`"
 
 # The element `n` names in `s`, an uninterpreted sort (an instance of one,
@@ -106,46 +107,51 @@ fn element_in sig s n -> r : sig~Sig, s~Sort, n~Name, r~Option Nat
         Unin u _ -> if u < len sig.sorts then printed.element_number sig.sorts[u].name n else None
         _        -> None
 
-fn items_of sig items -> r : sig~Sig, items~List (SExpr src), r~Result (Items src) Bytes
+fn items_of sig items -> r : sig~Sig, items~List (SExpr src), r~Result Bytes (Items src)
     match items
         []        -> Ok (Items [] [] [] [])
         e :: rest ->
-            let f = try items_of sig rest
-            match e
-                Node [Leaf (Symbol k False) _, Leaf (Symbol n _) _, Node ps _, s, body] _ if k == b"define-fun" ->
-                    let params = try params_from sig ps
-                    let result = try printed.sort_from sig s
-                    Ok (Items (Written n params result body :: f.defs) f.elements f.constraints f.vars)
-                Node [Leaf (Symbol k False) _, Leaf (Symbol n _) _, Node [] _, s] _ if k == b"declare-fun" ->
-                    let sort = try printed.sort_from sig s
-                    match element_in sig sort n
-                        Some x -> Ok (Items f.defs ((sort, x) :: f.elements) f.constraints f.vars)
-                        None   -> Err (b"a `declare-fun` that isn't an element of an uninterpreted sort: " ++ n)
-                Node [Leaf (Symbol k False) _, Node [Node [Leaf (Symbol x _) _, t] _] _, body] _ if k == b"forall" ->
-                    let sort = try printed.sort_from sig t
-                    let named = try cardinality sig sort x body
-                    Ok (Items f.defs f.elements ((sort, named) :: f.constraints) (x :: f.vars))
-                _ -> Err b"an item of the model that isn't `define-fun`, `declare-fun` or a cardinality constraint"
+            do
+                f <- items_of sig rest
+                match e
+                    Node [Leaf (Symbol k False) _, Leaf (Symbol n _) _, Node ps _, s, body] _ if k == b"define-fun" ->
+                        do
+                            params <- params_from sig ps
+                            result <- printed.sort_from sig s
+                            Ok (Items (Written n params result body :: f.defs) f.elements f.constraints f.vars)
+                    Node [Leaf (Symbol k False) _, Leaf (Symbol n _) _, Node [] _, s] _ if k == b"declare-fun" ->
+                        do
+                            sort <- printed.sort_from sig s
+                            match element_in sig sort n
+                                Some x -> Ok (Items f.defs ((sort, x) :: f.elements) f.constraints f.vars)
+                                None   -> Err (b"a `declare-fun` that isn't an element of an uninterpreted sort: " ++ n)
+                    Node [Leaf (Symbol k False) _, Node [Node [Leaf (Symbol x _) _, t] _] _, body] _ if k == b"forall" ->
+                        do
+                            sort <- printed.sort_from sig t
+                            named <- cardinality sig sort x body
+                            Ok (Items f.defs f.elements ((sort, named) :: f.constraints) (x :: f.vars))
+                    _ -> Err b"an item of the model that isn't `define-fun`, `declare-fun` or a cardinality constraint"
 
 # The elements a cardinality constraint over variable `x` of sort `s`
 # names: `(= x E)` for one, `(or (= x E1) …)` for more.
-fn cardinality sig s x body -> r : sig~Sig, s~Sort, x~Name, body~SExpr src, r~Result (List Nat) Bytes
+fn cardinality sig s x body -> r : sig~Sig, s~Sort, x~Name, body~SExpr src, r~Result Bytes (List Nat)
     match body
         Node (Leaf (Symbol o False) _ :: alts) _ if o == b"or" ->
-            if list.length alts >= 2 then alternatives sig s x alts else Err b"a cardinality constraint `or` of fewer than two elements"
+            if len alts >= 2 then alternatives sig s x alts else Err b"a cardinality constraint `or` of fewer than two elements"
         _ -> alternatives sig s x [body]
 
-fn alternatives sig s x es -> r : sig~Sig, s~Sort, x~Name, es~List (SExpr src), r~Result (List Nat) Bytes
+fn alternatives sig s x es -> r : sig~Sig, s~Sort, x~Name, es~List (SExpr src), r~Result Bytes (List Nat)
     match es
         []        -> Ok []
         e :: rest ->
-            let more = try alternatives sig s x rest
-            match e
-                Node [Leaf (Symbol q False) _, Leaf (Symbol v _) _, Leaf (Symbol n _) _] _ if q == b"=" and v == x ->
-                    match element_in sig s n
-                        Some k -> Ok (k :: more)
-                        None   -> Err (b"a cardinality constraint naming what isn't an element: " ++ n)
-                _ -> Err b"a cardinality constraint that isn't `(or (= x E) …)`"
+            do
+                more <- alternatives sig s x rest
+                match e
+                    Node [Leaf (Symbol q False) _, Leaf (Symbol v _) _, Leaf (Symbol n _) _] _ if q == b"=" and v == x ->
+                        match element_in sig s n
+                            Some k -> Ok (k :: more)
+                            None   -> Err (b"a cardinality constraint naming what isn't an element: " ++ n)
+                    _ -> Err b"a cardinality constraint that isn't `(or (= x E) …)`"
 
 # The elements of sort `s` among `es`.
 fn of_sort es s -> r : es~List (Sort, Nat), s~Sort, r~List Nat
@@ -164,9 +170,9 @@ fn named_var c items -> r : c~Context, items~Items src, r~Option Name
 fn first_taken sig taken vs -> r : sig~Sig, taken~List Name, vs~List Name, r~Option Name
     match vs
         []        -> None
-        v :: rest -> if list.contains taken v or element_spelling sig v 0 then Some v else first_taken sig taken rest
+        v :: rest -> if contains taken v or element_spelling sig v 0 then Some v else first_taken sig taken rest
 
-fn vars_free c items -> r : c~Context, items~Items src, r~Result Nat Bytes
+fn vars_free c items -> r : c~Context, items~Items src, r~Result Bytes Nat
     match named_var c items
         Some v -> Err (b"a cardinality constraint whose variable is spelled like a name: " ++ v)
         None   -> Ok 0
@@ -180,19 +186,20 @@ fn element_spelling sig n u -> r : sig~Sig, n~Name, u~Nat, u <= len sig.sorts, r
 # Whether `ks` and `ls` hold the same numbers, each once, and they are `0`
 # to `n - 1`.
 fn exactly ks ls -> r : ks~List Nat, ls~List Nat, r~Bool
-    list.unique ks and list.unique ls and list.length ks == list.length ls
-        and list.all (\k -> list.contains ls k and k < list.length ks) ks
+    list.unique ks and list.unique ls and len ks == len ls
+        and list.all (\k -> contains ls k and k < len ks) ks
 
 # Each universe: its sort and size, when its elements and its constraint
 # agree exactly, and each sort has at most one constraint.
-fn universes es cs -> r : es~List (Sort, Nat), cs~List (Sort, List Nat), r~Result (List (Sort, Nat)) Bytes
+fn universes es cs -> r : es~List (Sort, Nat), cs~List (Sort, List Nat), r~Result Bytes (List (Sort, Nat))
     match cs
         []              -> if es == [] then Ok [] else Err b"an element declared without a cardinality constraint"
         (s, ks) :: rest ->
             if list.all (\(t, _) -> t != s) rest
                 if exactly (of_sort es s) ks
-                    let more = try universes (without es s) rest
-                    Ok ((s, list.length ks) :: more)
+                    do
+                        more <- universes (without es s) rest
+                        Ok ((s, len ks) :: more)
                 else
                     Err b"a universe whose elements and cardinality constraint don't agree, or aren't numbered from 0"
             else
@@ -272,7 +279,7 @@ fn may_define c n ps res -> r : c~Context, n~Name, ps~List Sort, res~Sort, r~Boo
     match query_fun (term.signature c) n 0
         Some f -> f.params == ps and f.result == res and (f.kind != Defined or ps == [])
         None   ->
-            if list.contains (assertion_names (term.commands c)) n
+            if contains (assertion_names (term.commands c)) n
                 ps == [] and res == Bool
             else if n == b"div0" or n == b"mod0"
                 ps == [Int, Int] and res == Int
@@ -296,32 +303,35 @@ fn first_not_allowed c ds -> r : c~Context, ds~List (Written src), r~Option Name
 
 # The model in the items of a `(get-model)` list, for context `c`, read
 # whole (see the top of this file), or why it isn't read.
-export fn full c items -> r : c~Context, items~List (SExpr src), r~Result Full Bytes
+export fn full c items -> r : c~Context, items~List (SExpr src), r~Result Bytes Full
     let sig = term.signature c
     if bang c
         Err BANG
     else
-        let its = try items_of sig items
-        let us = try universes its.elements its.constraints
-        let _ = try vars_free c its
-        match first_not_allowed c its.defs
-            Some n -> Err (b"a definition of a name the model may not define, or at sorts other than the query's: " ++ n)
-            None   ->
-                if twice its.defs
-                    Err b"two definitions of one name"
-                else
-                    let names = Names sig (list.map (\d -> Def d.name (list.map (\(_, t) -> t) d.params) d.result) its.defs) us
-                    let bodies = try checked_bodies names its.defs
-                    let ranks = try ranked bodies
-                    Ok (Full (with_ranks its.defs bodies ranks) us)
+        do
+            its <- items_of sig items
+            us <- universes its.elements its.constraints
+            vars_free c its
+            match first_not_allowed c its.defs
+                Some n -> Err (b"a definition of a name the model may not define, or at sorts other than the query's: " ++ n)
+                None   ->
+                    if twice its.defs
+                        Err b"two definitions of one name"
+                    else
+                        let names = Names sig (list.map (\d -> Def d.name (list.map (\(_, t) -> t) d.params) d.result) its.defs) us
+                        do
+                            bodies <- checked_bodies names its.defs
+                            ranks <- ranked bodies
+                            Ok (Full (with_ranks its.defs bodies ranks) us)
 
-fn checked_bodies names ds -> r : names~Names, ds~List (Written src), r~Result (List printed.Term) Bytes
+fn checked_bodies names ds -> r : names~Names, ds~List (Written src), r~Result Bytes (List printed.Term)
     match ds
         []        -> Ok []
         d :: rest ->
-            let b = try printed.checked names (list.reverse d.params) d.result d.body
-            let more = try checked_bodies names rest
-            Ok (b :: more)
+            do
+                b <- printed.checked names (list.reverse d.params) d.result d.body
+                more <- checked_bodies names rest
+                Ok (b :: more)
 
 fn with_ranks ds bs rs -> r : ds~List (Written src), bs~List printed.Term, rs~List Nat, r~List Printed
     match (ds, bs, rs)
@@ -335,9 +345,9 @@ fn with_ranks ds bs rs -> r : ds~List (Written src), bs~List printed.Term, rs~Li
 # dependencies would, and end by a count the checker sees (`left`); with
 # the few definitions a model has (measured: at most a few dozen), the
 # `n` rounds cost nothing that matters.
-fn ranked bodies -> r : bodies~List printed.Term, r~Result (List Nat) Bytes
+fn ranked bodies -> r : bodies~List printed.Term, r~Result Bytes (List Nat)
     let refs = list.map printed.refs bodies
-    let n = list.length bodies
+    let n = len bodies
     let rounds = rank_rounds refs (list.map (\_ -> None) refs) n
     if list.all (\x -> x != None) rounds
         Ok (list.map (\x -> or_zero x) rounds)
@@ -384,7 +394,7 @@ fn find_in ds n ps res -> r : ds~List Printed, n~Name, ps~List Sort, res~Sort, r
         d :: rest -> if d.name == n and d.params == ps and d.result == res then Some d else find_in rest n ps res
 
 fn apply c full p vs -> r : c~Context, full~Full, p~Printed, vs~List Value, r~Option Value
-    if list.length vs != list.length p.params
+    if len vs != len p.params
         None
     else
         match printed.eval (defs_of c full) p.rank (list.reverse vs) p.body

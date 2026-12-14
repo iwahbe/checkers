@@ -1,0 +1,10 @@
+fn by_choice xs =
+    apply_all[\x -> x + 1] xs
+
+fn apply_all[\x -> x + 1] xs =
+    match xs
+        [] ->
+            []
+        x :: xs1 ->
+            ((\x -> x + 1) x) :: apply_all[\x -> x + 1] xs1
+

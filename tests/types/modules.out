@@ -4,11 +4,11 @@ error[E0220]: unknown module `nothing_here`
 3 | import nothing_here
   |        ^^^^^^^^^^^^ no file `nothing_here.ck` beside this program
 
-error[E0221]: module `std.list` has no export named `no_such_thing`
- --> modules.ck:4:18
+error[E0221]: module `std.collection.list` has no export named `no_such_thing`
+ --> modules.ck:4:29
   |
-4 | import std.list (no_such_thing)
-  |                  ^^^^^^^^^^^^^
+4 | import std.collection.list (no_such_thing)
+  |                             ^^^^^^^^^^^^^
 
 error[E0204]: unknown name `string`
  --> modules.ck:7:5
@@ -17,7 +17,7 @@ error[E0204]: unknown name `string`
   |     ^^^^^^
   = help: `string` is a standard library module; add `import std.string`
 
-error[E0206]: module `std.list` has no export named `nope`
+error[E0206]: module `std.collection.list` has no export named `nope`
   --> modules.ck:10:10
    |
 10 |     list.nope

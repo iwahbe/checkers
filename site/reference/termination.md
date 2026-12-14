@@ -24,7 +24,7 @@ Recursion through a container counts as structural when the function it goes thr
 Where that function's body is visible, as it is for proofs (in the same module, or exported `transparent`), its body shows it: every use of its function parameter is a call on a part of the list, or passes the parameter on to a function that keeps the same promise.
 
 ```checkers
-import std.list
+import std.collection.list
 
 enum Rose
     Rose label kids : label~String, kids~List Rose
@@ -44,12 +44,12 @@ fn labelled r -> b : r~Rose, b~Bool
         Rose label kids -> label != "" and every kids labelled
 ```
 
-A sealed function of another module makes the promise in its signature instead, so that changing its body never breaks an importer: its function parameter's precondition says the argument is in the container, as `list.all`'s `p~(x~a -> Bool, list.contains xs x)` does (`list.all` is exported `transparent`, and makes the promise anyway). Any membership works, `list.contains` or a container's own, as long as its body is visible (in the same module, or exported `transparent`) and shows it is true only of something equal to a part of the container. The function's body must keep the promise, which is proved like any precondition.
+A sealed function of another module makes the promise in its signature instead, so that changing its body never breaks an importer: its function parameter's precondition says the argument is in the container, as `list.all`'s `p~(x~a -> Bool, contains xs x)` does (`list.all` is exported `transparent`, and makes the promise anyway). Any membership works, `contains` or a container's own, as long as its body is visible (in the same module, or exported `transparent`) and shows it is true only of something equal to a part of the container. The function's body must keep the promise, which is proved like any precondition.
 
 ```checkers
-import std.list
+import std.collection.list
 
-export fn each xs p -> r : xs~List a, p~(x~a -> Bool, list.contains xs x), r~Bool
+export fn each xs p -> r : xs~List a, p~(x~a -> Bool, contains xs x), r~Bool
     match xs
         []        -> True
         x :: rest -> p x and each rest p
@@ -91,9 +91,31 @@ fn two n m -> r : n~Nat, m~Nat, r~Nat
 
 A recursive function used as a value inside its own recursion (passed to another function rather than called) can't be checked (E0303).
 
+## Sizes
+
+`size x` is how much `x` holds, for a value of any type: a list's, an array's or a string's elements (a string's characters), a number's distance from zero, the sum of a record's fields' sizes, and for a type with fields of its own type (a tree), how many values of it are below. Elements are not looked into: `[5]` holds less than `[0, 0]`. A size can only be compared, with `<`, `<=`, `==` and the others, and only with a size of a value of the same type; it never becomes a number. That makes it a measure for any type:
+
+```checkers
+enum Tree
+    Leaf
+    Node l v r : l~Tree, v~Int, r~Tree
+
+fn depth t -> n : t~Tree, n~Nat
+    decreasing size t
+    match t
+        Leaf       -> 0
+        Node l _ r -> 1 + depth l + depth r
+
+check size [5] < size [0, 0]
+check size "é" == size "a"
+check size (Node Leaf 100 Leaf) < size (Node Leaf 0 (Node Leaf 0 Leaf))
+```
+
+Code can call `size` too: it counts at run time, by the type of what it measures.
+
 ## Guessed measures
 
-A function whose recursion isn't structural and that has no `decreasing` gets a measure guessed by the compiler, which checks it as if it had been written. The candidates are, for each parameter, its size (a number itself, the length of a list, array, string or bytes), the distance each comparison guarding a recursive call bounds (`i < len src` gives `len src - i`, `x < 0` gives `0 - x`), and the sum of two parameters' sizes; each alone, then pairs compared lexicographically. The first that every recursive call makes smaller is the measure. A parameter taken apart with `[]` and `x :: rest` at a type other than a list ([sequence patterns](patterns.md#sequence-patterns)) has `Seq.size` of it among the candidates: `uncons` promises that the rest is smaller.
+A function whose recursion isn't structural and that has no `decreasing` gets a measure guessed by the compiler, which checks it as if it had been written. The candidates are, for each parameter, its size (a number itself, the length of a list, array, string or bytes, and its [`size`](#sizes)), the distance each comparison guarding a recursive call bounds (`i < len src` gives `len src - i`, `x < 0` gives `0 - x`), and the sum of two parameters' sizes; each alone, then pairs compared lexicographically. The first that every recursive call makes smaller is the measure. So a parameter taken apart with `[]` and `x :: rest` at a type other than a list ([sequence patterns](patterns.md#sequence-patterns)) needs no `decreasing`: `uncons` promises that the rest's `size` is smaller.
 
 ```checkers
 fn fib n -> r : n~Nat, r~Nat
@@ -112,7 +134,7 @@ fn collatz n -> r : n~Nat, r~Nat
 
 ## `partial`
 
-A function declared `partial fn` need not finish: a server's loop, an interpreter, `collatz`. It is checked like any other function, except for termination. A function that isn't partial can't call a partial one, nor can a `par` component (E0302), and specifications and proofs can't mention one, so nothing that is proved depends on code that may not finish. `main` may be `partial`.
+A function declared `partial fn` need not finish: a server's loop (a function whose action reads a request, answers it, and runs its own action again until the input ends), an interpreter, `collatz`. It is checked like any other function, except for termination. A function that isn't partial can't call a partial one, nor can a `par` component (E0302), and specifications and proofs can't mention one, so nothing that is proved depends on code that may not finish. `main` may be `partial`.
 
 ```checkers
 partial fn collatz n -> r : n~Nat, r~Nat

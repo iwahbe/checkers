@@ -1,0 +1,37 @@
+error[E0201]: type mismatch: expected `Name`, found `Int`
+  --> alias_shown.ck:11:5
+   |
+11 |     x
+   |     ^ this expression has type `Int`
+
+error[E0201]: type mismatch: expected `Int`, found `Name`
+  --> alias_shown.ck:14:5
+   |
+14 |     n
+   |     ^ this expression has type `Name`
+
+error[E0201]: type mismatch: expected `Pairs Int`, found `Int`
+  --> alias_shown.ck:17:5
+   |
+17 |     x
+   |     ^ this expression has type `Int`
+
+error[E0201]: type mismatch: expected `List Int`, found `List Name`
+  --> alias_shown.ck:20:5
+   |
+20 |     xs
+   |     ^^ this expression has type `List Name`
+
+error[E0201]: type mismatch: expected `Name`, found a number
+  --> alias_shown.ck:23:5
+   |
+23 |     3
+   |     ^ this is a number, not a `Name`
+
+error[E0201]: type mismatch: expected `Int`, found `Name`
+  --> alias_shown.ck:26:5
+   |
+26 |     n * 2
+   |     ^ this expression has type `Name`
+
+alias_shown.ck: 6 errors, 0 warnings

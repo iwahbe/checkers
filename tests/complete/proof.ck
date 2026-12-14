@@ -1,10 +1,10 @@
 module proof
 
 # In a proof (#626): `auto`, `admit` and lemmas.
-import std.list
+import std.collection.list
 
 lemma length_nonneg xs : xs~List Int
-    ensures list.length xs >= 0
+    ensures len xs >= 0
     proof
         match xs
             []        -> auto
@@ -12,7 +12,7 @@ lemma length_nonneg xs : xs~List Int
 
 # After `have`: lemmas only, and classes for their lemmas.
 lemma twice xs : xs~List Int
-    ensures list.length xs >= 0
+    ensures len xs >= 0
     proof
         have ‸
 

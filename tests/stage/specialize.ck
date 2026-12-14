@@ -4,6 +4,7 @@ module specialize
 # runtime function per set of compile-time arguments (SPEC §8.9, #570).
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.string
 import std.string (debug)
@@ -24,7 +25,8 @@ fn newlines src -> n : src~Bytes, n~Nat
 fn lines_and_spaces src -> n : src~Bytes, n~Nat
     count 10 src 0 + count 32 src 0
 
-export partial fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let text = string.bytes "one two\nthree\n"
-    terminal.print_line (debug (newlines text) ++ " " ++ debug (lines_and_spaces text)) sys.term
-    Success
+    do
+        terminal.print_line (debug (newlines text) ++ " " ++ debug (lines_and_spaces text)) sys.term
+        pure Success

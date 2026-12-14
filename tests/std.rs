@@ -26,15 +26,24 @@ fn scratch(name: &str) -> (PathBuf, PathBuf) {
     let (std_dir, prog) = (dir.join("std"), dir.join("prog"));
     std::fs::create_dir_all(&std_dir).unwrap();
     std::fs::create_dir_all(&prog).unwrap();
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib");
+    copy_std(&Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib"), &std_dir);
+    (std_dir, prog)
+}
+
+/// The standard library's files under `src`, its subdirectories too
+/// (`collection/`), copied to `to`.
+fn copy_std(src: &Path, to: &Path) {
     for e in std::fs::read_dir(src).unwrap() {
         let e = e.unwrap();
-        // Not `.checkers/`, the cache a check of a file here leaves (#591).
-        if e.path().is_file() {
-            std::fs::copy(e.path(), std_dir.join(e.file_name())).unwrap();
+        let path = e.path();
+        if path.is_file() {
+            std::fs::copy(&path, to.join(e.file_name())).unwrap();
+        } else if path.is_dir() && !e.file_name().to_string_lossy().starts_with('.') {
+            // Not `.checkers/`, the cache a check of a file here leaves (#591).
+            std::fs::create_dir_all(to.join(e.file_name())).unwrap();
+            copy_std(&path, &to.join(e.file_name()));
         }
     }
-    (std_dir, prog)
 }
 
 fn append(path: &Path, more: &str) {
@@ -46,8 +55,8 @@ fn append(path: &Path, more: &str) {
 #[test]
 fn edits_take_effect_without_rebuilding() {
     let (std_dir, prog) = scratch("edit");
-    append(&std_dir.join("list.ck"), "\nexport fn second xs -> n : xs~List Nat, n~Nat\n    match xs\n        _ :: y :: _ -> y\n        _           -> 0\n");
-    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.list\n\ncheck list.second [1, 2, 3] == 2\n").unwrap();
+    append(&std_dir.join("collection").join("list.ck"), "\nexport fn second xs -> n : xs~List Nat, n~Nat\n    match xs\n        _ :: y :: _ -> y\n        _           -> 0\n");
+    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.collection.list\n\ncheck list.second [1, 2, 3] == 2\n").unwrap();
     let out = ckc(&std_dir, &prog, &["check", "p.ck"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(text(&out.stderr), "p.ck: 0 errors, 0 warnings\n");
@@ -72,26 +81,26 @@ fn missing_standard_library() {
 #[test]
 fn misnamed_standard_library_module() {
     let (std_dir, prog) = scratch("misnamed");
-    let bag = std_dir.join("bag.ck");
-    let s = std::fs::read_to_string(&bag).unwrap().replace("module std.bag", "module bag");
+    let bag = std_dir.join("collection").join("bag.ck");
+    let s = std::fs::read_to_string(&bag).unwrap().replace("module std.collection.bag", "module bag");
     std::fs::write(&bag, s).unwrap();
-    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.bag\n").unwrap();
+    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.collection.bag\n").unwrap();
     let out = ckc(&std_dir, &prog, &["check", "p.ck"]);
     assert_eq!(out.status.code(), Some(1));
     let err = text(&out.stderr);
-    assert!(err.contains("error[E0223]: this file must declare `module std.bag`, because it is imported as `std.bag`"), "{err}");
-    assert!(err.contains(" --> <std>/bag.ck:"), "{err}");
+    assert!(err.contains("error[E0223]: this file must declare `module std.collection.bag`, because it is imported as `std.collection.bag`"), "{err}");
+    assert!(err.contains(" --> <std>/collection/bag.ck:"), "{err}");
 }
 
 #[test]
 fn builtin_without_implementation() {
     let (std_dir, prog) = scratch("builtin");
-    append(&std_dir.join("bag.ck"), "\nexport fn twice b -> c : b~Bag, c~Bag\n    __builtin\n");
-    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.bag\n").unwrap();
+    append(&std_dir.join("collection").join("bag.ck"), "\nexport fn twice b -> c : b~Bag, c~Bag\n    __builtin\n");
+    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.collection.bag\n").unwrap();
     let out = ckc(&std_dir, &prog, &["check", "p.ck"]);
     assert_eq!(out.status.code(), Some(1));
     let err = text(&out.stderr);
-    assert!(err.contains("error[E0361]: the runtime has no builtin `std.bag.twice`"), "{err}");
+    assert!(err.contains("error[E0361]: the runtime has no builtin `std.collection.bag.twice`"), "{err}");
     assert!(err.contains("help: add it to `rt/src/builtins/bag.rs`, or give `twice` a body in Checkers"), "{err}");
 }
 
@@ -118,7 +127,7 @@ fn every_builtin_is_in_the_spec() {
 #[test]
 fn checking_a_standard_library_file() {
     let (std_dir, prog) = scratch("itself");
-    for m in ["decimal.ck", "prelude.ck", "json.ck"] {
+    for m in ["decimal.ck", "core.ck", "prelude.ck", "json.ck"] {
         let out = ckc(&std_dir, &prog, &["check", std_dir.join(m).to_str().unwrap()]);
         let err = text(&out.stderr);
         assert!(out.status.success(), "{m}:\n{err}");
@@ -134,24 +143,206 @@ fn checking_a_standard_library_file() {
 #[test]
 fn a_standard_library_file_reports_once() {
     let (std_dir, prog) = scratch("once");
-    append(&std_dir.join("list.ck"), "\ncheck sort [2, 1] == [2, 1]\n\nfn bigger n -> m : n~Nat, m~Nat, m > n\n    n\n");
-    let out = ckc(&std_dir, &prog, &["check", std_dir.join("list.ck").to_str().unwrap()]);
+    append(&std_dir.join("collection").join("list.ck"), "\ncheck sort [2, 1] == [2, 1]\n\nfn bigger n -> m : n~Nat, m~Nat, m > n\n    n\n");
+    let out = ckc(&std_dir, &prog, &["check", std_dir.join("collection").join("list.ck").to_str().unwrap()]);
     let err = text(&out.stderr);
     assert_eq!(err.matches("error[E0260]").count(), 1, "{err}");
     assert_eq!(err.matches("error[E0450]").count(), 1, "{err}");
 }
 
 /// A total function may not call a `partial` function of the standard
-/// library, as it may not call one of its own module (E0302).
+/// library, as it may not call one of its own module (E0302). `down` is
+/// imported only through its module, so the message names it `list.down`
+/// (SPEC §6 rule 8).
 #[test]
 fn a_standard_library_partial_function() {
     let (std_dir, prog) = scratch("partial");
-    append(&std_dir.join("list.ck"), "\nexport partial fn down n -> r : n~Int, r~Int\n    if n <= 0 then 0 else down (n - 1)\n");
-    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.list\n\nfn total n -> r : n~Int, r~Int\n    list.down n\n").unwrap();
+    append(&std_dir.join("collection").join("list.ck"), "\nexport partial fn down n -> r : n~Nat, r~Nat\n    if n == 0 then 0 else down (n - 1)\n");
+    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.collection.list\n\nfn total n -> r : n~Nat, r~Nat\n    list.down n\n").unwrap();
     let out = ckc(&std_dir, &prog, &["check", "p.ck"]);
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         text(&out.stderr),
-        "error[E0302]: `down` is `partial`, so `total` cannot call it\n --> p.ck:6:5\n  |\n6 |     list.down n\n  |     ^^^^^^^^^\n  = help: mark `total` as `partial fn` too\n\np.ck: 1 error, 0 warnings\n"
+        "error[E0302]: `list.down` is `partial`, so `total` cannot call it\n --> p.ck:6:5\n  |\n6 |     list.down n\n  |     ^^^^^^^^^\n  = help: mark `total` as `partial fn` too\n\np.ck: 1 error, 0 warnings\n"
     );
+}
+
+/// Every builtin with an effect returns an action, `Io t`, and every
+/// builtin that returns one has an effect (SPEC §8.1): the standard
+/// library's signatures agree with the runtime's list of them, so no
+/// builtin with an effect can be called, and none can run, while a program
+/// is compiled.
+#[test]
+fn every_builtin_with_an_effect_returns_an_action() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib");
+    let mut wrong = Vec::new();
+    let mut seen = Vec::new();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "ck") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let module = format!("std.{}", path.file_stem().unwrap().to_string_lossy());
+        let lines: Vec<&str> = text.lines().collect();
+        for (k, line) in lines.iter().enumerate() {
+            // A top-level function: its signature, to the line before its body.
+            let Some(rest) = line.strip_prefix("export fn ").or_else(|| line.strip_prefix("fn ")) else { continue };
+            let name = rest.split_whitespace().next().unwrap();
+            let mut sig = line.to_string();
+            let mut j = k + 1;
+            while j < lines.len() && lines[j].starts_with("        ") && !lines[j].trim_start().starts_with('#') {
+                sig.push_str(lines[j]);
+                j += 1;
+            }
+            if lines.get(j).is_none_or(|l| l.trim() != "__builtin") {
+                continue;
+            }
+            // The result's typing: `r~Io …` for the result named after `->`.
+            let result = sig.split("->").nth(1).and_then(|r| r.split_whitespace().next());
+            let action = result.is_some_and(|r| sig.contains(&format!("{r}~Io ")) || sig.contains(&format!("{r}~Io(")));
+            let full = format!("{module}.{name}");
+            let effect = checkers_rt::builtins::EFFECTS.contains(&full.as_str());
+            if action != effect {
+                wrong.push(format!("{full}: {}", if effect { "has an effect but returns no `Io`" } else { "returns `Io` but isn't in the runtime's EFFECTS" }));
+            }
+            seen.push(full);
+        }
+    }
+    for e in checkers_rt::builtins::EFFECTS {
+        if !seen.iter().any(|s| s == e) {
+            wrong.push(format!("{e}: in EFFECTS, but no such builtin in the standard library"));
+        }
+    }
+    assert!(wrong.is_empty(), "builtins and actions disagree: {wrong:#?}");
+}
+
+/// No builtin without an effect reaches the world outside the program
+/// (SPEC §8.1): the code a builtin outside the runtime's list of effects
+/// runs, followed through the functions of the builtins' modules it calls,
+/// uses none of the runtime's ways out to the operating system, the clock
+/// or the scheduler. So evaluating a call of one, in pure code or while a
+/// program is compiled, touches nothing outside it.
+#[test]
+fn only_builtins_with_effects_reach_the_world() {
+    const WAYS_OUT: &[&str] = &[
+        "std::env",
+        "std::fs",
+        "std::net",
+        "std::process",
+        "std::thread",
+        "std::time",
+        "libc::",
+        "crate::behav",
+        "crate::confine",
+        "crate::fiber",
+        "crate::io",
+        "crate::poll",
+        "blocking(",
+        "Place::",
+    ];
+    // Each top-level item of the builtins' modules, by what it defines: a
+    // builtin's symbol (`builtin!(ckb_files_read, …`) or a function's name.
+    // Comments are left out: they may name a way out they don't take.
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("rt/src/builtins");
+    let mut items: Vec<(String, String)> = Vec::new();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+        let mut current = false;
+        for line in text.lines() {
+            let code = line.split("//").next().unwrap();
+            let defined = code.strip_prefix("builtin!(").map(|r| r.split(',').next().unwrap().trim().to_string()).or_else(|| {
+                let r = code.trim_start_matches("pub(crate) ").trim_start_matches("pub ").trim_start_matches("unsafe ");
+                r.strip_prefix("fn ").map(|r| r.split(['(', '<']).next().unwrap().to_string())
+            });
+            if let Some(name) = defined {
+                items.push((name, code.to_string()));
+                current = true;
+            } else if !code.starts_with([' ', '}', ')']) && !code.is_empty() {
+                // Another item (`const`, `use`, `impl`, `mod`): not a body.
+                current = false;
+            } else if current {
+                let body = &mut items.last_mut().unwrap().1;
+                body.push('\n');
+                body.push_str(code);
+            }
+        }
+    }
+    // Whether `text` calls the function `name`: `name(` not preceded by a
+    // name's character or a `.` (a method of the same name).
+    let calls = |text: &str, name: &str| {
+        let pat = format!("{name}(");
+        text.match_indices(&pat).any(|(i, _)| !text[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '.'))
+    };
+    let mut wrong = Vec::new();
+    for (name, sym, _) in checkers_rt::builtins::all() {
+        if checkers_rt::builtins::EFFECTS.contains(name) {
+            continue;
+        }
+        // The items it reaches, each with the item it was reached from.
+        let mut reached: Vec<(String, usize)> = vec![(sym.to_string(), usize::MAX)];
+        let mut k = 0;
+        while k < reached.len() {
+            let here = reached[k].0.clone();
+            for (_, text) in items.iter().filter(|(n, _)| *n == here) {
+                if let Some(way) = WAYS_OUT.iter().find(|w| text.contains(*w)) {
+                    let mut path = vec![here.clone()];
+                    let mut j = reached[k].1;
+                    while j != usize::MAX {
+                        path.push(reached[j].0.clone());
+                        j = reached[j].1;
+                    }
+                    path.reverse();
+                    wrong.push(format!("{name}: `{way}` in {}", path.join(" → ")));
+                }
+                for (callee, _) in &items {
+                    if !reached.iter().any(|(r, _)| r == callee) && calls(text, callee) {
+                        reached.push((callee.clone(), k));
+                    }
+                }
+            }
+            k += 1;
+        }
+    }
+    wrong.sort();
+    wrong.dedup();
+    assert!(wrong.is_empty(), "builtins without effects that reach the world: {wrong:#?}");
+}
+
+/// A standard-library module of only `internal` declarations gives a
+/// program nothing (SPEC §6 rule 11): importing it is E0297, with a note
+/// that it is internal to `std`; E0220's list and import completion leave it
+/// out; `std`'s own modules import it.
+#[test]
+fn an_internal_module_is_not_listed_outside_std() {
+    let (std_dir, prog) = scratch("internal-module");
+    std::fs::write(std_dir.join("hidden.ck"), "module std.hidden\n\nimport std.core (Nat)\n\ninternal fn shared -> n : n~Nat\n    1\n").unwrap();
+    std::fs::write(
+        std_dir.join("shows.ck"),
+        "module std.shows\n\nimport std.core (Nat)\nimport std.hidden\n\nexport fn one -> n : n~Nat\n    hidden.shared\n",
+    )
+    .unwrap();
+    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.hidden\nimport std.shows\nimport std.nothing\n\ncheck shows.one == 1\n").unwrap();
+    let out = ckc(&std_dir, &prog, &["check", "p.ck"]);
+    let err = text(&out.stderr);
+    assert!(
+        err.contains(
+            "error[E0297]: module `std.hidden` exports nothing\n --> p.ck:3:8\n  |\n3 | import std.hidden\n  |        ^^^^^^^^^^ nothing here this module can use\n  = note: `std.hidden` is internal to `std`\n"
+        ),
+        "{err}"
+    );
+    assert!(err.contains("error[E0220]: unknown module `std.nothing`"), "{err}");
+    assert!(err.contains("std.seq, std.shows,"), "{err}");
+    assert!(!err.contains("std.hidden,"), "{err}");
+    assert!(err.contains("p.ck: 2 errors, 0 warnings"), "{err}");
+
+    std::fs::write(prog.join("q.ck"), "module q\n\nimport std.\n").unwrap();
+    let out = ckc(&std_dir, &prog, &["complete", "q.ck", "2", "11"]);
+    let offered = text(&out.stdout);
+    assert!(offered.contains("\"shows\""), "{offered}");
+    assert!(!offered.contains("\"hidden\""), "{offered}");
+    // Within `std` it is offered.
+    std::fs::write(std_dir.join("more.ck"), "module std.more\n\nimport std.\n").unwrap();
+    let out = ckc(&std_dir, &std_dir, &["complete", "more.ck", "2", "11"]);
+    assert!(text(&out.stdout).contains("\"hidden\""), "{}", text(&out.stdout));
 }

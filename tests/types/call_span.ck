@@ -5,6 +5,7 @@ module call_span
 
 import std.files (File)
 import std.cown (Cown, Sched)
+import std.io (Io)
 
 fn give v -> r : v~own a, r~own a
     v
@@ -21,5 +22,5 @@ fn returned v -> r : v~own a, r~a
     give v
 
 # A cown can't hold a resource: at the call that puts it in one.
-fn in_cown f s -> c : f~File, s~Sched, c~Cown File
+fn in_cown f s -> c : f~File, s~Sched, c~Io (Cown File)
     cown.new f s

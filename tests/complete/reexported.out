@@ -1,0 +1,5 @@
+== line 8, column 12
+replaces 8:12-8:12
+  area               function        export fn area r -> a : r~Nat, a~Nat
+  perimeter          function        export fn perimeter r -> p : r~Nat, p~Nat
+  twice              function        internal fn twice x -> y : x~Nat, y~Nat

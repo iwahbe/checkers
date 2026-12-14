@@ -1,0 +1,34 @@
+error[E0263]: `Handler`'s field `f` is a function type, so `Handler` can't be compared
+  --> tests/types/eq_abstract/defs.ck:28:1
+   |
+28 | instance Eq Handler
+   | ^^^^^^^^^^^^^^^^^^^ `Handler`'s values can't be compared
+
+error[E0263]: `Holds a`'s field `f` is a function type, so `Holds a` can't be compared
+  --> tests/types/eq_abstract/defs.ck:34:1
+   |
+34 | instance Eq (Holds a) : Eq a
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Holds a`'s values can't be compared
+
+error[E0263]: `==` can't compare `Tagged (Int -> Int)`: it contains a function, `Int -> Int`
+  --> eq_abstract.ck:15:5
+   |
+15 |     tagged f == tagged f
+   |     ^^^^^^^^^^^^^^^^^^^^ has type `Tagged (Int -> Int)`
+   = help: compare what the functions return instead, such as `f x == g x`
+
+error[E0263]: `==` can't compare `Plain`: it is abstract, and `eq_abstract.defs` declares no `instance Eq` for it
+  --> eq_abstract.ck:18:5
+   |
+18 |     plain n == plain n
+   |     ^^^^^^^^^^^^^^^^^^ has type `Plain`
+   = help: declare `instance Eq Plain` in `eq_abstract.defs`
+
+error[E0284]: no instance of `Eq` for `Plain`: it is abstract, and `eq_abstract.defs` declares no `instance Eq` for it
+  --> eq_abstract.ck:24:5
+   |
+24 |     listed ps
+   |     ^^^^^^ needs `Eq Plain`
+   = help: declare `instance Eq Plain` in `eq_abstract.defs`
+
+eq_abstract.ck: 5 errors, 0 warnings

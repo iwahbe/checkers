@@ -5,15 +5,17 @@
 module doc
 
 import std.system (Env, ExitCode, Proc)
+import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.files (Fs, Entry)
 import std.files
 import std.proc
-import std.json (Json, Null, Str, Arr)
+import std.json (Json, Null, Bool, Str, Arr)
+import std.string (debug)
 import std.string
 import std.bytes
-import std.list
+import std.collection.list
 import ck.jsonrpc as rpc
 import ck.literate (Symbol, Warning, Context, Compiler)
 import ck.literate as lit
@@ -21,9 +23,9 @@ import ck.manifest (PackageName)
 import ck.manifest
 import ck.packages (Caps)
 import ck.packages
-import ck.text (ends_with, hidden, join_path, as_string)
+import ck.text (ends_with, bytes_end_with, hidden, join_path, as_string, readable)
 
-export let USAGE = string.concat [
+internal let USAGE = string.concat [
     "usage: checkers doc DIR -o OUT [--name NAME] [--root PATH] [--label TEXT]\n",
     "       checkers site SRC -o OUT\n\n",
     "`doc` documents the package in DIR (every .ck file under it): OUT/NAME/index and\n",
@@ -49,25 +51,38 @@ partial fn trim_slash path -> r : path~String, r~String
     if len b > 1 and b[len b - 1] == '/' then trim_slash (as_string (bytes.slice b 0 (len b - 1))) else path
 
 # The files under `dir` whose names end with `suffix`, sorted, as paths
-# below `dir` (`a/b.ck`).
-partial fn files_under dir rel suffix fs -> r : dir~String, rel~String, suffix~String, fs~Fs, r~List String
-    match files.list (join_path dir rel) fs
-        Ok es -> entries dir rel suffix es fs
-        Err _ -> []
+# below `dir` (`a/b.ck`). Their paths are written into pages and given to
+# `ckc`, so they must be text: a name that isn't UTF-8 is an error.
+partial fn files_under dir rel suffix fs -> r : dir~String, rel~String, suffix~String, fs~Fs,
+                                                r~Io (Result String (List String))
+    do
+        listed <- files.list (string.bytes (join_path dir rel)) fs
+        match listed
+            Ok es -> entries dir rel suffix es fs
+            Err _ -> pure (Ok [])
 
 partial fn entries dir rel suffix es fs -> r : dir~String, rel~String, suffix~String, es~List Entry, fs~Fs,
-                                               r~List String
+                                               r~Io (Result String (List String))
     match es
-        []        -> []
+        []        -> pure (Ok [])
         e :: rest ->
-            let path = join_path rel e.name
-            let here = if e.dir and not (hidden e.name)
-                files_under dir path suffix fs
-            else if not e.dir and ends_with e.name suffix
-                [path]
-            else
-                []
-            here ++ entries dir rel suffix rest fs
+            let wanted = e.dir and not (hidden e.name) or not e.dir and bytes_end_with e.name (string.bytes suffix)
+            match string.from_utf8 e.name
+                None if wanted ->
+                    pure (Err (join_path dir rel ++ ": the name " ++ debug e.name ++ " isn't UTF-8"))
+                Some name if wanted ->
+                    let path = join_path rel name
+                    do
+                        here <- if e.dir then files_under dir path suffix fs else pure (Ok [path])
+                        others <- entries dir rel suffix rest fs
+                        pure (both here others)
+                _ -> entries dir rel suffix rest fs
+
+fn both a b -> r : a~Result String (List String), b~Result String (List String), r~Result String (List String)
+    match (a, b)
+        (Ok xs, Ok ys) -> Ok (xs ++ ys)
+        (Err e, _)     -> Err e
+        (_, Err e)     -> Err e
 
 # ── Pages ────────────────────────────────────────────────────────────────────
 
@@ -187,16 +202,20 @@ partial fn page title name root label side body -> r : title~String, name~String
 # Write `name`.md (`text`) and `name`.html into `dir`.
 partial fn write_page dir name text root label side body fs -> r : dir~String, name~String, text~Bytes, root~String,
                                                                    label~String, side~Bytes, body~Bytes, fs~Fs,
-                                                                   r~Result Unit String
+                                                                   r~Io (Result String Unit)
     let title = match lit.title text
         Some t -> as_string t
         None   -> name
-    match files.write (join_path dir (name ++ ".md")) (lit.without_hidden text) fs
-        Err e -> Err (join_path dir (name ++ ".md") ++ ": " ++ files.describe e)
-        Ok _  ->
-            match files.write (join_path dir (name ++ ".html")) (page title name root label side body) fs
-                Err e -> Err (join_path dir (name ++ ".html") ++ ": " ++ files.describe e)
-                Ok _  -> Ok ()
+    do
+        md <- files.write (string.bytes (join_path dir (name ++ ".md"))) (lit.without_hidden text) fs
+        match md
+            Err e -> pure (Err (join_path dir (name ++ ".md") ++ ": " ++ files.describe e))
+            Ok _  ->
+                do
+                    html <- files.write (string.bytes (join_path dir (name ++ ".html"))) (page title name root label side body) fs
+                    match html
+                        Err e -> pure (Err (join_path dir (name ++ ".html") ++ ": " ++ files.describe e))
+                        Ok _  -> pure (Ok ())
 
 # ── `checkers doc` ───────────────────────────────────────────────────────────
 
@@ -208,6 +227,8 @@ record Item
     doc~String
     items~List Item
     line~Nat
+    home~String     # the module declaring it, if it is re-exported (else "")
+    owner~String    # its class, for a class's member re-exported by its name
 
 # An import: the module, the name it is used by, the names it brings in.
 record Import
@@ -215,13 +236,21 @@ record Import
     used~String
     names~List String
 
+# A name a module re-exports (`export import`) from a module `ckc doc`
+# can't read (another package's), so its page names it only.
+record Reexport
+    name~String
+    source~String
+
 record Module
     name~String
     doc~String
     imports~List Import
     decls~List Item
-    file~String             # where it is
-    privates~List String    # the names it doesn't export
+    file~String               # where it is
+    privates~List String      # the names it doesn't export
+    public~Bool               # whether it gives another package something
+    reexports~List Reexport   # what it re-exports from another package
 
 partial fn str key j -> s : key~String, j~Json, s~String
     match rpc.str_at [key] j
@@ -235,7 +264,7 @@ partial fn item_of j -> i : j~Json, i~Item
     let line = match rpc.nat_at ["line"] j
         Some n -> n
         None   -> 1
-    Item (str "what" j) (str "name" j) (str "signature" j) (str "doc" j) items line
+    Item (str "what" j) (str "name" j) (str "signature" j) (str "doc" j) items line (str "from" j) (str "class" j)
 
 partial fn strings js -> r : js~List Json, r~List String
     match js
@@ -249,10 +278,24 @@ partial fn import_of j -> i : j~Json, i~Import
         _             -> []
     Import (str "module" j) (str "as" j) names
 
+# Whether a module gives another package something (`ckc doc`'s `public`):
+# only such modules are documented.
+partial fn public_of j -> r : j~Json, r~Bool
+    match rpc.get "public" j
+        Some (Bool b) -> b
+        _             -> True
+
+# The modules of `ms` that give another package something.
+fn publics ms -> r : ms~List Module, r~List Module
+    match ms
+        []        -> []
+        m :: rest -> if m.public then m :: publics rest else publics rest
+
 # The modules `ckc doc` describes in `lines` (one, or with `--std` all of
 # the standard library's), last first onto `done`.
 partial fn modules_of lines m done -> r : lines~List Bytes, m~Module, done~List Module, r~List Module
-    let finished = Module m.name m.doc (list.reverse m.imports) (list.reverse m.decls) m.file m.privates
+    let reexports = list.reverse m.reexports
+    let finished = Module m.name m.doc (list.reverse m.imports) (list.reverse m.decls) m.file m.privates m.public reexports
     match lines
         []        -> if m.name == "" then done else finished :: done
         l :: rest ->
@@ -261,35 +304,43 @@ partial fn modules_of lines m done -> r : lines~List Bytes, m~Module, done~List 
                     let kind = str "kind" j
                     if kind == "module"
                         let others = if m.name == "" then done else finished :: done
-                        modules_of rest (Module (str "name" j) (str "doc" j) [] [] m.file []) others
+                        let public = public_of j
+                        modules_of rest (Module (str "name" j) (str "doc" j) [] [] m.file [] public []) others
                     else if kind == "import"
-                        modules_of rest (Module m.name m.doc (import_of j :: m.imports) m.decls m.file m.privates) done
+                        let more = import_of j :: m.imports
+                        modules_of rest (Module m.name m.doc more m.decls m.file m.privates m.public m.reexports) done
                     else if kind == "decl"
-                        modules_of rest (Module m.name m.doc m.imports (item_of j :: m.decls) m.file m.privates) done
+                        let more = item_of j :: m.decls
+                        modules_of rest (Module m.name m.doc m.imports more m.file m.privates m.public m.reexports) done
                     else if kind == "private"
-                        let hidden = Module m.name m.doc m.imports m.decls m.file (str "name" j :: m.privates)
+                        let hidden = Module m.name m.doc m.imports m.decls m.file (str "name" j :: m.privates) m.public m.reexports
                         modules_of rest hidden done
+                    else if kind == "reexport"
+                        let r = Reexport (str "name" j) (str "module" j)
+                        modules_of rest (Module m.name m.doc m.imports m.decls m.file m.privates m.public (r :: m.reexports)) done
                     else
                         modules_of rest m done
                 Err _ -> modules_of rest m done
 
 partial fn module_of lines file -> r : lines~List Bytes, file~String, r~Module
-    match modules_of lines (Module "" "" [] [] file []) []
+    match modules_of lines (Module "" "" [] [] file [] True []) []
         m :: _ -> m
-        []     -> Module "" "" [] [] file []
+        []     -> Module "" "" [] [] file [] True []
 
 # The module in `file`, as `ckc doc` reads it.
-partial fn read_module ckc file p -> r : ckc~String, file~String, p~Proc, r~Result Module String
-    match proc.run ckc ["doc", file] b"" p
-        Err e  -> Err ("could not run `" ++ ckc ++ "`: " ++ files.describe e)
-        Ok out ->
-            let m = module_of (lit.lines_of out.stdout) file
-            if m.name == ""
-                Err (file ++ ": `" ++ ckc ++ " doc` gave nothing (" ++ as_string out.stderr ++ ")")
-            else
-                Ok m
+partial fn read_module ckc file p -> r : ckc~Bytes, file~String, p~Proc, r~Io (Result String Module)
+    do
+        ran <- proc.run ckc [b"doc", string.bytes file] b"" p
+        match ran
+            Err e  -> pure (Err ("could not run `" ++ readable ckc ++ "`: " ++ files.describe e))
+            Ok out ->
+                let m = module_of (lit.lines_of out.stdout) file
+                if m.name == ""
+                    pure (Err (file ++ ": `" ++ readable ckc ++ " doc` gave nothing (" ++ as_string out.stderr ++ ")"))
+                else
+                    pure (Ok m)
 
-# A module's page name: its name without the package's (`std.list` → `list`).
+# A module's page name: its name without the package's (`std.collection.list` → `collection.list`).
 partial fn page_name package name -> r : package~PackageName, name~String, r~String
     let b = string.bytes name
     let prefix = string.bytes (package ++ ".")
@@ -347,18 +398,77 @@ partial fn comment_line l -> r : l~Bytes, r~String
     if lit.blank l then "\n    #" else "\n    # " ++ as_string l
 
 partial fn decl_md d -> r : d~Item, r~String
-    let doc = if d.doc == "" then "" else d.doc ++ "\n\n"
+    let doc = of_class d ++ (if d.doc == "" then "" else d.doc ++ "\n\n")
     let code = shown d.signature ++ string.concat (list.map item_code d.items)
     string.concat ["## ", d.what, " `", d.name, "`\n\n```checkers,ignore\n", code, "\n```\n\n", doc]
 
-# A module's page, and where each part of it comes from: its start on the
-# page and the line of the module's file it describes.
+# For a class's member re-exported by its name: the class it is of, a
+# link to its documentation.
+partial fn of_class d -> r : d~Item, r~String
+    let kind = if d.what == "lemma" then "lemma" else if d.what == "type" then "type" else "function"
+    if d.owner == "" then "" else "A " ++ kind ++ " of the class [`" ++ d.owner ++ "`].\n\n"
+
+# A module's page, and where each part of its own comes from: its start on
+# the page and the line of the module's file it describes. Its own
+# declarations come first, then those it re-exports (§6 rule 12), then the
+# names it re-exports from modules `ckc doc` can't read.
 partial fn module_md m -> r : m~Module, r~(String, List (Nat, Nat))
+    let (first, places) = own_md m
+    (first ++ string.concat (list.map decl_md (reexported m.decls)) ++ reexports_md m.reexports, places)
+
+# The page's part that is the module's own: its description and the
+# declarations it declares.
+partial fn own_md m -> r : m~Module, r~(String, List (Nat, Nat))
     let doc = if m.doc == "" then "" else m.doc ++ "\n\n"
     let head = string.concat ["# Module `", m.name, "`\n\n", doc]
-    let parts = list.map (\d -> (decl_md d, d.line)) m.decls
-    let body = if m.decls == [] then "It exports nothing.\n" else string.concat (list.map (\(t, _) -> t) parts)
+    let parts = list.map (\d -> (decl_md d, d.line)) (declared m.decls)
+    let written = string.concat (list.map (\(t, _) -> t) parts)
+    let body = if m.decls == [] and m.reexports == [] then "It exports nothing.\n" else written
     (head ++ body, (0, 1) :: places parts (len (string.bytes head)))
+
+# The declarations of `ds` the module declares itself.
+partial fn declared ds -> r : ds~List Item, r~List Item
+    match ds
+        []        -> []
+        d :: rest -> if d.home == "" then d :: declared rest else declared rest
+
+# The declarations of `ds` the module re-exports.
+partial fn reexported ds -> r : ds~List Item, r~List Item
+    match ds
+        []        -> []
+        d :: rest -> if d.home == "" then reexported rest else d :: reexported rest
+
+partial fn module_named ms name -> r : ms~List Module, name~String, r~Option Module
+    match ms
+        []        -> None
+        m :: rest -> if m.name == name then Some m else module_named rest name
+
+# The re-exported declarations `ds`, each rendered as its own module's
+# description reads: its links resolve, and its code blocks compile, as in
+# the module declaring it (`ms` are the modules known), or else as in the
+# page's (`here`). Their warnings are their own module's.
+partial fn render_reexported ds ms here fs p -> r : ds~List Item, ms~List Module, here~Context, fs~Fs, p~Proc,
+                                                    r~Io Bytes
+    match ds
+        []        -> pure b""
+        d :: rest ->
+            let cx = match module_named ms d.home
+                Some h ->
+                    let scope = module_scope h (prelude_scope ms ++ here.scope)
+                    let compiler = Compiler here.compiler.ckc (module_root h) here.compiler.flags
+                    Context here.symbols scope here.base compiler here.links (Some (h.name, list.map item_name h.decls))
+                None   -> here
+            do
+                (body, _) <- lit.render (string.bytes (decl_md d)) cx fs p
+                more <- render_reexported rest ms here fs p
+                pure (bytes.concat [body, more])
+
+# What a module re-exports from modules `ckc doc` can't read: each named.
+partial fn reexports_md rs -> r : rs~List Reexport, r~String
+    if rs == [] then "" else string.concat ("## Re-exports\n\n" :: list.map reexport_line rs) ++ "\n"
+
+partial fn reexport_line x -> r : x~Reexport, r~String
+    "- `" ++ x.source ++ "." ++ x.name ++ "`\n"
 
 partial fn places parts at -> r : parts~List (String, Nat), at~Nat, r~List (Nat, Nat)
     match parts
@@ -433,14 +543,14 @@ partial fn ctor_targets owner a cs -> r : owner~String, a~String, cs~List Item, 
         c :: rest -> Target owner c.name a False :: ctor_targets owner a rest
 
 # The modules an unqualified name may come from in `m`, in order: `m`, the
-# imports that bring it in, the prelude.
+# imports that bring it in.
 partial fn sources m name -> r : m~Module, name~String, r~List String
-    m.name :: (list.map (\i -> i.source) (bringing m.imports name) ++ ["std.prelude"])
+    m.name :: list.map (\i -> i.source) (bringing m.imports name)
 
 partial fn bringing is name -> r : is~List Import, name~String, r~List Import
     match is
         []        -> []
-        i :: rest -> if list.contains i.names name then i :: bringing rest name else bringing rest name
+        i :: rest -> if contains i.names name then i :: bringing rest name else bringing rest name
 
 partial fn named is used -> r : is~List Import, used~String, r~List String
     match is
@@ -506,14 +616,16 @@ partial fn module_lines package ms -> r : package~PackageName, ms~List Module, r
                 "<li><a href=\"", page_name package m.name, ".html\">", esc (page_name package m.name), "</a></li>\n"]
             line :: module_lines package rest
 
-partial fn read_all ckc dir rels p acc -> r : ckc~String, dir~String, rels~List String, p~Proc,
-                                              acc~List Module, r~Result (List Module) String
+partial fn read_all ckc dir rels p acc -> r : ckc~Bytes, dir~String, rels~List String, p~Proc,
+                                              acc~List Module, r~Io (Result String (List Module))
     match rels
-        []          -> Ok (list.reverse acc)
+        []          -> pure (Ok (list.reverse acc))
         rel :: rest ->
-            match read_module ckc (join_path dir rel) p
-                Err e -> Err e
-                Ok m  -> read_all ckc dir rest p (m :: acc)
+            do
+                read <- read_module ckc (join_path dir rel) p
+                match read
+                    Err e -> pure (Err e)
+                    Ok m  -> read_all ckc dir rest p (m :: acc)
 
 # ── Symbols and warnings (#642) ──────────────────────────────────────────────
 
@@ -541,10 +653,11 @@ partial fn item_symbols owner full url what i -> r : owner~String, full~String, 
     if what == "enum" then [mine, Symbol (owner ++ "." ++ i.name) url True] else [mine]
 
 # The names in scope in module `m`'s documentation: its own, its imports',
-# the prelude's.
+# the prelude's outside `std`.
 partial fn module_scope m prelude -> r : m~Module, prelude~List (String, String), r~List (String, String)
     let mine = list.map (named_in m.name) (list.map item_name m.decls ++ m.privates)
-    mine ++ flatten (list.map import_scope m.imports) ++ prelude
+    let theirs = if bytes.matches_at (string.bytes m.name) 0 b"std." then [] else prelude
+    mine ++ flatten (list.map import_scope m.imports) ++ theirs
 
 fn item_name d -> r : d~Item, r~String
     d.name
@@ -555,10 +668,16 @@ fn named_in owner n -> r : owner~String, n~String, r~(String, String)
 partial fn import_scope i -> r : i~Import, r~List (String, String)
     (i.used, i.source) :: list.map (named_in i.source) i.names
 
-# The prelude's names, if it is among `ms`.
+# The prelude's names: what `std.prelude`, among `ms`, re-exports. Its page
+# documents each declaration it re-exports, an enum with its constructors;
+# a class's function or lemma is named by the module declaring it.
 partial fn prelude_scope ms -> r : ms~List Module, r~List (String, String)
     match ms
-        m :: rest -> if m.name == "std.prelude" then flatten (list.map (decl_scope m.name) m.decls) else prelude_scope rest
+        m :: rest ->
+            if m.name == "std.prelude"
+                flatten (list.map (decl_scope m.name) m.decls) ++ list.map (\x -> named_in x.source x.name) m.reexports
+            else
+                prelude_scope rest
         []        -> []
 
 partial fn decl_scope owner d -> r : owner~String, d~Item, r~List (String, String)
@@ -566,10 +685,12 @@ partial fn decl_scope owner d -> r : owner~String, d~Item, r~List (String, Strin
     named_in owner d.name :: ctors
 
 # The standard library's modules, as `ckc doc --std` gives them.
-partial fn std_modules ckc p -> r : ckc~String, p~Proc, r~List Module
-    match proc.run ckc ["doc", "--std"] b"" p
-        Ok out -> list.reverse (modules_of (lit.lines_of out.stdout) (Module "" "" [] [] "" []) [])
-        Err _  -> []
+partial fn std_modules ckc p -> r : ckc~Bytes, p~Proc, r~Io (List Module)
+    do
+        ran <- proc.run ckc [b"doc", b"--std"] b"" p
+        match ran
+            Ok out -> pure (publics (list.reverse (modules_of (lit.lines_of out.stdout) (Module "" "" [] [] "" [] True []) [])))
+            Err _  -> pure []
 
 # A warning, as the compiler shows one, at `file:line:col`.
 partial fn warning_text w file line col -> r : w~Warning, file~String, line~Nat, col~Nat, r~String
@@ -577,24 +698,28 @@ partial fn warning_text w file line col -> r : w~Warning, file~String, line~Nat,
     string.format"warning[{w.code}]: {w.message}\n  --> {file}:{line}:{col}{help}\n"
 
 # Warnings about a page of `text` read from `file`.
-partial fn page_warnings ws file text term -> r : ws~List Warning, file~String, text~Bytes, term~Term, r~Nat
+partial fn page_warnings ws file text term -> r : ws~List Warning, file~String, text~Bytes, term~Term, r~Io Nat
     match ws
         w :: rest ->
             let (line, col) = lit.line_col text w.at
-            terminal.eprint_line (warning_text w file line col) term
-            1 + page_warnings rest file text term
-        []        -> 0
+            do
+                terminal.eprint_line (warning_text w file line col) term
+                n <- page_warnings rest file text term
+                pure (1 + n)
+        []        -> pure 0
 
 # Warnings about a module's page: at the line of the declaration whose
 # description they are in (`places`: where each part of the page starts,
 # and the line it describes).
 partial fn module_warnings ws file places term -> r : ws~List Warning, file~String, places~List (Nat, Nat), term~Term,
-                                                      r~Nat
+                                                      r~Io Nat
     match ws
         w :: rest ->
-            terminal.eprint_line (warning_text w file (line_for places w.at 1) 1) term
-            1 + module_warnings rest file places term
-        []        -> 0
+            do
+                terminal.eprint_line (warning_text w file (line_for places w.at 1) 1) term
+                n <- module_warnings rest file places term
+                pure (1 + n)
+        []        -> pure 0
 
 partial fn line_for places at best -> r : places~List (Nat, Nat), at~Nat, best~Nat, r~Nat
     match places
@@ -603,15 +728,16 @@ partial fn line_for places at best -> r : places~List (Nat, Nat), at~Nat, best~N
 
 # Where a page's code blocks are written (and compiled): a directory of their
 # own, outside the output.
-partial fn work_dir key fs -> r : key~String, fs~Fs, r~String
+partial fn work_dir key fs -> r : key~String, fs~Fs, r~Io String
     let dir = "/tmp/checkers-samples/" ++ as_string (lit.slug (string.bytes key))
-    let _ = files.create_dirs dir fs
-    dir
+    do
+        files.create_dirs (string.bytes dir) fs
+        pure dir
 
 # The directory module `m`'s name is relative to (#548): its file's, less a
 # directory for each of its name's leading parts.
 partial fn module_root m -> r : m~Module, r~String
-    climb (dir_name m.file) (list.length (dotted (string.bytes m.name) 0 0 []))
+    climb (dir_name m.file) (len (dotted (string.bytes m.name) 0 0 []))
 
 partial fn climb dir n -> r : dir~String, n~Nat, r~String
     if n <= 1 then dir else climb (dir_name dir) (n - 1)
@@ -630,27 +756,36 @@ partial fn dir_name path -> r : path~String, r~String
 partial fn last_slash b i best -> r : b~Bytes, i~Nat, best~Option Nat, r~Option Nat
     if i >= len b then best else last_slash b (i + 1) (if b[i] == '/' then Some i else best)
 
-partial fn write_modules out package ts ms root label cx fs p term -> r : out~String, package~PackageName,
-                                                                          ts~List Target, ms~List Module,
-                                                                          root~String, label~String, cx~Context,
-                                                                          fs~Fs, p~Proc, term~Term,
-                                                                          r~Result Unit String
+# Each module's page; `known` are every module read, the standard
+# library's too.
+partial fn write_modules out package ts ms known root label cx fs p term -> r : out~String, package~PackageName,
+                                                                                ts~List Target, ms~List Module,
+                                                                                known~List Module, root~String,
+                                                                                label~String, cx~Context, fs~Fs,
+                                                                                p~Proc, term~Term,
+                                                                                r~Io (Result String Unit)
     match ms
-        []        -> Ok ()
+        []        -> pure (Ok ())
         m :: rest ->
             let (page, places) = module_md m
             let text = string.bytes page
+            let (first, _) = own_md m
             let links = \q n ty -> resolve package ts m q n ty
             let scope = module_scope m (prelude_scope ms ++ cx.scope)
             # A module's blocks are compiled as if beside it, in its program
             # (#642 d): they may import its modules as it does.
             let compiler = Compiler cx.compiler.ckc (module_root m) cx.compiler.flags
             let here = Context cx.symbols scope cx.base compiler links (Some (m.name, list.map item_name m.decls))
-            let (body, ws) = lit.render text here fs p
-            let _ = module_warnings ws m.file places term
-            match write_page out (page_name package m.name) text root label (module_side package m) body fs
-                Err e -> Err e
-                Ok _  -> write_modules out package ts rest root label cx fs p term
+            do
+                (mine, ws) <- lit.render (string.bytes first) here fs p
+                module_warnings ws m.file places term
+                theirs <- render_reexported (reexported m.decls) known here fs p
+                (unread, _) <- lit.render (string.bytes (reexports_md m.reexports)) here fs p
+                let body = bytes.concat [mine, theirs, unread]
+                written <- write_page out (page_name package m.name) text root label (module_side package m) body fs
+                match written
+                    Err e -> pure (Err e)
+                    Ok _  -> write_modules out package ts rest known root label cx fs p term
 
 record DocArgs
     dir~String
@@ -668,28 +803,31 @@ partial fn doc_args args a -> r : args~List String, a~DocArgs, r~Option DocArgs
         "--label" :: x :: rest -> doc_args rest (DocArgs a.dir a.out a.name a.root x)
         d :: rest              -> if a.dir == "" then doc_args rest (DocArgs d a.out a.name a.root a.label) else None
 
-fn fail message term -> code : message~String, term~Term, code~ExitCode
-    terminal.eprint_line ("checkers: " ++ message) term
-    Failure 1
+fn fail message term -> code : message~String, term~Term, code~Io ExitCode
+    do
+        terminal.eprint_line ("checkers: " ++ message) term
+        pure (Failure 1)
 
 partial fn with_slash root -> r : root~String, r~String
     if root == "" or ends_with root "/" then root else root ++ "/"
 
 # The package's name: `--name`, else the name in `DIR/checkers.json`, else
 # `DIR`'s last part (#669).
-partial fn package_name a fs -> r : a~DocArgs, fs~Fs, r~Result PackageName String
+partial fn package_name a fs -> r : a~DocArgs, fs~Fs, r~Io (Result String PackageName)
     let path = join_path a.dir "checkers.json"
     if a.name != ""
-        valid_package a.name
+        pure (valid_package a.name)
     else
-        match files.read path fs
-            Err _   -> valid_package (base_name a.dir)
-            Ok text ->
-                match manifest.read text
-                    Ok m  -> Ok m.name
-                    Err p -> Err (manifest.describe path text p)
+        do
+            read <- files.read (string.bytes path) fs
+            match read
+                Err _   -> pure (valid_package (base_name a.dir))
+                Ok text ->
+                    match manifest.read text
+                        Ok m  -> pure (Ok m.name)
+                        Err p -> pure (Err (manifest.describe path text p))
 
-fn valid_package name -> r : name~String, r~Result PackageName String
+fn valid_package name -> r : name~String, r~Result String PackageName
     if manifest.valid_name name
         Ok name
     else
@@ -698,65 +836,90 @@ fn valid_package name -> r : name~String, r~Result PackageName String
 
 # The flags that give `ckc` the dependencies `DIR/checkers.json` declares
 # (§16.4), for the code blocks; none without a manifest or dependencies.
-partial fn dependency_flags dir c -> r : dir~String, c~Caps, r~Result (List String) String
-    match files.read (join_path dir "checkers.json") c.fs
-        Err _ -> Ok []
-        Ok _  ->
-            match packages.read_manifest dir c
-                Err e -> Err e
-                Ok m  ->
-                    if m.deps == []
-                        Ok []
-                    else
-                        match packages.resolve_in dir c
-                            Err e -> Err e
-                            Ok b  -> Ok (packages.flags b)
+partial fn dependency_flags dir c -> r : dir~String, c~Caps, r~Io (Result String (List String))
+    do
+        read <- files.read (string.bytes (join_path dir "checkers.json")) c.fs
+        match read
+            Err _ -> pure (Ok [])
+            Ok _  ->
+                do
+                    man <- packages.read_manifest dir c
+                    match man
+                        Err e -> pure (Err e)
+                        Ok m  ->
+                            if m.deps == []
+                                pure (Ok [])
+                            else
+                                do
+                                    resolved <- packages.resolve_in dir c
+                                    match resolved
+                                        Err e -> pure (Err e)
+                                        Ok b  -> pure (Ok (packages.flags b))
 
 # `checkers doc DIR -o OUT [--name NAME] [--root PATH] [--label TEXT]`.
-export partial fn run args ckc term fs e p -> code : args~List String, ckc~String, term~Term, fs~Fs, e~Env,
-                                                     p~Proc, code~ExitCode
+internal partial fn run args ckc term fs e p -> code : args~List String, ckc~Bytes, term~Term, fs~Fs, e~Env,
+                                                       p~Proc, code~Io ExitCode
     match doc_args args (DocArgs "" "" "" "../.." "")
         None   ->
-            terminal.eprint_line USAGE term
-            Failure 2
+            do
+                terminal.eprint_line USAGE term
+                pure (Failure 2)
         Some a ->
-            match package_name a fs
-                Err msg    -> fail msg term
-                Ok package ->
-                    match dependency_flags a.dir (Caps fs e p term)
-                        Err msg  -> fail msg term
-                        Ok flags -> document a package flags ckc term fs p
+            do
+                named <- package_name a fs
+                match named
+                    Err msg    -> fail msg term
+                    Ok package ->
+                        do
+                            deps <- dependency_flags a.dir (Caps fs e p term)
+                            match deps
+                                Err msg  -> fail msg term
+                                Ok flags -> document a package flags ckc term fs p
 
 partial fn document a package flags ckc term fs p -> code : a~DocArgs, package~PackageName, flags~List String,
-                                                            ckc~String, term~Term, fs~Fs, p~Proc, code~ExitCode
+                                                            ckc~Bytes, term~Term, fs~Fs, p~Proc, code~Io ExitCode
     let out = join_path a.out package
     let root = with_slash a.root
-    match read_all ckc a.dir (files_under a.dir "." ".ck" fs) p []
-        Err e -> fail e term
-        Ok ms ->
-            match files.create_dirs out fs
-                Err e -> fail (out ++ ": " ++ files.describe e) term
-                Ok _  ->
-                    let readme_path = join_path a.dir "README.md"
-                    let readme = match files.read readme_path fs
-                        Ok text -> text
-                        Err _   -> b""
-                    let others = if package == "std" then [] else std_modules ckc p
-                    have manifest.std_is_a_name
-                    let symbols = symbols_of package "" ms ++ symbols_of "std" "../std/" others
-                    let compiler = Compiler ckc a.dir flags
-                    let cx = Context symbols (prelude_scope (ms ++ others)) "" compiler (\q n ty -> None) None
-                    let index = string.bytes (package_md package readme ms)
-                    let (index_html, ws) = lit.render index cx fs p
-                    let _ = module_warnings ws readme_path [(0, 1)] term
-                    let side = package_side package ms
-                    match write_page out "index" index root a.label side index_html fs
-                        Err e -> fail e term
+    do
+        found <- files_under a.dir "." ".ck" fs
+        read <- match found
+            Ok rels -> read_all ckc a.dir rels p []
+            Err e   -> pure (Err e)
+        match read
+            Err e  -> fail e term
+            Ok all ->
+                # Only the modules that give another package something.
+                let ms = publics all
+                do
+                    made <- files.create_dirs (string.bytes out) fs
+                    match made
+                        Err e -> fail (out ++ ": " ++ files.describe e) term
                         Ok _  ->
-                            let ts = flatten (list.map targets_of ms)
-                            match write_modules out package ts ms root a.label cx fs p term
-                                Err e -> fail e term
-                                Ok _  -> Success
+                            let readme_path = join_path a.dir "README.md"
+                            do
+                                readme_read <- files.read (string.bytes readme_path) fs
+                                let readme = match readme_read
+                                    Ok text -> text
+                                    Err _   -> b""
+                                others <- if package == "std" then pure [] else std_modules ckc p
+                                have manifest.std_is_a_name
+                                let symbols = symbols_of package "" ms ++ symbols_of "std" "../std/" others
+                                let compiler = Compiler ckc a.dir flags
+                                let cx = Context symbols (prelude_scope (ms ++ others)) "" compiler (\q n ty -> None) None
+                                let index = string.bytes (package_md package readme ms)
+                                (index_html, ws) <- lit.render index cx fs p
+                                module_warnings ws readme_path [(0, 1)] term
+                                let side = package_side package ms
+                                written <- write_page out "index" index root a.label side index_html fs
+                                match written
+                                    Err e -> fail e term
+                                    Ok _  ->
+                                        let ts = flatten (list.map targets_of ms)
+                                        do
+                                            done <- write_modules out package ts ms (all ++ others) root a.label cx fs p term
+                                            match done
+                                                Err e -> fail e term
+                                                Ok _  -> pure Success
 
 # ── `checkers site` ──────────────────────────────────────────────────────────
 
@@ -772,48 +935,69 @@ partial fn slashes b i acc -> r : b~Bytes, i~Nat, acc~List Nat, r~List Nat
     if i >= len b then acc else if b[i] == '/' then slashes b (i + 1) (i :: acc) else slashes b (i + 1) acc
 
 partial fn render_pages src out pages cx fs p term -> r : src~String, out~String, pages~List String, cx~Context,
-                                                          fs~Fs, p~Proc, term~Term, r~Result Unit String
+                                                          fs~Fs, p~Proc, term~Term, r~Io (Result String Unit)
     match pages
-        []          -> Ok ()
+        []          -> pure (Ok ())
         rel :: rest ->
             let path = join_path src rel
-            match files.read path fs
-                Err e   -> Err (path ++ ": " ++ files.describe e)
-                Ok text ->
-                    let root = root_of rel
-                    let compiler = Compiler cx.compiler.ckc (work_dir ("site-" ++ rel) fs) cx.compiler.flags
-                    let here = Context cx.symbols cx.scope (root ++ cx.base) compiler cx.links None
-                    let (body, ws) = lit.render text here fs p
-                    let _ = page_warnings ws path text term
-                    # A page in a directory (`reference/types.md`) goes in
-                    # the same directory under `out`.
-                    let _ = files.create_dirs (join_path out (dir_name rel)) fs
-                    let side = section_side src rel fs
-                    match write_page out (strip_md rel) text root "" side body fs
-                        Err e -> Err e
-                        Ok _  -> render_pages src out rest cx fs p term
+            do
+                read <- files.read (string.bytes path) fs
+                match read
+                    Err e   -> pure (Err (path ++ ": " ++ files.describe e))
+                    Ok text ->
+                        let root = root_of rel
+                        do
+                            work <- work_dir ("site-" ++ rel) fs
+                            let compiler = Compiler cx.compiler.ckc work cx.compiler.flags
+                            let here = Context cx.symbols cx.scope (root ++ cx.base) compiler cx.links None
+                            (body, ws) <- lit.render text here fs p
+                            page_warnings ws path text term
+                            # A page in a directory (`reference/types.md`) goes in
+                            # the same directory under `out`.
+                            files.create_dirs (string.bytes (join_path out (dir_name rel))) fs
+                            side <- section_side src rel fs
+                            written <- write_page out (strip_md rel) text root "" side body fs
+                            match written
+                                Err e -> pure (Err e)
+                                Ok _  -> render_pages src out rest cx fs p term
 
 # A page in a directory with an `index.md` (`reference/types.md`): the
 # pages that index links to, in its order, as the navigation column; the
 # index's title leads back to it.
-partial fn section_side src rel fs -> r : src~String, rel~String, fs~Fs, r~Bytes
+partial fn section_side src rel fs -> r : src~String, rel~String, fs~Fs, r~Io Bytes
     let dir = dir_name rel
     if dir == "."
-        b""
+        pure b""
     else
-        match files.read (join_path src (join_path dir "index.md")) fs
-            Err _    -> b""
-            Ok index ->
-                let here = page_of rel
-                let title = match lit.title index
-                    Some t -> esc (as_string (plain_title t))
-                    None   -> esc dir
-                let line = \name -> string.concat [
+        do
+            read <- files.read (string.bytes (join_path src (join_path dir "index.md"))) fs
+            match read
+                Err _    -> pure b""
+                Ok index ->
+                    let here = page_of rel
+                    let title = match lit.title index
+                        Some t -> esc (as_string (plain_title t))
+                        None   -> esc dir
+                    do
+                        lines <- page_lines src dir here (linked_pages index 0 []) fs
+                        pure (string.bytes (string.concat (["<div class=\"crumb\"><a href=\"index.html\">", title, "</a></div>\n",
+                                                            "<ul class=\"pages\">\n"]
+                                                           ++ lines ++ ["</ul>\n"])))
+
+# The navigation column's line for each page of `names`, in `dir`; `here`
+# is the page shown.
+partial fn page_lines src dir here names fs -> r : src~String, dir~String, here~String, names~List String, fs~Fs,
+                                                   r~Io (List String)
+    match names
+        []           -> pure []
+        name :: rest ->
+            do
+                title <- page_title (join_path src (join_path dir (name ++ ".md"))) name fs
+                let line = string.concat [
                     "<li", if name == here then " class=\"here\"" else "", "><a href=\"", name, ".html\">",
-                    esc (page_title (join_path src (join_path dir (name ++ ".md"))) name fs), "</a></li>\n"]
-                string.bytes (string.concat (["<div class=\"crumb\"><a href=\"index.html\">", title, "</a></div>\n",
-                                              "<ul class=\"pages\">\n"]
-                                             ++ list.map line (linked_pages index 0 []) ++ ["</ul>\n"]))
+                    esc title, "</a></li>\n"]
+                others <- page_lines src dir here rest fs
+                pure (line :: others)
 
 # A path's last part without `.md`: `reference/types.md` is `types`.
 partial fn page_of rel -> r : rel~String, r~String
@@ -823,13 +1007,15 @@ partial fn page_of rel -> r : rel~String, r~String
         _ -> as_string b
 
 # A page's title, without code marks, or its name.
-partial fn page_title path name fs -> r : path~String, name~String, fs~Fs, r~String
-    match files.read path fs
-        Ok text ->
-            match lit.title text
-                Some t -> as_string (plain_title t)
-                None   -> name
-        Err _   -> name
+partial fn page_title path name fs -> r : path~String, name~String, fs~Fs, r~Io String
+    do
+        read <- files.read (string.bytes path) fs
+        match read
+            Ok text ->
+                match lit.title text
+                    Some t -> pure (as_string (plain_title t))
+                    None   -> pure name
+            Err _   -> pure name
 
 partial fn plain_title t -> r : t~Bytes, r~Bytes
     string.bytes (string.concat_map (\c -> if c == c'`' then "" else string.from_char c) (as_string t))
@@ -841,7 +1027,7 @@ partial fn linked_pages b i acc -> r : b~Bytes, i~Nat, acc~List String, r~List S
         list.reverse acc
     else if bytes.matches_at b i b"]("
         match md_target b (i + 2) (i + 2)
-            Some name -> linked_pages b (i + 2) (if list.contains acc name then acc else name :: acc)
+            Some name -> linked_pages b (i + 2) (if contains acc name then acc else name :: acc)
             None      -> linked_pages b (i + 2) acc
     else
         linked_pages b (i + 1) acc
@@ -873,14 +1059,25 @@ partial fn first_paragraph ls seen acc -> r : ls~List Bytes, seen~Bool, acc~List
             else
                 first_paragraph rest seen ((if acc == [] then l else bytes.concat [b"\n", l]) :: acc)
 
-partial fn link_line out rel fs -> r : out~String, rel~String, fs~Fs, r~String
-    let title = match files.read (join_path out rel) fs
-        Ok text ->
-            match lit.title text
-                Some t -> as_string t
-                None   -> rel
-        Err _   -> rel
-    "- [" ++ title ++ "](" ++ rel ++ ")\n"
+partial fn link_line out rel fs -> r : out~String, rel~String, fs~Fs, r~Io String
+    do
+        read <- files.read (string.bytes (join_path out rel)) fs
+        let title = match read
+            Ok text ->
+                match lit.title text
+                    Some t -> as_string t
+                    None   -> rel
+            Err _   -> rel
+        pure ("- [" ++ title ++ "](" ++ rel ++ ")\n")
+
+partial fn link_lines out rels fs -> r : out~String, rels~List String, fs~Fs, r~Io (List String)
+    match rels
+        []          -> pure []
+        rel :: rest ->
+            do
+                line <- link_line out rel fs
+                others <- link_lines out rest fs
+                pure (line :: others)
 
 # The documentation `llms.txt` lists: the latest only (§15.6).
 partial fn in_docs rel : rel~String
@@ -891,41 +1088,72 @@ partial fn only_docs rels -> r : rels~List String, r~List String
         []        -> []
         x :: rest -> if in_docs x then x :: only_docs rest else only_docs rest
 
-partial fn llms out pages index fs -> r : out~String, pages~List String, index~Bytes, fs~Fs, r~String
-    let all = files_under out "." ".md" fs
-    let docs = only_docs all
+partial fn llms out pages index fs -> r : out~String, pages~List String, index~Bytes, fs~Fs, r~Io (Result String String)
     let title = match lit.title index
         Some t -> as_string t
         None   -> "Checkers"
     let head = string.concat [
         "# ", title, "\n\n> ", summary index, "\n\n",
         "Every page of this site is also Markdown: replace `.html` with `.md`.\n\n## Pages\n\n"]
-    let listed = list.map (\r -> link_line out r fs) pages
-    let documented = if docs == [] then [] else "\n## Packages\n\n" :: list.map (\r -> link_line out r fs) docs
-    string.concat (head :: listed ++ documented)
+    do
+        found <- files_under out "." ".md" fs
+        match found
+            Err e  -> pure (Err e)
+            Ok all -> llms_of out pages head (only_docs all) fs
+
+partial fn llms_of out pages head docs fs -> r : out~String, pages~List String, head~String, docs~List String, fs~Fs,
+                                                 r~Io (Result String String)
+    do
+        listed <- link_lines out pages fs
+        documented <- if docs == []
+            pure []
+        else
+            do
+                lines <- link_lines out docs fs
+                pure ("\n## Packages\n\n" :: lines)
+        pure (Ok (string.concat (head :: listed ++ documented)))
 
 # `checkers site SRC -o OUT`.
-export partial fn site args ckc term fs p -> code : args~List String, ckc~String, term~Term, fs~Fs, p~Proc,
-                                                    code~ExitCode
+internal partial fn site args ckc term fs p -> code : args~List String, ckc~Bytes, term~Term, fs~Fs, p~Proc,
+                                                      code~Io ExitCode
     match args
         [src, "-o", out] ->
-            let pages = files_under src "." ".md" fs
-            let std = std_modules ckc p
-            let none = \q n ty -> None
-            have manifest.std_is_a_name
-            let cx = Context (symbols_of "std" "" std) (prelude_scope std) "docs/latest/std/" (Compiler ckc "" []) none None
-            match files.create_dirs out fs
-                Err e -> fail (out ++ ": " ++ files.describe e) term
-                Ok _  ->
-                    match render_pages src out pages cx fs p term
-                        Err e -> fail e term
-                        Ok _  ->
-                            let index = match files.read (join_path src "index.md") fs
-                                Ok t  -> t
-                                Err _ -> b""
-                            match files.write (join_path out "llms.txt") (string.bytes (llms out pages index fs)) fs
-                                Err e -> fail ("llms.txt: " ++ files.describe e) term
-                                Ok _  -> Success
+            do
+                found <- files_under src "." ".md" fs
+                std <- std_modules ckc p
+                let none = \q n ty -> None
+                have manifest.std_is_a_name
+                let cx = Context (symbols_of "std" "" std) (prelude_scope std) "docs/latest/std/" (Compiler ckc "" []) none None
+                made <- files.create_dirs (string.bytes out) fs
+                match made
+                    Err e -> fail (out ++ ": " ++ files.describe e) term
+                    Ok _  ->
+                        match found
+                            Err e    -> fail e term
+                            Ok pages -> written_site src out pages cx fs p term
         _                ->
-            terminal.eprint_line USAGE term
-            Failure 2
+            do
+                terminal.eprint_line USAGE term
+                pure (Failure 2)
+
+partial fn written_site src out pages cx fs p term -> code : src~String, out~String, pages~List String, cx~Context, fs~Fs,
+                                                             p~Proc, term~Term, code~Io ExitCode
+    do
+        rendered <- render_pages src out pages cx fs p term
+        match rendered
+            Err e -> fail e term
+            Ok _  ->
+                do
+                    read <- files.read (string.bytes (join_path src "index.md")) fs
+                    let index = match read
+                        Ok t  -> t
+                        Err _ -> b""
+                    made <- llms out pages index fs
+                    match made
+                        Err e   -> fail e term
+                        Ok text ->
+                            do
+                                written <- files.write (string.bytes (join_path out "llms.txt")) (string.bytes text) fs
+                                match written
+                                    Err e -> fail ("llms.txt: " ++ files.describe e) term
+                                    Ok _  -> pure Success

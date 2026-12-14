@@ -10,8 +10,8 @@
   [1 2 3])
 (fn classify (n)
   (: (n~Int))
-  (do
-    (let sign (do
+  (block
+    (let sign (block
       (let zero 0)
       (if (< n zero)
         (neg 1)

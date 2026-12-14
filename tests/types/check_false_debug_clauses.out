@@ -1,0 +1,9 @@
+error[E0260]: this `check` is false
+  --> check_false_debug_clauses.ck:19:7
+   |
+19 | check shown [Box 3] == "[<4>]"
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^ evaluates to `False`
+   = note: left side:  `"[<3>]"`
+   = note: right side: `"[<4>]"`
+
+check_false_debug_clauses.ck: 1 error, 0 warnings

@@ -1,0 +1,5 @@
+-- stdout
+Meters 3 1
+[[Some (Meters 5)]] 2
+-- stderr
+-- exit 0

@@ -14,7 +14,7 @@ instance Tok Int Int
 class Pick a t
     fn pick xs a t -> r : Seq s, Tok (Seq.Elem s) t, xs~s, a~ghost Type, t~ghost Type, r~Option (a, s),
                           match r
-                              Some (_, rest) -> Seq.size rest < Seq.size xs
+                              Some (_, rest) -> size rest < size xs
                               None           -> True
 
 instance Pick Bool Int
@@ -26,4 +26,4 @@ instance Pick Bool Int
 fn shrinks xs -> r : Seq s, Tok (Seq.Elem s) Int, xs~s, r~Bool, r
     match Pick.pick xs Bool Int
         None           -> True
-        Some (_, rest) -> Seq.size rest < Seq.size xs
+        Some (_, rest) -> size rest < size xs

@@ -7,7 +7,7 @@
 
 module smtlib_checks
 
-import std.list
+import std.collection.list
 import term
 import smtlib (Query, Layout, One, Under, Both, Unless)
 
@@ -20,7 +20,7 @@ let APART = HEAD ++ b"(assert (>= n 0))\n(assert " ++ AXIOM ++ b")\n" ++ TAIL
 # The commands `src` reads as, if it reads.
 fn commands src -> n : src~Bytes, n~Option Nat
     match smtlib.parse src
-        Ok q  -> Some (list.length (term.commands q.context))
+        Ok q  -> Some (len (term.commands q.context))
         Err _ -> None
 
 # `src` read and written again, with its layout replaced by `ls` if given.

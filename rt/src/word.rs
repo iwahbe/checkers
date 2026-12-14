@@ -14,16 +14,31 @@
 //! bits 32–63). Fields follow, one word each.
 
 use std::alloc::{alloc, dealloc, Layout};
-use std::sync::atomic::{fence, AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{fence, AtomicBool, AtomicI64, AtomicU64, Ordering};
 
 /// `CHECKERS_RC_CHECK=1`: count live objects, to find leaks (#567).
 pub static TRACK: AtomicBool = AtomicBool::new(false);
 pub static LIVE: AtomicI64 = AtomicI64::new(0);
+/// `CHECKERS_ALLOCATED=1`: count the bytes of memory objects are given, new
+/// or grown, to measure how a program's work grows without its time.
+pub static COUNT_ALLOCATED: AtomicBool = AtomicBool::new(false);
+pub static ALLOCATED: AtomicU64 = AtomicU64::new(0);
+
+/// `n` bytes given to an object, counted if `CHECKERS_ALLOCATED=1` asks.
+#[inline(always)]
+pub fn allocated(n: usize) {
+    if COUNT_ALLOCATED.load(Ordering::Relaxed) {
+        ALLOCATED.fetch_add(n as u64, Ordering::Relaxed);
+    }
+}
 
 pub type W = u64;
 
 pub const ERASED: W = 0;
 pub const UNIT: W = 4;
+/// The world an action runs on (`std.io.World`): only the runtime makes one,
+/// for `main`'s action, a behaviour's and a fork's.
+pub const WORLD: W = UNIT;
 /// A constant (CAF) slot that hasn't been computed.
 pub const UNSET: W = 6;
 
@@ -237,6 +252,7 @@ pub fn alloc_obj(info_word: u64, size: usize) -> W {
     if TRACK.load(Ordering::Relaxed) {
         LIVE.fetch_add(1, Ordering::Relaxed);
     }
+    allocated(layout.size());
     let h = p as *mut Hdr;
     unsafe {
         (*h).rc = AtomicI64::new(1);

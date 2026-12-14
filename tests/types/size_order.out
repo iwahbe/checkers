@@ -1,0 +1,9 @@
+error[E0450]: cannot prove lemma `not_more`
+  --> size_order.ck:60:13
+   |
+60 |     ensures size (Wrap xs n) < size (Wrap (0 :: xs) 0)    # error E0450
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `size (Wrap xs n) < size (Wrap (0 :: xs) 0)`
+   = note: counterexample: xs = [], n = 1
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+size_order.ck: 1 error, 0 warnings

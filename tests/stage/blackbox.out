@@ -1,0 +1,9 @@
+fn direct x =
+    (x * 2) + (blackbox 5)
+
+fn on_result x =
+    (x * 2) + (twice (blackbox 7))
+
+fn by_callee x =
+    (x * 2) + (hidden 9)
+

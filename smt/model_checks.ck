@@ -8,7 +8,7 @@
 
 module model_checks
 
-import std.list
+import std.collection.list
 import smtlib (Query)
 import term (Sort, Int, Bool, Seq, Arr, Unin, Data, Param, Context, Term, Var, App, Prim, Con, Num, Boolean, And, Axiom, Def, Recursive, ConstArr, Select, Div, SeqNth, Sel)
 import model (Value, Truth, Integer, Sequence, Constructed, Element, ArrayElem, Model, Domain, UpTo, Countable, Unsized, Form)
@@ -483,7 +483,7 @@ lemma well_sorted c t s : c~Context, t~Term, s~Sort, term.sort_of (term.signatur
 check term.axiom_ok (context F) f_axiom
 
 # From another module, as a theorem asks it of every definition.
-lemma equations_sorted c n d : c~Context, n~Nat, d~Def, list.contains (term.defs c) (n, d)
+lemma equations_sorted c n d : c~Context, n~Nat, d~Def, contains (term.defs c) (n, d)
     ensures term.axiom_ok c (model.definition_axiom n d)
     proof
         have model.definitions_ok c n d
@@ -1028,7 +1028,7 @@ lemma constructed c m t d args v : c~Context, m~Model, t~Term, d~Nat, args~List 
     ensures match v
         Constructed k fs ->
             match term.ctor (term.signature c) d k
-                Some con -> list.length fs == list.length con.fields
+                Some con -> len fs == len con.fields
                 None     -> False
         _                -> False
     proof
@@ -1378,7 +1378,7 @@ lemma no_def_completed n d vs r : n~Nat, d~Def, vs~List Value, r~model.Read, ter
     ensures model.gives no_def_c (model.completed no_def_c X_IS_1 fuel_one) r
             and model.has_value no_def_c (model.completed no_def_c X_IS_1 fuel_one) (fact NO_DEF 0)
             and model.holds no_def_c (model.completed no_def_c X_IS_1 fuel_one) (fact NO_DEF 0)
-            and (list.contains (term.defs no_def_c) (n, d)
+            and (contains (term.defs no_def_c) (n, d)
                  implies model.holds_at no_def_c (model.completed no_def_c X_IS_1 fuel_one) (model.definition_axiom n d) vs)
     proof
         have model.completed_total no_def_c X_IS_1 fuel_one r
@@ -1407,8 +1407,8 @@ check model.buildable one_c NOTHING (fact ONE_DEF 0)
 check term.sort_of (term.signature one_c) [] (fact ONE_DEF 0) == Ok Bool
 check model.eval_unfolding one_c (model.normal_arrays (term.signature one_c) NOTHING) (fact ONE_DEF 0) == Ok (Truth True)
 
-lemma one_completed n d vs r : n~Nat, d~Def, vs~List Value, r~model.Read, list.contains (term.defs one_c) (n, d),
-                               terminates: (forall n2 d2 vs2 : n2~Nat, d2~Def, vs2~List Value, list.contains (term.defs one_c) (n2, d2),
+lemma one_completed n d vs r : n~Nat, d~Def, vs~List Value, r~model.Read, contains (term.defs one_c) (n, d),
+                               terminates: (forall n2 d2 vs2 : n2~Nat, d2~Def, vs2~List Value, contains (term.defs one_c) (n2, d2),
                                             model.values_of_sorts one_c (model.completed_base one_c NOTHING) (term.var_sorts d2.params) vs2,
                                             model.unfolds_within one_c NOTHING n2 vs2 (fuel_one n2 vs2)),
                                model.refutes one_c (goal ONE_DEF) NOTHING, model.buildable one_c NOTHING (fact ONE_DEF 0),

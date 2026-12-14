@@ -1,4 +1,4 @@
-error[E0205]: too many arguments: this has type `BadPlaceholder`, which is not a function
+error[E0205]: too many arguments: this has type `format.BadPlaceholder`, which is not a function
  --> comptime_format.ck:8:36
   |
 8 |     fmt "{x} is not a placeholder" name
@@ -11,10 +11,10 @@ error[E0270]: `s` of `fmt` must be known at compile time
    |         ^ this depends on a value only known when the program runs
    = help: pass a literal, a constant, or a `comptime` parameter of the calling function
 
-error[E0201]: type mismatch: expected `String`, found `BadPlaceholder`
+error[E0201]: type mismatch: expected `String`, found `format.BadPlaceholder`
   --> comptime_format.ck:14:5
    |
 14 |     fmt "a stray } brace"
-   |     ^^^^^^^^^^^^^^^^^^^^^ this expression has type `BadPlaceholder`
+   |     ^^^^^^^^^^^^^^^^^^^^^ this expression has type `format.BadPlaceholder`
 
 comptime_format.ck: 3 errors, 0 warnings

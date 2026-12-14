@@ -1,0 +1,8 @@
+error[E0201]: type mismatch: expected a type constructor (`Type -> Type`), found a value of type `Int`
+  --> class_param_constructor_missing.ck:12:19
+   |
+12 |     have point_eq x
+   |                   ^ this is a value of type `Int`
+   = help: `point_eq`'s parameter `f` takes a type constructor, such as `Option`: pass one here
+
+class_param_constructor_missing.ck: 1 error, 0 warnings

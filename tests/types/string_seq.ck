@@ -29,7 +29,7 @@ fn rest_shorter s -> r : s~String, r~Bool, r
 fn uncons_empty s -> r : s~String, r~Bool, r
     match Seq.uncons s
         None           -> len s.bytes == 0
-        Some (_, rest) -> Seq.size rest < Seq.size s
+        Some (_, rest) -> size rest < size s
 
 check Seq.uncons "a" == Some (c'a', "")
 check Seq.uncons "" == None

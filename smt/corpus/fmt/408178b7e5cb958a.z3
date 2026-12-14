@@ -1,0 +1,3 @@
+;; work 860
+sat
+((|#read#1| ((as |#std.core.Ok| (|#std.core.Result| |#std.files.IoError| (Seq Int))) (seq.unit 3))))

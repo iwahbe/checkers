@@ -3,7 +3,8 @@ error[E0450]: cannot prove `b implies Sized.size x == 1`, the postcondition of `
    |
 11 | fn wrong x -> b : Sized s, x~s, b~Bool, b implies Sized.size x == 1
    |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^ promised here
-   = note: for the value returned on line 12: `is_empty x`
+12 |     is_empty x
+   |     ---------- the value returned
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 class_default_proof.ck: 1 error, 0 warnings

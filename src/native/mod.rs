@@ -9,6 +9,7 @@ pub mod fold;
 pub mod inline;
 pub mod ir;
 pub mod lower;
+pub mod once;
 pub mod rc;
 pub mod spec;
 pub mod tailrec;
@@ -31,7 +32,14 @@ pub(crate) fn descriptor(g: &Globals, p: &lower::Program) -> String {
             .collect();
         let templates: Vec<String> = (0..c.fields.len()).map(|k| field_template(g, crate::core::ConId(i as u32), k, &fns).write()).collect();
         let templates = if templates.is_empty() { "-".to_string() } else { templates.join(";") };
-        d += &format!("con {} {} {} {} {} {templates}\n", c.name, g.arity_con(crate::core::ConId(i as u32)), g.arity_ty(c.ty), shown, c.ty.0);
+        // The fields a value's size counts (§5.3): values kept at run time.
+        let counted: String = (0..c.fields.len())
+            .map(|k| {
+                let ci = crate::core::ConId(i as u32);
+                if g.is_runtime_field(ci, k) && !g.is_type_field(ci, k) { '1' } else { '0' }
+            })
+            .collect();
+        d += &format!("con {} {} {} {} {} {templates} {counted}\n", c.name, g.arity_con(crate::core::ConId(i as u32)), g.arity_ty(c.ty), shown, c.ty.0);
     }
     // Types shown otherwise than by their constructors (#170).
     let wk = &g.well_known;
@@ -41,8 +49,15 @@ pub(crate) fn descriptor(g: &Globals, p: &lower::Program) -> String {
             "list"
         } else if id == wk.array {
             "array"
-        } else if &*t.module == "std.bag" && &*t.name == "Bag" {
+        } else if id == wk.string {
+            "string"
+        } else if id == wk.size {
+            "size"
+        } else if &*t.module == "std.collection.bag" && &*t.name == "Bag" {
             "bag"
+        } else if id == wk.io || id == wk.io_once {
+            // An action is shown as nothing but that (§9.11).
+            "action"
         } else {
             "-"
         };
@@ -51,16 +66,26 @@ pub(crate) fn descriptor(g: &Globals, p: &lower::Program) -> String {
             d += &format!("ty {i} {kind} {}\n", unboxed.as_deref().unwrap_or("-"));
         }
     }
+    // The order a type takes its arguments in, where it isn't their order
+    // (§9.8: a header's dictionary right after what its clause mentions),
+    // so a type constructor applied at run time gets its argument where
+    // the type keeps it.
+    for (i, t) in g.tys.iter().enumerate() {
+        if !t.order.is_empty() {
+            d += &format!("order {i} {}\n", t.order.iter().map(|k| k.to_string()).collect::<Vec<_>>().join(" "));
+        }
+    }
     for n in &p.names {
         d += &format!("def {n}\n");
     }
     // Each type with a hand-written `Debug`: which of the instances'
-    // functions shows it (#126), how many type parameters it takes, and
-    // whether it is the standard library's (`std`), which the derived form
-    // uses too: it is how `String` is shown.
+    // functions shows it (#126), how many of its type's arguments it takes
+    // (its parameters, then its header's dictionaries), whether it is the
+    // standard library's (`std`), which the derived form uses too: it is
+    // how `String` is shown, and how many dictionaries it takes.
     for (k, (t, f)) in g.well_known.debug_insts.iter().enumerate() {
         let from = if g.defs[f.0 as usize].module.starts_with("std.") { "std" } else { "-" };
-        d += &format!("debug {} {k} {} {from}\n", t.0, lower::type_params(g, *f));
+        d += &format!("debug {} {k} {} {from} {}\n", t.0, lower::type_params(g, *f), g.tys[t.0 as usize].dicts);
     }
     let wk = &g.well_known;
     let find = |module: &str, name: &str| {
@@ -132,6 +157,8 @@ fn field_template(g: &Globals, c: crate::core::ConId, k: usize, fns: &[(crate::c
         match d {
             Desc::Known(tag, args) => Template::Con(*tag, args.iter().map(|a| go(a, np)).collect()),
             Desc::Var(l) if *l < np => Template::Param(*l),
+            // One of the type's own header dictionaries (§9.8).
+            Desc::Clause(crate::core::Val::Neutral(crate::core::Head::Var(l), sp)) if sp.is_empty() && *l < np => Template::Param(*l),
             _ => Template::Unknown,
         }
     }
@@ -142,6 +169,7 @@ fn field_template(g: &Globals, c: crate::core::ConId, k: usize, fns: &[(crate::c
 /// functions return at most `max_parts` words (`codegen::return_words`).
 fn prepare(g: &Globals, staged: Option<&crate::stage::Staged>, main: DefId, max_parts: usize) -> lower::Program {
     let mut p = lower::lower(g, staged, main);
+    once::program(&mut p);
     p.max_parts = max_parts;
     rc_new(g, &mut p);
     p
@@ -177,22 +205,15 @@ pub(crate) fn rc_new(g: &Globals, p: &mut lower::Program) {
     for f in &mut p.funcs[from..] {
         f.body = rc::forward_aliases(std::mem::replace(&mut f.body, lower::E::Erased));
     }
-    rc::infer_borrowed(&p.funcs, from, &mut p.borrowed, &fields_of);
-    let rets: Vec<usize> = p.funcs.iter().map(|f| f.rets).collect();
-    let rets = |f: u32| rets[f as usize];
-    let to = p.funcs.len();
-    for (i, f) in p.funcs[from..].iter_mut().enumerate() {
-        rc::function((from + i) as u32, f, &fields_of, &p.borrowed, &rets);
-    }
-    // A closure's code takes its arguments owned: a function with borrowed
-    // parameters made a closure (as a value, or as `main`) is entered
-    // through one that drops them after the call.
+    // The functions made closures (as values, or as `main`): a closure's
+    // code takes its arguments owned, and a call of it in tail position
+    // stays one (§14), so each of these owns its parameters.
     let mut closures = Vec::new();
     if let Some(lower::DefShape::Fn { func, .. }) = p.defs.get(&p.main) {
         closures.push(*func);
     }
     let mut values = Vec::new();
-    for f in &p.funcs[from..to] {
+    for f in &p.funcs[from..] {
         rc::closures_in(&f.body, &mut values, &mut closures);
     }
     for d in values {
@@ -200,6 +221,14 @@ pub(crate) fn rc_new(g: &Globals, p: &mut lower::Program) {
             closures.push(*func);
         }
     }
+    rc::infer_borrowed(&p.funcs, from, &mut p.borrowed, &fields_of, &closures);
+    let rets: Vec<usize> = p.funcs.iter().map(|f| f.rets).collect();
+    let rets = |f: u32| rets[f as usize];
+    for (i, f) in p.funcs[from..].iter_mut().enumerate() {
+        rc::function((from + i) as u32, f, &fields_of, &p.borrowed, &rets);
+    }
+    // One compiled before, with borrowed parameters, made a closure only
+    // now, is entered through code that drops them after the call.
     for i in closures {
         if let (Some(b), false) = (p.borrowed.get(&i), p.entries.contains_key(&i)) {
             let e = rc::owned_entry(i, &p.funcs[i as usize], b);
@@ -209,6 +238,10 @@ pub(crate) fn rc_new(g: &Globals, p: &mut lower::Program) {
     }
     if std::env::var_os("CHECKERS_NATIVE_DUMP").is_some() {
         for (i, f) in p.funcs.iter().enumerate().skip(from) {
+            if let lower::FnKind::Merged { into } = f.kind {
+                eprintln!("ckf_{i} {}: put into ckf_{into}, its one caller", f.name);
+                continue;
+            }
             let rets = if f.rets == 1 { String::new() } else { format!(", {} results", f.rets) };
             eprintln!("ckf_{i} {} ({} params{rets}):\n{}", f.name, f.params.len(), dump(&f.body, 1));
         }
@@ -330,11 +363,11 @@ fn dump(e: &lower::E, d: usize) -> String {
 }
 
 /// Compile in memory and run `main` (`checkers run`): the exit code.
-pub fn run(g: &Globals, staged: Option<&crate::stage::Staged>, main: DefId, args: &[String], threads: usize) -> i32 {
+pub fn run(g: &Globals, staged: Option<&crate::stage::Staged>, main: DefId, args: &[Vec<u8>], threads: usize) -> i32 {
     run_in(jit_module(), g, staged, main, args, threads)
 }
 
-fn run_in(module: cranelift_jit::JITModule, g: &Globals, staged: Option<&crate::stage::Staged>, main: DefId, args: &[String], threads: usize) -> i32 {
+fn run_in(module: cranelift_jit::JITModule, g: &Globals, staged: Option<&crate::stage::Staged>, main: DefId, args: &[Vec<u8>], threads: usize) -> i32 {
     let p = prepare(g, staged, main, host_return_words());
     // The check (§8.9): a compiler bug, and the program doesn't run.
     if !p.residual.is_empty() {
@@ -577,7 +610,8 @@ mod tests {
 
     /// A call is specialized on an argument known only once other code is
     /// folded, as on a literal (§8.9, tests/run/late_specialized.ck): both
-    /// of `main`'s calls of `scale` call a copy taking only `x`.
+    /// of `main`'s calls of `scale`, in the lines of its `do` block, call a
+    /// copy taking only `x`.
     #[test]
     fn late_known_arguments_are_specialized_on() {
         fn calls(e: &lower::E, out: &mut Vec<u32>) {
@@ -607,9 +641,20 @@ mod tests {
             }
         }
         funcs_of("late_specialized.ck", |p| {
+            // `main`'s calls, and those of the copies of `Io`'s `bind` its
+            // `do` block calls: its lines.
             let main = p.funcs.iter().find(|f| f.name == "main").expect("main");
             let mut out = Vec::new();
             calls(&main.body, &mut out);
+            let mut seen = std::collections::HashSet::new();
+            let mut k = 0;
+            while k < out.len() {
+                let g = out[k];
+                if p.funcs[g as usize].name == "Monad Io.bind" && seen.insert(g) {
+                    calls(&p.funcs[g as usize].body, &mut out);
+                }
+                k += 1;
+            }
             let scale: Vec<usize> = out.iter().map(|f| &p.funcs[*f as usize]).filter(|f| f.name == "scale").map(|f| f.params.len()).collect();
             assert_eq!(scale, [1, 1], "{}", dump(&main.body, 0));
             let copies: std::collections::HashSet<u32> = out.iter().copied().filter(|f| p.funcs[*f as usize].name == "scale").collect();
@@ -755,20 +800,68 @@ mod tests {
     }
 
     /// An operation computed when compiling whose value is a function is
-    /// static data (§8.9, tests/run/folded_function.ck): `pick`'s arms are
-    /// lambdas' closures laid out in the program, so its code is that of
-    /// `by_hand`, which returns constants; `pick_partial`'s, a function
-    /// given an argument, are laid out the same way, so its code is that of
-    /// `by_hand_partial`. The code names the data it loads: equal values
-    /// are the same object.
+    /// static data (§8.9, tests/run/folded_function.ck): the arms of `pick`
+    /// and `pick_partial` are closures laid out in the program, as the
+    /// constants `by_hand` and `by_hand_partial` return are, a lambda's and
+    /// a function given an argument. No function of the program builds a
+    /// closure or a partial application when it runs.
     #[test]
     fn functions_computed_when_compiling_are_static() {
-        crate::with_big_stack(|| {
-            for (triple, _) in MACHINES {
-                let code = machine_code("folded_function", triple);
-                assert_eq!(code_of(&code, "pick"), code_of(&code, "by_hand"), "{triple}");
-                assert_eq!(code_of(&code, "pick_partial"), code_of(&code, "by_hand_partial"), "{triple}");
+        fn builds(e: &lower::E) -> bool {
+            use lower::E;
+            match e {
+                E::MkClo { .. } => true,
+                E::Apply { f, args, .. } => matches!(**f, E::Global(_)) || builds(f) || args.iter().any(builds),
+                E::Dup(_, b) | E::Drop(_, b) | E::DropReuse(_, _, _, b) | E::At(_, b) => builds(b),
+                E::Borrow { args, .. } | E::Tuple(args) | E::Par(args) | E::Multi(args) | E::Call { args, .. } => args.iter().any(builds),
+                E::Let(_, a, b) | E::LetMulti(_, a, b) => builds(a) || builds(b),
+                E::Con { fields, .. } => fields.iter().any(builds),
+                E::Case { arms, lits, default, .. } => arms.iter().any(|a| builds(&a.body)) || lits.iter().any(|(_, b)| builds(b)) || default.iter().any(|d| builds(d)),
+                _ => false,
             }
+        }
+        funcs_of("folded_function.ck", |p| {
+            let names = ["main", "pick", "pick_partial", "by_hand", "by_hand_partial"];
+            for f in p.funcs.iter().filter(|f| names.contains(&f.name.as_str())) {
+                assert!(!builds(&f.body), "`{}` builds a closure:\n{}", f.name, dump(&f.body, 0));
+            }
+        })
+    }
+
+    /// Actions chained by a `bind` written in the program
+    /// (tests/run/monadic_bind.ck) compile to direct calls: no function of
+    /// the program builds a closure or calls one, and `walk`, binding once
+    /// per step, calls itself in tail position: a loop.
+    #[test]
+    fn monadic_binds_are_direct_calls() {
+        fn applies(e: &lower::E) -> bool {
+            use lower::E;
+            match e {
+                E::MkClo { .. } | E::Apply { .. } => true,
+                E::Dup(_, b) | E::Drop(_, b) | E::DropReuse(_, _, _, b) | E::At(_, b) => applies(b),
+                E::Borrow { args, .. } | E::Tuple(args) | E::Par(args) | E::Multi(args) | E::Call { args, .. } => args.iter().any(applies),
+                E::Let(_, a, b) | E::LetMulti(_, a, b) => applies(a) || applies(b),
+                E::Con { fields, .. } => fields.iter().any(applies),
+                E::Case { arms, lits, default, .. } => arms.iter().any(|a| applies(&a.body)) || lits.iter().any(|(_, b)| applies(b)) || default.iter().any(|d| applies(d)),
+                _ => false,
+            }
+        }
+        fn tail_calls(e: &lower::E, f: u32) -> bool {
+            use lower::E;
+            match e {
+                E::Call { f: g, tail, .. } => *tail && *g == f,
+                E::Dup(_, b) | E::Drop(_, b) | E::DropReuse(_, _, _, b) | E::At(_, b) | E::Let(_, _, b) | E::LetMulti(_, _, b) => tail_calls(b, f),
+                E::Case { arms, lits, default, .. } => arms.iter().any(|a| tail_calls(&a.body, f)) || lits.iter().any(|(_, b)| tail_calls(b, f)) || default.iter().any(|d| tail_calls(d, f)),
+                _ => false,
+            }
+        }
+        funcs_of("monadic_bind.ck", |p| {
+            let names = ["main", "pure", "bind", "step", "by_lambdas", "add", "step_add", "by_names", "by_actions", "walk"];
+            for f in p.funcs.iter().filter(|f| names.contains(&f.name.as_str())) {
+                assert!(!applies(&f.body), "`{}` builds or calls a closure:\n{}", f.name, dump(&f.body, 0));
+            }
+            let walk: Vec<usize> = (0..p.funcs.len()).filter(|i| p.funcs[*i].name == "walk").collect();
+            assert!(walk.iter().any(|i| tail_calls(&p.funcs[*i].body, *i as u32)), "no `walk` calls itself: {walk:?}");
         })
     }
 
@@ -833,6 +926,36 @@ mod tests {
         })
     }
 
+    /// A chain of five `bind`s (tests/run/bind_chain.ck) is one function,
+    /// each continuation's copy of `bind` put into the copy before it, the
+    /// one caller: the same machine code as the same steps written one
+    /// after the other, so it does the same work.
+    #[test]
+    fn bind_chains_compile_as_the_direct_style() {
+        crate::with_big_stack(|| {
+            for (triple, _) in MACHINES {
+                let code = machine_code("bind_chain", triple);
+                assert_eq!(code_of(&code, "bind"), code_of(&code, "direct"), "{triple}");
+            }
+        })
+    }
+
+    /// A function called from one place is put there with its parameters'
+    /// bounds (tests/run/merged_bounds.ck): `sum_bytes`, put into `picked`,
+    /// adds the `U8`s `picked` reads from fields as it did as a function of
+    /// its own, with no overflow path (`ckw_add`), though fields' types
+    /// give no bounds.
+    #[test]
+    fn merged_functions_keep_their_bounds() {
+        crate::with_big_stack(|| {
+            for (triple, _) in MACHINES {
+                let code = machine_code("merged_bounds", triple);
+                let c = code_of(&code, "picked");
+                assert!(!c.contains("ckw_add"), "{triple}: `picked` has an overflow path:\n{c}");
+            }
+        })
+    }
+
     /// A loop over bytes (tests/run/loop_code.ck, `walk`) calls the runtime
     /// only where a value isn't what its code expects: an argument that
     /// isn't an array (`ck_len`), an index that isn't a small integer
@@ -857,8 +980,8 @@ mod tests {
 
     /// A value known at compile time compiles as the same value written as
     /// a literal (tests/run/known_bounds.ck): as a bound, `a < math.pow 2
-    /// 32` as `a < 4294967296`, `a < LIMIT` as `a < 1000`, and a sealed
-    /// function's value (`std.array.count`, the program's own
+    /// 32` as `a < 4294967296`, `a < LIMIT` as `a < 1000`, and a std or
+    /// sealed function's value (`count` of an array, the program's own
     /// `limits.power_of_two`) as `256`, and so is a value computed by a
     /// function of the same module (`own_size`); in code, `LIMIT` as `1000`.
     #[test]

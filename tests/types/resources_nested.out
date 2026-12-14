@@ -1,23 +1,23 @@
-error[E0401]: this closure uses `f`, so it must be called exactly once, but `twice` takes `Unit -> Nat`, which it may call any number of times
-  --> resources_nested.ck:42:11
+error[E0401]: this closure uses `f`, so it must be called exactly once, but `twice` takes `Unit -> Io Nat`, which it may call any number of times
+  --> resources_nested.ck:47:11
    |
-42 |     twice (\u -> size f)
+47 |     twice (\u -> size f)
    |           ^^^^^^^^^^^^^^ it must be called exactly once
-   = help: if `twice` calls it at most once, declare that parameter `g~own (Unit -> Nat)`
+   = help: if `twice` calls it at most once, declare that parameter `g~own (Unit -> Io Nat)`
 
 error[E0401]: `f` holds a resource (`File`), so it must be used exactly once, but `returned` may use it more than once
-  --> resources_nested.ck:45:13
+  --> resources_nested.ck:50:13
    |
-45 | fn returned f -> r : f~File, r~File
+50 | fn returned f -> r : f~File, r~File
    |             ^
    = note: `f` is passed to `same`, whose parameter is not `own`, so `same` may copy or drop it
    = help: mark that parameter of `same` with `own` (as in `x~own a`) so it can take a resource
 
-error[E0401]: this is `own (Nat -> Nat)`: a function to call exactly once, but `twice_on` takes `Nat -> Nat`, which it may call any number of times
-  --> resources_nested.ck:50:14
+error[E0401]: this is `own (Nat -> Io Nat)`: a function to call exactly once, but `twice_on` takes `Nat -> Io Nat`, which it may call any number of times
+  --> resources_nested.ck:55:14
    |
-50 |     twice_on (both f)
+55 |     twice_on (both f)
    |              ^^^^^^^^ it must be called exactly once
-   = help: if `twice_on` calls it at most once, declare that parameter `g~own (Nat -> Nat)`
+   = help: if `twice_on` calls it at most once, declare that parameter `g~own (Nat -> Io Nat)`
 
 resources_nested.ck: 3 errors, 0 warnings

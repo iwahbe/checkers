@@ -66,6 +66,10 @@ pub struct PatState {
     /// Each row that reached its arm's body: the arm, and the alternatives
     /// of its `|` patterns taken, in order of their spans.
     reached_rows: Vec<(Span, Vec<Span>)>,
+    /// Each arm whose body a value reaches, as it is reached, from its
+    /// pattern to the end of its body: what a branch of the case tree
+    /// leads to (`CaseTm::arms`).
+    leaves: Vec<Span>,
     /// Checking rows no value reaches (`check_unreached`): there is no
     /// case left out, and the body of an arm already checked is skipped.
     unreached: bool,
@@ -111,7 +115,7 @@ impl Elab {
                 if Some(*c) == wk.cons && fs.len() == 2 {
                     return format!("{} :: {}", wrap(self.render_occ(fs[0])), self.render_occ(fs[1]));
                 }
-                let mut s = self.g.cons[c.0 as usize].name.to_string();
+                let mut s = self.named_con(*c);
                 for f in fs {
                     s.push(' ');
                     s += &wrap(self.render_occ(*f));
@@ -230,7 +234,7 @@ impl Elab {
             return;
         }
         let ExprKind::App(_, arg) = &scrut.kind else { return };
-        let Some(Sym::Def(uncons)) = self.modules.get("std.prelude").and_then(|m| m.values.get("uncons").copied()) else { return };
+        let Some(Sym::Def(uncons)) = self.modules.get("std.seq").and_then(|m| m.values.get("uncons").copied()) else { return };
         if !matches!(st.head(), Tm::Def(d) if *d == uncons) {
             return;
         }
@@ -257,7 +261,10 @@ impl Elab {
             .zip(&pats)
             .filter_map(|((p, _, _), q)| {
                 let was = self.src_text(p.span);
-                (was != *q).then(|| format!("`{q}` for `{was}`"))
+                // Its constructors marked; a lowercase name in a pattern binds.
+                let binders: Vec<&str> = was.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '\'').filter(|w| w.starts_with(|c: char| c.is_lowercase() || c == '_')).collect();
+                let marked = self.mark_written(&self.cur.clone(), &was, false, &binders);
+                (was != *q).then(|| format!("`{q}` for `{marked}`"))
             })
             .collect();
         let help = if rewrites.is_empty() {
@@ -548,6 +555,9 @@ impl Elab {
             PatKind::Unit => Column::Unit,
             PatKind::Lit(_) | PatKind::Neg(_) => Column::Lit,
             _ => match self.seq_column(cx, &rows, occ) {
+                // Literals among sequence patterns: the literals are tested
+                // first, and the sequence patterns in each of their cases.
+                Some(_) if Self::any_lit(&rows, occ) => Column::Lit,
                 Some(m) => Column::Seq(m),
                 None => Column::Con,
             },
@@ -564,6 +574,17 @@ impl Elab {
                 self.compile_seq(cx, rows, occ, m, expected, tail)
             }
         }
+    }
+
+    /// The arms reached since `pm.leaves` had `from` of them, each once.
+    fn leaves_from(&self, from: usize) -> Vec<Span> {
+        let mut out: Vec<Span> = Vec::new();
+        for s in &self.pm.leaves[from..] {
+            if !out.contains(s) {
+                out.push(*s);
+            }
+        }
+        out
     }
 
     fn leaf(&mut self, cx: &mut Cx, rows: Vec<Row>, expected: &Val, tail: bool) -> Tm {
@@ -586,6 +607,7 @@ impl Elab {
                 ArmBody::Rest(_, r) => r.span,
             };
             let before = self.pm.facts_before;
+            self.pm.leaves.push(row.span.to(region));
             self.probe(cx, row.span, ProbeKind::Arm, row.span.to(region), before);
             self.check_dropped(cx, &row);
         }
@@ -601,8 +623,11 @@ impl Elab {
             let t = cx.var(*occ);
             // A `ghost` field's value is `ghost` under any name (§2).
             let declared = if cx.locals[*occ].mult == Mult::Zero { Mult::Zero } else { Mult::Many };
-            let mult = self.named_mult(cx, name, &ty, *at, declared);
+            let mult = self.named_mult_from(cx, name, &ty, *at, declared, &t);
             let l = cx.define_by(name, ty, v, mult, t.clone());
+            if cx.locals[*occ].name.starts_with('$') {
+                cx.say_of(l, crate::core::Of::Names(*occ));
+            }
             cx.locals[l].sub = cx.locals[*occ].sub;
             cx.locals[l].sub_cond = cx.locals[*occ].sub_cond;
             cx.locals[l].param = cx.locals[*occ].param;
@@ -625,7 +650,7 @@ impl Elab {
             Some(g) => {
                 let b = self.bool_ty();
                 let gt = self.check(cx, g, &b, false);
-                let gv = self.eval(cx, &gt);
+                let gv = self.fact(cx, &gt);
                 let saved = cx.facts.len();
                 cx.assume(self.is_bool(gv.clone(), true));
                 let bt = self.arm_body(cx, row.body, expected, tail);
@@ -719,11 +744,12 @@ impl Elab {
             Some(PatKind::Var(x)) if ps.len() == 2 => x.clone(),
             _ => "x".into(),
         };
+        // In a `do` block's line, the pattern is bound with `<-`.
+        let after = self.sources.get(&self.cur).and_then(|f| f.text.get(pat.span.end as usize..)).map(|t| t.trim_start().starts_with("<-")).unwrap_or(false);
+        let bound = if after { format!("{first} <- …") } else { format!("let {first} = …") };
         if let Some((_, d)) = self.diags.last_mut() {
             if d.code == "E0201" && d.span == pat.span && d.help.is_none() {
-                d.help = Some(format!(
-                    "`{name}` is not a resource, so an operation on it returns only its result: `let {first} = …`"
-                ));
+                d.help = Some(format!("`{name}` is not a resource, so an operation on it returns only its result: `{bound}`"));
             }
         }
     }
@@ -882,9 +908,20 @@ impl Elab {
         })
     }
 
+    /// Does a row match occurrence `occ` with a literal?
+    fn any_lit(rows: &[Row], occ: usize) -> bool {
+        rows.iter().flat_map(|r| r.pats.iter()).any(|(o, p)| *o == occ && matches!(p.kind, PatKind::Lit(_) | PatKind::Neg(_)))
+    }
+
+    /// Test occurrence `occ` against the rows' literals. On a type with a
+    /// `Seq` instance, rows may match it with sequence patterns too (§9.8):
+    /// those rows stay, with their patterns, in every case (each literal's
+    /// and the default), and are tested there, in their order among the
+    /// rows, after the literal.
     fn compile_lit(&mut self, cx: &mut Cx, rows: Vec<Row>, occ: usize, expected: &Val, tail: bool) -> Tm {
         let occ_ty = cx.ty_of(occ);
         let mut lits: Vec<Lit> = Vec::new();
+        let mut others: Vec<Pattern> = Vec::new();
         for r in &rows {
             if let Some((_, p)) = r.pats.iter().find(|(o, _)| *o == occ) {
                 match self.lit_of(p) {
@@ -904,36 +941,47 @@ impl Elab {
                             lits.push(l);
                         }
                     }
-                    None => {
-                        self.pat_err(Diagnostic::error(
-                            "E0245",
-                            "this pattern doesn't match the type of the value: the other arms match literals",
-                            p.span,
-                        ));
-                    }
+                    None => others.push(p.clone()),
                 }
             }
         }
+        // Known now that the literals have given the value its type.
+        let seq = self.seq_column(cx, &rows, occ).is_some();
+        let is_seq = |p: &Pattern| seq && matches!(p.kind, PatKind::List(_) | PatKind::Cons(..));
+        // Any other pattern is of another type: its row is in no case, so
+        // `check_unreached` checks it alone and reports the mismatch, once.
+        if others.iter().any(|p| !is_seq(p)) {
+            self.pm.bad = true;
+        }
+        // Rows in every case: those that don't test `occ`, and those that
+        // test it with a sequence pattern, kept.
+        let every = |r: &Row| match r.pats.iter().find(|(o, _)| *o == occ) {
+            None => true,
+            Some((_, p)) => is_seq(p),
+        };
         let mut branches = Vec::new();
+        let mut arms = Vec::new();
         for lit in &lits {
             let mut rs = Vec::new();
             for r in &rows {
                 let mut r = r.clone();
-                match r.pats.iter().position(|(o, _)| *o == occ) {
-                    Some(i) => {
-                        let same = self.lit_of(&r.pats[i].1).map(|(l, _)| l == *lit).unwrap_or(false);
-                        if same {
-                            r.pats.remove(i);
-                            rs.push(r);
-                        }
-                    }
-                    None => rs.push(r),
+                if every(&r) {
+                    rs.push(r);
+                    continue;
+                }
+                let i = r.pats.iter().position(|(o, _)| *o == occ).unwrap();
+                let same = self.lit_of(&r.pats[i].1).map(|(l, _)| l == *lit).unwrap_or(false);
+                if same {
+                    r.pats.remove(i);
+                    rs.push(r);
                 }
             }
             let saved = cx.facts.len();
             let occ_val = cx.env[occ].clone();
             cx.assume(Self::prim_val(Prim::Eq, vec![occ_val, Val::Lit(lit.clone())]));
+            let leaves = self.pm.leaves.len();
             let body = if rs.is_empty() { Tm::Error } else { self.compile(cx, rs, expected, tail) };
+            arms.push(self.leaves_from(leaves));
             cx.facts.truncate(saved);
             branches.push((lit.clone(), body));
         }
@@ -942,10 +990,11 @@ impl Elab {
             let occ_val = cx.env[occ].clone();
             cx.assume(Self::prim_val(Prim::Ne, vec![occ_val, Val::Lit(lit.clone())]));
         }
-        let defaults: Vec<Row> = rows.iter().filter(|r| !r.pats.iter().any(|(o, _)| *o == occ)).cloned().collect();
+        let defaults: Vec<Row> = rows.iter().filter(|r| every(r)).cloned().collect();
+        let leaves = self.pm.leaves.len();
         let default = if defaults.is_empty() {
             let w = self.render_path();
-            let tyname = self.show_val(cx, &occ_ty);
+            let tyname = self.show_written(cx, &occ_ty);
             self.uncovered(cx, if w == "_" {
                 format!("every other `{tyname}`")
             } else {
@@ -955,8 +1004,9 @@ impl Elab {
         } else {
             self.compile(cx, defaults, expected, tail)
         };
+        arms.push(self.leaves_from(leaves));
         cx.facts.truncate(saved);
-        Tm::Case(Rc::new(cx.var(occ)), Rc::new(CaseTm { branches: vec![], lits: branches, default: Some(default), moot: Vec::new() }))
+        Tm::Case(Rc::new(cx.var(occ)), Rc::new(CaseTm { branches: vec![], lits: branches, default: Some(default), moot: Vec::new(), arms }))
     }
 
     /// The constructor a pattern's name means: one of the type of the value
@@ -985,16 +1035,16 @@ impl Elab {
                 let d = if ti.ctors.iter().any(|c| *this.g.cons[c.0 as usize].name == *name.name) {
                     this.sealed_error(t, "constructors", name.span)
                 } else {
-                    Diagnostic::error("E0244", format!("unknown constructor `{}`", name.name), name.span)
+                    Diagnostic::error("E0244", format!("unknown constructor `{}`", this.mark_written(&this.cur.clone(), &name.name, false, &[])), name.span)
                 };
                 this.pat_err(d);
                 return;
             }
-            let mut d = Diagnostic::error("E0244", format!("unknown constructor `{}`", name.name), name.span);
-            if let Some(t) = hint {
+            let mut d = Diagnostic::error("E0244", format!("unknown constructor `{}`", this.mark_written(&this.cur.clone(), &name.name, false, &[])), name.span);
+            if let Some(t) = hint.filter(|t| !this.g.tys[t.0 as usize].ctors.is_empty()) {
                 let ti = &this.g.tys[t.0 as usize];
-                let names: Vec<String> = ti.ctors.iter().map(|c| format!("`{}`", this.g.cons[c.0 as usize].name)).collect();
-                d = d.with_help(format!("the constructors of `{}` are {}", ti.name, names.join(", ")));
+                let names: Vec<String> = ti.ctors.iter().map(|c| format!("`{}`", this.named_con(*c))).collect();
+                d = d.with_help(format!("the constructors of `{}` are {}", this.named_ty(t), names.join(", ")));
             }
             this.pat_err(d);
         };
@@ -1042,6 +1092,11 @@ impl Elab {
         };
         let Some((c0, _)) = self.pat_ctor(pat, hint) else { return Tm::Error };
         let tid = self.g.cons[c0.0 as usize].ty;
+        // Its type was left unchecked by a cycle, which E0225 reports.
+        if self.cycle_tys.contains(&tid) {
+            self.pm.bad = true;
+            return Tm::Error;
+        }
         let params = match occ_ty {
             Val::TyCon(t, ps) if t == tid => ps,
             Val::Error => {
@@ -1055,18 +1110,20 @@ impl Elab {
                 let metas: Rc<[Val]> = (0..n).map(|_| self.fresh_meta_val(&outer)).collect();
                 let want = Val::TyCon(tid, metas.clone());
                 if unify(&self.g, cx.lvl(), &other, &want).is_err() {
-                    let shown = self.show_val(cx, &other);
-                    let cname = self.g.cons[c0.0 as usize].name.clone();
-                    let tname = self.g.tys[tid.0 as usize].name.clone();
+                    // As written (`Nat`), not what it unfolds to.
+                    let shown = self.show_written(cx, &cx.ty_of(occ));
+                    let cname = crate::core::mark(Marked::Con(c0), &self.g.cons[c0.0 as usize].name);
+                    let tname = crate::core::mark(Marked::Ty(tid), &self.g.tys[tid.0 as usize].name);
                     let mut d = Diagnostic::error(
                         "E0241",
                         format!("`{cname}` is a constructor of `{tname}`, but the value being matched has type `{shown}`"),
                         pat.span,
                     )
-                    .with_label(format!("expected a `{shown}` pattern"));
+                    .with_label(format!("expected {} `{shown}` pattern", super::tyeq::article(&shown)));
                     if matches!(pat.kind, PatKind::List(_) | PatKind::Cons(..)) {
                         d = d.with_help(format!(
-                            "`[]` and `x :: rest` take apart a list, or a value of a type with a `Seq` instance; `{shown}` has none"
+                            "`[]` and `x :: rest` take apart a list, or a value of a type with a `{}` instance; `{shown}` has none",
+                            self.prelude_named("Seq")
                         ));
                     }
                     self.pat_err(d);
@@ -1081,6 +1138,8 @@ impl Elab {
         let mut branches = Vec::new();
         // Per arm, the variables that hold no resource there (#664).
         let mut moot = Vec::new();
+        // Per branch, the arms it leads to.
+        let mut arms = Vec::new();
         for c in ctors {
             let start = cx.lvl();
             let fields = self.g.cons[c.0 as usize].fields.clone();
@@ -1088,12 +1147,14 @@ impl Elab {
             let mut lvls = Vec::new();
             let sub = cx.locals[occ].sub.or(cx.locals[occ].param);
             let sub_cond = if cx.locals[occ].sub.is_some() { cx.locals[occ].sub_cond } else { None };
-            for (n, m, _, fty) in &fields {
+            for (k, (n, m, _, fty)) in fields.iter().enumerate() {
                 let ty = eval(&self.g, &crate::core::Env::from(env.clone()), fty);
                 let mult = if *m == Mult::Zero { Mult::Zero } else { Mult::Many };
-                let whole = cx.var(occ);
+                let whole = Rc::new(cx.var(occ));
                 let l = cx.bind(&format!("${n}"), ty, mult);
-                cx.locals[l].part_of = Some(Rc::new(whole));
+                // Unless a pattern names it, the field of the value matched.
+                cx.say_of(l, crate::core::Of::Is(Rc::new(Tm::Field(whole.clone(), c, k, crate::core::Pos::NONE))));
+                cx.locals[l].part_of = Some(whole);
                 cx.locals[l].sub = sub;
                 cx.locals[l].sub_cond = sub_cond;
                 cx.locals[l].comptime = occ_static;
@@ -1114,8 +1175,8 @@ impl Elab {
                 let p = r.pats[i].1.clone();
                 let Some((pc, args)) = self.pat_ctor(&p, Some(tid)) else { continue };
                 if self.g.cons[pc.0 as usize].ty != tid {
-                    let shown = self.g.tys[tid.0 as usize].name.clone();
-                    let cname = self.g.cons[pc.0 as usize].name.clone();
+                    let shown = crate::core::mark(Marked::Ty(tid), &self.g.tys[tid.0 as usize].name);
+                    let cname = crate::core::mark(Marked::Con(pc), &self.g.cons[pc.0 as usize].name);
                     self.pat_err(Diagnostic::error(
                         "E0241",
                         format!("`{cname}` is not a constructor of `{shown}`"),
@@ -1131,7 +1192,7 @@ impl Elab {
                 let mut sub_pats: Vec<(usize, Pattern)> = match (args, &p.kind) {
                     (Some(args), _) => {
                         if args.len() != explicit.len() {
-                            let cname = self.g.cons[c.0 as usize].name.clone();
+                            let cname = self.named_con(c);
                             self.pat_err(Diagnostic::error(
                                 "E0242",
                                 format!(
@@ -1188,7 +1249,7 @@ impl Elab {
             let occ_val = cx.env[occ].clone();
             cx.assume(Self::prim_val(Prim::Eq, vec![occ_val, Val::Con(c, all.clone())]));
             for inv in self.con_invs.get(&c).cloned().unwrap_or_default() {
-                let f = self.inst_pred(&inv, all.to_vec());
+                let f = self.fact_pred(&inv, all.to_vec());
                 cx.assume(f);
             }
             // Its type equations (#209), at this value's type: they hold in
@@ -1206,7 +1267,7 @@ impl Elab {
                     for at in &named {
                         let built = self.built_type(cx, c, &teqs, &all);
                         let here = self.show_val(cx, &Val::TyCon(tid, params.clone()));
-                        let cname = self.g.cons[c.0 as usize].name.to_string();
+                        let cname = self.named_con(c);
                         self.err(
                             Diagnostic::warning(
                                 "W022",
@@ -1243,7 +1304,7 @@ impl Elab {
             // is a `Future a` in the `One` arm of `match s`, as in Agda and
             // Idris. Only the type changes; the variable is the same.
             // A type that still mentions the fields (`p~(x~a -> Bool,
-            // list.contains xs x)` in the `x :: rest` arm) mentions locals
+            // contains xs x)` in the `x :: rest` arm) mentions locals
             // bound after the variable: it is the type its uses have
             // (`refined`), and `ty` stays over the locals before it.
             let mut retyped: Vec<(usize, Val, Option<Val>)> = Vec::new();
@@ -1273,6 +1334,7 @@ impl Elab {
                     }
                 }
             }
+            let leaves = self.pm.leaves.len();
             let body = if rs.is_empty() {
                 // A case its type equations rule out needn't be covered (#209).
                 if !never {
@@ -1283,6 +1345,7 @@ impl Elab {
             } else {
                 self.compile(cx, rs, &refined, tail)
             };
+            arms.push(self.leaves_from(leaves));
             self.givens.truncate(givens_before);
             for (l, ty, refined) in retyped {
                 cx.locals[l].ty = ty;
@@ -1293,7 +1356,7 @@ impl Elab {
             cx.truncate(start);
             branches.push((c, fields.len(), body));
         }
-        Tm::Case(Rc::new(scrut), Rc::new(CaseTm { branches, lits: vec![], default: None, moot }))
+        Tm::Case(Rc::new(scrut), Rc::new(CaseTm { branches, lits: vec![], default: None, moot, arms }))
     }
 }
 
@@ -1328,7 +1391,7 @@ impl Elab {
         else {
             return false;
         };
-        let shown = self.show_val(cx, &cx.ty_of(occ));
+        let shown = self.show_written(cx, &cx.ty_of(occ));
         self.pat_err(
             Diagnostic::error("E0248", format!("this `match` takes a `{shown}` apart both with `[]` or `::` and with its constructors"), con)
                 .with_label(format!("a constructor of `{shown}`"))
@@ -1338,27 +1401,26 @@ impl Elab {
         true
     }
 
-    /// `Seq.size` of occurrence `occ`, a measure to guess for the
-    /// function (§5.3): `call`, `uncons` applied to it, with `size` for
-    /// `uncons` (the two take the same implicit arguments).
-    fn note_seq_size(&mut self, cx: &Cx, call: &Tm, occ: usize) {
-        let Some(f) = self.cur_fn else { return };
-        let Some(prelude) = self.modules.get("std.prelude") else { return };
-        let Some(Sym::Def(size)) = prelude.values.get("size").copied() else { return };
-        fn head_to(t: &Tm, to: DefId) -> Option<Tm> {
-            match t {
-                Tm::App(a, b, i, m, at) => Some(Tm::App(Rc::new(head_to(a, to)?), b.clone(), *i, *m, *at)),
-                Tm::Def(_) => Some(Tm::Def(to)),
-                _ => None,
+    /// E0201 at a tuple pattern or `()` for occurrence `occ`, whose type
+    /// is neither, as if it were the first arm's.
+    fn mismatched_pattern(&mut self, cx: &Cx, occ: usize, p: &Pattern) {
+        let ty = cx.ty_of(occ);
+        let want = match &p.kind {
+            PatKind::Unit => self.unit(),
+            PatKind::Tuple(ps) => {
+                let mut outer = cx.clone();
+                outer.truncate(occ);
+                Val::TupleTy(ps.iter().map(|_| self.fresh_meta_val(&outer)).collect())
             }
+            _ => Val::Error,
+        };
+        if self.unify_at(cx, &ty, &want, p.span, "this pattern") {
+            // Unreachable: `occ` has a type with a `Seq` instance.
+            self.pat_err(Diagnostic::error("E0201", "this pattern doesn't match the type of the value", p.span));
         }
-        let Some(t) = head_to(call, size) else { return };
-        let text = format!("Seq.size {}", cx.locals[occ].name);
-        let v = self.seq_sizes.entry(f).or_default();
-        if !v.iter().any(|(_, _, x)| *x == text) {
-            v.push((t, cx.lvl(), text));
-        }
+        self.pm.bad = true;
     }
+
 
     /// Take occurrence `occ` apart with `uncons` (`m`): bind its result
     /// once, and match `None` for `[]` and `Some (p, q)` for `p :: q`
@@ -1366,6 +1428,16 @@ impl Elab {
     fn compile_seq(&mut self, cx: &mut Cx, rows: Vec<Row>, occ: usize, m: DefId, expected: &Val, tail: bool) -> Tm {
         let span = self.match_span;
         let occ_ty = cx.ty_of(occ);
+        // In a default an instance takes (#338): where the class's check
+        // found `uncons` at the class's parameter, the instance's own, as for
+        // one written there.
+        let own = self.copied_from.get(&(self.cur.clone(), span.start)).filter(|(key, orig, _)| self.own_refs.contains(&(key.clone(), *orig))).and_then(|(_, _, inst)| {
+            match self.resolve(&format!("{inst}.uncons"), false) {
+                Some(Sym::Def(d)) => Some(d),
+                _ => None,
+            }
+        });
+        let m = own.unwrap_or(m);
         let (f, fty) = self.sym_term(cx, Sym::Def(m), span);
         self.name_span = span;
         let (f, fty) = self.insert(cx, f, fty);
@@ -1374,7 +1446,6 @@ impl Elab {
         // type (`Char` for a string), which the patterns' variables have.
         self.solve_instances(false);
         let rty = self.reduce_type(&rty);
-        self.note_seq_size(cx, &call, occ);
         let start = cx.lvl();
         let v = self.eval(cx, &call);
         let tyt = quote(&self.g, cx.lvl(), &rty);
@@ -1398,7 +1469,12 @@ impl Elab {
                         pair(items[0].clone(), rest)
                     }
                     PatKind::Cons(ref h, ref t) => pair((**h).clone(), (**t).clone()),
-                    _ => unreachable!("mixed_seq ruled out other patterns"),
+                    // Literals were tested before (`compile_lit`), constructors
+                    // are E0248: a tuple or `()`, of another type.
+                    _ => {
+                        self.mismatched_pattern(cx, occ, &p);
+                        continue;
+                    }
                 };
                 r.pats.insert(i, (u, q));
             }

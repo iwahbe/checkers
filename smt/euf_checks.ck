@@ -7,7 +7,7 @@
 
 module euf_checks
 
-import std.list
+import std.collection.list
 import smtlib (Query)
 import term (Term, Context, App, Prim, Eq)
 import cert (Refutation, Step, Fact, NotGoal, Resolve)
@@ -73,7 +73,7 @@ fn explanation_within c goal fuel work -> r : c~Context, goal~Term, fuel~Option 
 
 fn refutation fs e -> r : fs~List Term, e~euf.Explanation, r~Refutation
     let steps = fact_steps fs e.given ++ [NotGoal] ++ e.steps
-    Refutation (steps ++ [Resolve [] (upto (list.length steps))])
+    Refutation (steps ++ [Resolve [] (upto (len steps))])
 
 fn proved src -> r : src~Bytes, r~Bool
     match query src
@@ -157,7 +157,7 @@ fn steps_of src work -> r : src~Bytes, work~Nat, r~Option (Nat, Bool)
     match query src
         Some q ->
             match explanation_within q.context q.goal None work
-                Some e -> Some (list.length e.steps, e.ended == euf.NoWork)
+                Some e -> Some (len e.steps, e.ended == euf.NoWork)
                 None   -> None
         None   -> None
 

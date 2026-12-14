@@ -7,38 +7,38 @@ import std.json (Json, ErrorKind)
 import std.string
 import std.bytes
 import std.char
-import std.list (contains)
+import std.collection.list
 import ck.text
 
-export record Version
+internal record Version
     major~Nat
     minor~Nat
     patch~Nat
 
-export enum Source
+internal enum Source
     Git url version : url~String, version~Version
     Path dir        : dir~String
 
-export record Dep
+internal record Dep
     name~PackageName
     source~Source
 
-export record Manifest
+internal record Manifest
     name~PackageName
     toolchain~Version
     deps~List Dep
 
 # What `checkers.lock` records about one package of the build.
-export enum Pinned
+internal enum Pinned
     PinnedGit url version commit : url~String, version~Version, commit~String
     PinnedPath dir               : dir~String
 
-export record Locked
+internal record Locked
     name~PackageName
     pin~Pinned
 
 # A problem in a JSON file: the byte it is at, and what it is.
-export record Problem
+internal record Problem
     pos~Nat
     message~String
 
@@ -72,17 +72,17 @@ fn read_version b strict -> r : b~Bytes, strict~Bool, r~Option Version
                         None           -> None
 
 # `MAJOR.MINOR.PATCH`, three numbers without leading zeros.
-export fn parse_version s -> r : s~String, r~Option Version
+internal fn parse_version s -> r : s~String, r~Option Version
     read_version (string.bytes s) True
 
 check parse_version "1.2.3" == Some (Version 1 2 3) and parse_version "0.10.0" == Some (Version 0 10 0)
 check parse_version "01.2.3" == None and parse_version "1.01.0" == None and parse_version "1.2.03" == None
 check parse_version "00.0.0" == None and parse_version "1.2" == None and parse_version "1.2.3.4" == None
 
-export fn show v -> s : v~Version, s~String
+internal fn show v -> s : v~Version, s~String
     string.format"{v.major}.{v.minor}.{v.patch}"
 
-export fn older a b -> r : a~Version, b~Version, r~Bool
+internal fn older a b -> r : a~Version, b~Version, r~Bool
     a.major < b.major
         or (a.major == b.major and (a.minor < b.minor or (a.minor == b.minor and a.patch < b.patch)))
 
@@ -148,7 +148,7 @@ partial fn find b i path last value -> r : b~Bytes, i~Nat, path~List String, las
 
 # Where the member at `path` is written in `src`: its key (the start of the
 # file for `[]`, the nearest enclosing member if there is none).
-export partial fn locate src path -> pos : src~Bytes, path~List String, pos~Nat
+internal partial fn locate src path -> pos : src~Bytes, path~List String, pos~Nat
     find src (space src 0) path (space src 0) False
 
 # Where the value of the member at `path` starts in `src` (where `locate`
@@ -168,7 +168,7 @@ fn lines src pos i line col -> r : src~Bytes, pos~Nat, i~Nat, i <= len src, line
         lines src pos (i + 1) line (col + 1)
 
 # `FILE:LINE:COL: message`.
-export fn describe file src p -> s : file~String, src~Bytes, p~Problem, s~String
+internal fn describe file src p -> s : file~String, src~Bytes, p~Problem, s~String
     let (line, col) = lines src p.pos 0 1 1
     string.format"{file}:{line}:{col}: {p.message}"
 
@@ -208,15 +208,15 @@ fn name_from b i -> r : b~Bytes, i~Nat, i <= len b, r~Bool
     if i >= len b then True else name_byte b[i] (i == 0) and name_from b (i + 1)
 
 # Lower-case letters, digits and `_`, starting with a letter.
-export fn valid_name s -> r : s~String, r~Bool
+internal fn valid_name s -> r : s~String, r~Bool
     let b = string.bytes s
     len b > 0 and name_from b 0
 
 # A package's name: lower-case letters, digits and `_`, starting with a letter.
-export type PackageName = s~String, valid_name s
+internal type PackageName = s~String, valid_name s
 
 # The standard library's package, `std` (#603), is a `PackageName`.
-export lemma std_is_a_name
+internal lemma std_is_a_name
     ensures valid_name "std"
 
 partial fn at src path msg -> r : src~Bytes, path~List String, msg~String, r~Problem
@@ -224,7 +224,7 @@ partial fn at src path msg -> r : src~Bytes, path~List String, msg~String, r~Pro
 
 partial fn string_field src fields path k -> r : src~Bytes, fields~List (String, Json),
                                                  path~List String, k~String,
-                                                 r~Result String Problem
+                                                 r~Result Problem String
     match field fields k
         Some (Str s) -> Ok s
         Some _       -> Err (at src (path ++ [k]) ("`" ++ k ++ "` must be a string"))
@@ -232,7 +232,7 @@ partial fn string_field src fields path k -> r : src~Bytes, fields~List (String,
 
 partial fn version_field src fields path k -> r : src~Bytes, fields~List (String, Json),
                                                   path~List String, k~String,
-                                                  r~Result Version Problem
+                                                  r~Result Problem Version
     match string_field src fields path k
         Err p -> Err p
         Ok s  ->
@@ -247,7 +247,7 @@ partial fn version_field src fields path k -> r : src~Bytes, fields~List (String
 partial fn not_a_name src path name -> r : src~Bytes, path~List String, name~String, r~Problem
     at src path ("`" ++ name ++ "` isn't a package name: lower-case letters, digits and `_`, starting with a letter; not `std`")
 
-partial fn dep src name spec -> r : src~Bytes, name~String, spec~Json, r~Result Dep Problem
+partial fn dep src name spec -> r : src~Bytes, name~String, spec~Json, r~Result Problem Dep
     let path = ["dependencies", name]
     if not (valid_name name) or name == "std"
         Err (not_a_name src path name)
@@ -260,7 +260,7 @@ partial fn dep src name spec -> r : src~Bytes, name~String, spec~Json, r~Result 
             _      -> Err (at src path ("`" ++ name ++ "` must be an object: { \"git\": URL, \"version\": \"1.2.0\" } or { \"path\": DIR }"))
 
 partial fn dep_source src name path fs -> r : src~Bytes, name~PackageName, path~List String,
-                                              fs~List (String, Json), r~Result Dep Problem
+                                              fs~List (String, Json), r~Result Problem Dep
     match (field fs "git", field fs "path")
         (Some _, Some _) -> Err (at src path ("`" ++ name ++ "` has both `git` and `path`"))
         (None, None)     -> Err (at src path ("`" ++ name ++ "` needs `git` and `version`, or `path`"))
@@ -280,7 +280,7 @@ partial fn dep_source src name path fs -> r : src~Bytes, name~PackageName, path~
                         Err p -> Err p
 
 partial fn deps src members acc -> r : src~Bytes, members~List (String, Json), acc~List Dep,
-                                       r~Result (List Dep) Problem
+                                       r~Result Problem (List Dep)
     match members
         []                -> Ok (list.reverse acc)
         (n, spec) :: rest ->
@@ -288,7 +288,7 @@ partial fn deps src members acc -> r : src~Bytes, members~List (String, Json), a
                 Ok d  -> deps src rest (d :: acc)
                 Err p -> Err p
 
-partial fn manifest src fields -> r : src~Bytes, fields~List (String, Json), r~Result Manifest Problem
+partial fn manifest src fields -> r : src~Bytes, fields~List (String, Json), r~Result Problem Manifest
     match unknown fields ["name", "version", "toolchain", "dependencies"]
         Some k -> Err (at src [k] ("unknown field `" ++ k ++ "`: the fields are `name`, `version`, `toolchain` and `dependencies`"))
         None   ->
@@ -311,7 +311,7 @@ partial fn manifest src fields -> r : src~Bytes, fields~List (String, Json), r~R
                                     Some _        -> Err (at src ["dependencies"] "`dependencies` must be an object")
 
 # Read `checkers.json`.
-export partial fn read src -> r : src~Bytes, r~Result Manifest Problem
+internal partial fn read src -> r : src~Bytes, r~Result Problem Manifest
     match json.parse src
         Err e           -> Err (Problem e.pos (syntax e.kind))
         Ok (Obj fields) -> manifest src fields
@@ -319,7 +319,7 @@ export partial fn read src -> r : src~Bytes, r~Result Manifest Problem
 
 # ── The lock file ────────────────────────────────────────────────────────────
 
-partial fn pinned src name spec -> r : src~Bytes, name~String, spec~Json, r~Result Locked Problem
+partial fn pinned src name spec -> r : src~Bytes, name~String, spec~Json, r~Result Problem Locked
     let path = [name]
     if not (valid_name name) or name == "std"
         Err (not_a_name src path name)
@@ -337,7 +337,7 @@ partial fn pinned src name spec -> r : src~Bytes, name~String, spec~Json, r~Resu
             _      -> Err (at src path ("`" ++ name ++ "` must be an object"))
 
 partial fn pins src members acc -> r : src~Bytes, members~List (String, Json), acc~List Locked,
-                                       r~Result (List Locked) Problem
+                                       r~Result Problem (List Locked)
     match members
         []                -> Ok (list.reverse acc)
         (n, spec) :: rest ->
@@ -346,7 +346,7 @@ partial fn pins src members acc -> r : src~Bytes, members~List (String, Json), a
                 Err p -> Err p
 
 # Read `checkers.lock`.
-export partial fn read_lock src -> r : src~Bytes, r~Result (List Locked) Problem
+internal partial fn read_lock src -> r : src~Bytes, r~Result Problem (List Locked)
     match json.parse src
         Err e           -> Err (Problem e.pos (syntax e.kind))
         Ok (Obj fields) -> pins src fields []
@@ -362,7 +362,7 @@ fn pin_line l -> s : l~Locked, s~String
     "  " ++ quote l.name ++ ": " ++ body
 
 # `checkers.lock`'s text, one package per line, in the order given.
-export fn render_lock ls -> s : ls~List Locked, s~String
+internal fn render_lock ls -> s : ls~List Locked, s~String
     match ls
         [] -> "{}\n"
-        _  -> "{\n" ++ list.join ",\n" (list.map pin_line ls) ++ "\n}\n"
+        _  -> "{\n" ++ string.join ",\n" (list.map pin_line ls) ++ "\n}\n"

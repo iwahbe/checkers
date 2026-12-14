@@ -1,6 +1,6 @@
 # Checkers
 
-A functional, immutable language with dependent types, a built-in theorem prover, sealed module interfaces, and race-free concurrency (cowns and `when`). Source files end in `.ck`.
+A functional, immutable language with dependent types, a built-in theorem prover, sealed module interfaces, effects as actions (`Io`) built with capabilities, and race-free concurrency (cowns and `when`). Source files end in `.ck`.
 
 The site, with a tour and the standard library's documentation: <https://iwahbe.github.io/checkers/> (built from `site/` by `checkers site`, SPEC §15.6).
 
@@ -39,7 +39,7 @@ Types are written only as constraints (`i~Nat, i <= len src`); the compiler prov
 | M10 Refined function types | done |
 | M11 `checkers`, the build tool in Checkers, and `checkers fmt` | done: [`tools/`](tools) |
 | M12 Faster checking: Z3 answer cache, work limits | done |
-| M13 The standard library as the package `std`, read from [`stdlib/`](stdlib) at each check: `import std.list` | done |
+| M13 The standard library as the package `std`, read from [`stdlib/`](stdlib) at each check: `import std.collection.list` | done |
 | M14 Packages: `checkers.json`, `checkers.lock`, git and path dependencies, minimal version selection | done |
 | M15 Streams and processes: `File` for every file, `proc.run`/`spawn`/`wait` | done |
 | M16 Blocking operations free the thread | done (Linux x86-64; macOS ARM64) |
@@ -69,9 +69,10 @@ cd my_package && checkers run                        # with checkers.json: fetch
 ```sh
 cargo test                                    # unit + golden tests
 UPDATE_GOLDEN=1 cargo test --test golden      # accept new golden output (review the diff!)
+cargo test --test golden -- types/fun_eq      # the golden cases whose names contain it (--list: every case)
 ```
 
-Golden tests live in `tests/parse/` (syntax tree), `tests/check/` (parse diagnostics) and `tests/types/` (type-checker contract: accepted and rejected programs): each `NAME.ck` has a `NAME.out`. `tests/run/NAME.args` runs a program (first line) with arguments (other lines) and stdin `NAME.in`; `NAME.out` holds its stdout, stderr and exit code (SPEC §13.6). Every file in `examples/` must check with no diagnostics.
+Golden tests live in `tests/parse/` (syntax tree), `tests/check/` (parse diagnostics) and `tests/types/` (type-checker contract: accepted and rejected programs): each `NAME.ck` has a `NAME.out`. `tests/run/NAME.args` runs a program (first line) with arguments (other lines) and stdin `NAME.in`, with `ckc run --threads 1`; `NAME.out` holds its stdout, stderr and exit code (SPEC §13.6). Tests of the compiler use `ckc` directly; tests of the tools written in Checkers (`tests/fmt/`, `tests/tool/`, `tests/doc/`, `tests/lsp/`) use `checkers` (SPEC §12). Every file in `examples/` must check with no diagnostics.
 
 ## CI and releases
 

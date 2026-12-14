@@ -1,0 +1,6 @@
+-- stdout
+Box "a" (Meters 1)
+Box "b" (Meters 2)
+Box "c" (Meters 3)
+-- stderr
+-- exit 0

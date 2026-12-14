@@ -1,0 +1,4 @@
+-- stdout
+-- stderr
+main: the argument b"pa\xffrse" isn't UTF-8
+-- exit 2

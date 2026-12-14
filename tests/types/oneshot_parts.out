@@ -1,0 +1,15 @@
+error[E0401]: `j` is `own (Nat -> Io Unit)`, a function to call exactly once, but `in_tuple_twice` may call it more than once
+  --> oneshot_parts.ck:16:10
+   |
+16 |     let (j, kept) = if c then (skip, Some k) else (\a -> k a, None)
+   |          ^
+   = help: a function of type `own (…)` is used up by its call
+
+error[E0401]: `js` holds a resource (`List (own (Nat -> Io Unit))`), so it must be used exactly once, but `in_cons_twice` may use it more than once
+  --> oneshot_parts.ck:35:10
+   |
+35 |     let (js, kept) = if c then ([skip], Some k) else ((\a -> k a) :: [], None)
+   |          ^^
+   = help: a value holding a function of type `own (…)` is used up by its use, as the function is by its call
+
+oneshot_parts.ck: 2 errors, 0 warnings

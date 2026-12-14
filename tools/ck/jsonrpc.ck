@@ -3,14 +3,15 @@
 
 module ck.jsonrpc
 
+import std.io (Io)
 import std.files (File, IoError)
 import std.json (Json, Null, Bool, Num, Str, Arr, Obj)
 import std.decimal
 import std.string
 import std.bytes
-import std.list (keys, unique)
+import std.collection.list (keys, unique)
 import ck.text
-import std.list
+import std.collection.list
 
 # ── Numbers ──────────────────────────────────────────────────────────────────
 
@@ -21,18 +22,18 @@ fn whole b -> r : b~Bytes, r~Option Nat
         None           -> None
 
 # A whole number, as a `Nat`.
-export fn nat_of j -> r : j~Json, r~Option Nat
+internal fn nat_of j -> r : j~Json, r~Option Nat
     match j
         Num d -> whole (string.bytes (decimal.render d))
         _     -> None
 
-export fn num n -> j : n~Nat, j~Json
+internal fn num n -> j : n~Nat, j~Json
     Num (decimal.of_int n)
 
 # ── Objects ──────────────────────────────────────────────────────────────────
 
 # The value of `key` in an object.
-export partial fn get key j -> r : key~String, j~Json, r~Option Json
+internal partial fn get key j -> r : key~String, j~Json, r~Option Json
     match j
         Obj fields -> find key fields
         _          -> None
@@ -43,7 +44,7 @@ partial fn find key fields -> r : key~String, fields~List (String, Json), r~Opti
         (k, v) :: rest -> if k == key then Some v else find key rest
 
 # The value at a path of keys.
-export partial fn at keys j -> r : keys~List String, j~Json, r~Option Json
+internal partial fn at keys j -> r : keys~List String, j~Json, r~Option Json
     match keys
         []        -> Some j
         k :: rest ->
@@ -51,19 +52,19 @@ export partial fn at keys j -> r : keys~List String, j~Json, r~Option Json
                 Some v -> at rest v
                 None   -> None
 
-export partial fn str_at keys j -> r : keys~List String, j~Json, r~Option String
+internal partial fn str_at keys j -> r : keys~List String, j~Json, r~Option String
     match at keys j
         Some (Str s) -> Some s
         _            -> None
 
-export partial fn nat_at keys j -> r : keys~List String, j~Json, r~Option Nat
+internal partial fn nat_at keys j -> r : keys~List String, j~Json, r~Option Nat
     match at keys j
         Some v -> nat_of v
         None   -> None
 
 # An object from pairs whose keys are known to differ; a repeated key keeps
 # its first value.
-export partial fn obj pairs -> j : pairs~List (String, Json), j~Json
+internal partial fn obj pairs -> j : pairs~List (String, Json), j~Json
     Obj (dedup pairs [])
 
 partial fn dedup pairs seen -> r : pairs~List (String, Json), seen~List (String, Json),
@@ -71,7 +72,7 @@ partial fn dedup pairs seen -> r : pairs~List (String, Json), seen~List (String,
     match pairs
         []             -> unique_of (list.reverse seen)
         (k, v) :: rest ->
-            if list.contains (keys seen) k then dedup rest seen else dedup rest ((k, v) :: seen)
+            if contains (keys seen) k then dedup rest seen else dedup rest ((k, v) :: seen)
 
 # Checked at run time: the pairs, if their keys differ, else none of them.
 fn unique_of ps -> r : ps~List (String, Json), r~(fs~List (String, Json), unique (keys fs))
@@ -105,57 +106,61 @@ fn skip_spaces b -> r : b~Bytes, r~Bytes
         []        -> b
 
 # What reading a message gave.
-export enum Incoming
+internal enum Incoming
     Message m     : m~Json
     Malformed why : why~String
     Closed
 
 # Read the headers up to the blank line: the content length, if one was given.
-partial fn headers found f -> r : found~Option Nat, f~File, r~(Option (Option Nat), File)
-    let (line, f) = files.read_line f
-    match line
-        # The stream can't be read any further, as for a body that can't.
-        Err _       -> (None, f)
-        Ok None     -> (None, f)
-        Ok (Some l) ->
-            let b = trimmed_end l
-            if len b == 0
-                (Some found, f)
-            else
-                match content_length l
-                    Some n -> headers (Some n) f
-                    None   -> headers found f
+partial fn headers found f -> r : found~Option Nat, f~File, r~Io (Option (Option Nat), File)
+    do
+        (line, f) <- files.read_line f
+        match line
+            # The stream can't be read any further, as for a body that can't.
+            Err _       -> pure (None, f)
+            Ok None     -> pure (None, f)
+            Ok (Some l) ->
+                let b = trimmed_end l
+                if len b == 0
+                    pure (Some found, f)
+                else
+                    match content_length l
+                        Some n -> headers (Some n) f
+                        None   -> headers found f
 
 # The next message on `f`.
-export partial fn read f -> r : f~File, r~(Incoming, File)
-    let (h, f) = headers None f
-    match h
-        None          -> (Closed, f)
-        Some None     -> (Malformed "a message without a Content-Length header", f)
-        Some (Some n) ->
-            let (body, f) = files.read_exactly n f
-            match body
-                Err _ -> (Closed, f)
-                Ok b  ->
-                    match json.parse b
-                        Ok v  -> (Message v, f)
-                        Err _ -> (Malformed "a message that isn't JSON", f)
+internal partial fn read f -> r : f~File, r~Io (Incoming, File)
+    do
+        (h, f) <- headers None f
+        match h
+            None          -> pure (Closed, f)
+            Some None     -> pure (Malformed "a message without a Content-Length header", f)
+            Some (Some n) ->
+                do
+                    (body, f) <- files.read_exactly n f
+                    match body
+                        Err _ -> pure (Closed, f)
+                        Ok b  ->
+                            match json.parse b
+                                Ok v  -> pure (Message v, f)
+                                Err _ -> pure (Malformed "a message that isn't JSON", f)
 
 # Write `v` as a message, at once: the client is waiting for it.
-export fn write v f -> r : v~Json, f~File, r~(Result Unit IoError, File)
+internal fn write v f -> r : v~Json, f~File, r~Io (Result IoError Unit, File)
     let body = string.bytes (json.render v)
     let head = string.bytes string.format"Content-Length: {len body}\r\n\r\n"
-    let (w, f) = files.write_bytes (bytes.concat [head, body]) f
-    match w
-        Ok _  -> files.flush f
-        Err e -> (Err e, f)
+    do
+        (w, f) <- files.write_bytes (bytes.concat [head, body]) f
+        match w
+            Ok _  -> files.flush f
+            Err e -> pure (Err e, f)
 
-export partial fn response id result -> j : id~Json, result~Json, j~Json
+internal partial fn response id result -> j : id~Json, result~Json, j~Json
     obj [("jsonrpc", Str "2.0"), ("id", id), ("result", result)]
 
-export partial fn error_response id code message -> j : id~Json, code~Int, message~String, j~Json
+internal partial fn error_response id code message -> j : id~Json, code~Int, message~String, j~Json
     let e = obj [("code", Num (decimal.of_int code)), ("message", Str message)]
     obj [("jsonrpc", Str "2.0"), ("id", id), ("error", e)]
 
-export partial fn notification method params -> j : method~String, params~Json, j~Json
+internal partial fn notification method params -> j : method~String, params~Json, j~Json
     obj [("jsonrpc", Str "2.0"), ("method", Str method), ("params", params)]

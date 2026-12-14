@@ -38,6 +38,18 @@ pub struct Import {
     pub items: Option<Vec<Ident>>,
     pub alias: Option<Ident>,
     pub span: Span,
+    /// `export import` or `internal import` (§6 rule 12): the module
+    /// passes the names on, and the keyword's span.
+    pub reexport: Option<(Reexport, Span)>,
+}
+
+/// Who a re-export passes its names on to (§6 rule 12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reexport {
+    /// `export import`: every importer.
+    Export,
+    /// `internal import`: the package's other modules (§6 rule 10).
+    Internal,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +62,12 @@ pub enum Export {
 
 #[derive(Clone, Debug)]
 pub struct Decl {
+    /// Whether, and how, the declaration is seen outside its module:
+    /// after `export` or `internal`.
     pub export: Export,
+    /// Written `internal` (§6 rule 10): `export` is seen by the package's
+    /// other modules only, and is private outside the package.
+    pub internal: bool,
     pub kind: DeclKind,
     pub span: Span,
 }
@@ -186,6 +203,9 @@ pub enum DeclKind {
     Class {
         name: Ident,
         params: Vec<Ident>,
+        /// Clauses on its parameters (`class Monad m : Applicative m`,
+        /// #1272), written as an instance's context is.
+        context: Vec<Expr>,
         members: Vec<ClassMember>,
     },
     /// `instance Ord (List a) : Ord a` (#615); a type for each of the
@@ -257,6 +277,11 @@ pub enum Stmt {
     HaveType(Ident, Expr),
     /// A bare expression line that is not the block's last; must be `Unit` (#527)
     Expr(Expr),
+    /// `pat <- e` in a `do` block: `bind e (\pat -> rest)` (#1008).
+    Bind(Pattern, Expr),
+    /// A bare line of a `do` block but its last: `bind e (\_ -> rest)`,
+    /// its result of any type thrown away.
+    Then(Expr),
     /// `let t = T`, binding a type `ghost`: what an instance's function has
     /// for a class's parameter it takes explicitly (`t~ghost Type`, #161).
     /// Never parsed; made when an instance is read.
@@ -321,8 +346,10 @@ pub enum ExprKind {
     If(Box<Expr>, Box<Expr>, Box<Expr>),
     Match(Box<Expr>, Vec<Arm>),
     Lambda(Vec<Pattern>, Box<Expr>),
-    Try(Box<Expr>),
     Block(Block),
+    /// `do` and its block (#1008): `Stmt::Bind` and `Stmt::Then` lines
+    /// join computations with the `Monad` class's `bind`.
+    Do(Block),
     Auto,
     Admit,
     /// `par (e1, …, en)` (#522)

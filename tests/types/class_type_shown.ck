@@ -1,6 +1,6 @@
 module class_type_shown
 
-fn by_literal xs -> r : Seq s, xs~s, r~Bool
+fn by_literal xs -> r : Seq s, Eq (Seq.Elem s), xs~s, r~Bool
     match xs
         []     -> False
         x :: _ -> x == 1

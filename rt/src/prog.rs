@@ -20,6 +20,9 @@ pub struct ConInfo {
     pub ty: Option<u32>,
     /// Per field: its type, from the type's parameters (#170).
     pub templates: Vec<crate::desc::Template>,
+    /// Per field: counted in the value's size (§5.3): a value kept at run
+    /// time, not a type.
+    pub counted: Vec<bool>,
 }
 
 /// What `debug` needs to know of a type to show it by its descriptor (#170).
@@ -28,12 +31,18 @@ pub struct TyInfo {
     pub kind: TyKind,
     /// Stored as its one kept field: the constructor and the field.
     pub unboxed: Option<(u32, usize)>,
-    /// Its hand-written `debug`: an index into `Prog::debug`, and how many
-    /// type parameters that function takes before the value.
-    pub debug: Option<(usize, usize)>,
+    /// Its hand-written `debug`: an index into `Prog::debug`, how many
+    /// arguments that function takes before the value (the type's), and how
+    /// many of them, the last, are its header's dictionaries (§9.8).
+    pub debug: Option<(usize, usize, usize)>,
     /// That `debug` is the standard library's, so the derived form (a
     /// failed `check`'s text) uses it too.
     pub std_debug: bool,
+    /// A constructor has a counted field of the type itself (§5.3).
+    pub recursive: bool,
+    /// The order the type takes its arguments in, as positions among them,
+    /// where it isn't their order (§9.8): empty otherwise.
+    pub order: Vec<usize>,
 }
 
 /// Types shown otherwise than by their constructors.
@@ -44,6 +53,12 @@ pub enum TyKind {
     List,
     Array,
     Bag,
+    /// `Io a`: a function of the world, shown as `<action>` (§9.11).
+    Action,
+    /// `String`, whose size counts characters (§5.3).
+    String,
+    /// `Size a`: shown as `<size>`, never as a number (§5.3).
+    Size,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -89,6 +104,11 @@ pub struct Prog {
 
 impl Prog {
     /// Type `id`'s entry, made if it isn't there yet.
+    /// Whether type `id` has a counted field of the type itself (§5.3).
+    pub fn recursive(&self, id: u32) -> bool {
+        self.tys.get(id as usize).is_some_and(|t| t.recursive)
+    }
+
     fn ty_mut(&mut self, id: u32) -> &mut TyInfo {
         let i = id as usize;
         if self.tys.len() <= i {
@@ -183,7 +203,8 @@ fn parse(desc: &str, invoke: Invoke) -> Prog {
                     None | Some("-") => Vec::new(),
                     Some(ts) => ts.split(';').map(crate::desc::Template::parse).collect(),
                 };
-                p.cons.push(ConInfo { name, arity, np, shown, debug: None, ty, templates });
+                let counted = it.next().unwrap_or("").bytes().map(|b| b == b'1').collect();
+                p.cons.push(ConInfo { name, arity, np, shown, debug: None, ty, templates, counted });
             }
             Some("ty") => {
                 let Some(id) = it.next().and_then(|x| x.parse().ok()) else { continue };
@@ -191,18 +212,27 @@ fn parse(desc: &str, invoke: Invoke) -> Prog {
                     Some("list") => TyKind::List,
                     Some("array") => TyKind::Array,
                     Some("bag") => TyKind::Bag,
+                    Some("action") => TyKind::Action,
+                    Some("string") => TyKind::String,
+                    Some("size") => TyKind::Size,
                     _ => TyKind::Other,
                 };
                 let unboxed = it.next().and_then(|x| x.split_once(':')).and_then(|(c, f)| Some((c.parse().ok()?, f.parse().ok()?)));
-                *p.ty_mut(id) = TyInfo { kind, unboxed, debug: None, std_debug: false };
+                let (recursive, order) = p.tys.get(id as usize).map_or((false, Vec::new()), |t| (t.recursive, t.order.clone()));
+                *p.ty_mut(id) = TyInfo { kind, unboxed, debug: None, std_debug: false, recursive, order };
+            }
+            Some("order") => {
+                let Some(id) = it.next().and_then(|x| x.parse().ok()) else { continue };
+                p.ty_mut(id).order = it.filter_map(|x| x.parse().ok()).collect();
             }
             Some("debug") => {
                 let ty: Option<u32> = it.next().and_then(|x| x.parse().ok());
                 let k: Option<usize> = it.next().and_then(|x| x.parse().ok());
                 let n: usize = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
                 let std = it.next() == Some("std");
+                let dicts: usize = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
                 let (Some(ty), Some(k)) = (ty, k) else { continue };
-                p.ty_mut(ty).debug = Some((k, n));
+                p.ty_mut(ty).debug = Some((k, n, dicts));
                 p.ty_mut(ty).std_debug = std;
                 for ci in p.cons.iter_mut().filter(|c| c.ty == Some(ty)) {
                     ci.debug = Some(k);
@@ -240,8 +270,35 @@ fn parse(desc: &str, invoke: Invoke) -> Prog {
             Some("system") => p.system_fields.push(it.next().unwrap_or("").to_string()),
             _ => {}
         }
+        // A constructor with a counted field of its own type makes its
+        // type recursive (§5.3).
+        if let Some(ci) = p.cons.last().filter(|_| line.starts_with("con ")) {
+            if let Some(ty) = ci.ty {
+                let np = ci.np;
+                let own = ci.templates.iter().zip(&ci.counted).any(|(t, c)| *c && is_self(t, ty, np));
+                if own {
+                    p.ty_mut(ty).recursive = true;
+                }
+            }
+        }
     }
     p
+}
+
+/// Whether a field's template is its own type, `id` applied to its own
+/// parameters (`np` of them): a parameter that isn't a type (`Vec a n`'s
+/// `n`) may differ.
+pub fn is_self(t: &crate::desc::Template, id: u32, np: usize) -> bool {
+    use crate::desc::Template;
+    let Template::Con(tag, args) = t else { return false };
+    crate::desc::tag_id(*tag) == Some(id)
+        && args.len() == np
+        && args.iter().enumerate().all(|(i, a)| match a {
+            Template::Param(j) => *j == i,
+            Template::Unknown => true,
+            Template::Con(tag, xs) => crate::desc::tag_id(*tag).is_none() && xs.is_empty(),
+            Template::Fn(_) => false,
+        })
 }
 
 /// What the printer calls (owned): a pair of the hand-written `Debug`
@@ -274,22 +331,38 @@ pub fn field_type(i: usize, targs: Vec<W>, fields: &[W]) -> W {
 
 /// The hand-written `debug` of constructor `c`'s type, if it has one, how
 /// many type parameters it takes before the value, and whether it is the
-/// standard library's.
+/// standard library's. Not one that takes its type's header's dictionaries
+/// (§9.8): a value shown without its type has none to give it.
 pub fn debug_fn(c: u32) -> Option<(W, usize, bool)> {
     let p = prog();
     let ci = p.cons.get(c as usize)?;
     let k = ci.debug?;
     let t = ci.ty.and_then(|t| p.tys.get(t as usize));
-    let n = t.and_then(|t| t.debug).map_or(0, |d| d.1);
+    let (n, dicts) = t.and_then(|t| t.debug).map_or((0, 0), |d| (d.1, d.2));
+    if dicts > 0 {
+        return None;
+    }
     Some((*p.debug.get()?.get(k)?, n, t.is_some_and(|t| t.std_debug)))
 }
 
-/// The hand-written `debug` of type `ty`, if it has one, and how many type
-/// parameters it takes before the value.
-pub fn debug_fn_of_type(ty: u32) -> Option<(W, usize)> {
+/// Where among the arguments a type constructor of type `ty` applied to
+/// `given` of them (the first it takes, kept in its arguments' order) gets
+/// the next: after those it keeps before it (§9.8).
+pub fn applied_at(ty: u32, given: usize) -> usize {
+    let order = prog_opt().and_then(|p| p.tys.get(ty as usize)).map(|t| t.order.as_slice()).unwrap_or(&[]);
+    match order.get(given) {
+        Some(next) => order[..given].iter().filter(|k| *k < next).count(),
+        None => given,
+    }
+}
+
+/// The hand-written `debug` of type `ty`, if it has one, how many arguments
+/// it takes before the value, and how many of them, the last, are its
+/// header's dictionaries.
+pub fn debug_fn_of_type(ty: u32) -> Option<(W, usize, usize)> {
     let p = prog();
-    let (k, n) = p.tys.get(ty as usize)?.debug?;
-    Some((*p.debug.get()?.get(k)?, n))
+    let (k, n, dicts) = p.tys.get(ty as usize)?.debug?;
+    Some((*p.debug.get()?.get(k)?, n, dicts))
 }
 
 // ── values the runtime builds ───────────────────────────────────────────────
@@ -355,9 +428,9 @@ pub fn list_items(mut w: W) -> Vec<W> {
     }
 }
 
-/// A `files.Entry`.
-pub fn entry(name: &str, dir: bool) -> W {
-    new_con(known_con(prog().known.entry), &[new_str(name), bool_w(dir)])
+/// A `files.Entry`: its name's bytes, as the operating system gives them.
+pub fn entry(name: &[u8], dir: bool) -> W {
+    new_con(known_con(prog().known.entry), &[new_bytes(name), bool_w(dir)])
 }
 
 /// A `proc.Output`.

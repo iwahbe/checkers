@@ -1,31 +1,32 @@
 error[E0450]: cannot prove `x != y`, required to call `exchange`
-  --> when_distinct_calls.ck:15:5
+  --> when_distinct_calls.ck:16:5
    |
-15 |     exchange c c sched
+16 |     exchange c c sched
    |     ^^^^^^^^^^^^^^^^^^ `exchange` requires `x != y`
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
 error[E0450]: cannot prove `x != y`, required to call `exchange`
-  --> when_distinct_calls.ck:32:5
+  --> when_distinct_calls.ck:35:9
    |
-32 |     exchange c e sched
-   |     ^^^^^^^^^^^^^^^^^^ `exchange` requires `x != y`
-   = note: facts in scope: `(make sched) != c`
+35 |         exchange c e sched
+   |         ^^^^^^^^^^^^^^^^^^ `exchange` requires `x != y`
+   = note: facts in scope: `d != c`
+   = note: counterexample: c = e
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
 error[E0450]: cannot prove `x != y`, required to call `exchange`
-  --> when_distinct_calls.ck:38:5
+  --> when_distinct_calls.ck:41:9
    |
-38 |     exchange c d sched
-   |     ^^^^^^^^^^^^^^^^^^ `exchange` requires `x != y`
+41 |         exchange c d sched
+   |         ^^^^^^^^^^^^^^^^^^ `exchange` requires `x != y`
+   = note: counterexample: c = d
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
 error[E0450]: cannot prove `x != y`, required to call `exchange`
-  --> when_distinct_calls.ck:59:5
+  --> when_distinct_calls.ck:65:9
    |
-59 |     exchange d e sched              # `make_two` may return one cown twice
-   |     ^^^^^^^^^^^^^^^^^^ `exchange` requires `x != y`
-   = note: facts in scope: `(make_two sched).0 != c`, `(make_two sched).1 != c`
+65 |         exchange d e sched              # `make_two` may give one cown twice
+   |         ^^^^^^^^^^^^^^^^^^ `exchange` requires `x != y`
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
 when_distinct_calls.ck: 4 errors, 0 warnings

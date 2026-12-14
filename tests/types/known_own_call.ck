@@ -6,7 +6,7 @@ module known_own_call
 
 import known.predicate
 
-fn value x -> n : x~Nat, n~Nat
+export fn value x -> n : x~Nat, n~Nat
     if predicate.positive x then 1 else 0
 
 export lemma by_value

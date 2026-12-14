@@ -217,7 +217,9 @@ pub enum SNode {
     Big(num_bigint::BigInt),
     /// Bytes, or a string's bytes (a `K_BYTES` object).
     Bytes(Arc<[u8]>),
-    /// A constructor (`K_CON`, its tag) or a tuple (`K_TUPLE`): its fields.
+    /// A constructor (`K_CON`, its tag), a tuple (`K_TUPLE`) or a partial
+    /// application (`K_PAP`: the function, then the arguments given): its
+    /// fields.
     Obj { kind: u64, tag: u64, fields: Box<[u32]> },
     /// An array (`K_ARRAY`) laid out by `layout`, a word per element or
     /// packed (each element then a number or `Bool`'s word).
@@ -574,6 +576,9 @@ pub enum FnKind {
     ConWrap { con: u32, np: usize, erased: Vec<bool> },
     /// Computes a constant's value (once).
     Caf,
+    /// A definition's function whose body was put in place of its one
+    /// call, in function `into` (`once`): nothing calls it.
+    Merged { into: u32 },
 }
 
 #[derive(Clone)]
@@ -622,8 +627,8 @@ pub struct Program {
     /// The code computing the hand-written `Debug` instances' functions, a
     /// list in the order of `Globals::well_known.debug_insts` (#126).
     pub debug: Option<u32>,
-    /// Which definitions are recursive, for `inline`.
-    pub recursive: HashMap<u32, bool>,
+    /// The definitions each definition's code reaches, for `inline`.
+    pub reach: HashMap<u32, Arc<std::collections::HashSet<u32>>>,
     /// Each definition's code after `inline`, as far as computed.
     pub inlined: HashMap<u32, Arc<Ir>>,
     /// Definitions given a function and not lowered yet.
@@ -735,7 +740,7 @@ impl Program {
             names,
             main: NO_OWNER,
             debug: None,
-            recursive: HashMap::new(),
+            reach: HashMap::new(),
             inlined: HashMap::new(),
             wanted: Vec::new(),
             workers: HashMap::new(),
@@ -752,11 +757,13 @@ impl Program {
     }
 }
 
-/// How many type parameters function `d` takes before its other arguments.
+/// How many implicit parameters function `d` takes before its other
+/// arguments: a type's own `debug` takes its type's parameters, the
+/// header's dictionaries last (§9.8), as its descriptor holds them.
 pub fn type_params(g: &Globals, d: DefId) -> usize {
     let mut n = 0;
     let mut ty = &g.defs[d.0 as usize].ty;
-    while let Tm::Pi(_, Mult::Zero, crate::core::Icit::Impl, _, b, _) = ty {
+    while let Tm::Pi(_, _, crate::core::Icit::Impl, _, b, _) = ty {
         n += 1;
         ty = b;
     }
@@ -825,6 +832,7 @@ impl<'a, 'g> Lowerer<'a, 'g> {
         let ndefs = g.defs.len() + staged.map_or(0, |s| s.extra.len());
         // Compile every new reachable definition.
         let mut referenced = BTreeSet::new();
+        let mut erased = Vec::new();
         let mut todo: Vec<u32> = roots.to_vec();
         while let Some(d) = todo.pop() {
             if self.p.code.contains_key(&d) || self.p.defs.contains_key(&d) {
@@ -840,6 +848,7 @@ impl<'a, 'g> Lowerer<'a, 'g> {
                     globals_in(&code, &mut gs);
                     todo.extend(gs.iter().map(|x| x.0));
                     self.p.code.insert(d, code);
+                    erased.push(d);
                     continue;
                 }
                 Some((owner, crate::native::spec::Body::Term(body), depth)) => (owner, Some(body), depth),
@@ -856,6 +865,7 @@ impl<'a, 'g> Lowerer<'a, 'g> {
             globals_in(&c, &mut gs);
             todo.extend(gs.iter().map(|x| x.0));
             self.p.code.insert(d, c);
+            erased.push(d);
         }
         // Builtins (and anything else without a body).
         for d in referenced {
@@ -866,7 +876,7 @@ impl<'a, 'g> Lowerer<'a, 'g> {
             let full = format!("{}.{}", info.module, info.name);
             let shape = match checkers_rt::builtins::symbol(&full) {
                 Some(sym) => {
-                    // Kept: what isn't erased, and for `std.array`'s builtins,
+                    // Kept: what isn't erased, and for `std.collection.array`'s builtins,
                     // the type parameters, as layouts (#624).
                     let types = checkers_rt::builtins::keeps_types(&full);
                     let mut keep = Vec::new();
@@ -878,12 +888,38 @@ impl<'a, 'g> Lowerer<'a, 'g> {
                         v = crate::core::apply_closure(g, &c, crate::core::Val::var(k));
                         k += 1;
                     }
+                    // A builtin with effects returns an action, a function
+                    // of the world (§8): it takes the world too.
+                    if matches!(crate::core::force(g, v), crate::core::Val::TyCon(t, _) if Some(t) == g.well_known.io) {
+                        keep.push(true);
+                    }
                     let wrap = self.wrapper(&full, d, FnKind::BuiltinWrap { sym, keep: keep.clone() }, keep.len());
                     DefShape::Builtin { sym, keep, wrap }
                 }
                 None => DefShape::Missing(full),
             };
             self.p.defs.insert(d, shape);
+        }
+        // A function whose body computes nothing but a function takes that
+        // function's parameters too (`inline::eta`); taking more makes
+        // calls of other such functions partial applications, so this is
+        // done again until none takes more. In a program's code only: code
+        // run when compiling computes values the compiler shows, and a
+        // call with all the parameters written is shown as the function
+        // it gives, not as a partial application (§9.11).
+        while self.p.specs.borrow().for_values {
+            let more: Vec<(u32, Arc<Ir>)> = {
+                let (code, defs) = (&self.p.code, &self.p.defs);
+                let arity = |f: u32| match code.get(&f) {
+                    Some(c) => Some(lams(c).0).filter(|n| *n > 0),
+                    None => builtin_arity(defs, f),
+                };
+                erased.iter().filter_map(|d| crate::native::inline::eta(&code[d], &arity).map(|c| (*d, Arc::new(c)))).collect()
+            };
+            if more.is_empty() {
+                break;
+            }
+            self.p.code.extend(more);
         }
     }
 
@@ -985,6 +1021,25 @@ impl<'a, 'g> Lowerer<'a, 'g> {
     }
 }
 
+/// How many arguments definition `d`, a builtin, takes, if it is a
+/// function.
+fn builtin_arity(defs: &HashMap<u32, DefShape>, d: u32) -> Option<usize> {
+    match defs.get(&d) {
+        Some(DefShape::Builtin { keep, .. }) => Some(keep.len()).filter(|n| *n > 0),
+        _ => None,
+    }
+}
+
+/// How many arguments definition `d`'s native function takes, if it is a
+/// function: its code's lambdas, as `Lowerer::shape` counts them, or a
+/// builtin's parameters.
+fn code_arity(code: &HashMap<u32, Arc<Ir>>, defs: &HashMap<u32, DefShape>, d: u32) -> Option<usize> {
+    match code.get(&d) {
+        Some(c) => Some(lams(c).0).filter(|n| *n > 0),
+        None => builtin_arity(defs, d),
+    }
+}
+
 /// What the runtime's printer calls (#126, #170), as closed code: a pair of
 /// the hand-written `Debug` instances' functions (`debug_table`) and the
 /// functions computing fields' types from earlier fields (`field_fns`), each
@@ -1040,13 +1095,14 @@ impl Lowerer<'_, '_> {
         };
         let mut made = Vec::new();
         let out = {
-            let (code, specs) = (&self.p.code, &self.p.specs);
+            let (code, specs, defs) = (&self.p.code, &self.p.specs, &self.p.defs);
+            let arity = |d: u32| code_arity(code, defs, d);
             let mut copy = |h: u32, args: &[Arc<Ir>]| {
                 let r = crate::native::spec::specialize_folded(g, specs, code, here, depth, h, args, &|a| crate::native::fold::is_static(g, a), &crate::native::fold::key);
                 made.extend(r.as_ref().map(|(c, _)| c.0));
                 r
             };
-            folder.fold_def(&ir, specs, &mut copy)
+            folder.fold_def(&ir, specs, &mut copy, &arity)
         };
         if !made.is_empty() {
             self.erase(&made);
@@ -1068,7 +1124,8 @@ impl Lowerer<'_, '_> {
     fn check_residual(&mut self, d: u32, ir: &Ir, kept: &[(Arc<Ir>, crate::native::fold::Kept)]) {
         let name = self.p.names[self.p.specs.borrow().origin(d) as usize].clone();
         let mut found = Vec::new();
-        crate::native::fold::residuals(self.g, ir, kept, &mut found);
+        let (code, defs) = (&self.p.code, &self.p.defs);
+        crate::native::fold::residuals(self.g, ir, kept, &|d| code_arity(code, defs, d), &mut found);
         let what: Vec<String> = found.iter().map(|node| crate::native::fold::describe(self.g, Some(&self.p.specs.borrow()), node)).collect();
         for w in what {
             self.p.residual.push(format!("internal error: `{name}` leaves {w} to run, though every value it needs is known when compiling"));
@@ -1079,7 +1136,10 @@ impl Lowerer<'_, '_> {
         let p = &mut *self.p;
         let specs = p.specs.borrow();
         let owner = |d: u32| specs.owner(d);
-        f(&mut crate::native::inline::Inliner { code: &p.code, recursive: &mut p.recursive, done: &mut p.inlined, owner: &owner })
+        let origin = |d: u32| specs.origin(d);
+        let defs = &p.defs;
+        let arity = |d: u32| builtin_arity(defs, d);
+        f(&mut crate::native::inline::Inliner { code: &p.code, reach: &mut p.reach, done: &mut p.inlined, owner: &owner, arity: &arity, origin: &origin, active: Vec::new() })
     }
 
     fn float_in(&self, ir: &Ir) -> Ir {

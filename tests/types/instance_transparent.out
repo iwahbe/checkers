@@ -3,7 +3,8 @@ error[E0450]: cannot prove `r`, the postcondition of `through_exported`
    |
 11 | fn through_exported c -> r : c~Calls, r~Bool, r
    |                                               ^ promised here
-   = note: for the value returned on line 12: `Size.size c == 1`
+12 |     Size.size c == 1
+   |     ---------------- the value returned
    = note: `one` is sealed in `class_home.sealed`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 

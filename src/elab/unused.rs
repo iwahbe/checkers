@@ -119,7 +119,8 @@ impl Elab {
                 _ => "check",
             };
             let name = super::decls::decl_name(d).map(|n| (n.name.clone(), n.span));
-            v.push(Entry { span: d.span, name, what, sym: *id, export: d.export != Export::No, origin });
+            // An `internal` declaration is no root (§6 rule 10, §9.7).
+            v.push(Entry { span: d.span, name, what, sym: *id, export: d.export != Export::No && !d.internal, origin });
         }
         self.decl_table.insert(name.to_string(), v);
     }
@@ -127,10 +128,19 @@ impl Elab {
     /// Unused declarations, constructors and fields of the modules `own`
     /// (the program's own, #633); `root` is the module checked.
     pub fn unused(&self, root: &str, own: &[String]) -> Unused {
-        let program = self.modules.get(root).is_some_and(|m| m.values.contains_key("main"));
+        let main = self.modules.get(root).and_then(|m| m.values.get("main").copied());
+        let program = main.is_some();
+        let main = main.map(|s| self.named_sym(s)).unwrap_or_default();
         // Neither `main` nor any export: nothing says what the module is
         // for, so each declaration is a root (#633 h).
-        let scratch = !program && self.decl_table.get(root).is_none_or(|v| v.iter().all(|e| !e.export));
+        // Re-exported to every importer (§6 rule 12): roots, as exports are.
+        let reexported = |m: &str| -> Vec<Sym> {
+            let Some(mi) = self.modules.get(m) else { return Vec::new() };
+            let types = mi.reexported_types.iter().filter(|(n, _)| mi.exported_types.contains(*n));
+            let values = mi.reexported_values.iter().filter(|(n, _)| mi.exported_values.contains(*n));
+            types.chain(values).map(|(_, s)| *s).collect()
+        };
+        let scratch = !program && self.decl_table.get(root).is_none_or(|v| v.iter().all(|e| !e.export)) && reexported(root).is_empty();
         // Each class function or lemma stands for its class.
         let mut member_of: HashMap<DefId, TyId> = HashMap::new();
         for m in own {
@@ -147,7 +157,7 @@ impl Elab {
                 .collect();
             classes.sort_by_key(|c| c.0.start);
             for e in entries {
-                if let (Origin::ClassMethod | Origin::ClassLemma | Origin::ClassDefault, Some(Sym::Def(d))) = (&e.origin, e.sym) {
+                if let (Origin::ClassMethod | Origin::ClassLemma | Origin::ClassDefault | Origin::ClassLeftOut, Some(Sym::Def(d))) = (&e.origin, e.sym) {
                     let before = classes.partition_point(|c| c.0.start <= e.span.start);
                     let class = classes[..before].iter().rev().find(|c| e.span.end <= c.0.end).map(|c| c.1);
                     if let Some(t) = class {
@@ -159,7 +169,7 @@ impl Elab {
         let node_of = |e: &Entry| -> Owner {
             match (&e.origin, e.sym) {
                 (Origin::InstDict(_) | Origin::InstMember(_), _) => Owner::Root,
-                (Origin::ClassMethod | Origin::ClassLemma | Origin::ClassDefault, Some(Sym::Def(d))) => match member_of.get(&d) {
+                (Origin::ClassMethod | Origin::ClassLemma | Origin::ClassDefault | Origin::ClassLeftOut, Some(Sym::Def(d))) => match member_of.get(&d) {
                     Some(t) => Owner::Node(Target::Ty(*t)),
                     None => Owner::Root,
                 },
@@ -233,6 +243,31 @@ impl Elab {
                 }
             }
         }
+        for m in own {
+            for sym in reexported(m) {
+                let t = match sym {
+                    Sym::Def(d) => member_of.get(&d).map_or(Target::Def(d), |t| Target::Ty(*t)),
+                    Sym::Ty(t) => Target::Ty(t),
+                    Sym::Con(c) => Target::Con(c),
+                    _ => continue,
+                };
+                mark(t, &mut live, &mut work);
+                match t {
+                    Target::Ty(tid) if !self.g.tys[tid.0 as usize].is_abstract => {
+                        for c in &self.g.tys[tid.0 as usize].ctors {
+                            built.insert(*c);
+                            for f in &self.g.cons[c.0 as usize].fields {
+                                read.insert((*c, f.0.clone()));
+                            }
+                        }
+                    }
+                    Target::Con(c) => {
+                        built.insert(c);
+                    }
+                    _ => {}
+                }
+            }
+        }
         let mut done: HashSet<Owner> = HashSet::new();
         while let Some(o) = work.pop() {
             if !done.insert(o) {
@@ -285,8 +320,8 @@ impl Elab {
         let mut out = Unused { warnings: Vec::new(), dead: Vec::new() };
         let name_of = |t: Target| -> String {
             match t {
-                Target::Def(d) => self.g.defs[d.0 as usize].name.to_string(),
-                Target::Ty(t) => self.g.tys[t.0 as usize].name.to_string(),
+                Target::Def(d) => self.named_def(d),
+                Target::Ty(t) => self.named_ty(t),
                 _ => String::new(),
             }
         };
@@ -302,10 +337,11 @@ impl Elab {
                     // The unused declarations that use this one.
                     let mut users: Vec<String> =
                         users_of.get(&t).map(|v| v.as_slice()).unwrap_or(&[]).iter().filter(|u| **u != t).map(|u| name_of(*u)).filter(|n| !n.is_empty()).collect();
-                    users.sort();
+                    users.sort_by_key(|u| crate::core::plain(u));
                     users.dedup();
-                    let mut d = Diagnostic::warning("W020", format!("{} `{name}` is never used", e.what), *at)
-                        .with_label(if program { "neither `main` nor an export reaches it" } else { "nothing exported reaches it" });
+                    let shown = Some(name_of(t)).filter(|n| !n.is_empty()).unwrap_or_else(|| name.to_string());
+                    let mut d = Diagnostic::warning("W020", format!("{} `{shown}` is never used", e.what), *at)
+                        .with_label(if program { format!("neither `{main}` nor an export reaches it") } else { "nothing exported reaches it".to_string() });
                     if !users.is_empty() {
                         let list = users.iter().map(|u| format!("`{u}`")).collect::<Vec<_>>().join(", ");
                         let them = if users.len() == 1 { "it is unused too" } else { "they are unused too" };
@@ -328,7 +364,7 @@ impl Elab {
                     }
                     never_built = true;
                     let at = self.decl_at.get(&Target::Con(*c)).map_or(*at, |x| x.1);
-                    let cname = &self.g.cons[c.0 as usize].name;
+                    let cname = self.named_con(*c);
                     let d = if info.is_record {
                         Diagnostic::warning("W023", format!("record `{cname}` is never built"), at)
                             .with_label("nothing used makes one")
@@ -357,7 +393,7 @@ impl Elab {
                     if !read.contains(&(c, Rc::from(fname.as_str()))) {
                         out.warnings.push((
                             m.clone(),
-                            Diagnostic::warning("W024", format!("field `{fname}` of `{}` is never read", info.name), sp)
+                            Diagnostic::warning("W024", format!("field `{fname}` of `{}` is never read", self.named_ty(tid)), sp)
                                 .with_label("nothing used reads it")
                                 .with_help("remove it"),
                         ));

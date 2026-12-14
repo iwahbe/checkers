@@ -1,0 +1,21 @@
+error[E0450]: cannot prove that every `(n~Nat, n < 20)` is a `(n~Nat, n < 10)`
+  --> invariant_refinements.ck:10:5
+   |
+10 |     c                                                  # error E0450: an `n < 20` needn't be `n < 10`
+   |     ^ `c` holds `(n~Nat, n < 10)` values where exactly `(n~Nat, n < 20)` values are expected
+   = note: `Cell`'s parameter has no polarity mark, so `(n~Nat, n < 10)` and `(n~Nat, n < 20)` must match exactly
+   = note: it needs `n < 10`
+   = note: counterexample: n = 10
+   = help: if `Cell` only holds values of its parameter, its module can mark it `+`
+
+error[E0450]: cannot prove that every `(n~Nat, n < 20)` is a `(n~Nat, n < 10)`
+  --> invariant_refinements.ck:13:5
+   |
+13 |     c                                                  # error E0450: an `n < 20` needn't be `n < 10`
+   |     ^ `c` holds `(n~Nat, n < 20)` values where exactly `(n~Nat, n < 10)` values are expected
+   = note: `Cell`'s parameter has no polarity mark, so `(n~Nat, n < 20)` and `(n~Nat, n < 10)` must match exactly
+   = note: it needs `n < 10`
+   = note: counterexample: n = 10
+   = help: if `Cell` only holds values of its parameter, its module can mark it `+`
+
+invariant_refinements.ck: 2 errors, 0 warnings

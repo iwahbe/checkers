@@ -4,7 +4,7 @@
 module slices
 
 import std.bytes
-import std.array
+import std.collection.array
 
 lemma bytes_at src i j k : src~Bytes, i~Nat, j~Nat, i <= j, j <= len src, k~Nat, k < j - i
     ensures (bytes.slice src i j)[k] == src[i + k]

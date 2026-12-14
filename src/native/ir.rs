@@ -116,7 +116,7 @@ impl Op {
             Prim::Index => Op::Index,
             Prim::Par => Op::Par,
             Prim::When => Op::When,
-            Prim::Builtin(_) | Prim::Forall | Prim::Effect(_) => return None,
+            Prim::Builtin(_) | Prim::Forall(_) => return None,
         })
     }
 }
@@ -215,8 +215,10 @@ impl<'g> Compiler<'g> {
                 Some(v) => self.go(&v),
                 None => Ir::Global(self.reported(*d)),
             },
-            // A constructor stored as its one kept field (#170), used as a
-            // function: it returns that argument.
+            // A constructor without arguments is the value it builds; one
+            // stored as its one kept field (#170), used as a function,
+            // returns that argument.
+            Tm::Con(c) if self.g.arity_con(*c) == 0 => Ir::Con(*c, Vec::new()),
             Tm::Con(c) => match self.g.unboxed_field(*c) {
                 Some(k) => {
                     let np = self.g.arity_ty(self.g.cons[c.0 as usize].ty);
@@ -240,11 +242,32 @@ impl<'g> Compiler<'g> {
                 }
                 known.reverse();
                 let spine: Vec<(&Rc<Tm>, Mult)> = known.iter().map(|(a, m)| (a, *m)).collect();
+                // A dictionary's field called: its function's own type
+                // variables, as the class's function passes them (§9.8).
+                let field_params = match h {
+                    Tm::Field(_, c, i, _) => Some(self.field_type_params(*c, *i)),
+                    _ => None,
+                };
+                // A value stored as its one field, that field read: the value.
+                let h = stored(self.g, h);
                 let head = match h {
                     Tm::Var(_) => super::spec::know(h, &self.fns, 0),
                     _ => h.clone(),
                 };
                 let h = &head;
+                // A value stored as its one field (an `IoResult`, a record
+                // of an action) applied to more arguments (the world, §14):
+                // that field applied to them.
+                if let Tm::Con(c) = h {
+                    let n = self.g.arity_con(*c);
+                    if spine.len() > n {
+                        if let Some(k) = self.g.unboxed_field(*c) {
+                            let np = self.g.arity_ty(self.g.cons[c.0 as usize].ty);
+                            let call = spine[n..].iter().fold((**spine[np + k].0).clone(), |c, (a, m)| Tm::App(Rc::new(c), (*a).clone(), Icit::Expl, *m, crate::core::Pos::NONE));
+                            return self.go(&call);
+                        }
+                    }
+                }
                 // A variable bound to a known function, called: the
                 // function, called directly.
                 if let Some((_, f)) = super::spec::known_var(h) {
@@ -298,6 +321,15 @@ impl<'g> Compiler<'g> {
                     }
                     return self.go(&Tm::Let(x.clone(), m, Rc::new(Tm::Error), a.clone(), Rc::new(body)));
                 }
+                // A partial application passed whose arguments compute
+                // something: those, and the arguments before them, bound
+                // first, in order, so that it is a known function (an
+                // action given to `bind`, `pure (n + 1)`, §14).
+                if let (Tm::Def(_), Some(_)) = (h, self.spec) {
+                    if let Some(t2) = self.name_pap_args(h, &spine) {
+                        return self.go(&t2);
+                    }
+                }
                 // A call passing a known instance's dictionary: its copy
                 // with the dictionary put in (`spec`).
                 let copy = match (h, self.spec) {
@@ -308,7 +340,7 @@ impl<'g> Compiler<'g> {
                 // type's descriptor (#170).
                 let described = match h {
                     Tm::Def(d) => self.g.well_known.desc_params.get(d),
-                    _ => None,
+                    _ => field_params.as_ref(),
                 };
                 let put = |k: usize| copy.as_ref().is_some_and(|c| c.put.get(k).copied().unwrap_or(false));
                 let gone = |k: usize| copy.as_ref().is_some_and(|c| c.gone.get(k).copied().unwrap_or(false));
@@ -413,18 +445,27 @@ impl<'g> Compiler<'g> {
                 if let (Prim::Par, [Tm::Tuple(xs)]) = (p, &args[..]) {
                     return Ir::Par(xs.iter().map(|x| self.compile(x)).collect());
                 }
-                // A call with effects is the call (§7.1).
-                if let (Prim::Effect(_), [x]) = (p, &args[..]) {
-                    return self.go(x);
+                // `when` is an action (§8.5): run on the world, it schedules
+                // its body.
+                if let Prim::When = p {
+                    let mut xs: Vec<Arc<Ir>> = args.iter().map(|a| Arc::new(shift(&self.compile(a), 1, 0))).collect();
+                    xs.push(Arc::new(Ir::Var(0)));
+                    return Ir::Lam(self.owner, Arc::new(Ir::Prim(Op::When, xs, false)));
                 }
-                // The flag: `Nat` subtraction (checked), or indexing an
-                // `Array U8`, whose element is a byte (#624).
+                // The flag: `Nat` subtraction (checked), indexing an
+                // `Array U8`, whose element is a byte (#624), or a string's
+                // length, its characters.
                 let nat = match p {
                     Prim::Sub => args.get(2).is_some_and(|ty| self.is_nat(ty)),
                     Prim::Index => args.get(2).is_some_and(|ty| self.is_bytes_elem(ty)),
+                    Prim::Len => args.get(1).is_some_and(|ty| self.is_string(ty)),
                     _ => false,
                 };
-                let n = if matches!(p, Prim::Sub | Prim::Index) { 2 } else { args.len() };
+                let n = match p {
+                    Prim::Sub | Prim::Index | Prim::Eq | Prim::Ne => 2,
+                    Prim::Len => 1,
+                    _ => args.len(),
+                };
                 match Op::of(p) {
                     Some(op) => Ir::Prim(op, args.iter().take(n).map(|a| self.compile(a)).collect(), nat),
                     None => Ir::Fail(FAIL_PRIMITIVE),
@@ -446,7 +487,7 @@ impl<'g> Compiler<'g> {
                 }
                 _ => Ir::Case(self.compile(s), Arc::new(self.case(c))),
             },
-            Tm::Error => Ir::Fail(FAIL_MATCH),
+            Tm::Error | Tm::Shown(_) => Ir::Fail(FAIL_MATCH),
         }
     }
 
@@ -460,6 +501,79 @@ impl<'g> Compiler<'g> {
         }
     }
 
+    /// `h` applied to `spine`, with the arguments of each partial
+    /// application of a definition's function in it that compute something
+    /// bound by `let`s before the call, and every argument before them that
+    /// does too, in order: the same values, computed in the same order, and
+    /// the partial applications known functions. `None` if there is none.
+    fn name_pap_args(&self, h: &Tm, spine: &[(&Rc<Tm>, Mult)]) -> Option<Tm> {
+        let g = self.g;
+        let cx = self.spec?;
+        let simple = |a: &Tm| inert(g, a) || known_dict(g, a) || matches!(a, Tm::Lam(..));
+        let pap = |a: &Tm| -> bool {
+            let (f, xs) = a.spine();
+            !xs.is_empty() && matches!(f, Tm::Def(d) if super::spec::arity(g, cx, *d).is_some_and(|n| xs.len() < n)) && !super::spec::known_fn(g, cx, a)
+        };
+        // Each argument: as written (`None`, over the context), or the
+        // `let` bound to it; a partial application, its head and arguments.
+        enum Part {
+            Kept(Tm),
+            Bound(usize),
+        }
+        let mut lets: Vec<Tm> = Vec::new();
+        // Each argument: its parts with how each is passed, the term it
+        // is if kept as written, and how it is passed.
+        type Arg = (Vec<(Part, Icit, Mult)>, Option<Tm>, Mult);
+        let mut args: Vec<Arg> = Vec::new();
+        let bind = |lets: &mut Vec<Tm>, t: &Tm| {
+            lets.push(crate::core::rename_free(t, 0, &|v| v + lets.len()));
+            Part::Bound(lets.len() - 1)
+        };
+        // A class's function at a known instance is that instance's.
+        let direct: Vec<Rc<Tm>> = spine.iter().map(|(a, m)| if *m == Mult::Zero { (*a).clone() } else { known_instance(g, a).map_or_else(|| (*a).clone(), Rc::new) }).collect();
+        let spine: Vec<(&Rc<Tm>, Mult)> = direct.iter().zip(spine).map(|(a, (_, m))| (a, *m)).collect();
+        let last = spine.iter().rposition(|(a, m)| *m != Mult::Zero && pap(a))?;
+        for (k, (a, m)) in spine.iter().enumerate() {
+            if *m == Mult::Zero || k > last || simple(a) {
+                args.push((vec![(Part::Kept((***a).clone()), Icit::Expl, *m)], None, *m));
+            } else if pap(a) {
+                let mut sub = Vec::new();
+                let mut x: &Tm = a;
+                while let Tm::App(f, y, i, ym, _) = x {
+                    sub.push((y.clone(), *i, *ym));
+                    x = f;
+                }
+                sub.reverse();
+                let parts = sub
+                    .into_iter()
+                    .map(|(y, i, ym)| if ym == Mult::Zero || simple(&y) { (Part::Kept((*y).clone()), i, ym) } else { (bind(&mut lets, &y), i, ym) })
+                    .collect();
+                args.push((parts, Some(x.clone()), *m));
+            } else {
+                let b = bind(&mut lets, a);
+                args.push((vec![(b, Icit::Expl, *m)], None, *m));
+            }
+        }
+        let n = lets.len();
+        if n == 0 {
+            return None;
+        }
+        let tm = |p: &Part| match p {
+            Part::Kept(t) => crate::core::rename_free(t, 0, &|v| v + n),
+            Part::Bound(j) => Tm::Var(n - 1 - j),
+        };
+        let app = |f: Tm, x: Tm, i: Icit, m: Mult| Tm::App(Rc::new(f), Rc::new(x), i, m, crate::core::Pos::NONE);
+        let mut call = h.clone();
+        for (parts, head, m) in &args {
+            let x = match head {
+                Some(hd) => parts.iter().fold(crate::core::rename_free(hd, 0, &|v| v + n), |c, (y, i, ym)| app(c, tm(y), *i, *ym)),
+                None => tm(&parts[0].0),
+            };
+            call = app(call, x, Icit::Expl, *m);
+        }
+        Some(lets.into_iter().rev().fold(call, |b, v| Tm::Let(Rc::from("$a"), Mult::Many, Rc::new(Tm::Error), Rc::new(v), Rc::new(b))))
+    }
+
     /// This compiler, for code of definition `o` (a runtime error in it
     /// names `o`).
     fn at(&self, o: Option<DefId>) -> Compiler<'g> {
@@ -469,7 +583,7 @@ impl<'g> Compiler<'g> {
     /// A known function small enough to substitute (`spec`), where
     /// functions are specialized.
     fn known_fn(&self, t: &Tm) -> bool {
-        self.spec.is_some_and(|cx| super::spec::substitutes_fns() && super::spec::small_fn(self.g, cx.staged, t))
+        self.spec.is_some_and(|cx| super::spec::substitutes_fns() && super::spec::small_fn(self.g, cx, t))
     }
 
     fn case(&self, c: &CaseTm) -> IrCase {
@@ -534,11 +648,30 @@ impl<'g> Compiler<'g> {
             };
             at.insert(x, id);
         }
-        Ir::Static(Arc::new(out), at[&k.id])
+        // A word (a constructor without fields, `()`) is code of its own,
+        // as static data read back is: what `match` and the inliner resolve.
+        Static::ir(&Arc::new(out), at[&k.id])
     }
 
     fn dict_type_field(&self, c: crate::core::ConId, k: usize) -> bool {
         self.g.is_dict_type_field(c, k)
+    }
+
+    /// The positions of the implicit type variables field `k` of
+    /// constructor `c` takes, a polymorphic function (a dictionary's field
+    /// for a class's function, §9.8): each is given its descriptor.
+    fn field_type_params(&self, c: crate::core::ConId, k: usize) -> std::collections::BTreeSet<usize> {
+        let mut out = std::collections::BTreeSet::new();
+        let mut t = &self.g.cons[c.0 as usize].fields[k].3;
+        let mut n = 0;
+        while let Tm::Pi(_, _, icit, dom, body, _) = t {
+            if *icit == Icit::Impl && crate::core::is_type_former(dom) {
+                out.insert(n);
+            }
+            t = body;
+            n += 1;
+        }
+        out
     }
 
     /// `f`, computing a type in this code as its module sees it: its own
@@ -657,8 +790,9 @@ impl<'g> Compiler<'g> {
             }
             Desc::Var(level) if *level < depth => self.var(depth - 1 - level),
             Desc::Dict(level, c, i) if *level < depth => self.dict_field(depth - 1 - level, *c, *i),
-            // A value: computed here, and marked as one.
-            Desc::Value(v) => {
+            // A value, or a header's dictionary: computed here, and marked
+            // as a value.
+            Desc::Value(v) | Desc::Clause(v) => {
                 let t = crate::core::quote(self.g, depth, v);
                 let tag = checkers_rt::desc::tag(Some(checkers_rt::desc::VALUE), 0);
                 Ir::Tuple(vec![Arc::new(self.go(&t)), Arc::new(Ir::Lit(Lit::Num(tag as i128)))])
@@ -675,6 +809,15 @@ impl<'g> Compiler<'g> {
         let depth = max_var(ty).map_or(0, |m| m + 1);
         let env = (0..depth).map(Val::var).collect::<crate::core::Env>();
         self.in_module(|| crate::core::layout_of(self.g, &eval(self.g, &env, ty))) == Ok(checkers_rt::array::Layout::U8 as u8)
+    }
+
+    /// Is this type term `String`? It may mention local variables and
+    /// solved metas.
+    fn is_string(&self, ty: &Tm) -> bool {
+        let depth = max_var(ty).map_or(0, |m| m + 1);
+        let env = (0..depth).map(Val::var).collect::<crate::core::Env>();
+        let v = self.in_module(|| crate::core::force(self.g, eval(self.g, &env, ty)));
+        matches!(v, Val::TyCon(id, _) if Some(id) == self.g.well_known.string)
     }
 
     /// Is this type term `Nat`? It may mention local variables and solved metas.
@@ -740,6 +883,39 @@ pub fn shift(ir: &Ir, k: usize, cutoff: usize) -> Ir {
         }
     }
     go(ir, k, cutoff)
+}
+
+/// Field `field` of `dict`, a dictionary an instance's function builds
+/// from all its arguments (`d` of `instance C (T a) : C a`): the value the
+/// instance gives it, with the arguments put in.
+pub fn known_dict_field(g: &Globals, dict: &Tm, con: ConId, field: usize) -> Option<Tm> {
+    let (dh, dargs) = dict.spine();
+    let Tm::Def(b) = dh else { return None };
+    if !g.well_known.dict_fns.contains(b) {
+        return None;
+    }
+    let mut built = g.defs.get(b.0 as usize)?.body.as_ref()?;
+    let mut n = 0;
+    while let Tm::Lam(_, _, _, x) = built {
+        n += 1;
+        built = x;
+    }
+    if n != dargs.len() {
+        return None;
+    }
+    let (bh, fields) = built.spine_cloned();
+    let (c, all) = match (built, bh) {
+        (Tm::ConApp(c, v), _) => (*c, v.clone()),
+        (_, Tm::Con(c)) if fields.len() == g.arity_con(*c) => (*c, fields),
+        _ => return None,
+    };
+    if c != con {
+        return None;
+    }
+    let np = g.arity_ty(g.cons[c.0 as usize].ty);
+    let member = all.get(np + field)?;
+    let dargs: Vec<Tm> = dargs.iter().map(|a| (***a).clone()).collect();
+    Some(subst(member, &dargs, 0))
 }
 
 /// A class's function at a known instance's dictionary, as a direct
@@ -949,19 +1125,128 @@ impl Ir {
     }
 }
 
+/// `t` without the reads of a field that its value is stored as (a
+/// one-field type's, #170), which erasure leaves out: `m.run` is `m`.
+pub fn stored<'t>(g: &Globals, mut t: &'t Tm) -> &'t Tm {
+    while let Tm::Field(x, c, i, _) = t {
+        if g.unboxed_field(*c) != Some(*i) {
+            break;
+        }
+        t = x;
+    }
+    t
+}
+
 /// The body to run for `d`: staged, generated (numbered after `g.defs`), or
 /// elaborated.
 pub fn body_of(g: &Globals, staged: Option<&crate::stage::Staged>, d: DefId) -> Option<Tm> {
+    if let Some(b) = action_body(g, d) {
+        return Some(b);
+    }
     let n = g.defs.len();
     if let Some(s) = staged {
         if (d.0 as usize) >= n {
             return s.extra.get(d.0 as usize - n).map(|e| e.1.clone());
         }
         if let Some(b) = s.bodies.get(&d) {
-            return Some(b.clone());
+            return Some(match g.defs.get(d.0 as usize) {
+                Some(info) => world_taken(g, &info.ty, b.clone()),
+                None => b.clone(),
+            });
         }
     }
-    g.defs.get(d.0 as usize).and_then(|i| i.body.clone())
+    let info = g.defs.get(d.0 as usize)?;
+    let body = info.body.clone()?;
+    Some(world_taken(g, &info.ty, body))
+}
+
+/// A function whose result is an action (`Io a`, §8) takes the world as
+/// one more parameter, applying its body to it: `f x = act` is compiled as
+/// `f x w = act w`. Its calls by the runtime, and its body once `bind`'s is
+/// inlined, are then code run in order, not closures built and applied
+/// (§14). What the body computes before the action is computed each time
+/// the action runs; it is pure, so only its cost may differ. A body with
+/// fewer parameters than its type (`f = g`) is left as it is.
+fn world_taken(g: &Globals, ty: &Tm, body: Tm) -> Tm {
+    let mut n = 0;
+    let mut t = crate::core::eval(g, &crate::core::Env::new(), ty);
+    while let crate::core::Val::Pi(_, _, _, _, c, _) = crate::core::force_meta(g, t.clone()) {
+        t = crate::core::apply_closure(g, &c, crate::core::Val::var(n));
+        n += 1;
+    }
+    if !stored_as_action(g, t, n) {
+        return body;
+    }
+    let mut binders = Vec::new();
+    let mut inner = &body;
+    for _ in 0..n {
+        let Tm::Lam(x, m, i, b) = inner else { return body };
+        binders.push((x.clone(), *m, *i));
+        inner = b;
+    }
+    let app = Tm::App(Rc::new(crate::core::rename_free(inner, 0, &|v| v + 1)), Rc::new(Tm::Var(0)), Icit::Expl, Mult::Many, crate::core::Pos::NONE);
+    let body = Tm::Lam(Rc::from("w"), Mult::Many, Icit::Expl, Rc::new(app));
+    binders.into_iter().rev().fold(body, |b, (x, m, i)| Tm::Lam(x, m, i, Rc::new(b)))
+}
+
+/// Whether a value of type `t` (under `n` variables) is stored as an
+/// action: `Io a`, or a type with one constructor whose one field kept at
+/// run time is stored as one (`IoResult e a`, a record of an `Io (Result e
+/// a)`), which erasure leaves out (§13.1).
+fn stored_as_action(g: &Globals, mut t: crate::core::Val, n: usize) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        let crate::core::Val::TyCon(c, args) = crate::core::force_meta(g, t) else { return false };
+        if Some(c) == g.well_known.io || Some(c) == g.well_known.io_once {
+            return true;
+        }
+        // A type stored as itself, through its field, is no action.
+        if !seen.insert(c) {
+            return false;
+        }
+        let [con] = g.tys[c.0 as usize].ctors[..] else { return false };
+        let Some(k) = g.unboxed_field(con) else { return false };
+        // The field's type, in the context of the type's parameters and
+        // the earlier fields (unknown here).
+        let mut env: Vec<crate::core::Val> = args.iter().cloned().collect();
+        env.extend((0..k).map(|i| crate::core::Val::var(n + i)));
+        t = crate::core::eval(g, &crate::core::Env::from(env), &g.cons[con.0 as usize].fields[k].3);
+    }
+}
+
+/// The builtins compiled from code the compiler writes, not called in the
+/// runtime: `Io`'s `pure` and `bind` (§8). An action is a function of the
+/// world, so that a chain of `bind`s is code run in order once inlined.
+pub const COMPILED: [&str; 2] = ["std.io.Applicative Io.pure", "std.io.Monad Io.bind"];
+
+/// The code of one of `COMPILED`: `pure x` is `\w -> x`, and `bind act k`
+/// is `\w -> k (act w) w`, after the parameters its type gives it.
+fn action_body(g: &Globals, d: DefId) -> Option<Tm> {
+    let info = g.defs.get(d.0 as usize)?;
+    if &*info.module != "std.io" || info.body.is_some() {
+        return None;
+    }
+    let bind = match &*info.name {
+        "Applicative Io.pure" => false,
+        "Monad Io.bind" => true,
+        _ => return None,
+    };
+    let mut binders = Vec::new();
+    let mut t = &info.ty;
+    while let Tm::Pi(x, m, i, _, b, _) = t {
+        binders.push((x.clone(), *m, *i));
+        t = b;
+    }
+    // The run-time parameters, the last ones: `x`, or `act` and `k`.
+    let app = |f: Tm, a: Tm| Tm::App(Rc::new(f), Rc::new(a), Icit::Expl, Mult::Many, crate::core::Pos::NONE);
+    let body = if bind {
+        // Under the parameters and `w`: `w` is 0, `k` 1, `act` 2.
+        app(app(Tm::Var(1), app(Tm::Var(2), Tm::Var(0))), Tm::Var(0))
+    } else {
+        Tm::Var(1)
+    };
+    let body = Tm::Lam(Rc::from("w"), Mult::Many, Icit::Expl, Rc::new(body));
+    Some(binders.into_iter().rev().fold(body, |b, (x, m, i)| Tm::Lam(x, m, i, Rc::new(b))))
 }
 
 /// The definitions code refers to.

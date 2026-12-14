@@ -1,0 +1,7 @@
+error[E0294]: `Bundle Box` needs `Bundle.Item Part == Item`, but here `Part` is `List Int`, whose `Bundle.Item` is `Int` and `Item` is `Bool`
+  --> class_type_eq_instance.ck:20:5
+   |
+20 |     type Part = List Int
+   |     ^^^^^^^^^^^^^^^^^^^^ `Part` is given here
+
+class_type_eq_instance.ck: 1 error, 0 warnings

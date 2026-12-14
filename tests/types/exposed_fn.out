@@ -1,0 +1,81 @@
+error[E0374]: `by_param` is exported, but its signature names `Hidden`, which is private to `exposed_fn`
+  --> exposed_fn.ck:16:31
+   |
+ 7 | record Hidden
+   |        ------ declared here, without `export`
+...
+16 | export fn by_param h -> r : h~Hidden, r~Int
+   |                               ^^^^^^ private
+   = help: export `Hidden` (`export abstract record Hidden` keeps its fields private), or make `by_param` private
+
+error[E0374]: `by_result` is exported, but its signature names `Hidden`, which is private to `exposed_fn`
+  --> exposed_fn.ck:19:39
+   |
+ 7 | record Hidden
+   |        ------ declared here, without `export`
+...
+19 | export fn by_result x -> r : x~Int, r~Hidden
+   |                                       ^^^^^^ private
+   = help: export `Hidden` (`export abstract record Hidden` keeps its fields private), or make `by_result` private
+
+error[E0374]: `by_refinement` is exported, but its signature names `Hidden`, which is private to `exposed_fn`
+  --> exposed_fn.ck:22:46
+   |
+ 7 | record Hidden
+   |        ------ declared here, without `export`
+...
+22 | export fn by_refinement xs -> r : xs~List (h~Hidden, h.n > 0), r~Int
+   |                                              ^^^^^^ private
+   = help: export `Hidden` (`export abstract record Hidden` keeps its fields private), or make `by_refinement` private
+
+error[E0374]: `by_pre` is exported, but its precondition names `secret`, which is private to `exposed_fn`
+  --> exposed_fn.ck:25:34
+   |
+10 | fn secret x -> r : x~Int, r~Bool
+   |    ------ declared here, without `export`
+...
+25 | export fn by_pre x -> r : x~Int, secret x, r~Int
+   |                                  ^^^^^^ private
+   = help: export `secret`, so callers can state it and prove it; its body stays sealed
+
+error[E0374]: `by_post` is exported, but its postcondition names `secret`, which is private to `exposed_fn`
+  --> exposed_fn.ck:28:42
+   |
+10 | fn secret x -> r : x~Int, r~Bool
+   |    ------ declared here, without `export`
+...
+28 | export fn by_post x -> r : x~Int, r~Int, secret r
+   |                                          ^^^^^^ private
+   = help: export `secret` (its body stays sealed), or make `by_post` private
+
+error[E0374]: `by_clause` is exported, but its signature names `Sized`, which is private to `exposed_fn`
+  --> exposed_fn.ck:31:30
+   |
+13 | class Sized a
+   |       ----- declared here, without `export`
+...
+31 | export fn by_clause x -> r : Sized a, x~a, r~Nat
+   |                              ^^^^^ private
+   = help: export `Sized`, or make `by_clause` private
+
+error[E0374]: `by_constructor` is exported, but its postcondition names the constructor `Token`, which is private to `exposed_fn`
+  --> exposed_fn.ck:40:56
+   |
+37 | export abstract record Token
+   |                        ----- `Token` is declared `abstract` here
+...
+40 | export fn by_constructor x -> r : x~Nat, r~Token, r == Token x
+   |                                                        ^^^^^ private
+   = help: drop `abstract` from `Token`, or make `by_constructor` private
+
+error[E0374]: `by_field` is exported, but its postcondition names `Token`'s field `id`, which is private to `exposed_fn`
+  --> exposed_fn.ck:43:52
+   |
+37 | export abstract record Token
+   |                        ----- `Token` is declared `abstract` here
+...
+43 | export fn by_field t -> r : t~Token, r~Nat, r == t.id
+   |                                                    ^^ private
+   = help: drop `abstract` from `Token`, or make `by_field` private
+
+exposed_fn.ck: 8 errors, 0 warnings
