@@ -253,6 +253,45 @@ fn tester(e: &Elab, c: ConId) -> String {
     is_sym(&con_sym(e, c))
 }
 
+/// A `match`'s arms before its last (`last`, the term where none of their
+/// conditions hold), each term once: the arms with the same term joined
+/// into one, under the disjunction of their conditions, and those with the
+/// last arm's term left to it. A case tree has an arm for each constructor,
+/// so a row reached through a wildcard is in the arm of every constructor
+/// no row names, at each column the rows test before it: written out each
+/// time, the definition grows with the product of those columns' numbers
+/// of constructors, and Z3's memory with it. The conditions exclude one
+/// another (each tests for another constructor, or literal), so a value
+/// meets at most one, and gets the same term. An arm without a condition
+/// is taken whatever follows it: then they are left as they are.
+fn shared_arms(arms: Vec<(Option<String>, String, Sort)>, last: &str) -> Vec<(Option<String>, String, Sort)> {
+    if arms.iter().any(|(c, _, _)| c.is_none()) {
+        return arms;
+    }
+    let mut joined: Vec<(Vec<String>, String, Sort)> = Vec::new();
+    let mut at: HashMap<String, usize> = HashMap::new();
+    for (cond, term, sort) in arms {
+        let Some(cond) = cond else { continue };
+        if term == last {
+            continue;
+        }
+        match at.get(&term) {
+            Some(&i) => joined[i].0.push(cond),
+            None => {
+                at.insert(term.clone(), joined.len());
+                joined.push((vec![cond], term, sort));
+            }
+        }
+    }
+    joined
+        .into_iter()
+        .map(|(conds, term, sort)| {
+            let cond = if conds.len() == 1 { conds.into_iter().next().unwrap_or_default() } else { format!("(or {})", conds.join(" ")) };
+            (Some(cond), term, sort)
+        })
+        .collect()
+}
+
 fn sel_sym(e: &Elab, c: ConId, k: usize) -> String {
     let ci = &e.g.cons[c.0 as usize];
     let ti = &e.g.tys[ci.ty.0 as usize];
@@ -6768,6 +6807,7 @@ impl<'a> Builder<'a> {
         for (_, _, s) in &arms {
             self.expect(s, &sort)?;
         }
+        let mut arms = shared_arms(arms, &last);
         let mut acc = last;
         while let Some((cond, bt, _)) = arms.pop() {
             acc = match cond {
