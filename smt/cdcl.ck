@@ -490,7 +490,8 @@ fn undo st n to -> r : st~State, n~Nat, to~Nat, r~State
                     let assigned = if tr.assigned > 0 then tr.assigned - 1 else 0
                     undo (State unset (Trail rest assigned tr.queue tr.level tr.starts) db ss) (n - 1) to
                 _ ->
-                    let starts = drop (if to <= tr.level then tr.level - to else 0) tr.starts
+                    let k = if to <= tr.level then tr.level - to else 0
+                    let starts = if k <= len tr.starts then drop k tr.starts else []
                     State vs (Trail tr.lits tr.assigned [] to starts) db ss
 
 # The unassigned variable of highest activity, from `v` on.

@@ -1406,7 +1406,8 @@ export fn eval defs rank env t -> r : defs~Defs, rank~Nat, env~List Value, t~Ter
                 match (x, j, k)
                     (Sequence xs, Integer from, Integer count) ->
                         if 0 <= from and from < len xs and 0 < count
-                            Ok (Sequence (take count (drop from xs)))
+                            let rest = drop from xs
+                            Ok (Sequence (if count <= len rest then take count rest else rest))
                         else
                             Ok (Sequence [])
                     _                                          -> Err b"not a sequence and two Ints"

@@ -1627,7 +1627,8 @@ fn prim low mode c m env senv t op args -> r : low~Lower, mode~Mode, c~Context, 
                 from <- as_int (value low mode c m env senv i)
                 count <- as_int (value low mode c m env senv n)
                 if 0 <= from and from < len xs and 0 < count
-                    Ok (Sequence (take count (drop from xs)))
+                    let rest = drop from xs
+                    Ok (Sequence (if count <= len rest then take count rest else rest))
                 else
                     Ok (Sequence [])
         _                       -> Err IllSorted
@@ -4714,7 +4715,7 @@ lemma all_of_sort_append c m s xs ys : c~Context, m~Model, s~Sort, xs~List Value
             _ :: rest -> have all_of_sort_append c m s rest ys
 
 lemma all_of_sort_take c m s n xs : c~Context, m~Model, s~Sort, n~Nat, xs~List Value, all_of_sort c m s xs
-    ensures all_of_sort c m s (take n xs)
+    ensures all_of_sort c m s (if n <= len xs then take n xs else xs)
     proof
         match xs
             []        -> auto
@@ -4724,7 +4725,7 @@ lemma all_of_sort_take c m s n xs : c~Context, m~Model, s~Sort, n~Nat, xs~List V
                     _ -> have all_of_sort_take c m s (n - 1) rest
 
 lemma all_of_sort_drop c m s n xs : c~Context, m~Model, s~Sort, n~Nat, xs~List Value, all_of_sort c m s xs
-    ensures all_of_sort c m s (drop n xs)
+    ensures all_of_sort c m s (if n <= len xs then drop n xs else [])
     proof
         match xs
             []        -> auto
@@ -6900,6 +6901,7 @@ lemma normal_differ_differs sig dom ix w a b : sig~Sig, dom~(Nat -> List Sort ->
                                 first :: others ->
                                     have sorted_after first others
                                     have after_absent first others
+                                    have drop 1 (first :: others) == others
                                     have listed_first_base others f.stores f.base first
                                     have listed_first_base others g.stores g.base first
                         Unbounded ->
