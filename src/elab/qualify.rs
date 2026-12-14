@@ -621,6 +621,13 @@ impl Elab {
     /// (`Cx::lookup`), so that quoting a text costs nothing for each local
     /// in scope.
     pub fn mark_written_by(&self, module: &str, text: &str, type_pos: bool, is_local: &dyn Fn(&str) -> bool) -> String {
+        self.mark_written_with(module, text, type_pos, &|w| is_local(w).then(|| w.to_string()))
+    }
+
+    /// `mark_written`, with `local` giving, for a word that is a local of
+    /// the text's context, how it is shown (`core::marked_local`, or as
+    /// written). A local followed by `.` is one too: its field.
+    pub fn mark_written_with(&self, module: &str, text: &str, type_pos: bool, local: &dyn Fn(&str) -> Option<String>) -> String {
         // The module being checked: its names are resolved when the
         // diagnostic is filed, once its declarations exist.
         let mi = self.modules.get(module);
@@ -656,19 +663,23 @@ impl Elab {
             let end = chars.get(j).map_or(text.len(), |x| x.0);
             let word = &text[at..end];
             let qualified = chars.get(j).is_some_and(|x| x.1 == '.') && chars.get(j + 1).is_some_and(|x| x.1.is_alphabetic() || x.1 == '_');
+            i = j;
+            if let Some(shown) = local(word) {
+                out.push_str(&shown);
+                continue;
+            }
             // In the module being checked, its own declarations may not be
             // declared yet: resolved when the diagnostic is filed.
-            let sym = (!qualified && !is_local(word) && module != self.cur).then(|| mi.and_then(|mi| in_scope(mi, word, type_pos))).flatten();
+            let sym = (!qualified && module != self.cur).then(|| mi.and_then(|mi| in_scope(mi, word, type_pos))).flatten();
             match sym {
                 Some(Sym::Def(d)) => out.push_str(&self.named_def(d)),
                 Some(Sym::Ty(t)) => out.push_str(&self.named_ty(t)),
                 Some(Sym::Con(c)) => out.push_str(&self.named_con(c)),
                 // Not a declaration yet (one being declared): resolved when
                 // the diagnostic is filed.
-                None if !qualified && !is_local(word) && module == self.cur => out.push_str(&crate::core::written(word, type_pos)),
+                None if !qualified && module == self.cur => out.push_str(&crate::core::written(word, type_pos)),
                 _ => out.push_str(word),
             }
-            i = j;
         }
         out
     }

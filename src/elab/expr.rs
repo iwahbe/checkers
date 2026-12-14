@@ -800,7 +800,7 @@ impl Elab {
                 let it = self.check(cx, i, &nat, false);
                 let (av, iv) = (self.eval(cx, &at), self.eval(cx, &it));
                 let goal = Self::prim_val(Prim::Lt, vec![iv, Self::prim_val(Prim::Len, vec![av])]);
-                let text = format!("{} < len {}", self.src_text(i.span), self.src_text(a.span));
+                let text = format!("{} < len {}", self.src_marked(cx, i.span, false), self.src_marked(cx, a.span, false));
                 self.oblige(cx, e.span, ObKind::Index, text, goal, None);
                 let et = quote(&self.g, cx.lvl(), &elem);
                 (Tm::PrimApp(Prim::Index, vec![at, it, et], crate::core::Pos::new(e.span)), elem)
@@ -2482,6 +2482,8 @@ impl Elab {
         }
         let goal = self.eval(cx, &goal);
         let func = self.named_def(caller);
+        // Written in the signature: its locals as the call's place names them.
+        let text = self.text_marked(cx, cs.n_binders, &text, false, &[]);
         let ob = self.keep_obligation(cx, span, ObKind::Measure { func, measure: text.clone(), via }, text, goal);
         self.measure_obs.push((caller, callee, ob));
     }
@@ -2758,7 +2760,7 @@ impl Elab {
         // 10000` is proved by computing it, and gives the prover the
         // equation, not `True`.
         let v = self.eval(cx, &t);
-        let text = self.src_text(e.span);
+        let text = self.src_marked(cx, e.span, false);
         self.oblige(cx, e.span, ObKind::Have, text, v, None);
         let fact = self.fact(cx, &t);
         cx.assume(fact);

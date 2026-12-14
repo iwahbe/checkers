@@ -1075,6 +1075,8 @@ pub struct PostTarget {
     pub func: String,
     /// The values of the function's binders (its parameters).
     pub binders: Vec<Val>,
+    /// The name of its result, which the postconditions are written with.
+    pub result: String,
     /// In a `when` body: the refinements the new contents must satisfy (§8.5).
     pub invariants: Vec<CownInv>,
 }
@@ -4268,7 +4270,9 @@ impl Elab {
                 continue;
             }
             let goal = self.inst_pred(p, env.clone());
-            self.oblige_noted(cx, p.span, ObKind::Post { func: pt.func.clone(), at }, p.text.clone(), goal, refine::inherited(&p.text, &p.via, &self.g));
+            // Written in the signature: its locals as the body names them.
+            let text = self.text_marked(cx, pt.binders.len(), &p.text, false, &[&pt.result]);
+            self.oblige_noted(cx, p.span, ObKind::Post { func: pt.func.clone(), at }, text, goal, refine::inherited(&p.text, &p.via, &self.g));
         }
         let v = env.pop().unwrap_or(Val::Error);
         for inv in &pt.invariants {
@@ -4323,7 +4327,26 @@ impl Elab {
     /// but for `cx`'s locals (`mark_written`). In a type when `type_pos`.
     pub fn src_marked(&self, cx: &Cx, span: Span, type_pos: bool) -> String {
         let text = self.src_text(span);
-        self.mark_written_by(&self.cur, &text, type_pos, &|w| cx.lookup(w).is_some())
+        self.text_marked(cx, cx.lvl(), &text, type_pos, &[])
+    }
+
+    /// `text`, written in the current module where only the first `n`
+    /// locals of `cx` are (a signature's, for a measure or a postcondition
+    /// checked in the body), as a diagnostic at `cx` quotes it: each local
+    /// it names marked as the one it means (`core::marked_local`), so that
+    /// one a later local of `cx` hides is named as the rest of the
+    /// diagnostic names it (`y1`); each declaration marked as the module
+    /// resolves it (`mark_written`). `plain`: names of the text's context
+    /// past `cx`'s (a postcondition's result), as written.
+    pub fn text_marked(&self, cx: &Cx, n: usize, text: &str, type_pos: bool, plain: &[&str]) -> String {
+        let local = |w: &str| {
+            if plain.contains(&w) {
+                return Some(w.to_string());
+            }
+            let l = *cx.named.get(w)?.iter().rev().find(|l| **l < n)?;
+            Some(crate::core::marked_local(cx, l, &cx.locals[l].name))
+        };
+        self.mark_written_with(&self.cur, text, type_pos, &local)
     }
 
     pub fn src_text(&self, span: Span) -> String {
