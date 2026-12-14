@@ -207,7 +207,7 @@ fn prepare(g: &Globals, main: DefId, max_parts: usize) -> lower::Program {
 }
 
 /// Code generation for this machine, as `ckc build` writes it.
-fn host_isa() -> Result<std::sync::Arc<dyn cranelift_codegen::isa::TargetIsa>, String> {
+pub(crate) fn host_isa() -> Result<std::sync::Arc<dyn cranelift_codegen::isa::TargetIsa>, String> {
     cranelift_native::builder()?.finish(flags()?).map_err(|e| e.to_string())
 }
 
