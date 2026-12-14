@@ -47,6 +47,10 @@ fn differ(a: &[u8], b: &[u8]) -> String {
 
 #[test]
 fn probe_1440_warm_build_is_cold_build() {
+    crate::with_big_stack(probe);
+}
+
+fn probe() {
     let dir = std::env::temp_dir().join(format!("probe-1440-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     write_program(&dir, "if args == [] then Success else Failure 3");
