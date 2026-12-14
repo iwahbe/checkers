@@ -6,6 +6,9 @@
 //! atomic operation. Walking a list no one else holds updates no count per
 //! cell: the fields a `match` arm duplicates and the cell's drop are one
 //! step (drop specialization), its references becoming the fields'.
+//! Mapping a list no one else holds, made tail recursive modulo cons
+//! (`f.dps`), updates no count per cell either: the cell being filled is
+//! held only by its destination field, never counted up and down.
 //!
 //! Counted, not timed (`CHECKERS_RC_ATOMICS=1`): the count is exact and the
 //! same in every run on one thread. Each program runs at two sizes; the
@@ -55,6 +58,12 @@ fn total xs acc -> s : xs~List Int, acc~Int, s~Int
         x :: rest -> total rest (acc + x)
 ";
 
+const MAP: &str = "fn bump xs -> r : xs~List Int, r~List Int
+    match xs
+        []        -> []
+        x :: rest -> x + 1 :: bump rest
+";
+
 /// The atomic count updates running `name` made, and what it printed.
 fn atomics(dir: &Path, name: &str, body: &str, call: &str) -> (u64, String) {
     let file = format!("{name}.ck");
@@ -97,6 +106,14 @@ fn digits_of_shared_strings_update_no_count() {
 #[test]
 fn walking_a_list_no_one_else_holds_updates_no_count() {
     let n = added("walk", WALK, |k| format!("total (numbers (blackbox {k}) []) 0"), ["500500", "2001000"]);
+    // 1000 more cells.
+    assert_eq!(n, 0, "{n} more atomic count updates for 1000 more cells");
+}
+
+#[test]
+fn mapping_a_list_no_one_else_holds_updates_no_count() {
+    let body = format!("{MAP}\n{WALK}");
+    let n = added("map", &body, |k| format!("total (bump (numbers (blackbox {k}) [])) 0"), ["501500", "2003000"]);
     // 1000 more cells.
     assert_eq!(n, 0, "{n} more atomic count updates for 1000 more cells");
 }
