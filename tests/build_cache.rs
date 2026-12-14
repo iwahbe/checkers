@@ -222,3 +222,41 @@ fn a_change_compiles_only_the_code_it_changes() {
     // Only the last build's code is kept: one pack for the program.
     assert_eq!(std::fs::read_dir(dir.join(".checkers/code")).unwrap().count(), 1);
 }
+
+/// The program is linked under its file's name (`main`), wherever it is
+/// written: the linker may write that name into it (macOS signs a program
+/// with it), so a name of the moment would make each build a different
+/// program. A C compiler that records the name it links as shows it on
+/// every platform.
+#[test]
+fn a_program_is_linked_under_its_own_name() {
+    let dir = scratch("linked");
+    let log = dir.join("linked-as");
+    let cc = dir.join("cc.sh");
+    std::fs::write(
+        &cc,
+        format!(
+            "#!/bin/sh\nprev=\nfor a in \"$@\"; do\n  if [ \"$prev\" = -o ]; then basename \"$a\" >> '{}'; fi\n  prev=$a\ndone\nexec cc \"$@\"\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&cc, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let cc = cc.to_str().unwrap();
+    std::fs::create_dir_all(dir.join("out")).unwrap();
+    for args in [
+        &["build", "main.ck", "-o", "prog"][..],
+        &["build", "--release", "main.ck", "-o", "out/other"],
+        &["build", "--no-cache", "main.ck", "-o", "out/third"],
+    ] {
+        let out = ckc(&dir, args, &[("CC", cc)]);
+        assert_eq!(out.code, 0, "{}", out.stderr);
+    }
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "main\nmain\nmain\n");
+    assert_eq!(program(&dir, &[]), (0, "one\n".into()));
+    let entries = |d: &Path| std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect::<Vec<_>>();
+    let mut out = entries(&dir.join("out"));
+    out.sort();
+    assert_eq!(out, ["other", "third"], "nothing left of linking");
+}
