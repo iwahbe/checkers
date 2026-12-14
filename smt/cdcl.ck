@@ -218,7 +218,7 @@ fn reasons_of vs lits -> r : vs~Vars, lits~List Nat, r~List Nat
 fn imply st l c -> r : st~State, l~Nat, c~Nat, r~State
     let cl = clause_at st.db c
     if st.trail.level == 0 and len cl >= 2
-        let hints = reasons_of st.vars (list.drop 1 (list.from cl)) ++ [c]
+        let hints = reasons_of st.vars (drop 1 (list.from cl)) ++ [c]
         let unit = st.db.count
         assign (derive st [l] hints) l unit
     else
@@ -490,7 +490,7 @@ fn undo st n to -> r : st~State, n~Nat, to~Nat, r~State
                     let assigned = if tr.assigned > 0 then tr.assigned - 1 else 0
                     undo (State unset (Trail rest assigned tr.queue tr.level tr.starts) db ss) (n - 1) to
                 _ ->
-                    let starts = list.drop (if to <= tr.level then tr.level - to else 0) tr.starts
+                    let starts = drop (if to <= tr.level then tr.level - to else 0) tr.starts
                     State vs (Trail tr.lits tr.assigned [] to starts) db ss
 
 # The unassigned variable of highest activity, from `v` on.

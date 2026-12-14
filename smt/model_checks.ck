@@ -37,12 +37,12 @@ fn goal src -> t : src~Bytes, t~Term
         None   -> App (Boolean False) []
 
 fn fact src k -> t : src~Bytes, k~Nat, t~Term
-    match list.head (list.drop k (facts src))
+    match list.head (drop k (facts src))
         Some x -> x
         None   -> App (Boolean False) []
 
 fn axiom src k -> a : src~Bytes, k~Nat, a~Axiom
-    match list.head (list.drop k (term.axioms (context src)))
+    match list.head (drop k (term.axioms (context src)))
         Some x -> x
         None   -> Axiom [] (App (Boolean False) []) [] 0
 
@@ -271,7 +271,7 @@ check model.eval_unfolding (marked G) (fuel 20) (fact G 0) == Ok (Truth True)
 check model.eval_unfolding (marked G) (fuel 2) (fact G 1) == Ok (Truth True)
 
 fn def_at src k -> d : src~Bytes, k~Nat, d~(Nat, Def)
-    match list.head (list.drop k (term.defs (context src)))
+    match list.head (drop k (term.defs (context src)))
         Some x -> x
         None   -> (0, Def b"" [] Int (App (Num 0) []) False Recursive)
 
@@ -1038,10 +1038,10 @@ lemma constructed c m t d args v : c~Context, m~Model, t~Term, d~Nat, args~List 
 # field: `con_meaning` and `evals_nth`, as `smt.cert`'s `SelCon` uses them.
 lemma field_value c m d k args xs w j x : c~Context, m~Model, d~Nat, k~Nat, args~List Sort, xs~List Term, w~Value, j~Nat,
                                           x~Term, model.eval c m (App (Con d k args) xs) == Ok w,
-                                          list.head (list.drop j xs) == Some x
+                                          list.head (drop j xs) == Some x
     ensures match w
         Constructed _ vs ->
-            match list.head (list.drop j vs)
+            match list.head (drop j vs)
                 Some v -> model.eval c m x == Ok v
                 None   -> False
         _                -> False

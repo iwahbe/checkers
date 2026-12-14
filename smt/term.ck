@@ -390,7 +390,7 @@ export fn instantiate args s -> r : args~List Sort, s~Sort, r~Sort
         Data d ss -> Data d (list.map (instantiate args) ss)
         Unin u ss -> Unin u (list.map (instantiate args) ss)
         Param k   ->
-            match list.head (list.drop k args)
+            match list.head (drop k args)
                 Some a -> a
                 None   -> Param k
 
@@ -398,7 +398,7 @@ export fn instantiate args s -> r : args~List Sort, s~Sort, r~Sort
 
 # The `k`-th constructor of the `d`-th datatype, if there is one.
 export transparent fn ctor sig d k -> r : sig~Sig, d~Nat, k~Nat, r~Option Ctor
-    if d < len sig.datatypes then list.head (list.drop k sig.datatypes[d].ctors) else None
+    if d < len sig.datatypes then list.head (drop k sig.datatypes[d].ctors) else None
 
 export transparent fn field_sorts fs -> r : fs~List Field, r~List Sort
     match fs
@@ -423,7 +423,7 @@ export fn apply_sort sig h found -> r : sig~Sig, h~Head, found~List Sort, r~Resu
         Sel d k j    ->
             match (ctor sig d k, found)
                 (Some c, [Data e args]) if e == d ->
-                    match list.head (list.drop j c.fields)
+                    match list.head (drop j c.fields)
                         Some f -> Ok (instantiate args f.sort)
                         None   -> bad
                 _ -> bad
@@ -508,7 +508,7 @@ export transparent fn int2 found r -> s : found~List Sort, r~Sort, s~Option Sort
 export fn sort_of sig env t -> r : sig~Sig, env~List Sort, t~Term, r~Result Problem Sort
     match t
         Var i          ->
-            match list.head (list.drop i env)
+            match list.head (drop i env)
                 Some s -> Ok s
                 None   -> Err (Unbound i)
         App h args     ->
@@ -567,7 +567,7 @@ record SortedAll
 export fn sorted sig env t -> r : sig~Sig, env~List Sort, t~Term, r~Sorted, r.sort == sort_of sig env t
     match t
         Var i          ->
-            match list.head (list.drop i env)
+            match list.head (drop i env)
                 Some s -> Sorted (Ok s) (1 + i)
                 None   -> Sorted (Err (Unbound i)) (1 + i)
         App h args     ->
@@ -640,7 +640,7 @@ export fn apply_cost sig h found -> n : sig~Sig, h~Head, found~List Sort, n~Nat
         Sel d k j    ->
             let field = match ctor sig d k
                 Some c ->
-                    match list.head (list.drop j c.fields)
+                    match list.head (drop j c.fields)
                         Some f -> sort_size f.sort
                         None   -> 0
                 None   -> 0
@@ -871,7 +871,7 @@ fn subst w args -> r : w~Witness, args~List Witness, r~Witness
     match w
         WConst v  -> WConst (subst v args)
         WParam j  ->
-            match list.head (list.drop j args)
+            match list.head (drop j args)
                 Some a -> a
                 None   -> WParam j
         WCon k fs -> WCon k (subst_all fs args)
@@ -896,7 +896,7 @@ fn witness stored first found bits s -> r : stored~Array Witness, first~Nat, fou
                 Some w -> Some (WConst w)
                 None   -> None
         Param k     ->
-            match list.head (list.drop k bits)
+            match list.head (drop k bits)
                 Some True -> Some (WParam k)
                 _         -> None
         Data e args ->
@@ -2137,7 +2137,7 @@ export lemma instantiate_def args s : args~List Sort, s~Sort
             Data d ss -> Data d (list.map (instantiate args) ss)
             Unin u ss -> Unin u (list.map (instantiate args) ss)
             Param k   ->
-                match list.head (list.drop k args)
+                match list.head (drop k args)
                     Some a -> a
                     None   -> Param k
 
@@ -2177,8 +2177,8 @@ export lemma datatype_ok_def sig e : sig~Sig, e~Nat
             (Data e (params_of (len sig.datatypes[e].params) 0)))
 
 # The `k`-th element of `xs` mapped is the `k`-th element of `xs`, mapped.
-export lemma nth_map f xs k a : f~(b -> c), xs~List b, k~Nat, a~b, list.head (list.drop k xs) == Some a
-    ensures list.head (list.drop k (list.map f xs)) == Some (f a)
+export lemma nth_map f xs k a : f~(b -> c), xs~List b, k~Nat, a~b, list.head (drop k xs) == Some a
+    ensures list.head (drop k (list.map f xs)) == Some (f a)
     proof
         match xs
             []        -> auto
@@ -2186,8 +2186,8 @@ export lemma nth_map f xs k a : f~(b -> c), xs~List b, k~Nat, a~b, list.head (li
 
 # Dropping `i` from a list whose `i`-th element is `a` leaves `a`, then
 # the rest.
-export lemma drop_nth xs i a : xs~List b, i~Nat, a~b, list.head (list.drop i xs) == Some a
-    ensures list.drop i xs == a :: list.drop (i + 1) xs
+export lemma drop_nth xs i a : xs~List b, i~Nat, a~b, list.head (drop i xs) == Some a
+    ensures drop i xs == a :: drop (i + 1) xs
     proof
         match xs
             []        -> auto
@@ -2196,13 +2196,13 @@ export lemma drop_nth xs i a : xs~List b, i~Nat, a~b, list.head (list.drop i xs)
 # A datatype's parameters from `i` on, instantiated with `args`, are
 # `args` from `i` on.
 export lemma instantiate_params args count i : args~List Sort, count~Nat, i~Nat, i + count == len args
-    ensures list.map (instantiate args) (params_of count i) == list.drop i args
+    ensures list.map (instantiate args) (params_of count i) == drop i args
     proof
         decreasing count
         if count == 0
             auto
         else
-            match list.head (list.drop i args)
+            match list.head (drop i args)
                 Some a ->
                     have drop_nth args i a
                     have instantiate_params args (count - 1) (i + 1)
@@ -2221,7 +2221,7 @@ export lemma instantiate_twice sig targs args s : sig~Sig, targs~List Sort, args
             Data _ ss -> have instantiate_twice_all sig targs args ss
             Unin _ ss -> have instantiate_twice_all sig targs args ss
             Param k   ->
-                match list.head (list.drop k targs)
+                match list.head (drop k targs)
                     Some a -> have nth_map (instantiate args) targs k a
             _         -> auto
 
@@ -2239,7 +2239,7 @@ export lemma instantiate_twice_all sig targs args ss : sig~Sig, targs~List Sort,
 # A constructor of a list that `ctors_ok` accepts has fields of sorts
 # with parameters below `np`.
 export lemma ctor_fields_ok sig np cs k c : sig~Sig, np~Nat, cs~List Ctor, k~Nat, c~Ctor, ctors_ok sig np cs,
-                                            list.head (list.drop k cs) == Some c
+                                            list.head (drop k cs) == Some c
     ensures sorts_ok sig np (field_sorts c.fields)
     proof
         match cs
@@ -2503,7 +2503,7 @@ export transparent fn head_ok sig h -> r : sig~Sig, h~Head, r~Bool
         Is d k       -> ctor sig d k != None
         Sel d k j    ->
             match ctor sig d k
-                Some c -> list.head (list.drop j c.fields) != None
+                Some c -> list.head (drop j c.fields) != None
                 None   -> False
         ConstArr s   -> sort_ok sig 0 s
         EmptySeq s   -> sort_ok sig 0 s
@@ -2631,7 +2631,7 @@ lemma sort_of_scoped sig env t s : sig~Sig, env~List Sort, t~Term, s~Sort, sort_
                 match bound_sorts sig env binds
                     Ok ss ->
                         have bound_scoped sig env binds ss
-                        have list.len_reverse ss
+                        have len (list.reverse ss) == len ss
                         have list.len_append (list.reverse ss) env
                         have sort_of_scoped sig (list.reverse ss ++ env) body s
                     Err _ -> auto
@@ -2690,7 +2690,7 @@ lemma binder_env_length vs : vs~List (Name, Sort)
     ensures len (binder_env vs) == len vs
     proof
         have var_sorts_length vs
-        have list.len_reverse (var_sorts vs)
+        have len (list.reverse (var_sorts vs)) == len (var_sorts vs)
 
 export lemma var_sorts_length vs : vs~List (Name, Sort)
     ensures len (var_sorts vs) == len vs
@@ -3269,7 +3269,7 @@ lemma bound_sorts_terms sig env binds : sig~Sig, env~List Sort, binds~List (Name
 
 export lemma sort_of_var sig env i : sig~Sig, env~List Sort, i~Nat
     ensures sort_of sig env (Var i)
-        == match list.head (list.drop i env)
+        == match list.head (drop i env)
             Some s -> Ok s
             None   -> Err (Unbound i)
 
@@ -3336,7 +3336,7 @@ export lemma apply_sel sig d k j found : sig~Sig, d~Nat, k~Nat, j~Nat, found~Lis
         == match (ctor sig d k, found)
             (Some c, [Data e args]) ->
                 if e == d
-                    match list.head (list.drop j c.fields)
+                    match list.head (drop j c.fields)
                         Some f -> Ok (instantiate args f.sort)
                         None   -> Err (BadApply (Sel d k j) found)
                 else
@@ -3464,7 +3464,7 @@ export lemma funs_well_sorted c : c~Context
         have funs_ok_after empty_sig c.commands f
 
 lemma sorts_ok_nth sig np ss i : sig~Sig, np~Nat, ss~List Sort, i~Nat, sorts_ok sig np ss
-    ensures match list.head (list.drop i ss)
+    ensures match list.head (drop i ss)
         Some s -> sort_ok sig np s
         None   -> True
     proof
@@ -3506,7 +3506,7 @@ export lemma instantiates_ok sig np args ss : sig~Sig, np~Nat, args~List Sort, s
                 have instantiates_ok sig np args rest
 
 lemma ctors_ok_nth sig np cs k : sig~Sig, np~Nat, cs~List Ctor, k~Nat, ctors_ok sig np cs
-    ensures match list.head (list.drop k cs)
+    ensures match list.head (drop k cs)
         Some c -> sorts_ok sig np (field_sorts c.fields)
         None   -> True
     proof
@@ -3518,7 +3518,7 @@ lemma ctors_ok_nth sig np cs k : sig~Sig, np~Nat, cs~List Ctor, k~Nat, ctors_ok 
                     _ -> have ctors_ok_nth sig np rest (k - 1)
 
 lemma fields_ok_nth sig np fs j : sig~Sig, np~Nat, fs~List Field, j~Nat, sorts_ok sig np (field_sorts fs)
-    ensures match list.head (list.drop j fs)
+    ensures match list.head (drop j fs)
         Some f -> sort_ok sig np f.sort
         None   -> True
     proof
@@ -3533,7 +3533,7 @@ export lemma sorts_ok_reverse_append sig ss env : sig~Sig, ss~List Sort, env~Lis
     ensures sorts_ok sig 0 (list.reverse ss ++ env)
     proof
         match ss
-            []        -> have list.len_reverse ss
+            []        -> have len (list.reverse ss) == len ss
             s :: rest ->
                 have list.reverse_cons_append rest s env
                 have sorts_ok_reverse_append sig rest (s :: env)
@@ -3553,7 +3553,7 @@ lemma apply_ok c h found s : c~Context, h~Head, found~List Sort, s~Sort, sorts_o
                         have datatypes_hold c d
                         have ctors_ok_nth sig (len sig.datatypes[d].params) sig.datatypes[d].ctors k
                         have fields_ok_nth sig (len sig.datatypes[d].params) kc.fields j
-                        match list.head (list.drop j kc.fields)
+                        match list.head (drop j kc.fields)
                             Some fd -> have instantiate_ok sig (len sig.datatypes[d].params) args fd.sort
                             None    -> auto
                     _                        -> auto
