@@ -368,7 +368,7 @@ fn rank_of rs known -> r : rs~List Nat, known~List (Option Nat), r~Option Nat
     match rs
         []        -> Some 0
         f :: rest ->
-            match (list.head (drop f known), rank_of rest known)
+            match (term.element f known, rank_of rest known)
                 (Some (Some k), Some m) -> Some (if k + 1 > m then k + 1 else m)
                 _                       -> None
 

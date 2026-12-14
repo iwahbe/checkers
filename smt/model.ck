@@ -486,7 +486,7 @@ fn witness_value sig konst d args vs w t -> r : sig~Sig, konst~(Sort -> Value ->
                         Some k -> Some (ArrayElem k)
                         None   -> None
                 None   -> None
-        (WParam k, Param _)       -> list.head (drop k vs)
+        (WParam k, Param _)       -> term.element k vs
         (WCon k fs, Data e targs) ->
             match term.ctor sig e k
                 Some c ->
@@ -704,7 +704,7 @@ lemma zero_in dom u args : dom~(Nat -> List Sort -> Domain), u~Nat, args~List So
 # The `k`-th of values of sorts `ss` is of the `k`-th sort.
 lemma field_at c m ss vs k : c~Context, m~Model, ss~List Sort, vs~List Value, k~Nat, fields_of_sort c m ss vs,
                              k < len ss
-    ensures match (list.head (drop k ss), list.head (drop k vs))
+    ensures match (term.element k ss, term.element k vs)
         (Some s, Some v) -> of_sort c m s v
         _                -> False
     proof
@@ -1326,7 +1326,7 @@ fn value low mode c m env senv t -> r : low~Lower, mode~Mode, c~Context, m~Model
                                         senv~List Sort, t~Term, r~Result Unknown Value
     match t
         Var i          ->
-            match list.head (drop i env)
+            match term.element i env
                 Some v -> v
                 None   -> Err IllSorted
         App h args     -> apply low mode c m env senv t h args
@@ -1411,7 +1411,7 @@ fn apply low mode c m env senv t h args -> r : low~Lower, mode~Mode, c~Context, 
                     match v
                         Ok (Constructed l fs) ->
                             if k == l
-                                match list.head (drop j fs)
+                                match term.element j fs
                                     Some x -> Ok x
                                     None   -> Err IllSorted
                             else
@@ -1603,7 +1603,7 @@ fn prim low mode c m env senv t op args -> r : low~Lower, mode~Mode, c~Context, 
                 xs <- items (value low mode c m env senv a)
                 n <- as_int (value low mode c m env senv i)
                 if 0 <= n and n < len xs
-                    match list.head (drop n xs)
+                    match term.element n xs
                         Some x -> Ok x
                         None   -> Err IllSorted
                 else
@@ -2489,7 +2489,7 @@ fn gives_wrong_sel c m d k j args v -> r : c~Context, m~Model, d~Nat, k~Nat, j~N
     if term.sort_ok sig 0 (Data d args) and of_sort c m (Data d args) v and not (built_by k v)
         match term.ctor sig d k
             Some kc ->
-                match list.head (drop j kc.fields)
+                match term.element j kc.fields
                     Some fd -> answers_with c m (term.instantiate args fd.sort) (m.wrong_sel d k j args v)
                     None    -> True
             None    -> True
@@ -2873,8 +2873,8 @@ export transparent fn evals c m ts -> rs : c~Context, m~Model, ts~List Term, rs~
 # (With `con_meaning`: a constructor application's arguments are its
 # fields, as `smt.cert`'s `SelCon` and `Inject` need.)
 export lemma evals_nth c m xs vs j x : c~Context, m~Model, xs~List Term, vs~List Value, j~Nat, x~Term,
-                                       evals c m xs == list.map (\v -> Ok v) vs, list.head (drop j xs) == Some x
-    ensures match list.head (drop j vs)
+                                       evals c m xs == list.map (\v -> Ok v) vs, term.element j xs == Some x
+    ensures match term.element j vs
         Some v -> eval c m x == Ok v
         None   -> False
     proof
@@ -3265,7 +3265,7 @@ lemma nth_in low mode c m env senv s i ys n : low~Lower, mode~Mode, c~Context, m
                                               senv~List Sort, s~Term, i~Term, ys~List Value, n~Int,
                                               items (value low mode c m env senv s) == Ok ys,
                                               as_int (value low mode c m env senv i) == Ok n, 0 <= n, n < len ys
-    ensures match list.head (drop n ys)
+    ensures match term.element n ys
         Some v -> value low mode c m env senv (nth_of s i) == Ok v
         None   -> False
     proof
@@ -4065,7 +4065,7 @@ lemma gives_wrong_sel_fuel c m n d k j args v : c~Context, m~Model, n~Nat, d~Nat
         have of_sort_fuel c m n (Data d args) v
         match term.ctor (term.signature c) d k
             Some kc ->
-                match list.head (drop j kc.fields)
+                match term.element j kc.fields
                     Some fd -> have answers_with_fuel c m n (term.instantiate args fd.sort) (m.wrong_sel d k j args v)
                     None    -> auto
             None    -> auto
@@ -4261,7 +4261,7 @@ lemma fields_of_sort_mono c m n ss vs : c~Context, m~Model, n~Model, ss~List Sor
             _                  -> auto
 
 fn at e i -> r : e~List (Result Unknown Value), i~Nat, r~Result Unknown Value
-    match list.head (drop i e)
+    match term.element i e
         Some v -> v
         None   -> Err IllSorted
 
@@ -4292,7 +4292,7 @@ fn query_sort c q -> r : c~Context, q~Asked, r~Option Sort
         SelAt d k j args _ ->
             match term.ctor sig d k
                 Some k_ctor ->
-                    match list.head (drop j k_ctor.fields)
+                    match term.element j k_ctor.fields
                         Some fd -> Some (term.instantiate args fd.sort)
                         None    -> None
                 None        -> None
@@ -4735,7 +4735,7 @@ lemma all_of_sort_drop c m s n xs : c~Context, m~Model, s~Sort, n~Nat, xs~List V
 
 lemma all_of_sort_nth c m s xs i : c~Context, m~Model, s~Sort, xs~List Value, i~Nat, all_of_sort c m s xs,
                                    i < len xs
-    ensures match list.head (drop i xs)
+    ensures match term.element i xs
         Some x -> of_sort c m s x
         None   -> False
     proof
@@ -4769,9 +4769,9 @@ fn result_of_sort c m s r -> b : c~Context, m~Model, s~Sort, r~Result Unknown Va
 
 lemma results_nth c m rs ss i : c~Context, m~Model, rs~List (Result Unknown Value), ss~List Sort, i~Nat,
                                 results_of_sorts c m rs ss
-    ensures match list.head (drop i ss)
+    ensures match term.element i ss
         Some s ->
-            match list.head (drop i rs)
+            match term.element i rs
                 Some r -> result_of_sort c m s r
                 None   -> False
         None   -> True
@@ -4807,9 +4807,9 @@ lemma fields_reverse c m ss vs acc_s acc_v : c~Context, m~Model, ss~List Sort, v
                 have len (list.reverse vs) == len vs
 
 lemma fields_nth c m ss vs j : c~Context, m~Model, ss~List Sort, vs~List Value, j~Nat, fields_of_sort c m ss vs
-    ensures match list.head (drop j ss)
+    ensures match term.element j ss
         Some s ->
-            match list.head (drop j vs)
+            match term.element j vs
                 Some x -> of_sort c m s x
                 None   -> False
         None   -> True
@@ -4822,8 +4822,8 @@ lemma fields_nth c m ss vs j : c~Context, m~Model, ss~List Sort, vs~List Value, 
             _                  -> auto
 
 lemma field_sort_nth args fs j : args~List Sort, fs~List term.Field, j~Nat
-    ensures match list.head (drop j fs)
-        Some f -> list.head (drop j (list.map (term.instantiate args) (term.field_sorts fs))) == Some (term.instantiate args f.sort)
+    ensures match term.element j fs
+        Some f -> term.element j (list.map (term.instantiate args) (term.field_sorts fs)) == Some (term.instantiate args f.sort)
         None   -> True
     proof
         match fs
@@ -5182,9 +5182,9 @@ fn oks_of_sorts c m rs ss -> r : c~Context, m~Model, rs~List (Result Unknown Val
         _                  -> False
 
 lemma oks_nth c m rs ss i : c~Context, m~Model, rs~List (Result Unknown Value), ss~List Sort, i~Nat, oks_of_sorts c m rs ss
-    ensures match list.head (drop i ss)
+    ensures match term.element i ss
         Some s ->
-            match list.head (drop i rs)
+            match term.element i rs
                 Some r -> ok_of_sort c m s r
                 None   -> False
         None   -> True
@@ -5520,7 +5520,7 @@ export lemma is_meaning c m d l a w : c~Context, m~Model, d~Nat, l~Nat, a~Term, 
 export lemma sel_meaning c m d k j a w : c~Context, m~Model, d~Nat, k~Nat, j~Nat, a~Term, w~Value,
                                          eval c m (App (Sel d k j) [a]) == Ok w
     ensures match eval c m a
-        Ok (Constructed l fs) -> l == k implies list.head (drop j fs) == Some w
+        Ok (Constructed l fs) -> l == k implies term.element j fs == Some w
         _                     -> False
     proof
         let sig = term.signature c
@@ -5563,7 +5563,7 @@ lemma sel_apply low mode c m env senv t d k j a : low~Lower, mode~Mode, c~Contex
         Ok (Constructed l fs) ->
             l == k
                 implies apply low mode c m env senv t (Sel d k j) [a]
-                    == match list.head (drop j fs)
+                    == match term.element j fs
                         Some x -> Ok x
                         None   -> Err IllSorted
         Ok _                  -> apply low mode c m env senv t (Sel d k j) [a] == Err IllSorted
@@ -7689,7 +7689,7 @@ export lemma completed_is c m fuel_of f vs s k l i j x v env senv xs body z e ws
 # a sort of it.
 lemma field_sort_ok c d args k j kc fd : c~Context, d~Nat, args~List Sort, k~Nat, j~Nat, kc~term.Ctor, fd~term.Field,
                                          term.sort_ok (term.signature c) 0 (Data d args),
-                                         term.ctor (term.signature c) d k == Some kc, list.head (drop j kc.fields) == Some fd
+                                         term.ctor (term.signature c) d k == Some kc, term.element j kc.fields == Some fd
     ensures term.sort_ok (term.signature c) 0 (term.instantiate args fd.sort)
     proof
         let sig = term.signature c
@@ -7701,7 +7701,7 @@ lemma field_sort_ok c d args k j kc fd : c~Context, d~Nat, args~List Sort, k~Nat
         have term.instantiate_ok sig np args fd.sort
 
 lemma field_sort_in sig np fs j fd : sig~Sig, np~Nat, fs~List term.Field, j~Nat, fd~term.Field,
-                                     term.sorts_ok sig np (term.field_sorts fs), list.head (drop j fs) == Some fd
+                                     term.sorts_ok sig np (term.field_sorts fs), term.element j fs == Some fd
     ensures term.sort_ok sig np fd.sort
     proof
         match fs
@@ -7835,7 +7835,7 @@ export lemma completed_total c m fuel_of r : c~Context, m~Model, fuel_of~(Nat ->
             WrongSelAt d k j args v ->
                 match term.ctor sig d k
                     Some kc ->
-                        match list.head (drop j kc.fields)
+                        match term.element j kc.fields
                             Some fd ->
                                 if term.sort_ok sig 0 (Data d args)
                                     let fs = term.instantiate args fd.sort

@@ -1582,7 +1582,7 @@ fn step_inputs c goal steps budget -> r : c~Context, goal~Term, steps~List Step,
 fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
     match s
         Fact k              ->
-            match list.head (drop k (term.facts c))
+            match term.element k (term.facts c)
                 Some f -> 1 + k + term.size f
                 None   -> 1 + k
         NotGoal             -> 1 + term.size goal
@@ -4213,14 +4213,14 @@ fn named_equality s -> r : s~Step, r~Option Term
         SelCon t j   ->
             match t
                 App (Con d k _) xs ->
-                    match list.head (drop j xs)
+                    match term.element j xs
                         Some x -> Some (cert.eq (App (Sel d k j) [t]) x)
                         None   -> None
                 _                  -> None
         Inject t u j ->
             match (t, u)
                 (App (Con _ _ _) xs, App (Con _ _ _) ys) ->
-                    match (list.head (drop j xs), list.head (drop j ys))
+                    match (term.element j xs, term.element j ys)
                         (Some x, Some y) -> Some (cert.eq x y)
                         _                -> None
                 _                                        -> None

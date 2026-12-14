@@ -133,7 +133,7 @@ fn all_found xs -> r : xs~List (Option Nat), r~Bool
     list.all (\x -> x != None) xs
 
 fn at xs i -> r : xs~List (Option Nat), i~Nat, r~Option Nat
-    match list.head (drop i xs)
+    match term.element i xs
         Some x -> x
         None   -> None
 

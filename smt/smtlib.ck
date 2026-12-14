@@ -575,7 +575,7 @@ fn inferred src sig n d k ss p -> r : src~Bytes, sig~Sig, n~Name, d~Nat, k~Nat, 
         Err (Error p (b"unknown constructor " ++ shown n))
     else
         let dt = sig.datatypes[d]
-        match list.head (drop k dt.ctors)
+        match term.element k dt.ctors
             None   -> Err (Error p (b"unknown constructor " ++ shown n))
             Some c ->
                 match match_sorts (term.field_sorts c.fields) ss []
@@ -1732,7 +1732,7 @@ fn simple n i -> r : n~Name, i~Nat, i <= len n, r~Bool
 
 # The name of bound variable `i`.
 fn name_at ns i -> r : ns~List Name, i~Nat, i < len ns, r~Name
-    match list.head (drop i ns)
+    match term.element i ns
         Some n -> n
 
 # A sort; `params` name a datatype's parameters.
@@ -1748,7 +1748,7 @@ fn w_sort sig params s acc -> r : sig~Sig, params~List Name, s~Sort, term.sort_o
         Unin u []   -> w_name sig.sorts[u].name acc
         Unin u args -> b")" :: w_sorts sig params args (w_name sig.sorts[u].name (b"(" :: acc))
         Param k     ->
-            match list.head (drop k params)
+            match term.element k params
                 Some n -> w_name n acc
 
 # Sorts, each after a space.
@@ -1776,7 +1776,7 @@ fn w_head sig h acc -> r : sig~Sig, h~Head, term.head_ok sig h, acc~List Bytes, 
         Sel d k j    ->
             match term.ctor sig d k
                 Some c ->
-                    match list.head (drop j c.fields)
+                    match term.element j c.fields
                         Some f -> w_name f.name acc
         Num n        -> numeral n :: acc
         Boolean b    -> (if b then b"true" else b"false") :: acc

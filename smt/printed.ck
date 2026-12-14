@@ -750,9 +750,9 @@ fn selector_app names scope d k j n args -> r : names~Names, scope~List (Name, S
                 match t
                     Data e targs ->
                         if e == d and d < len names.sig.datatypes
-                            match list.head (drop k names.sig.datatypes[d].ctors)
+                            match term.element k names.sig.datatypes[d].ctors
                                 Some c ->
-                                    match list.head (drop j (term.field_sorts c.fields))
+                                    match term.element j (term.field_sorts c.fields)
                                         Some f -> Ok (Get k j x, term.instantiate targs f)
                                         None   -> Err (b"a selector without its field: " ++ n)
                                 None   -> Err (b"a selector without its constructor: " ++ n)
@@ -1292,7 +1292,7 @@ export let NO_NORMAL_FORM = b"an array with no normal form: a store at an index 
 export let INDEX_USED = b"an array whose value at an index uses the index: no normal form"
 
 fn body_at bs f -> r : bs~List (Nat, Term), f~Nat, r~Option (Nat, Term)
-    list.head (drop f bs)
+    term.element f bs
 
 # The value of `t`, inside a definition of rank `rank` (or above every
 # definition), where `env` gives the binders' values, innermost first.
@@ -1300,7 +1300,7 @@ export fn eval defs rank env t -> r : defs~Defs, rank~Nat, env~List Value, t~Ter
     decreasing (rank, 2 * size t)
     match t
         Var i          ->
-            match list.head (drop i env)
+            match term.element i env
                 Some v -> Ok v
                 None   -> Err b"a binder without a value"
         Num n          -> Ok (Integer n)
@@ -1424,7 +1424,7 @@ export fn eval defs rank env t -> r : defs~Defs, rank~Nat, env~List Value, t~Ter
                 match (x, j)
                     (Sequence xs, Integer n) ->
                         if 0 <= n and n < len xs
-                            match list.head (drop n xs)
+                            match term.element n xs
                                 Some v -> Ok v
                                 None   -> Err b"seq.nth out of range"
                         else
@@ -1463,7 +1463,7 @@ export fn eval defs rank env t -> r : defs~Defs, rank~Nat, env~List Value, t~Ter
                 match x
                     Constructed l fs ->
                         if l == k
-                            match list.head (drop j fs)
+                            match term.element j fs
                                 Some v -> Ok v
                                 None   -> Err b"a selector without its field"
                         else
