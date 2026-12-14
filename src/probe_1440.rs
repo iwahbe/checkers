@@ -83,4 +83,10 @@ fn probe() {
     eprintln!("PROBE cc same name, other dir: equal {}", x == y);
     eprintln!("PROBE cc other name: equal {} ({})", x == z, differ(&x, &z));
     assert!(rd("warm") == rd("cold") && rd("cold") == rd("cold2"), "PROBE: the programs differ");
+    assert!(x == y, "PROBE: cc's output depends on its directory");
+    if cfg!(target_vendor = "apple") {
+        assert!(x != z, "PROBE: cc's output doesn't depend on its name");
+    } else {
+        assert!(x == z, "PROBE: cc's output depends on its name");
+    }
 }
