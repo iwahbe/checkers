@@ -417,6 +417,20 @@ lemma slice_rest_at xs i j : xs~Array a, i~Nat, j~Nat, i < j, j <= len xs
         have slice_at xs i j (k + 1)
         have slice_at xs (i + 1) j k
 
+# A slice of a slice is a slice.
+internal lemma slice_slice xs i j k l : xs~Array a, i~Nat, j~Nat, i <= j, j <= len xs, k~Nat, l~Nat, k <= l, l <= j - i
+    ensures array_slice (array_slice xs i j) k l == array_slice xs (i + k) (i + l)
+    proof
+        have slice_slice_at xs i j k l
+
+# Element by element, which proves the arrays equal.
+lemma slice_slice_at xs i j k l : xs~Array a, i~Nat, j~Nat, i <= j, j <= len xs, k~Nat, l~Nat, k <= l, l <= j - i
+    ensures forall m : m~Nat, m < l - k, (array_slice (array_slice xs i j) k l)[m] == (array_slice xs (i + k) (i + l))[m]
+    proof
+        have slice_at (array_slice xs i j) k l m
+        have slice_at xs i j (k + m)
+        have slice_at xs (i + k) (i + l) m
+
 # What `fill r i xs` wrote, from `i` on, are the elements of `xs`.
 lemma fill_list r i xs : r~Array a, i~Nat, xs~List a, i + Seq.len xs == len r
     ensures list.from (slice (fill r i xs) i (len r)) == xs
@@ -432,6 +446,8 @@ lemma fill_list r i xs : r~Array a, i~Nat, xs~List a, i + Seq.len xs == len r
                 have slice_at q i (len r) 0
                 have slice_rest q i (len r)
                 have fill_list (set r i x) (i + 1) rest
+                have q[i] == x
+                have list.from (slice q i (len r)) == x :: list.from (slice q (i + 1) (len r))
             []        -> auto
 
 # A list made into an array and back is the same list.

@@ -308,6 +308,7 @@ export lemma lookup_union j m n : Ord k, Hash k, j~k, m~Map k v, n~Map k v
         Some d -> Some d
         None   -> lookup j n
     proof
+        have tree (union m n) == treap.union_with first (tree m) (tree n)
         have treap.get_union_with j first (tree m) (tree n)
 
 # A union has the keys of either map, with `f`'s value at a key of both.
@@ -319,6 +320,7 @@ export lemma lookup_union_with j f m n : Ord k, Hash k, j~k, f~(k -> v -> v -> v
                 None   -> Some a
         None   -> lookup j n
     proof
+        have tree (union_with f m n) == treap.union_with f (tree m) (tree n)
         have treap.get_union_with j f (tree m) (tree n)
 
 # An intersection has the keys of both maps, with `f`'s value at each.
@@ -330,6 +332,7 @@ export lemma lookup_intersection_with j f m n : Ord k, Hash k, j~k, f~(k -> v ->
                 None   -> None
         None   -> None
     proof
+        have tree (intersection_with f m n) == treap.inter_with f (tree m) (tree n)
         have treap.get_inter_with j f (tree m) (tree n)
 
 # A difference has `m`'s values at the keys not in `n`.
