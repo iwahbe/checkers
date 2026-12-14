@@ -1326,14 +1326,8 @@ fn solve(
     //    uninterpreted and those axioms in, Z3 can't build a model through
     //    them, and searches until its limit wherever the goal needs a
     //    definition's body; without them it mostly answers either way.
-    // 3. Only the definitions the goal mentions, but not those of the
-    //    functions whose results the facts in scope give (`given`): where
-    //    the goal applies one to what a fact's argument equals only through
-    //    an equation between sequences, Z3 unfolds it, splitting on that
-    //    sequence without end, where the fact alone proves the goal.
-    // 3b. Only the definitions the goal mentions: Z3 doesn't unfold the
-    //    functions whose results the facts in scope give, where the goal
-    //    doesn't apply them.
+    // 3. Only the definitions the goal mentions: Z3 doesn't unfold the
+    //    functions whose results the facts in scope give.
     // 4. Only the definitions the facts in scope mention: the premises
     //    unfolded, not the goal's functions, which Z3 can unfold without end.
     // 5. Every definition, without the quantified postconditions of other
@@ -1341,13 +1335,13 @@ fn solve(
     // Each with the small work limit, then again with a larger one where Z3
     // gave up: a query that can't prove its goal often searches until its
     // limit.
-    const TIERS: usize = 5;
+    const TIERS: usize = 4;
     let weaker: Vec<[Option<&String>; TIERS]> = queries
         .iter()
         .zip(&answers)
         .zip(&with_bodies)
         .map(|((q, a), w)| match (q, a) {
-            (Ok(q), None) if !w => [q.facts_lean.as_ref(), q.given.as_ref(), q.focused.as_ref(), q.premised.as_ref(), q.without_axioms.as_ref()],
+            (Ok(q), None) if !w => [q.facts_lean.as_ref(), q.focused.as_ref(), q.premised.as_ref(), q.without_axioms.as_ref()],
             _ => [None; TIERS],
         })
         .collect();

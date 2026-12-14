@@ -798,12 +798,35 @@ lemma lex_after rest post total d : rest~List (String, Json), post~Bytes, delimi
                 have nested d EndObject == d - 1
             _  ->
                 let zs = utf8.encode (join "," (map member_text rest) ++ "}") ++ post
+                let tail = lex post total (d - 1)
                 have after == b"," ++ zs
-                have uncons_one b"," zs
-                have lex_punct b"," ValueSeparator zs total d
-                have nested d ValueSeparator == d
+                have delimits after
+                have lex_comma zs after total d
                 have lex_fields rest post total d
-                have total - len zs == e + 1
+                have fields_at rest (total - len zs) (e + 1) tail
+                let members = fields_of rest (total - len zs) tail
+                have more_eq (lex after total d) members (fields_of rest (e + 1) tail) (fields_after rest e tail) (Located e ValueSeparator)
+
+# `x` is `w` where both are `l` before equal tokens. The last step of
+# `lex_after`: the tokens `lex`, `fields_of` and `fields_after` make taken as
+# values, so Z3 compares them without unfolding those functions.
+lemma more_eq x y z w l : x~Tokens, y~Tokens, z~Tokens, w~Tokens, l~Located, x == More l y, y == z, w == More l z
+    ensures x == w
+
+# The members' tokens from `a` are those from `b` where `a == b`: apart, so
+# no goal needs that arithmetic inside an application of `fields_of`.
+lemma fields_at fields a b tail : fields~List (String, Json), a~Nat, b~Nat, a == b, tail~Tokens
+    ensures fields_of fields a tail == fields_of fields b tail
+
+# A `,` read off the front of `after`, then `zs`, at `d`.
+# `after` is a parameter, not a `let`, for the reason `lex_member`'s `ys`
+# is: the goal applies `lex` to `after` itself, as the facts at the use do.
+lemma lex_comma zs after total d : zs~Bytes, after~Bytes, after == b"," ++ zs, total~Nat, len after <= total, d~Nat
+    ensures lex after total d == More (Located (total - len after) ValueSeparator) (lex zs total d)
+    proof
+        have uncons_one b"," zs
+        have lex_punct b"," ValueSeparator zs total d
+        have nested d ValueSeparator == d
 
 # One member, `"k":x`, before what follows it.
 # `ys` is a parameter, not a `let`: at a use where the bytes are written
