@@ -1712,14 +1712,14 @@ export fn constant_body c n -> r : c~Context, n~Nat, r~Option Term
 # closed term (`boolean`). What `smt.cert`'s `Define` step relies on.
 export lemma constant_holds c m n b : c~Context, m~Model, n~Nat, b~Term, constant_body c n == Some b,
                                       boolean c (App (Prim Eq) [App (Fun n) [], b]),
-                                      definitions: (forall d : d~Def, contains (term.defs c) (n, d),
-                                                    holds_at c m (definition_axiom n d) [])
+                                      definitions: (forall g d : g~Nat, d~Def, contains (term.defs c) (g, d),
+                                                    holds_at c m (definition_axiom g d) [])
     ensures holds c m (App (Prim Eq) [App (Fun n) [], b])
     proof
         match definition (term.defs c) n
             Some d ->
                 have definition_listed (term.defs c) n d
-                have definitions d
+                have definitions n d
                 have term.binder_env_def d.params
                 have params_from 0 == []
             None   -> auto

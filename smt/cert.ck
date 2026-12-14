@@ -1838,6 +1838,15 @@ export transparent fn values_among c m ts vs -> r : c~Context, m~Model, ts~List 
 # today no array element is among them, and `arrays` asks nothing. A step
 # that needs a law at a subterm's value puts that subterm among `terms`; one
 # that needs `lambda`'s law adds a premise for the `lambda`s it names.
+# Definitions' equations at the values of any terms hold at no values,
+# which are among any terms' (`Define`'s premise).
+lemma definitions_at_none c m ts : c~Context, m~Model, ts~List Term,
+                                   definitions: (forall n d vs : n~Nat, d~Def, vs~List Value, contains (term.defs c) (n, d),
+                                                 values_among c m ts vs, model.holds_at c m (model.definition_axiom n d) vs)
+    ensures forall n d : n~Nat, d~Def, contains (term.defs c) (n, d) implies model.holds_at c m (model.definition_axiom n d) []
+    proof
+        have definitions n d []
+
 export lemma checks_sound c goal refutation m : c~Context, goal~Term, refutation~Refutation, checks c goal refutation, m~Model,
                                                 facts: model.holds_all c m (term.facts c),
                                                 defined: (forall t : t~Term, contains (terms c goal refutation) t,
@@ -1857,6 +1866,7 @@ export lemma checks_sound c goal refutation m : c~Context, goal~Term, refutation
             auto
         else
             have defined_back c m [goal] (terms_of c goal refutation.steps)
+            have definitions_at_none c m (terms c goal refutation)
             match run c goal [] refutation.steps
                 Some out ->
                     have run_sound c goal m [] refutation.steps out
