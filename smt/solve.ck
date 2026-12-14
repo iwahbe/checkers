@@ -6,8 +6,10 @@
 # `model.refutes` accepted, and anything else is `Unknown`, with why.
 #
 # The search is conflict-driven clause learning (`smt.cdcl`, #750) over the
-# facts, the goal taken as false, and the clauses the Boolean structure of
-# their terms gives (`cert.structure_clause`), each atom a Boolean unknown.
+# facts, the goal taken as false, the equation of each function a
+# `define-fun` defines without parameters (`Define`: the function is its
+# body), and the clauses the Boolean structure of their terms gives
+# (`cert.structure_clause`), each atom a Boolean unknown.
 # An assignment it finds is checked against equality and congruence
 # (`smt.euf`, #751); one equality rules out gives the clauses that rule it
 # out, equality's axioms as `Refl`, `Symm`, `Trans` and `Cong` steps, and
@@ -1608,7 +1610,7 @@ fn step_inputs c goal steps budget -> r : c~Context, goal~Term, steps~List Step,
 # subject's sort (`term.sort_cost`), its constructor and the constructors. The cost is found by walking the step's terms, which is
 # no longer than the cost; so when the work left falls short, at most that
 # walk was done unpaid. `step_inputs` is given only the steps the theory
-# checks make, never `Fact`, `NotGoal` or `Resolve`: their arms are there
+# checks make, never `Fact`, `NotGoal`, `Resolve` or `Define`: their arms are there
 # only so that the function is total over `Step`.
 fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
     match s
@@ -1671,8 +1673,9 @@ fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
         # besides `xs`, `i` and `x_0`; `i` four times, `x_0` three times (once
         # among `xs`).
         NthLeft xs i        -> 9 + term.sizes xs + 4 * term.size i + 2 * first_size xs
-        # A unit, the definitions looked at to find the `n`-th, and the
-        # atom's nodes: `=`, the constant, and its body.
+        # Never charged here: `gather` makes these, and `defined_units`
+        # charges them. The arm is a bound like the others: a unit, the
+        # definitions looked at to find the `n`-th, and the atom's nodes.
         Define n            ->
             match model.constant_body c n
                 Some b -> 3 + len (term.defs c) + term.size b
