@@ -62,8 +62,10 @@ pub(crate) fn descriptor(g: &Globals, p: &lower::Program) -> String {
             "-"
         };
         let unboxed = t.ctors.first().and_then(|c| g.unboxed_field(*c).map(|k| format!("{}:{k}", c.0)));
-        if kind != "-" || unboxed.is_some() {
-            d += &format!("ty {i} {kind} {}\n", unboxed.as_deref().unwrap_or("-"));
+        // A plain product, laid out flat (§14): its constructor.
+        let flat = g.plain_con(crate::core::TyId(i as u32)).map(|c| c.0.to_string());
+        if kind != "-" || unboxed.is_some() || flat.is_some() {
+            d += &format!("ty {i} {kind} {} {}\n", unboxed.as_deref().unwrap_or("-"), flat.as_deref().unwrap_or("-"));
         }
     }
     // The order a type takes its arguments in, where it isn't their order

@@ -63,7 +63,6 @@ impl Elab {
                         }
                     }
                 }
-                Val::TupleTy(ts) => work.extend(ts.iter().cloned()),
                 Val::Neutral(Head::Var(l), sp) => match sp.as_slice() {
                     [] => {
                         vars.insert(l);
@@ -127,13 +126,9 @@ impl Elab {
     fn each_tycon(&self, ty: &Val, f: &mut dyn FnMut(TyId)) {
         let mut work = vec![ty.clone()];
         while let Some(ty) = work.pop() {
-            match self.force(&ty) {
-                Val::TyCon(id, args) => {
-                    f(id);
-                    work.extend(args.iter().rev().cloned());
-                }
-                Val::TupleTy(ts) => work.extend(ts.iter().rev().cloned()),
-                _ => {}
+            if let Val::TyCon(id, args) = self.force(&ty) {
+                f(id);
+                work.extend(args.iter().rev().cloned());
             }
         }
     }

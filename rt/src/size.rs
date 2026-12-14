@@ -77,6 +77,27 @@ fn one(w: W, ty: &Rc<Ty>, todo: &mut Vec<(W, Rc<Ty>)>, held: &mut Vec<W>) -> Num
         todo.push((w, fty));
         return Num::S(0);
     }
+    // A plain product, flat (§14): its fields' sizes, its last field the
+    // rest of the words where that is laid out in place. It holds no value
+    // of its own type, so it is never a recursive type.
+    if let Some(c) = info.flat.filter(|_| is_kind(w, K_TUPLE)) {
+        let ci = &pg.cons[c as usize];
+        let (nf, n) = (ci.arity - ci.np, nfields(w));
+        if n < nf || nf == 0 {
+            return Num::S(0);
+        }
+        for i in 0..nf {
+            let fty = field_ty(ty, ci, i, &[], held);
+            if i + 1 == nf && n > nf {
+                let rest = crate::ops::ck_tuple_rest(w, i as W);
+                held.push(rest);
+                todo.push((rest, fty));
+            } else {
+                todo.push((slot(w, i), fty));
+            }
+        }
+        return Num::S(0);
+    }
     let Some(c) = con_of(w) else { return Num::S(0) };
     let ci = &pg.cons[c as usize];
     if ci.ty != Some(id) || is_nullary(w) {

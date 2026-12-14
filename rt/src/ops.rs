@@ -913,6 +913,37 @@ impl<'a> Shower<'a> {
             }
             return true;
         }
+        // A plain product, flat (§14): by its constructor, its last field
+        // the rest of the words where that is laid out in place.
+        if let Some(c) = info.flat.filter(|c| w == UNIT && pg.cons[*c as usize].arity == 0) {
+            // With no fields: the word `()` is, shown by its name.
+            self.out.push_str(&pg.cons[c as usize].name);
+            return true;
+        }
+        if let Some(c) = info.flat.filter(|_| is_kind(w, K_TUPLE)) {
+            let ci = &pg.cons[c as usize];
+            let (nf, n) = (ci.arity - ci.np, nfields(w));
+            if n < nf || nf == 0 {
+                return false;
+            }
+            if p > 0 {
+                self.out.push('(');
+                self.todo.push(Show::Text(")"));
+            }
+            self.out.push_str(&ci.name);
+            for i in (0..nf).rev() {
+                let fty = ci.templates.get(i).map_or(TyRef::Borrowed(&crate::desc::UNKNOWN), |t| ty.at(t));
+                if i + 1 == nf && n > nf {
+                    let rest = ck_tuple_rest(w, i as W);
+                    self.todo.push(Show::Release(rest));
+                    self.todo.push(Show::Val(rest, 1, fty));
+                } else {
+                    self.todo.push(Show::Val(slot(w, i), 1, fty));
+                }
+                self.todo.push(Show::Text(" "));
+            }
+            return true;
+        }
         let Some(c) = con_of(w) else { return false };
         let ci = &pg.cons[c as usize];
         if ci.ty != Some(id) {

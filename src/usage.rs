@@ -398,11 +398,7 @@ impl U<'_> {
                 self.under(x, *m, b, true)
             }
             Tm::Let(x, m, _, v, b) => {
-                // A tuple pattern binds each component (`$c0`, `$c1`, …) by
-                // projecting the tuple: together they use it once, counted
-                // at the first.
-                let rest_of_tuple = x.starts_with("$c") && matches!(&**v, Tm::Proj(t, i, _) if *i > 0 && matches!(**t, Tm::Var(_)));
-                let scale = if *m == Mult::Zero || rest_of_tuple { Mult::Zero } else { Mult::One };
+                let scale = if *m == Mult::Zero { Mult::Zero } else { Mult::One };
                 let mut c = scaled(self.go(v), scale);
                 // A pattern's name for a `ghost` field's value.
                 let field = match &**v {
@@ -411,14 +407,6 @@ impl U<'_> {
                 };
                 let cb = self.under_field(x, *m, b, false, field);
                 add(&mut c, &cb);
-                c
-            }
-            Tm::Tuple(v) => {
-                let mut c = self.zero();
-                for x in v {
-                    let cx = self.go(x);
-                    add(&mut c, &cx);
-                }
                 c
             }
             Tm::ConApp(cid, v) => {
@@ -444,7 +432,6 @@ impl U<'_> {
                 }
                 c
             }
-            Tm::Proj(x, _, _) => self.go(x),
             Tm::Field(x, con, i, at) => {
                 let mut c = self.go(x);
                 // A `ghost` field disappears at erasure (§13.1): reading it
@@ -502,8 +489,8 @@ impl U<'_> {
                 }
             }
             Tm::Var(_) | Tm::Lit(_) | Tm::Known(_) | Tm::Def(_) | Tm::Con(_) | Tm::Univ(_) | Tm::TyCon(_) | Tm::Error => {}
-            Tm::Tuple(v) | Tm::ConApp(_, v) => v.iter().for_each(|x| self.carried_into(x, depth, out)),
-            Tm::Proj(x, _, _) | Tm::Field(x, _, _, _) => self.carried_into(x, depth, out),
+            Tm::ConApp(_, v) => v.iter().for_each(|x| self.carried_into(x, depth, out)),
+            Tm::Field(x, _, _, _) => self.carried_into(x, depth, out),
             Tm::Let(_, _, _, v, b) => {
                 self.carried_into(v, depth, out);
                 self.carried_into(b, depth + 1, out);

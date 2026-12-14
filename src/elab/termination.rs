@@ -142,7 +142,7 @@ impl Elab {
                                 via.push_str(&format!(", in its arm for `{con}`"));
                             } else if known {
                                 // The arms whose names it uses, as they are written.
-                                let wheres: Vec<String> = arm.wheres.iter().filter(|w| uses_level(&cx, &app, w)).map(|w| self.show_where(&cx, w)).collect();
+                                let wheres: Vec<String> = self.nest_wheres(&cx, &arm.wheres).iter().filter(|(_, ls)| uses_levels(&cx, &app, ls)).map(|(s, _)| s.clone()).collect();
                                 if !wheres.is_empty() {
                                     via.push_str(&format!(", where {}", wheres.join(" and ")));
                                 }
@@ -273,19 +273,54 @@ impl Elab {
         }
     }
 
-    /// An arm a call is in, as its pattern is written: `` `xs` is `y :: rest` ``,
-    /// each field by the local it is (`_` where the arm names none).
-    fn show_where(&self, cx: &Cx, w: &Where) -> String {
+    /// The arms a call is in, as their patterns are written: `` `xs` is
+    /// `y :: rest` ``, each field by the local it is (`_` where the arm
+    /// names none). A field no local is that a later arm takes apart is
+    /// shown as that arm's pattern, so a tuple is one: `` `p` is `(y, _,
+    /// rest)` ``, not `p` and then `p.second`. With each, the locals it shows.
+    fn nest_wheres(&self, cx: &Cx, wheres: &[Where]) -> Vec<(String, Vec<usize>)> {
         // Over the context with `_` in it: one more variable.
         let blank = [Name::from("_")];
         let names = crate::core::Under(cx, &blank);
         let lvl = cx.lvl();
-        let scrut = crate::core::shift(&cx.quote_held(&self.g, &w.scrut), 1, 0);
-        let np = self.g.arity_ty(self.g.cons[w.con.0 as usize].ty);
-        let mut args = vec![Tm::Error; np];
-        args.extend(w.fields.iter().map(|l| Tm::Var(l.map_or(0, |l| lvl - l))));
-        let pat = crate::core::show_marked(&self.g, &names, &Tm::ConApp(w.con, args));
-        format!("`{}` is `{pat}`", crate::core::show_marked(&self.g, &names, &scrut))
+        let scrut = |w: &Where| crate::core::shift(&cx.quote_held(&self.g, &w.scrut), 1, 0);
+        let mut taken = vec![false; wheres.len()];
+        // The pattern of arm `k`, the arms after it it takes in marked.
+        fn pattern(e: &super::Elab, wheres: &[Where], k: usize, scrut: &dyn Fn(&Where) -> Tm, lvl: usize, taken: &mut [bool], levels: &mut Vec<usize>) -> Tm {
+            let w = &wheres[k];
+            let np = e.g.arity_ty(e.g.cons[w.con.0 as usize].ty);
+            let mut args = vec![Tm::Error; np];
+            for (i, f) in w.fields.iter().enumerate() {
+                args.push(match f {
+                    Some(l) => {
+                        levels.push(*l);
+                        Tm::Var(lvl - l)
+                    }
+                    None => {
+                        let field = Tm::Field(Rc::new(scrut(w)), w.con, i, Default::default());
+                        match (k + 1..wheres.len()).find(|j| !taken[*j] && crate::core::tm_eq(&scrut(&wheres[*j]), &field)) {
+                            Some(j) => {
+                                taken[j] = true;
+                                pattern(e, wheres, j, scrut, lvl, taken, levels)
+                            }
+                            None => Tm::Var(0),
+                        }
+                    }
+                });
+            }
+            Tm::ConApp(w.con, args)
+        }
+        let mut out = Vec::new();
+        for k in 0..wheres.len() {
+            if taken[k] {
+                continue;
+            }
+            let mut levels = Vec::new();
+            let pat = pattern(self, wheres, k, &scrut, lvl, &mut taken, &mut levels);
+            let pat = crate::core::show_marked(&self.g, &names, &pat);
+            out.push((format!("`{}` is `{pat}`", crate::core::show_marked(&self.g, &names, &scrut(&wheres[k]))), levels));
+        }
+        out
     }
 
     /// What a use of `h` brings conditions from, as a note names it.
@@ -1146,7 +1181,7 @@ impl Elab {
     /// `uncons` gives a rest structural recursion can't see is smaller.
     fn has_seq_instance(&self, id: TyId) -> bool {
         let Some(Sym::Ty(seq)) = self.modules.get("std.seq").and_then(|m| m.types.get("Seq")).copied() else { return false };
-        self.instances.contains_key(&(seq, super::classes::HeadKey::Ty(id)))
+        self.instances.contains_key(&(seq, id))
     }
 
     /// Is `inner` within `outer`? In a default an instance takes (#338),
@@ -1347,7 +1382,6 @@ fn reindex(t: &Tm, from: usize, to: usize, depth: usize) -> Option<Tm> {
         Tm::PrimApp(p, xs, pos) => Tm::PrimApp(p.clone(), xs.iter().map(|x| go(x, depth)).collect::<Option<_>>()?, *pos),
         Tm::ConApp(c, xs) => Tm::ConApp(*c, xs.iter().map(|x| go(x, depth)).collect::<Option<_>>()?),
         Tm::Field(b, c, k, at) => Tm::Field(Rc::new(go(b, depth)?), *c, *k, *at),
-        Tm::Proj(b, k, r) => Tm::Proj(Rc::new(go(b, depth)?), *k, *r),
         Tm::Def(_) | Tm::Con(_) | Tm::TyCon(_) | Tm::Lit(_) => t.clone(),
         Tm::TyConApp(id, xs) => Tm::TyConApp(*id, xs.iter().map(|x| go(x, depth)).collect::<Option<_>>()?),
         // Anything else without the caller's locals (a type: `size`'s
@@ -1479,7 +1513,7 @@ enum Kind {
 fn kind_of(t: &Tm, ctx: &[Kind]) -> Kind {
     match t {
         Tm::Var(i) => ctx.len().checked_sub(i + 1).map_or(Kind::Other, |l| ctx[l]),
-        Tm::Field(a, _, _, _) | Tm::Proj(a, _, _) => match kind_of(a, ctx) {
+        Tm::Field(a, _, _, _) => match kind_of(a, ctx) {
             Kind::Container | Kind::Part => Kind::Part,
             _ => Kind::Other,
         },
@@ -1544,11 +1578,11 @@ struct Where {
     fields: Vec<Option<usize>>,
 }
 
-/// Whether `t`, over the locals of `cx`, uses a local of arm `w`'s.
-fn uses_level(cx: &Cx, t: &Tm, w: &Where) -> bool {
+/// Whether `t`, over the locals of `cx`, uses one of the locals `ls`.
+fn uses_levels(cx: &Cx, t: &Tm, ls: &[usize]) -> bool {
     let mut fv = BTreeSet::new();
     crate::core::free_vars(t, 0, &mut fv);
-    fv.iter().any(|i| w.fields.contains(&cx.lvl().checked_sub(1 + i)))
+    fv.iter().any(|i| cx.lvl().checked_sub(1 + i).is_some_and(|l| ls.contains(&l)))
 }
 
 /// Whether `t` reads a field (an arm's, in `condition_apps`).

@@ -2016,6 +2016,57 @@ fn pattern_test<S: Scope + ?Sized>(e: &Elab, names: &S, t: &Tm, held: &dyn Fn(&T
     (!arms.is_empty()).then(|| arms.join(" or "))
 }
 
+/// `t`, a test that a value is one constructor whose fields no condition
+/// constrains (`p is Pair _ _`): the value, the constructor and its number
+/// of fields.
+fn one_test(e: &Elab, t: &Tm) -> Option<(Tm, crate::core::ConId, usize)> {
+    let wk = &e.g.well_known;
+    let is_con = |t: &Tm, c: Option<crate::core::ConId>| matches!(t, Tm::ConApp(k, v) if Some(*k) == c && v.is_empty());
+    let (s, ct) = match t {
+        Tm::PrimApp(crate::core::Prim::Eq, xs, _) => match &xs[..] {
+            [Tm::Case(s, ct), tru] if is_con(tru, wk.true_con) => (s, ct),
+            _ => return None,
+        },
+        Tm::Case(s, ct) => (s, ct),
+        _ => return None,
+    };
+    let [(c, n, b)] = &ct.branches[..] else { return None };
+    (is_con(b, wk.true_con) && ct.lits.is_empty() && ct.default.as_ref().is_none_or(|d| is_con(d, wk.false_con))).then(|| ((**s).clone(), *c, *n))
+}
+
+/// The later test of a field no local is (`nested_pattern`): its fact's
+/// number, marked taken.
+type NestedTest<'a> = dyn Fn(&Tm, crate::core::ConId, usize, &mut Vec<bool>) -> Option<usize> + 'a;
+
+/// The pattern `one_test` of `scrut` tests, over the context with `_` in
+/// it (`lvl` locals): each field the local that holds it, the pattern of
+/// a later test of it (`nested`), or `_`.
+#[allow(clippy::too_many_arguments)]
+fn nested_pattern(
+    e: &Elab,
+    tests: &[Option<(Tm, crate::core::ConId, usize)>],
+    scrut: &Tm,
+    c: crate::core::ConId,
+    n: usize,
+    lvl: usize,
+    held: &dyn Fn(&Tm, crate::core::ConId, usize) -> Option<usize>,
+    nested: &NestedTest,
+    taken: &mut Vec<bool>,
+) -> Tm {
+    let np = e.g.arity_ty(e.g.cons[c.0 as usize].ty);
+    let mut args = vec![Tm::Error; np];
+    for i in 0..n {
+        args.push(match held(scrut, c, i) {
+            Some(l) => Tm::Var(lvl - 1 - l),
+            None => match nested(scrut, c, i, taken).and_then(|j| tests[j].clone()) {
+                Some((s2, c2, n2)) => nested_pattern(e, tests, &s2, c2, n2, lvl, held, nested, taken),
+                None => Tm::Var(0),
+            },
+        });
+    }
+    Tm::ConApp(c, args)
+}
+
 /// The facts in scope, as Checkers source, most recent last.
 fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
     // Named as the counterexample names them: past the context, the
@@ -2030,17 +2081,39 @@ fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
     let mut shown: Vec<String> = implied.clone();
     // A value a `let` holds is shown as its name: one the program names.
     let holds = o.let_holds_where(&e.g, |l| !l.name.starts_with('$'));
-    for f in &o.facts {
-        let t = crate::core::quote_held_in(&e.g, lvl, f, &holds);
-        // A field a local of the program holds (an arm's that names it).
-        let held = |s: &Tm, c: crate::core::ConId, i: usize| {
+    // A field a local of the program holds (an arm's that names it).
+    let held = |s: &Tm, c: crate::core::ConId, i: usize| {
+        let field = Tm::Field(Rc::new(s.clone()), c, i, crate::core::Pos::NONE);
+        (0..o.ctx.len()).rev().find(|l| {
+            let x = &o.ctx[*l];
+            !x.name.starts_with('$') && x.def.as_ref().is_some_and(|v| crate::core::tm_eq(&crate::core::quote(&e.g, lvl, v), &field))
+        })
+    };
+    let facts: Vec<Tm> = o.facts.iter().map(|f| crate::core::quote_held_in(&e.g, lvl, f, &holds)).collect();
+    // A test of a field no local is, by a later fact: shown inside the
+    // test of the value it is a field of (`p == (y, _, rest)`, a tuple's
+    // pairs as one), not as a fact of its own.
+    let tests: Vec<Option<(Tm, crate::core::ConId, usize)>> = facts.iter().map(|t| one_test(e, t)).collect();
+    let mut taken = vec![false; facts.len()];
+    for (k, t) in facts.iter().enumerate() {
+        if taken[k] {
+            continue;
+        }
+        let nested = |s: &Tm, c: crate::core::ConId, i: usize, taken: &mut Vec<bool>| -> Option<usize> {
             let field = Tm::Field(Rc::new(s.clone()), c, i, crate::core::Pos::NONE);
-            (0..o.ctx.len()).rev().find(|l| {
-                let x = &o.ctx[*l];
-                !x.name.starts_with('$') && x.def.as_ref().is_some_and(|v| crate::core::tm_eq(&crate::core::quote(&e.g, lvl, v), &field))
-            })
+            let j = (k + 1..facts.len()).find(|j| !taken[*j] && tests[*j].as_ref().is_some_and(|(x, _, _)| crate::core::tm_eq(x, &field)))?;
+            taken[j] = true;
+            Some(j)
         };
-        let s = pattern_test(e, &names, &t, &held).unwrap_or_else(|| crate::elab::shown_fact(crate::core::show_marked(&e.g, &names, &t)));
+        let s = match &tests[k] {
+            Some((scrut, c, n)) => {
+                let blank = [crate::core::Name::from("_")];
+                let under = crate::core::Under(&names, &blank);
+                let pat = nested_pattern(e, &tests, scrut, *c, *n, lvl + 1, &held, &nested, &mut taken);
+                crate::core::show_marked(&e.g, &under, &Tm::PrimApp(crate::core::Prim::Eq, vec![crate::core::shift(scrut, 1, 0), pat], crate::core::Pos::NONE))
+            }
+            None => pattern_test(e, &names, t, &held).unwrap_or_else(|| crate::elab::shown_fact(crate::core::show_marked(&e.g, &names, t))),
+        };
         // `True` says nothing (a fact about new cowns of different types).
         if !shown.contains(&s) && !s.contains('$') && crate::core::plain(&s) != "True" {
             shown.push(s);
@@ -2826,15 +2899,8 @@ fn subst(s: &Sort, args: &[Sort]) -> Sort {
         Sort::Seq(x) => Sort::Seq(Box::new(subst(x, args))),
         Sort::Bag(x) => Sort::Bag(Box::new(subst(x, args))),
         Sort::Data(t, xs) => Sort::Data(*t, all(xs)),
-        Sort::Tuple(xs) => Sort::Tuple(all(xs)),
         Sort::Fun(p, r) => Sort::Fun(Box::new(subst(p, args)), Box::new(subst(r, args))),
     }
-}
-
-/// Whether `con`, an SMT symbol, is a tuple's constructor
-/// (`smt::tuple_con`), which Z3 writes without its quotes (`tuple2`).
-fn is_tuple(con: &str) -> bool {
-    con.trim_matches('|').strip_prefix("tuple").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Whether `con`, an SMT symbol, is a datatype's stand-in base constructor
@@ -3111,13 +3177,6 @@ fn model_con(con: &str, args: &[Sx], s: Option<&Sort>, m: &Shown) -> Option<Tm> 
     use crate::core::Shown as S;
     if is_base(con) {
         return Some(Tm::Shown(S::Elided));
-    }
-    if is_tuple(con) {
-        let sorts = match s {
-            Some(Sort::Tuple(xs)) => xs.as_slice(),
-            _ => &[],
-        };
-        return Some(Tm::Tuple(args.iter().enumerate().map(|(k, x)| model_value(x, sorts.get(k), m)).collect::<Option<_>>()?));
     }
     let key = con.trim_matches('|');
     if m.hide.contains(key) {

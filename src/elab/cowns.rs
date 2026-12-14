@@ -34,7 +34,6 @@ impl super::reach::Holds for CanHold<'_> {
         }
         match t {
             Val::Pi(..) | Val::Error => maybe,
-            Val::TupleTy(ts) => Look::Parts(ts.to_vec()),
             // A built-in type: what its type arguments can hold.
             Val::TyCon(id, args) if e.g.tys[id.0 as usize].ctors.is_empty() => Look::Parts(args.to_vec()),
             Val::TyCon(id, args) => Look::Fields(*id, args.to_vec()),
@@ -95,17 +94,16 @@ impl Elab {
     pub(super) fn types_apart(&self, a: &Val, b: &Val) -> bool {
         match (self.force(a), self.force(b)) {
             (Val::TyCon(i, xs), Val::TyCon(j, ys)) => i != j || xs.iter().zip(ys.iter()).any(|(x, y)| self.types_apart(x, y)),
-            (Val::TupleTy(xs), Val::TupleTy(ys)) => xs.len() != ys.len() || xs.iter().zip(ys.iter()).any(|(x, y)| self.types_apart(x, y)),
             (Val::Con(c, xs), Val::Con(d, ys)) => c != d || xs.iter().zip(ys.iter()).any(|(x, y)| self.types_apart(x, y)),
             (Val::Lit(x), Val::Lit(y)) => x != y,
             (Val::Pi(..), Val::Pi(..)) => false,
             // A number literal's type, not known yet, is a number's.
             (Val::Neutral(Head::Meta(m), _), t) | (t, Val::Neutral(Head::Meta(m), _)) if self.numeric_meta(m) => match t {
                 Val::TyCon(id, _) => Some(id) != self.g.well_known.int,
-                Val::TupleTy(_) | Val::Pi(..) => true,
+                Val::Pi(..) => true,
                 _ => false,
             },
-            (Val::TyCon(..) | Val::TupleTy(_) | Val::Pi(..), Val::TyCon(..) | Val::TupleTy(_) | Val::Pi(..)) => true,
+            (Val::TyCon(..) | Val::Pi(..), Val::TyCon(..) | Val::Pi(..)) => true,
             _ => false,
         }
     }
@@ -190,10 +188,14 @@ impl Elab {
                         out.push(Held::List(v, u));
                     }
                 }
-                Val::TupleTy(ts) => {
-                    for (i, t) in ts.iter().enumerate().rev() {
-                        let p = crate::core::elim(&self.g, v.clone(), Elim::Proj(i, false));
-                        work.push((p, t.clone(), inside.clone()));
+                // A plain product's fields (§14), however deeply it nests:
+                // it holds nothing of its own type, so it isn't one to enter
+                // once (a tuple's parts, §9.5).
+                Val::TyCon(id, args) if self.g.plain_con(id).is_some() => {
+                    let c = self.g.plain_con(id).expect("a plain product");
+                    for (i, p) in self.g.plain_params(c).into_iter().enumerate().rev() {
+                        let f = crate::core::elim(&self.g, v.clone(), Elim::Field(c, i));
+                        work.push((f, args[p].clone(), inside.clone()));
                     }
                 }
                 Val::TyCon(id, args) => {

@@ -286,7 +286,6 @@ impl Elab {
             }
             match self.peel(&v) {
                 Val::TyCon(_, args) => work.extend(args.iter().rev().map(|a| (a.clone(), lvl))),
-                Val::TupleTy(ts) => work.extend(ts.iter().rev().map(|a| (a.clone(), lvl))),
                 Val::Pi(_, _, _, a, c, _) => {
                     work.push((apply_closure(&self.g, &c, Val::var(lvl)), lvl + 1));
                     work.push(((*a).clone(), lvl));
@@ -372,7 +371,6 @@ impl Elab {
                         work.push((a.clone(), pol.then(vs.get(k).copied().unwrap_or(Variance::Inv))));
                     }
                 }
-                Val::TupleTy(parts) => work.extend(parts.iter().map(|p| (p.clone(), pol))),
                 v => {
                     if let Some((_, args)) = self.applied_args(&v) {
                         work.extend(args.into_iter().map(|a| (a, Variance::Inv)));
@@ -476,7 +474,6 @@ impl Elab {
         }
         match (a, b) {
             (Val::TyCon(t1, x1), Val::TyCon(t2, x2)) => t1 == t2 && x1.len() == x2.len() && x1.iter().zip(x2.iter()).all(|(x, y)| self.same_type(x, y)),
-            (Val::TupleTy(x1), Val::TupleTy(x2)) => x1.len() == x2.len() && x1.iter().zip(x2.iter()).all(|(x, y)| self.same_type(x, y)),
             (Val::Univ(u1), Val::Univ(u2)) => u1 == u2,
             (Val::Neutral(h1, s1), Val::Neutral(h2, s2)) => self.same_neutral(h1, s1, h2, s2),
             _ => false,
@@ -495,7 +492,6 @@ impl Elab {
             && s1.len() == s2.len()
             && s1.iter().zip(s2.iter()).all(|(e1, e2)| match (e1, e2) {
                 (Elim::App(x, i), Elim::App(y, j)) => i == j && self.same_type(x, y),
-                (Elim::Proj(i, a), Elim::Proj(j, b)) => i == j && a == b,
                 (Elim::Field(c, i), Elim::Field(d, j)) => c == d && i == j,
                 _ => false,
             })
@@ -512,7 +508,6 @@ impl Elab {
             }
             match self.base(&p) {
                 Val::TyCon(_, args) => work.extend(args.iter().rev().map(|a| (a.clone(), lvl, false))),
-                Val::TupleTy(xs) => work.extend(xs.iter().rev().map(|a| (a.clone(), lvl, false))),
                 Val::Pi(_, _, _, a, c, _) => {
                     work.push((apply_closure(&self.g, &c, Val::var(lvl)), lvl + 1, false));
                     work.push(((*a).clone(), lvl, false));
@@ -628,17 +623,6 @@ impl Elab {
                     let via = if v == Variance::Co { via.clone() } else { Via::Ty(*t1, k) };
                     work.push(pair(x, y, pol.then(v), via, in_result));
                 }
-            }
-            (Val::TupleTy(x), Val::TupleTy(y)) => {
-                // Paired as unification pairs them, `(a, (b, c))` being
-                // `(a, b, c)`: each part keeps its refinement. A last part
-                // that is a refinement of a tuple stays whole.
-                let parts = |v: &Val| match self.peel(v) {
-                    Val::TupleTy(ws) => Some(ws),
-                    _ => None,
-                };
-                let (x, y) = crate::core::pair_parts(crate::core::flat_parts_by(x, parts), crate::core::flat_parts_by(y, parts), true)?;
-                work.extend(x.iter().zip(y.iter()).rev().map(|(a, b)| pair(a, b, pol, via.clone(), in_result)));
             }
             (Val::Pi(x1, _, _, a1, c1, _), Val::Pi(x2, _, _, a2, c2, _)) => {
                 // The result is compared for arguments the caller may pass:

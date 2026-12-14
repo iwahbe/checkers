@@ -221,7 +221,7 @@ impl Elab {
             match force(&self.g, v) {
                 Val::Neutral(Head::Var(_), sp) if sp.is_empty() => {}
                 Val::Neutral(..) => return false,
-                Val::TyCon(_, xs) | Val::Con(_, xs) | Val::TupleTy(xs) | Val::Tuple(xs) => {
+                Val::TyCon(_, xs) | Val::Con(_, xs) => {
                     work.extend(xs.iter().map(|x| (lvl, x.clone())));
                 }
                 Val::Pi(_, _, _, a, c, _) => {
@@ -385,12 +385,6 @@ impl Elab {
                     }
                     work.extend(x1.iter().zip(x2.iter()).map(|(x, y)| (lvl, x.clone(), y.clone())));
                 }
-                (Val::TupleTy(x1), Val::TupleTy(x2)) | (Val::Tuple(x1), Val::Tuple(x2)) => {
-                    if x1.len() != x2.len() {
-                        return true;
-                    }
-                    work.extend(x1.iter().zip(x2.iter()).map(|(x, y)| (lvl, x.clone(), y.clone())));
-                }
                 (Val::Pi(_, _, _, a1, c1, _), Val::Pi(_, _, _, a2, c2, _)) => {
                     work.push((lvl + 1, apply_closure(&self.g, &c1, Val::var(lvl)), apply_closure(&self.g, &c2, Val::var(lvl))));
                     work.push((lvl, (*a1).clone(), (*a2).clone()));
@@ -427,7 +421,6 @@ impl Elab {
     fn type_form(&self, v: &Val) -> Option<u8> {
         match v {
             Val::TyCon(..) => Some(0),
-            Val::TupleTy(_) => Some(1),
             Val::Pi(..) => Some(2),
             Val::Univ(_) => Some(3),
             _ => None,
@@ -535,12 +528,6 @@ impl Elab {
             match (force(&self.g, pa), force(&self.g, pb)) {
                 (Val::TyCon(t1, x1), Val::TyCon(t2, x2)) => {
                     if t1 != t2 {
-                        return false;
-                    }
-                    work.extend(x1.iter().zip(x2.iter()).map(|(x, y)| (lvl, x.clone(), y.clone())));
-                }
-                (Val::TupleTy(x1), Val::TupleTy(x2)) => {
-                    if x1.len() != x2.len() {
                         return false;
                     }
                     work.extend(x1.iter().zip(x2.iter()).map(|(x, y)| (lvl, x.clone(), y.clone())));
@@ -736,7 +723,6 @@ impl Elab {
                     .collect();
                 any.then(|| Val::TyCon(t, args.into()))
             }
-            Val::TupleTy(xs) => (!xs.is_empty()).then(|| Val::TupleTy(xs.iter().map(|_| self.fresh_meta_val(cx)).collect())),
             _ => None,
         };
         match open {
@@ -766,9 +752,6 @@ impl Elab {
                         Some(Variance::Co) => self.above(lvl, a, b),
                         _ => self.exact(lvl, a, b),
                     });
-                }
-                (Val::TupleTy(x1), Val::TupleTy(x2)) if plain && x1.len() == x2.len() && self.refined_alias(&v).is_none() => {
-                    return x1.iter().zip(x2.iter()).all(|(a, b)| self.above(lvl, a, b));
                 }
                 _ => {}
             }

@@ -243,7 +243,7 @@ impl Elab {
         }
         // Open, but a structure: a part of it may be known.
         match t.head() {
-            Tm::Tuple(_) | Tm::ConApp(..) | Tm::Con(_) | Tm::Lam(..) => {
+            Tm::ConApp(..) | Tm::Con(_) | Tm::Lam(..) => {
                 Some(Rc::new(crate::core::rename_free(&t, 0, &|j| depth - 1 - levels[k - 1 - j])))
             }
             _ => None,

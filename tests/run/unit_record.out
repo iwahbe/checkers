@@ -1,0 +1,7 @@
+-- stdout
+()
+()
+Empty
+(0, Empty, ())
+-- stderr
+-- exit 0

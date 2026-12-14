@@ -4,7 +4,7 @@
 module std.prelude
 
 # The built-in types.
-export import std.core (Type, Int, Nat, U8, U16, U32, U64, I8, I32, I64, Char, Bool, Unit, Option, Result, Size)
+export import std.core (Type, Int, Nat, U8, U16, U32, U64, I8, I32, I64, Char, Bool, Unit, Pair, Option, Result, Size)
 export import std.collection.list (List)
 export import std.collection.array (Bytes, Array)
 export import std.string (String)

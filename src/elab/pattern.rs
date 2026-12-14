@@ -40,6 +40,11 @@ const SEQ_SOME: &str = "$Some";
 /// module can shadow.
 const BOOL_TRUE: &str = "$True";
 const BOOL_FALSE: &str = "$False";
+/// `std.core`'s `Pair`, as a tuple pattern takes a value apart (§9.5):
+/// a name no module can shadow.
+const TUPLE_PAIR: &str = "$Pair";
+/// `std.core`'s `Unit`, as `()` matches it (§9.5).
+const UNIT_CON: &str = "$Unit";
 
 /// The value a `match` takes apart: an expression, or an `if`'s
 /// condition, already checked to be a `Bool` (its term), with the
@@ -53,7 +58,6 @@ pub enum Scrut<'e> {
 #[derive(Clone, Debug)]
 enum Frame {
     Ctor(ConId, Vec<usize>),
-    Tuple(Vec<usize>),
     /// A sequence taken apart by `uncons`, its result at this occurrence.
     Seq(usize),
 }
@@ -116,12 +120,25 @@ impl Elab {
                 if Some(*c) == wk.none {
                     return "[]".into();
                 }
-                let Some((_, Frame::Tuple(parts))) = fs.first().and_then(|p| self.pm.frames.iter().rev().find(|(x, _)| x == p)) else {
+                let Some((_, Frame::Ctor(_, parts))) = fs.first().and_then(|p| self.pm.frames.iter().rev().find(|(x, _)| x == p)) else {
                     return "_ :: _".into();
                 };
                 format!("{} :: {}", wrap(self.render_occ(parts[0])), self.render_occ(parts[1]))
             }
-            Frame::Tuple(cs) => format!("({})", cs.iter().map(|c| self.render_occ(*c)).collect::<Vec<_>>().join(", ")),
+            // A tuple (§9.5), flat: a last part that is a pair is its parts.
+            Frame::Ctor(c, fs) if Some(*c) == self.g.well_known.pair_con && fs.len() == 2 => {
+                let mut parts = vec![self.render_occ(fs[0])];
+                let mut rest = fs[1];
+                while let Some((_, Frame::Ctor(d, gs))) = self.pm.frames.iter().rev().find(|(x, _)| *x == rest) {
+                    if Some(*d) != self.g.well_known.pair_con || gs.len() != 2 {
+                        break;
+                    }
+                    parts.push(self.render_occ(gs[0]));
+                    rest = gs[1];
+                }
+                parts.push(self.render_occ(rest));
+                format!("({})", parts.join(", "))
+            }
             Frame::Ctor(c, fs) => {
                 let wk = &self.g.well_known;
                 if Some(*c) == wk.nil {
@@ -259,7 +276,7 @@ impl Elab {
         // `Option (Elem, s)`: `s` must be known.
         let known = match self.force(sty) {
             Val::TyCon(_, args) => match args.first().map(|a| self.force(a)) {
-                Some(Val::TupleTy(xs)) if xs.len() == 2 => !matches!(self.force(&xs[1]), Val::Neutral(Head::Meta(_), _) | Val::Error),
+                Some(Val::TyCon(p, xs)) if Some(p) == self.g.well_known.pair && xs.len() == 2 => !matches!(self.force(&xs[1]), Val::Neutral(Head::Meta(_), _) | Val::Error),
                 _ => false,
             },
             _ => false,
@@ -593,9 +610,14 @@ impl Elab {
                 self.ghost_uses.entry((f, cx.locals[occ].name.to_string())).or_default().push(pat.span);
             }
         }
+        // A tuple pattern in any row (§9.5), among `Pair` patterns too.
+        let tuple = rows.iter().flat_map(|r| r.pats.iter()).find(|(o, p)| *o == occ && matches!(p.kind, PatKind::Tuple(_))).map(|(_, p)| p.clone());
         let col = match &pat.kind {
             PatKind::Tuple(_) => Column::Tuple,
+            PatKind::Con(..) if tuple.is_some() => Column::Tuple,
             PatKind::Unit => Column::Unit,
+            // `()` among `Unit` patterns.
+            PatKind::Con(..) if rows.iter().flat_map(|r| r.pats.iter()).any(|(o, p)| *o == occ && matches!(p.kind, PatKind::Unit)) => Column::Unit,
             PatKind::Lit(_) | PatKind::Neg(_) => Column::Lit,
             _ => match self.seq_column(cx, &rows, occ) {
                 // Literals among sequence patterns: the literals are tested
@@ -606,7 +628,10 @@ impl Elab {
             },
         };
         match col {
-            Column::Tuple => self.compile_tuple(cx, rows, occ, &pat, expected, tail),
+            Column::Tuple => {
+                let tuple = tuple.unwrap_or(pat);
+                self.compile_tuple(cx, rows, occ, &tuple, expected, tail)
+            }
             Column::Unit => self.compile_unit(cx, rows, occ, &pat, expected, tail),
             Column::Lit => self.compile_lit(cx, rows, occ, expected, tail),
             Column::Con => self.compile_con(cx, rows, occ, &pat, expected, tail),
@@ -746,14 +771,14 @@ impl Elab {
         let mut occs: Vec<usize> = self.pm.roots.iter().copied().filter(|r| cx.locals[*r].name.starts_with('$')).collect();
         for (_, f) in &self.pm.frames {
             match f {
-                Frame::Ctor(_, fs) | Frame::Tuple(fs) => occs.extend(fs.iter().copied()),
+                Frame::Ctor(_, fs) => occs.extend(fs.iter().copied()),
                 Frame::Seq(u) => occs.push(*u),
             }
         }
         // A part of a value bound whole (`other` in a later arm) isn't dropped.
         let parent = |o: usize| {
             self.pm.frames.iter().find_map(|(p, f)| match f {
-                Frame::Ctor(_, fs) | Frame::Tuple(fs) => fs.contains(&o).then_some(*p),
+                Frame::Ctor(_, fs) => fs.contains(&o).then_some(*p),
                 Frame::Seq(u) => (*u == o).then_some(*p),
             })
         };
@@ -804,8 +829,8 @@ impl Elab {
         }
     }
 
-    /// `()` takes nothing apart: the value has type `()`, and every row with
-    /// `()` here matches it.
+    /// `()`, the pattern of `Unit`'s constructor (§9.5): every `()` at
+    /// `occ` becomes it, and the rows are compiled as constructors'.
     fn compile_unit(&mut self, cx: &mut Cx, rows: Vec<Row>, occ: usize, pat: &Pattern, expected: &Val, tail: bool) -> Tm {
         let ty = cx.ty_of(occ);
         let unit = self.unit();
@@ -813,29 +838,28 @@ impl Elab {
             self.pm.bad = true;
             return Tm::Error;
         }
+        let as_con = |span: Span| Pattern { kind: PatKind::Con(crate::syntax::ast::Ident { name: UNIT_CON.into(), span }, Vec::new()), span };
         let rows = rows
             .into_iter()
             .map(|mut r| {
-                r.pats.retain(|(o, p)| !(*o == occ && matches!(p.kind, PatKind::Unit)));
+                for (o, p) in r.pats.iter_mut() {
+                    if *o == occ && matches!(p.kind, PatKind::Unit) {
+                        *p = as_con(p.span);
+                    }
+                }
                 r
             })
             .collect();
-        self.compile(cx, rows, expected, tail)
+        self.compile_con(cx, rows, occ, &as_con(pat.span), expected, tail)
     }
 
-    fn compile_tuple(
-        &mut self,
-        cx: &mut Cx,
-        rows: Vec<Row>,
-        occ: usize,
-        pat: &Pattern,
-        expected: &Val,
-        tail: bool,
-    ) -> Tm {
+    /// A tuple pattern (§9.5): every tuple pattern at `occ` becomes the
+    /// `Pair` of its first part and the rest (`(x, y, z)` is
+    /// `Pair x (y, z)`), and the rows are compiled as constructors'.
+    fn compile_tuple(&mut self, cx: &mut Cx, rows: Vec<Row>, occ: usize, pat: &Pattern, expected: &Val, tail: bool) -> Tm {
         let PatKind::Tuple(ps) = &pat.kind else { unreachable!() };
         // Rows may take the tuple apart into different numbers of parts:
-        // split at the fewest, the longer patterns' tails as one (`(x, y, z)`
-        // is `(x, (y, z))`, #673).
+        // the type must have the fewest.
         let n = rows
             .iter()
             .flat_map(|r| r.pats.iter())
@@ -845,99 +869,67 @@ impl Elab {
             })
             .min()
             .unwrap_or(ps.len());
-        let ty = match self.force(&cx.ty_of(occ)) {
-            Val::TupleTy(ts) => Val::TupleTy(crate::core::flat_parts(&self.g, &ts, true).into()),
-            t => t,
-        };
-        let comps_ty = match ty {
-            Val::TupleTy(ts) if ts.len() == n => ts,
+        let ty = self.force(&cx.ty_of(occ));
+        if crate::core::is_unit_ty(&self.g, &ty) {
             // `()` has no parts at all.
-            Val::TupleTy(ts) if ts.is_empty() => {
+            self.pat_err(
+                Diagnostic::error("E0246", format!("this pattern has {n} parts, but `()` has none"), pat.span)
+                    .with_help("match `()` with the pattern `()`, or `_`"),
+            );
+            return Tm::Error;
+        }
+        if crate::core::tuple_ty_split(&self.g, &ty, n).is_none() {
+            // A tuple type with fewer parts than the pattern, ending in a
+            // type that isn't a tuple: the pattern has too many parts.
+            if let Some(parts) = crate::core::tuple_ty_parts(&self.g, &ty).filter(|ts| !matches!(self.force(&ts[ts.len() - 1]), Val::Neutral(..))) {
+                let shown = self.show_val(cx, &ty);
                 self.pat_err(
-                    Diagnostic::error("E0246", format!("this pattern has {n} parts, but `()` has none"), pat.span)
-                        .with_help("match `()` with the pattern `()`, or `_`"),
+                    Diagnostic::error("E0246", format!("this pattern has {n} parts, but `{shown}` has {}", parts.len()), pat.span)
+                        .with_help(format!("take it apart into {} parts, or fewer: the last part is then the rest", parts.len())),
                 );
                 return Tm::Error;
             }
-            // A tuple type with fewer parts than the pattern, ending in a
-            // type that isn't a tuple: the pattern has too many parts.
-            Val::TupleTy(ts) if ts.len() < n && !matches!(self.force(&ts[ts.len() - 1]), Val::Neutral(..)) => {
-                let shown = self.show_val(cx, &Val::TupleTy(ts.clone()));
-                self.pat_err(
-                    Diagnostic::error("E0246", format!("this pattern has {n} parts, but `{shown}` has {}", ts.len()), pat.span)
-                        .with_help(format!("take it apart into {} parts, or fewer: the last part is then the rest", ts.len())),
-                );
+            // The occurrence's type can't depend on the occurrence itself.
+            let mut outer = cx.clone();
+            outer.truncate(occ);
+            let metas = (0..n).map(|_| self.fresh_meta_val(&outer)).collect();
+            let want = crate::core::tuple_ty(&self.g, metas);
+            if !self.unify_at(cx, &ty, &want, pat.span, "this pattern") {
+                self.authority_hint(cx, pat, ps, occ);
                 self.pm.bad = true;
                 return Tm::Error;
             }
-            other => {
-                // The occurrence's type can't depend on the occurrence itself.
-                let mut outer = cx.clone();
-                outer.truncate(occ);
-                let metas: Rc<[Val]> = (0..n).map(|_| self.fresh_meta_val(&outer)).collect();
-                let want = Val::TupleTy(metas.clone());
-                if !self.unify_at(cx, &other, &want, pat.span, "this pattern") {
-                    self.authority_hint(cx, pat, ps, occ);
-                    self.pm.bad = true;
-                    return Tm::Error;
+        }
+        let rows = rows
+            .into_iter()
+            .map(|mut r| {
+                for (o, p) in r.pats.iter_mut() {
+                    if *o == occ {
+                        if let PatKind::Tuple(qs) = &mut p.kind {
+                            *p = Self::tuple_as_pair(std::mem::take(qs), p.span);
+                        }
+                    }
                 }
-                metas
+                r
+            })
+            .collect();
+        self.compile_con(cx, rows, occ, &Self::tuple_as_pair(ps.clone(), pat.span), expected, tail)
+    }
+
+    /// A tuple pattern of two or more parts as the `Pair` of its first
+    /// part and the rest.
+    fn tuple_as_pair(mut qs: Vec<Pattern>, span: Span) -> Pattern {
+        let rest = match qs.len() {
+            0 | 1 => return qs.pop().unwrap_or(Pattern { kind: PatKind::Unit, span }),
+            2 => qs.pop().expect("two parts"),
+            _ => {
+                let tail = qs.split_off(1);
+                let at = tail[0].span.to(tail[tail.len() - 1].span);
+                Pattern { kind: PatKind::Tuple(tail), span: at }
             }
         };
-        let start = cx.lvl();
-        let mut lets = Vec::new();
-        let mut comps = Vec::new();
-        let comps_ty: Vec<Val> = comps_ty.iter().map(|t| self.reduce_type(t)).collect();
-        for (i, cty) in comps_ty.into_iter().enumerate() {
-            let tm = Tm::Proj(Rc::new(cx.var(occ)), i, i + 1 == n);
-            let v = self.eval(cx, &tm);
-            let tyt = quote(&self.g, cx.lvl(), &cty);
-            let l = cx.define_by(&format!("$c{i}"), cty, v, Mult::Many, tm.clone());
-            cx.locals[l].sub = cx.locals[occ].sub;
-            cx.locals[l].sub_cond = cx.locals[occ].sub_cond;
-            comps.push(l);
-            lets.push((format!("$c{i}"), tyt, tm));
-        }
-        let mut new_rows = Vec::new();
-        for mut r in rows {
-            if let Some(i) = r.pats.iter().position(|(o, _)| *o == occ) {
-                let (_, p) = r.pats.remove(i);
-                let p = match p.kind {
-                    PatKind::Tuple(mut qs) if qs.len() > n => {
-                        let tail: Vec<Pattern> = qs.split_off(n - 1);
-                        let span = tail[0].span.to(tail[tail.len() - 1].span);
-                        qs.push(Pattern { kind: PatKind::Tuple(tail), span });
-                        Pattern { kind: PatKind::Tuple(qs), span: p.span }
-                    }
-                    _ => p,
-                };
-                match p.kind {
-                    PatKind::Tuple(qs) if qs.len() == n => {
-                        let mut extra: Vec<(usize, Pattern)> = comps.iter().copied().zip(qs).collect();
-                        extra.append(&mut r.pats);
-                        r.pats = extra;
-                    }
-                    _ => {
-                        self.pat_err(Diagnostic::error(
-                            "E0246",
-                            format!("expected a pattern for a {n}-tuple"),
-                            p.span,
-                        ));
-                        continue;
-                    }
-                }
-            }
-            new_rows.push(r);
-        }
-        self.pm.frames.push((occ, Frame::Tuple(comps.clone())));
-        let body = self.compile(cx, new_rows, expected, tail);
-        self.pm.frames.pop();
-        cx.truncate(start);
-        let mut t = body;
-        for (name, tyt, v) in lets.into_iter().rev() {
-            t = Tm::Let(Rc::from(name.as_str()), Mult::Many, Rc::new(tyt), Rc::new(v), Rc::new(t));
-        }
-        t
+        let first = qs.pop().expect("a first part");
+        Pattern { kind: PatKind::Con(crate::syntax::ast::Ident { name: TUPLE_PAIR.into(), span }, vec![first, rest]), span }
     }
 
     fn lit_of(&mut self, p: &Pattern) -> Option<(Lit, Val)> {
@@ -1103,6 +1095,8 @@ impl Elab {
             PatKind::Con(name, args) if name.name == SEQ_SOME => Some((wk.some?, Some(args.clone()))),
             PatKind::Con(name, args) if name.name == BOOL_TRUE => Some((wk.true_con?, Some(args.clone()))),
             PatKind::Con(name, args) if name.name == BOOL_FALSE => Some((wk.false_con?, Some(args.clone()))),
+            PatKind::Con(name, args) if name.name == TUPLE_PAIR => Some((wk.pair_con?, Some(args.clone()))),
+            PatKind::Con(name, args) if name.name == UNIT_CON => Some((wk.unit_con?, Some(args.clone()))),
             PatKind::Con(name, args) => match self.pattern_con(&name.name, hint) {
                 Some(c) => {
                     self.index_pattern(name.span, index::Target::Con(c));
@@ -1194,27 +1188,46 @@ impl Elab {
         let mut moot = Vec::new();
         // Per branch, the arms it leads to.
         let mut arms = Vec::new();
+        // The value matched, where it is known to be built by a constructor:
+        // each field the pattern binds is that argument (`(next 7, k)`'s
+        // first part is `next 7`).
+        let built = match crate::core::force_meta(&self.g, self.eval(cx, &scrut)) {
+            Val::Known(k) => crate::core::known_open(&self.g, &k),
+            v => v,
+        };
         // Per branch, the names of its fields (`ArmNames`).
         let mut names: Vec<Vec<crate::core::Name>> = Vec::new();
         for c in ctors {
             let start = cx.lvl();
             let fields = self.g.cons[c.0 as usize].fields.clone();
+            let given: Option<Rc<[Val]>> = match &built {
+                Val::Con(b, args) if *b == c && args.len() == self.g.arity_ty(tid) + fields.len() => Some(args.clone()),
+                _ => None,
+            };
             let mut env: Vec<Val> = params.to_vec();
             let mut lvls = Vec::new();
             names.push(Vec::new());
             let sub = cx.locals[occ].sub.or(cx.locals[occ].param);
             let sub_cond = if cx.locals[occ].sub.is_some() { cx.locals[occ].sub_cond } else { None };
             for (k, (n, m, _, fty)) in fields.iter().enumerate() {
-                let ty = eval(&self.g, &crate::core::Env::from(env.clone()), fty);
+                // A field's type a function computes (`values ts`, a tuple's
+                // part) is the type it computes, as far as its aliases.
+                let ty = self.reduce_type_to(&eval(&self.g, &crate::core::Env::from(env.clone()), fty), true);
                 let mult = if *m == Mult::Zero { Mult::Zero } else { Mult::Many };
                 let whole = Rc::new(cx.var(occ));
-                let l = cx.bind(&format!("${n}"), ty, mult);
+                let l = match &given {
+                    Some(args) => cx.define(&format!("${n}"), ty, args[self.g.arity_ty(tid) + k].clone(), mult),
+                    None => cx.bind(&format!("${n}"), ty, mult),
+                };
                 // Unless a pattern names it, the field of the value matched.
                 cx.say_of(l, crate::core::Of::Is(Rc::new(Tm::Field(whole.clone(), c, k, crate::core::Pos::NONE))));
                 cx.locals[l].part_of = Some(whole);
                 cx.locals[l].sub = sub;
                 cx.locals[l].sub_cond = sub_cond;
-                env.push(Val::var(l));
+                env.push(match &given {
+                    Some(args) => args[self.g.arity_ty(tid) + k].clone(),
+                    None => Val::var(l),
+                });
                 lvls.push(l);
             }
             let explicit: Vec<usize> =
@@ -1314,7 +1327,7 @@ impl Elab {
             self.pm.frames.push((occ, Frame::Ctor(c, explicit.clone())));
             // In this arm the value is this constructor, and its invariants hold (§7.1).
             let saved = cx.facts.len();
-            let fvals: Vec<Val> = lvls.iter().map(|l| Val::var(*l)).collect();
+            let fvals: Vec<Val> = lvls.iter().map(|l| cx.env[*l].clone()).collect();
             let all: Rc<[Val]> = params.iter().cloned().chain(fvals).collect();
             let occ_val = cx.env[occ].clone();
             cx.assume(Self::prim_val(Prim::Eq, vec![occ_val.clone(), Val::Con(c, all.clone())]));
@@ -1575,7 +1588,8 @@ impl Elab {
             PatKind::Tuple(ps) => {
                 let mut outer = cx.clone();
                 outer.truncate(occ);
-                Val::TupleTy(ps.iter().map(|_| self.fresh_meta_val(&outer)).collect())
+                let metas = ps.iter().map(|_| self.fresh_meta_val(&outer)).collect();
+                crate::core::tuple_ty(&self.g, metas)
             }
             _ => Val::Error,
         };
@@ -1708,8 +1722,6 @@ fn same_at(t: &Tm, w: &Tm, k: usize, cut: usize) -> bool {
         (Tm::Lit(a), Tm::Lit(b)) => a == b,
         (Tm::App(f, a, i, _, _), Tm::App(g, b, j, _, _)) => i == j && same(f, g) && same(a, b),
         (Tm::Field(x, c, i, _), Tm::Field(y, d, j, _)) => c == d && i == j && same(x, y),
-        (Tm::Proj(x, i, r), Tm::Proj(y, j, s)) => i == j && r == s && same(x, y),
-        (Tm::Tuple(a), Tm::Tuple(b)) | (Tm::TupleTy(a), Tm::TupleTy(b)) => all(a, b),
         (Tm::ConApp(c, a), Tm::ConApp(d, b)) => c == d && all(a, b),
         (Tm::TyConApp(c, a), Tm::TyConApp(d, b)) => c == d && all(a, b),
         (Tm::PrimApp(p, a, _), Tm::PrimApp(q, b, _)) => p == q && all(a, b),
