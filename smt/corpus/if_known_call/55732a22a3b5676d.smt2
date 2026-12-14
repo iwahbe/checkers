@@ -1,0 +1,13 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-const |#a#0| Bool)
+(declare-const |#b#1| Bool)
+(declare-const |#c#2| Bool)
+(assert (= (ite (not |#a#0|) false (ite (not |#b#1|) false |#c#2|)) false))
+(assert (= (ite (not (ite (not |#a#0|) |#b#1| true)) |#c#2| true) false))
+(assert (not false))
+(check-sat)
+(get-value (|#a#0| |#b#1| |#c#2|))
+;; reachable?
