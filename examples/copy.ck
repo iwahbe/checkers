@@ -80,4 +80,3 @@ fn fail path e term -> code : path~Bytes, e~IoError, term~Term, code~Io ExitCode
     do
         terminal.ewrite_bytes (b"copy: " ++ path ++ b": " ++ string.bytes (files.describe e) ++ b"\n") term
         pure (Failure 1)
-
