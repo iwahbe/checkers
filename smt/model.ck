@@ -2390,7 +2390,6 @@ lemma structure_value low mode c m env senv t : low~Lower, mode~Mode, c~Context,
                         have implies_value low mode c m env senv (Let binds a) (Let binds b)
                         have let_value low mode c m env senv binds a
                         have let_value low mode c m env senv binds b
-                        if binds_ok c senv binds then auto else auto
                     IteOf p a b   ->
                         have ite_value low mode c m inner sorts p a b
                         have ite_value low mode c m env senv (Let binds p) (Let binds a) (Let binds b)
