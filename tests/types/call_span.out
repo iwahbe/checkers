@@ -12,6 +12,6 @@ error[E0405]: `f` holds a resource (`File`), which can't be put in a cown
 26 |     cown.new f s
    |     ^^^^^^^^^^^^
    = note: `f` is passed to `cown.new`; a cown's handle can be shared, so nothing would make sure what it holds is closed
-   = help: keep the resource with one owner, passing it on through calls, `fork` and `join`; a cown may hold the rest of the state
+   = help: keep the resource with one owner, passing it on through calls, `std.future.fork` and `std.future.join`; a cown may hold the rest of the state
 
 call_span.ck: 2 errors, 0 warnings

@@ -34,7 +34,7 @@ error[E0283]: `instance Show Name` overlaps another instance
 ...
 37 | instance Show Name
    | ^^^^^^^^^^^^^^^^^^ overlaps `Show Name`
-   = help: a type has one instance of each class; give the other order through a wrapper type, or `sort_as`/`sort_by`
+   = help: a type has one instance of each class; give the other order through a wrapper type, or `std.collection.list.sort_as`/`std.collection.list.sort_by`
 
 error[E0365]: `show` takes 1 parameter in class `Show`, but 2 here
   --> class_errors.ck:44:5
