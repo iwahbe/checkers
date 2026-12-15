@@ -6,8 +6,10 @@
 # `model.refutes` accepted, and anything else is `Unknown`, with why.
 #
 # The search is conflict-driven clause learning (`smt.cdcl`, #750) over the
-# facts, the goal taken as false, and the clauses the Boolean structure of
-# their terms gives (`cert.structure_clause`), each atom a Boolean unknown.
+# facts, the goal taken as false, the equation of each function a
+# `define-fun` defines without parameters (`Define`: the function is its
+# body), and the clauses the Boolean structure of their terms gives
+# (`cert.structure_clause`), each atom a Boolean unknown.
 # An assignment it finds is checked against equality and congruence
 # (`smt.euf`, #751); one equality rules out gives the clauses that rule it
 # out, equality's axioms as `Refl`, `Symm`, `Trans` and `Cong` steps, and
@@ -49,7 +51,7 @@ import model (Model)
 import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit, Cong, SelCon, IsCon, Distinct, Inject, Shape)
 import cert (Linear, EqLe, EqGe, Split, LenNonneg, LenUnit, LenConcat, DivMod, ModNonneg, ModBelow, ModNonnegBy, ModBelowPos, ModBelowNeg,
              MulNonneg, MulNonpos, MulMixed, MulMixedRev, MulAtLeastRight, MulAtLeastLeft,
-             IteThen, IteElse, NthUnit, NthLeft)
+             IteThen, IteElse, NthUnit, NthLeft, Define)
 import euf
 import lia
 
@@ -548,6 +550,7 @@ fn step_hash s -> h : s~Step, h~Nat
         MulAtLeastLeft x y  -> mix (mix 34 (hash x 3)) (hash y 3)
         NthUnit x           -> mix 35 (hash x 3)
         NthLeft xs i        -> mix (hash_all xs 2 36) (hash i 3)
+        Define n            -> mix 37 n
 
 # An integer as a natural number, each one its own: `2 k` for `k >= 0`,
 # `-2 k - 1` below.
@@ -673,6 +676,7 @@ fn step_size s -> r : s~Step, r~Nat
         MulAtLeastLeft x y  -> 1 + term.size x + term.size y
         NthUnit x           -> 1 + term.size x
         NthLeft xs i        -> 1 + term.sizes xs + term.size i
+        Define _            -> 1
 
 fn flatten xss -> r : xss~List (List a), r~List a
     match xss
@@ -768,11 +772,12 @@ record Made
     left~Nat
     done~Bool
 
-# The facts, the goal taken as false, and the clauses of the Boolean
-# structure of every connective reachable from them, within `budget`:
-# `expanded`'s walk of the goal and the facts, which finds their sorts,
-# then a unit for the goal and one per fact (`fact_units`' walk), those
-# whose sort is `Bool` taken as units.
+# The facts, the goal taken as false, the equations of the constants
+# (`constants`), and the clauses of the Boolean structure of every
+# connective reachable from them, within `budget`: `expanded`'s walk of the
+# goal and the facts, which finds their sorts, then a unit for the goal
+# and one per fact (`fact_units`' walk), those whose sort is `Bool` taken
+# as units; then the constants' (`defined_units`).
 fn gather c goal budget -> r : c~Context, goal~Term, budget~Nat, r~Made, r.left <= budget
     let facts = term.facts c
     let sig = term.signature c
@@ -785,7 +790,35 @@ fn gather c goal budget -> r : c~Context, goal~Term, budget~Nat, r~Made, r.left 
         let s :: ss = e.sorts
         let g = if is_bool s then [Input [Lit False goal] NotGoal] else []
         let units = fact_units sig facts ss 0 (g ++ e.made.inputs) (e.made.left - 1)
-        units
+        if units.done then defined_units c units else units
+
+# The functions a `define-fun` without parameters defines, as `ckc` names
+# a `let`'s value, each with its equation `(= f body)`: `cert.Define`'s
+# clause (`model.constant_body`).
+fn constants ds -> r : ds~List (Nat, term.Def), r~List (Nat, Term)
+    match ds
+        []             -> []
+        (n, d) :: rest ->
+            let more = constants rest
+            match d.kind
+                Plain     -> if d.params == [] then (n, cert.eq (App (Fun n) []) d.body) :: more else more
+                Recursive -> more
+
+# `made`'s clauses, then a unit for each constant's equation (`constants`,
+# a `Define` step each) and the clauses of its Boolean structure
+# (`expand`), so that the search sees into a `Bool` constant's body as it
+# does into a fact. Charged: a unit per definition looked at and per
+# equation, and `expand`'s.
+fn defined_units c made -> r : c~Context, made~Made, r~Made, r.left <= made.left
+    let ds = term.defs c
+    let consts = constants ds
+    let cost = len ds + len consts
+    if cost > made.left
+        Made [] 0 False
+    else
+        let d = expand c (list.map (\(_, t) -> t) consts) (made.left - cost)
+        let units = list.map (\(n, t) -> Input [Lit True t] (Define n)) consts
+        Made (made.inputs ++ units ++ d.inputs) d.left d.done
 
 # A unit clause for each fact whose sort (`sorts`, in order) is `Bool`,
 # the `k`-th fact first, in front of `tail`: a unit per fact.
@@ -1665,7 +1698,7 @@ fn step_inputs c goal steps budget -> r : c~Context, goal~Term, steps~List Step,
 # subject's sort (`term.sort_cost`), its constructor and the constructors. The cost is found by walking the step's terms, which is
 # no longer than the cost; so when the work left falls short, at most that
 # walk was done unpaid. `step_inputs` is given only the steps the theory
-# checks make, never `Fact`, `NotGoal` or `Resolve`: their arms are there
+# checks make, never `Fact`, `NotGoal`, `Resolve` or `Define`: their arms are there
 # only so that the function is total over `Step`.
 fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
     match s
@@ -1728,6 +1761,13 @@ fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
         # besides `xs`, `i` and `x_0`; `i` four times, `x_0` three times (once
         # among `xs`).
         NthLeft xs i        -> 9 + term.sizes xs + 4 * term.size i + 2 * first_size xs
+        # Never charged here: `gather` makes these, and `defined_units`
+        # charges them. The arm is a bound like the others: a unit, the
+        # definitions looked at to find the `n`-th, and the atom's nodes.
+        Define n            ->
+            match model.constant_body c n
+                Some b -> 3 + len (term.defs c) + term.size b
+                None   -> 1 + len (term.defs c)
 
 # The size of the first of `ts`, 0 for none.
 fn first_size ts -> r : ts~List Term, r~Nat
