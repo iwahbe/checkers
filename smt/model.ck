@@ -205,9 +205,10 @@
 # because each interpretation 𝔄 that satisfies the context, among the
 # structures whose arrays include every `lambda`'s (above), gives a `Model`
 # that satisfies the premises and evaluates the goal as 𝔄 does. That is
-# for a context without a `forall` inside a formula (`term.All`): one with
-# an `All` in a fact has no `Model` whose facts hold, as evaluation never
-# decides one, and `cert.checks` accepts nothing for it. 𝔄 is a
+# for a context without a `forall` inside a formula (`term.All`): as
+# evaluation never decides one, an interpretation satisfying a context
+# with one may have no `Model` whose facts hold (where the `forall` is
+# reached), and `cert.checks` accepts nothing for such a context. 𝔄 is a
 # mathematical object, not a Checkers value, so this is an argument, not a
 # lemma; each step below is mathematics outside Checkers. What a `Model`
 # holds, against SMT-LIB 2.6 (§5.3, Definitions 6 and 8, pp. 76–77):
@@ -1776,7 +1777,9 @@ fn all_marked ds -> r : ds~List (Nat, Def), r~Bool
         (_, d) :: rest -> unfolds d and all_marked rest
 
 # Whether `t` has no `lambda` in it (a `forall` inside a formula is a
-# separate question: `term.quantifier_free`).
+# separate question: `term.quantifier_free`). An `All`'s patterns aren't
+# looked at: they are never evaluated, and the reader refuses a `lambda`
+# in a pattern.
 export fn lambda_free t -> r : t~Term, r~Bool
     match t
         Var _          -> True
@@ -2086,7 +2089,9 @@ fn defs_stores_normal sig dom ds -> r : sig~Sig, dom~(Nat -> List Sort -> Domain
             stores_normal sig dom (term.binder_env d.params) d.body and defs_stores_normal sig dom rest
 
 # Whether no store in `t`, whose variables have the sorts `senv`, is into
-# an array whose index sort is `Opaque` for `dom`.
+# an array whose index sort is `Opaque` for `dom`. False of any `forall`
+# inside a formula (`term.All`), whose body it doesn't look into:
+# `refutes` refuses one anyway (`without_forall`).
 fn stores_normal sig dom senv t -> r : sig~Sig, dom~(Nat -> List Sort -> Domain), senv~List Sort, t~Term, r~Bool
     match t
         Var _          -> True

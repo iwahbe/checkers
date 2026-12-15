@@ -1,0 +1,4 @@
+-- stdout
+-- stderr
+error: the query has a `forall` inside a formula, so `solve` searches no clauses for it
+-- exit 1

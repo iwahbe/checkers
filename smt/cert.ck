@@ -35,8 +35,10 @@
 # array laws hold at their values. Every satisfiable context has such a
 # model, so it says something about every query it accepts: `checks`
 # accepts nothing for a context with a `forall` inside a formula
-# (`term.All`), which has no value in any model, so its premises could
-# never hold there.
+# (`term.All`). Evaluation never decides one, so an interpretation that
+# satisfies such a context may have no `Model` whose facts hold (one where
+# the `forall` is reached), and the theorem would not speak of every
+# interpretation.
 #
 # **The other answer.** `invalid_sound` is the `Invalid` theorem: when
 # `model.refutes c goal m`, and every call of a definition finishes
@@ -517,8 +519,10 @@ export transparent fn run c goal db steps -> r : c~Context, goal~Term, db~List (
 # the goal is a closed `Bool` term of `c`, every step is right, the last
 # adds the empty clause, and neither `c` (`term.context_quantifier_free`)
 # nor a term the refutation uses has a `forall` inside a formula
-# (`term.All`): no model gives one a value, so for a context with one the
-# premises of `checks_sound` could never hold, and it would say nothing.
+# (`term.All`): no model gives one a value, so an interpretation that
+# satisfies a context with one, where it is reached, may have no `Model`
+# meeting `checks_sound`'s premises, and the theorem would not speak of
+# every interpretation.
 export transparent fn checks c goal refutation -> r : c~Context, goal~Term, refutation~Refutation, r~Bool
     model.boolean c goal and term.context_quantifier_free c and term.all_quantifier_free (terms c goal refutation)
         and match run c goal [] refutation.steps

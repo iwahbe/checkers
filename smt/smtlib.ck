@@ -1488,7 +1488,7 @@ fn patterns src sig plain env mine attrs -> r : src~Bytes, sig~Sig, plain~List N
         e :: _ ->
             Err (Error (at e) b"expected `:pattern (TERM …)`; other attributes are outside the subset `ckc` writes")
 
-let PATTERN = b"a `:pattern`'s terms are in the subset `ckc` writes only as applications of `select`, `seq.nth` or a function, constructor, tester or selector the query declares (not one `define-fun` defines: Z3 expands it), without `let` or `lambda` inside"
+let PATTERN = b"a `:pattern`'s terms are in the subset `ckc` writes only as applications of `select`, `seq.nth` or a function, constructor, tester or selector the query declares (not one `define-fun` defines: Z3 expands it), without `let`, `lambda` or `forall` inside"
 
 # Whether `t` can be a term of a pattern: an application of `select`,
 # `seq.nth` or what the query declares, other than a `define-fun`
