@@ -6,6 +6,13 @@
 # and `(get-value …)`, in that order.
 # Anything outside the subset is an `Error` that says where and what.
 #
+# A `forall` at the top of an assertion, or under `=>`s, `and`s and
+# `(ite (not A) false …)` there (`split`), is an `Axiom`; one anywhere else
+# in a formula is a `term.All`. A constructor of a datatype with
+# parameters written without `as` takes its sort from its arguments, or,
+# where they don't fix it, from where it stands (`args_of`); where neither
+# does, the query isn't read.
+#
 # `render (parse q)` is `q` again, except for white space and comments
 # (one space between tokens, one command per line) and one spelling: a
 # constructor is always written `(as C S)`, also where `q` wrote `C` alone.
@@ -19,9 +26,9 @@ import std.parse (Parsable)
 import std.string
 import term (Name, Sort, Bool, Int, Seq, Arr, Data, Unin, Param, SortDecl, Field, Ctor, Datatype)
 import term (FunKind, Declared, Constant, Defined, FunDecl)
-import term (Op, Not, And, Or, Implies, Ite, Eq, Add, Sub, Neg, Mul, Div, Mod, Lt, Le, Gt, Ge, Select, Store, MapAdd)
+import term (Op, Not, And, Or, Implies, Ite, Eq, Add, Sub, Neg, Abs, Mul, Div, Mod, Lt, Le, Gt, Ge, Select, Store, MapAdd)
 import term (SeqLen, SeqNth, SeqUnit, SeqConcat, SeqExtract)
-import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq, Term, Var, App, Let, Lam)
+import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq, Term, Var, App, Let, Lam, All)
 import term (Def, DefKind, Recursive, Plain, Axiom, Command, DeclareSort, DeclareDatatypes, DeclareFun, DefineFuns, Assume)
 import term (Assert)
 import term (Sig, Context, Problem, BadSort, NoCtors, BadApply, Unbound, EmptyLet, ConstantParams, Expected, NoPattern)
@@ -357,6 +364,7 @@ export fn op_text op -> r : op~Op, r~Bytes
         Add        -> b"+"
         Sub        -> b"-"
         Neg        -> b"-"
+        Abs        -> b"abs"
         Mul        -> b"*"
         Div        -> b"div"
         Mod        -> b"mod"
@@ -375,7 +383,7 @@ export fn op_text op -> r : op~Op, r~Bytes
 
 # The operations a name alone can denote (`Neg` is `-` with one argument;
 # `MapAdd` is written `(_ map …)`).
-let NAMED = [Eq, Not, And, Or, Implies, Ite, Add, Sub, Mul, Div, Mod, Lt, Le, Gt, Ge, Select, Store, SeqLen, SeqNth,
+let NAMED = [Eq, Not, And, Or, Implies, Ite, Add, Sub, Abs, Mul, Div, Mod, Lt, Le, Gt, Ge, Select, Store, SeqLen, SeqNth,
              SeqUnit, SeqConcat, SeqExtract]
 
 fn find_prim ops name -> r : ops~List Op, name~Name, r~Option Op
@@ -389,7 +397,7 @@ fn prim_op name n -> r : name~Name, n~Nat, r~Option Op
 
 # Names SMT-LIB or Z3 define that the subset leaves out.
 fn outside name -> r : name~Name, r~Bool
-    name == b"xor" or name == b"distinct" or name == b"exists" or name == b"abs"
+    name == b"xor" or name == b"distinct" or name == b"exists"
         or name == b"/" or name == b"to_real" or name == b"to_int" or name == b"match"
         or name == b"declare-datatype" or name == b"push" or name == b"pop"
         or name == b"check-sat-assuming" or name == b"get-model" or name == b"exit"
@@ -502,7 +510,7 @@ fn term_from src sig vars e -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), e
             else if n == b"lambda"
                 lambda_term src sig vars args p
             else if n == b"forall"
-                Err (Error hp b"a `forall` is in the subset `ckc` writes only at the top of an assertion, under `=>`s with no variable bound, and as a part of an `and` of two or more parts or the second part of `(ite (not A) false …)`, such as `(assert (=> g (and A (forall …))))`")
+                quantifier_term src sig vars args p
             else if n == b"exists"
                 Err (Error hp b"`exists` is outside the subset `ckc` writes")
             else if n == b"!"
@@ -545,8 +553,9 @@ fn named_apply src sig vars n hp args -> r : src~Bytes, sig~Sig, vars~List (Name
         match parametric_ctor sig n (len args)
             Some (d, k) ->
                 do
-                    (ts, ss) <- terms_from src sig vars args
-                    h <- inferred src sig n d k ss hp
+                    read <- closed_terms src sig vars args
+                    h <- inferred src sig n d k read hp
+                    (ts, ss) <- fill src sig vars args read (field_wants sig h)
                     applied src sig h ts ss hp
             None        ->
                 do
@@ -569,8 +578,8 @@ fn parametric_ctor sig n k -> r : sig~Sig, n~Name, k~Nat, r~Option (Nat, Nat)
 # needs `(as C SORT)` only where those don't fix every parameter (2.6,
 # §3.6.4). `applied` checks the head against `ss`, so a wrong match is
 # refused, never another term.
-fn inferred src sig n d k ss p -> r : src~Bytes, sig~Sig, n~Name, d~Nat, k~Nat, ss~List Sort, p~Nat, p < len src,
-                                      r~Result (Error src) Head
+fn inferred src sig n d k read p -> r : src~Bytes, sig~Sig, n~Name, d~Nat, k~Nat, read~List (Option Sorted), p~Nat,
+                                        p < len src, r~Result (Error src) Head
     if d >= len sig.datatypes
         Err (Error p (b"unknown constructor " ++ shown n))
     else
@@ -578,13 +587,41 @@ fn inferred src sig n d k ss p -> r : src~Bytes, sig~Sig, n~Name, d~Nat, k~Nat, 
         match list.head (list.drop k dt.ctors)
             None   -> Err (Error p (b"unknown constructor " ++ shown n))
             Some c ->
-                match match_sorts (term.field_sorts c.fields) ss []
-                    None       -> Err (Error p (shown n ++ b" can't be applied to arguments of sorts " ++ sorts_text sig ss))
+                match match_read (term.field_sorts c.fields) read []
+                    None       -> Err (Error p (shown n ++ b" can't be applied to arguments of sorts " ++ sorts_text sig (read_sorts read)))
                     Some bound ->
                         match bound_params (len dt.params) 0 bound
                             Some args -> Ok (Con d k args)
                             None      ->
                                 Err (Error p (b"write " ++ shown n ++ b" as `(as " ++ n ++ b" SORT)`: its fields don't fix every parameter of its datatype"))
+
+# The parameters `Param i` of the sorts `fs` bind when they are the sorts
+# of the terms read in `read`, added to `bound`; `None` if they can't be.
+# An argument not yet read (`open`) binds nothing.
+fn match_read fs read bound -> r : fs~List Sort, read~List (Option Sorted), bound~List (Nat, Sort), r~Option (List (Nat, Sort))
+    match (fs, read)
+        ([], [])                     -> Some bound
+        (_ :: fr, None :: rr)        -> match_read fr rr bound
+        (f :: fr, Some (_, s) :: rr) ->
+            match match_sort f s bound
+                Some b -> match_read fr rr b
+                None   -> None
+        _                            -> None
+
+fn read_sorts read -> r : read~List (Option Sorted), r~List Sort
+    match read
+        []                  -> []
+        Some (_, s) :: rest -> s :: read_sorts rest
+        None :: rest        -> read_sorts rest
+
+# The sorts the fields of the constructor `h` names, at its parameters.
+fn field_wants sig h -> r : sig~Sig, h~Head, r~List (Option Sort)
+    match h
+        Con d k sa ->
+            match term.ctor sig d k
+                Some c -> list.map (\f -> Some (term.instantiate sa f)) (term.field_sorts c.fields)
+                None   -> []
+        _          -> []
 
 # The parameters `Param i` of the sorts `fs` bind when they are the sorts
 # `ss`, added to `bound`; `None` if `fs` can't be `ss`.
@@ -637,8 +674,165 @@ fn bound_params n i bound -> r : n~Nat, i~Nat, i <= n, bound~List (Nat, Sort), r
 fn apply_to src sig vars h args hp -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), h~Head, args~List (SExpr src),
                                           hp~Nat, hp < len src, r~Result (Error src) Sorted
     do
-        (ts, ss) <- terms_from src sig vars args
+        (ts, ss) <- args_of src sig vars h args
         applied src sig h ts ss hp
+
+# The terms `args` write, given to `h`. A constructor of a datatype with
+# parameters, written without `as` where nothing inside it fixes every
+# parameter (`open`), takes its sort from where it stands, as Z3 does
+# (SMT-LIB 2.6, §3.6.4): a declared function's parameter, a field of a
+# constructor whose sort is known, or the other side of `=` or the other
+# branch of `ite`.
+fn args_of src sig vars h args -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), h~Head, args~List (SExpr src),
+                                      r~Result (Error src) (List Term, List Sort)
+    match h
+        Fun f     -> if f < len sig.funs then terms_at src sig vars args (list.map Some sig.funs[f].params) else terms_from src sig vars args
+        Con _ _ _ -> terms_at src sig vars args (field_wants sig h)
+        Prim Eq   -> alike src sig vars args
+        Prim Ite  ->
+            match args
+                p :: branches ->
+                    do
+                        (t, s) <- term_from src sig vars p
+                        (ts, ss) <- alike src sig vars branches
+                        Ok (t :: ts, s :: ss)
+                []            -> Ok ([], [])
+        _         -> terms_from src sig vars args
+
+# The terms `es` write, each `open` one at its sort in `wants`, if that has
+# one.
+fn terms_at src sig vars es wants -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), es~List (SExpr src),
+                                         wants~List (Option Sort), r~Result (Error src) (List Term, List Sort)
+    match es
+        []        -> Ok ([], [])
+        e :: rest ->
+            let (want, others) = match wants
+                []     -> (None, [])
+                w :: o -> (w, o)
+            do
+                (t, s) <- term_at src sig vars e want
+                (ts, ss) <- terms_at src sig vars rest others
+                Ok (t :: ts, s :: ss)
+
+# The terms `es` write, which must have one sort: each `open` one at the
+# sort of the first that isn't, read once.
+fn alike src sig vars es -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), es~List (SExpr src),
+                                r~Result (Error src) (List Term, List Sort)
+    do
+        read <- closed_terms src sig vars es
+        match first_sorted read
+            Some s -> fill src sig vars es read (list.map (\_ -> Some s) es)
+            None   -> terms_from src sig vars es
+
+# Each of `es` read, but those that are `open`.
+fn closed_terms src sig vars es -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), es~List (SExpr src),
+                                       r~Result (Error src) (List (Option Sorted))
+    match es
+        []        -> Ok []
+        e :: rest ->
+            do
+                first <- if open sig vars e then Ok None else some_of (term_from src sig vars e)
+                others <- closed_terms src sig vars rest
+                Ok (first :: others)
+
+fn some_of r -> o : r~Result (Error src) Sorted, o~Result (Error src) (Option Sorted)
+    match r
+        Ok x  -> Ok (Some x)
+        Err e -> Err e
+
+fn first_sorted read -> r : read~List (Option Sorted), r~Option Sort
+    match read
+        []               -> None
+        Some (_, s) :: _ -> Some s
+        None :: rest     -> first_sorted rest
+
+# `es` read: the terms in `read` as they are, and the others at their
+# sorts in `wants`.
+fn fill src sig vars es read wants -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), es~List (SExpr src),
+                                          read~List (Option Sorted), wants~List (Option Sort),
+                                          r~Result (Error src) (List Term, List Sort)
+    match (es, read)
+        (e :: er, x :: xr) ->
+            let (want, others) = match wants
+                []     -> (None, [])
+                w :: o -> (w, o)
+            do
+                (t, ts) <- match x
+                    Some got -> Ok got
+                    None     -> term_at src sig vars e want
+                (rest, ss) <- fill src sig vars er xr others
+                Ok (t :: rest, ts :: ss)
+        _                  -> Ok ([], [])
+
+# The term `e` denotes, at sort `want` if it is `open` and `want` is given.
+fn term_at src sig vars e want -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), e~SExpr src, want~Option Sort,
+                                      r~Result (Error src) Sorted
+    match want
+        Some w if open sig vars e -> open_at src sig vars e w
+        _ -> term_from src sig vars e
+
+# The `open` term `e` at sort `w`: its constructor's head at `w`, if `w` is
+# its datatype.
+fn open_at src sig vars e w -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), e~SExpr src, w~Sort,
+                                   r~Result (Error src) Sorted
+    match (e, w)
+        (Leaf (Symbol n _) p, Data d sa)                   ->
+            match find_ctor sig.datatypes n 0
+                Some (d2, k) if d2 == d -> applied src sig (Con d k sa) [] [] p
+                _ -> Err (Error p (not_at sig n w))
+        (Node (Leaf (Symbol n _) hp :: args) _, Data d sa) ->
+            match find_ctor sig.datatypes n 0
+                Some (d2, k) if d2 == d -> apply_to src sig vars (Con d k sa) args hp
+                _ -> Err (Error hp (not_at sig n w))
+        _                                                  -> term_from src sig vars e
+
+fn not_at sig n w -> r : sig~Sig, n~Name, w~Sort, r~Bytes
+    shown n ++ b" builds no value of sort " ++ sorts_text sig [w] ++ b", which this place needs"
+
+# Whether `e` is a constructor of a datatype with parameters, without `as`,
+# whose arguments don't fix every parameter: those of its fields whose
+# sorts name a parameter, but `open` ones. Such a term has a sort only
+# where it stands (`args_of`).
+fn open sig vars e -> r : sig~Sig, vars~List (Name, Sort), e~SExpr src, r~Bool
+    match e
+        Leaf (Symbol n _) _                  -> var_index vars n 0 == None and parametric_ctor sig n 0 != None
+        Node (Leaf (Symbol n _) _ :: args) _ ->
+            if var_index vars n 0 != None or args == []
+                False
+            else
+                match parametric_ctor sig n (len args)
+                    Some (d, k) if d < len sig.datatypes ->
+                        match term.ctor sig d k
+                            Some c -> not (all_in 0 (len sig.datatypes[d].params) (fixing sig vars (term.field_sorts c.fields) args))
+                            None   -> False
+                    _ -> False
+        _                                    -> False
+
+# The parameters the sorts `fs` of fields name, where the field's argument
+# in `args` isn't `open`.
+fn fixing sig vars fs args -> r : sig~Sig, vars~List (Name, Sort), fs~List Sort, args~List (SExpr src), r~List Nat
+    match (fs, args)
+        (f :: fr, a :: ar) -> if open sig vars a then fixing sig vars fr ar else sort_params f (fixing sig vars fr ar)
+        _                  -> []
+
+fn sort_params s acc -> r : s~Sort, acc~List Nat, r~List Nat
+    match s
+        Param k     -> k :: acc
+        Seq e       -> sort_params e acc
+        Arr i v     -> sort_params i (sort_params v acc)
+        Data _ args -> sorts_params args acc
+        Unin _ args -> sorts_params args acc
+        _           -> acc
+
+fn sorts_params ss acc -> r : ss~List Sort, acc~List Nat, r~List Nat
+    match ss
+        []        -> acc
+        s :: rest -> sort_params s (sorts_params rest acc)
+
+# Whether every `i` from `i` below `n` is in `ps`.
+fn all_in i n ps -> r : i~Nat, n~Nat, ps~List Nat, r~Bool
+    decreasing if i < n then n - i else 0
+    if i >= n then True else contains ps i and all_in (i + 1) n ps
 
 fn terms_from src sig vars es -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), es~List (SExpr src),
                                      r~Result (Error src) (List Term, List Sort)
@@ -867,6 +1061,7 @@ fn term_binders t -> r : t~Term, r~List Name
         App _ args     -> terms_binders args
         Let binds body -> binds_binders binds ++ term_binders body
         Lam n _ body   -> n :: term_binders body
+        All vs body ps -> list.keys vs ++ term_binders body ++ patterns_binders ps
 
 fn terms_binders ts -> r : ts~List Term, r~List Name
     match ts
@@ -1186,7 +1381,8 @@ fn plain_funs ds -> r : ds~List (Nat, Def), r~List Nat
                 Recursive -> plain_funs rest
 
 # The assertion `(assert (! e :named name))`: an axiom if `e` is one
-# (`axiom_of`), else a fact.
+# (`axiom_of`), else a fact. A named assertion isn't split (`split`): a
+# `forall` in it that isn't its axiom is a `term.All` in the fact.
 fn named src c e name -> r : src~Bytes, c~Context, e~SExpr src, name~Name, r~Result (Error src) Command
     match axiom_of src (term.signature c) (plain_funs (term.defs c)) e
         Some r ->
@@ -1194,12 +1390,9 @@ fn named src c e name -> r : src~Bytes, c~Context, e~SExpr src, name~Name, r~Res
                 a <- r
                 Ok (Assume a (Some name))
         None   ->
-            if holds_axiom e
-                Err (Error (at e) b"an assertion of facts and `forall`s joined by `and` or `(ite (not A) false …)` is in the subset `ckc` writes only without a name: it is read as several assertions")
-            else
-                do
-                    t <- term_of src (term.signature c) [] e Bool b"an assertion"
-                    Ok (Assert t (Some name))
+            do
+                t <- term_of src (term.signature c) [] e Bool b"an assertion"
+                Ok (Assert t (Some name))
 
 # The axiom the assertion `e` is, if it is one: a `forall`, or `(=> g e')`
 # where `e'` is one; `None` if it is neither. A premise `g` of
@@ -1238,7 +1431,7 @@ fn axiom_from src sig plain q p -> r : src~Bytes, sig~Sig, plain~List Nat, q~Lis
                     vars <- sorted_vars src sig vs
                     let env = list.reverse vars
                     t <- term_of src sig env b Bool b"a `forall`'s body"
-                    ps <- patterns src sig plain env attrs
+                    ps <- patterns src sig plain env (len env) attrs
                     Ok (Axiom vars t ps 0)
         [Node vs _, b]  ->
             do
@@ -1248,8 +1441,42 @@ fn axiom_from src sig plain q p -> r : src~Bytes, sig~Sig, plain~List Nat, q~Lis
         _               ->
             Err (Error p b"expected `(forall ((NAME SORT) …) TERM)`, with `(! TERM :pattern (TERM …))` for patterns")
 
-fn patterns src sig plain env attrs -> r : src~Bytes, sig~Sig, plain~List Nat, env~List (Name, Sort),
-                                           attrs~List (SExpr src), r~Result (Error src) (List (List Term))
+# `(forall ((x S) …) (! body :pattern (t …) …))`, or `(forall ((x S) …)
+# body)`, inside a formula (`term.All`), from what follows `forall`, where
+# `vars` are bound around it: as `axiom_from` reads one, but the body and
+# patterns may use `vars` too. Its patterns apply no function a
+# definition defines (`define-fun` or `define-fun-rec`), which is more
+# than `axiom_from` asks: what this reads doesn't know which are
+# `define-fun`s, and `ckc` writes neither there.
+fn quantifier_term src sig vars q p -> r : src~Bytes, sig~Sig, vars~List (Name, Sort), q~List (SExpr src), p~Nat,
+                                           p < len src, r~Result (Error src) Sorted
+    match q
+        [Node [] vp, _] -> Err (Error vp b"a `forall` must bind at least one variable")
+        [Node vs _, Node (Leaf (Symbol bang False) bp :: b :: attrs) _] if bang == b"!" ->
+            if attrs == []
+                Err (Error bp b"expected `:pattern (TERM …)` after a `forall`'s body")
+            else
+                do
+                    mine <- sorted_vars src sig vs
+                    let env = list.reverse mine ++ vars
+                    t <- term_of src sig env b Bool b"a `forall`'s body"
+                    ps <- patterns src sig (defined_funs sig.funs 0) env (len mine) attrs
+                    Ok (All mine t ps, Bool)
+        [Node vs _, b]  ->
+            do
+                mine <- sorted_vars src sig vs
+                t <- term_of src sig (list.reverse mine ++ vars) b Bool b"a `forall`'s body"
+                Ok (All mine t [], Bool)
+        _               ->
+            Err (Error p b"expected `(forall ((NAME SORT) …) TERM)`, with `(! TERM :pattern (TERM …))` for patterns")
+
+# The numbers, from `i`, of the functions of `fs` a definition defines.
+fn defined_funs fs i -> r : fs~Array FunDecl, i~Nat, r~List Nat
+    decreasing if i < len fs then len fs - i else 0
+    if i >= len fs then [] else if fs[i].kind == Defined then i :: defined_funs fs (i + 1) else defined_funs fs (i + 1)
+
+fn patterns src sig plain env mine attrs -> r : src~Bytes, sig~Sig, plain~List Nat, env~List (Name, Sort), mine~Nat,
+                                                attrs~List (SExpr src), r~Result (Error src) (List (List Term))
     match attrs
         []     -> Ok []
         Leaf (Keyword k) _ :: Node [] at :: _ if k == b"pattern" ->
@@ -1259,11 +1486,11 @@ fn patterns src sig plain env attrs -> r : src~Bytes, sig~Sig, plain~List Nat, e
                 (p, _) <- terms_from src sig env ts
                 if not (list.all (pattern_term plain) p)
                     Err (Error at PATTERN)
-                else if not (covers (len env) 0 p)
+                else if not (covers mine 0 p)
                     Err (Error at b"a `:pattern` must mention every variable its `forall` binds")
                 else
                     do
-                        ps <- patterns src sig plain env rest
+                        ps <- patterns src sig plain env mine rest
                         Ok (p :: ps)
         e :: _ ->
             Err (Error (at e) b"expected `:pattern (TERM …)`; other attributes are outside the subset `ckc` writes")
@@ -1307,6 +1534,12 @@ fn occurs k t -> r : k~Nat, t~Term, r~Bool
         App _ args     -> occurs_any k args
         Let binds body -> occurs_binds k binds or occurs (k + len binds) body
         Lam _ _ body   -> occurs (k + 1) body
+        All vs body ps -> occurs (k + len vs) body or occurs_patterns (k + len vs) ps
+
+fn occurs_patterns k ps -> r : k~Nat, ps~List (List Term), r~Bool
+    match ps
+        []        -> False
+        p :: rest -> occurs_any k p or occurs_patterns k rest
 
 fn occurs_any k ts -> r : k~Nat, ts~List Term, r~Bool
     match ts
@@ -1329,6 +1562,12 @@ fn applies fs t -> r : fs~List Nat, t~Term, r~Bool
             here or applies_any fs args
         Let binds body -> applies_binds fs binds or applies fs body
         Lam _ _ body   -> applies fs body
+        All _ body ps  -> applies fs body or applies_patterns fs ps
+
+fn applies_patterns fs ps -> r : fs~List Nat, ps~List (List Term), r~Bool
+    match ps
+        []        -> False
+        p :: rest -> applies_any fs p or applies_patterns fs rest
 
 fn applies_any fs ts -> r : fs~List Nat, ts~List Term, r~Bool
     match ts
@@ -1801,6 +2040,14 @@ fn w_term sig vars t acc -> r : sig~Sig, vars~List Name, t~Term, term.heads_ok s
         Lam n s body   ->
             let a = w_sort sig [] s (b" " :: w_name n (b"(lambda ((" :: acc))
             b")" :: w_term sig (n :: vars) body (b")) " :: a)
+        All vs body ps ->
+            let inner = list.reverse (list.keys vs) ++ vars
+            have params_env vs
+            have list.len_append (list.reverse (list.keys vs)) vars
+            let head = b" " :: w_vars sig vs (b"(forall " :: acc)
+            match ps
+                [] -> b")" :: w_term sig inner body head
+                _  -> b"))" :: w_patterns sig inner ps (w_term sig inner body (b"(! " :: head))
 
 # Terms, each after a space.
 fn w_args sig vars ts acc -> r : sig~Sig, vars~List Name, ts~List Term, term.all_heads_ok sig ts,

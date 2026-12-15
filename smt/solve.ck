@@ -42,7 +42,7 @@ module solve
 
 import std.collection.array
 import std.collection.list
-import term (Term, Context, ConstOf, NotOf, AndOf, OrOf, Var, App, Let, Lam)
+import term (Term, Context, ConstOf, NotOf, AndOf, OrOf, Var, App, Let, Lam, All, Axiom)
 import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq, Data, Select, SeqLen, SeqNth, SeqUnit, SeqConcat, Div, Mod, Neg, Ite)
 import cdcl (Satisfied, Unsatisfiable, Exhausted, Failed, Derived)
 import model (Model)
@@ -71,6 +71,11 @@ export enum GiveUp
     OutOfWork
     # The query needs something it doesn't do, named by `what`.
     Unsupported what : what~String
+    # The problem holds a `forall` inside a formula (`term.All`), which no
+    # model gives a value (`model.value`): `cert.checks` could accept a
+    # refutation that holds of no model, and the search, which would take
+    # one for an atom, knows nothing of its parts.
+    Quantified
     # Nothing left to try: the search found an assignment of true and false
     # to the atoms that satisfies every clause it has (the Boolean structure
     # of the facts and the goal taken as false, and the clauses the checks
@@ -155,14 +160,96 @@ export fn solve p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Outcome
 # nothing; a check gives it one that has, to reach `Unexpected`).
 fn solve_from p goal lim lengths -> r : p~Prepared c, goal~Term, lim~Limits, lengths~Walk, r~Outcome c goal lim
     let c = p.context
-    let made = gather c goal lim.work
-    # What making the clauses used.
-    let spent = lim.work - made.left
-    if not made.done
-        Outcome (Unknown OutOfWork None) spent 0 0
+    let looked = quantified_axioms (term.axioms c) lim.work (quantified_in (goal :: term.facts c) lim.work)
+    if not looked.done
+        Outcome (Unknown OutOfWork None) (lim.work - looked.left) 0 0
+    else if looked.found
+        Outcome (Unknown Quantified None) (lim.work - looked.left) 0 0
     else
-        let lits = lits_in made.inputs 0
-        rounds p goal lim made.inputs made.inputs (atoms_for lits) base_for [] (steps_for lits) [] lengths made.left 1 []
+        let made = gather c goal looked.left
+        # What looking for a `forall` and making the clauses used.
+        let spent = lim.work - made.left
+        if not made.done
+            Outcome (Unknown OutOfWork None) spent 0 0
+        else
+            let lits = lits_in made.inputs 0
+            rounds p goal lim made.inputs made.inputs (atoms_for lits) base_for [] (steps_for lits) [] lengths made.left 1 []
+
+# Whether a walk found a `forall` inside a formula (`found`), or ran out
+# of work first (`done` false), and the work left, a unit per node walked.
+record Looked budget : budget~ghost Nat
+    found~Bool
+    left~Nat, left <= budget
+    done~Bool
+
+fn quantified_in ts budget -> r : ts~List Term, budget~Nat, r~Looked budget
+    match ts
+        []        -> Looked False budget True
+        t :: rest ->
+            let a = quantified t budget
+            if a.found or not a.done
+                a
+            else
+                let b = quantified_in rest a.left
+                Looked b.found b.left b.done
+
+fn quantified t budget -> r : t~Term, budget~Nat, r~Looked budget
+    if budget == 0
+        Looked False 0 False
+    else
+        match t
+            Var _          -> Looked False (budget - 1) True
+            App _ args     ->
+                let a = quantified_in args (budget - 1)
+                Looked a.found a.left a.done
+            Let binds body ->
+                let a = quantified_binds binds (budget - 1)
+                if a.found or not a.done
+                    Looked a.found a.left a.done
+                else
+                    let b = quantified body a.left
+                    Looked b.found b.left b.done
+            Lam _ _ body   ->
+                let a = quantified body (budget - 1)
+                Looked a.found a.left a.done
+            All _ _ _      -> Looked True (budget - 1) True
+
+fn quantified_binds bs budget -> r : bs~List (term.Name, Term), budget~Nat, r~Looked budget
+    match bs
+        []             -> Looked False budget True
+        (_, t) :: rest ->
+            let a = quantified t budget
+            if a.found or not a.done
+                a
+            else
+                let b = quantified_binds rest a.left
+                Looked b.found b.left b.done
+
+# The axioms' bodies and patterns walked, after `before`, if it found none.
+fn quantified_axioms xs budget before -> r : xs~List Axiom, budget~Nat, before~Looked budget, r~Looked budget
+    match xs
+        []        -> before
+        a :: rest ->
+            if before.found or not before.done
+                before
+            else
+                let b = quantified a.body before.left
+                if b.found or not b.done
+                    Looked b.found b.left b.done
+                else
+                    let q = quantified_patterns a.patterns b.left
+                    quantified_axioms rest budget (Looked q.found q.left q.done)
+
+fn quantified_patterns ps budget -> r : ps~List (List Term), budget~Nat, r~Looked budget
+    match ps
+        []        -> Looked False budget True
+        p :: rest ->
+            let a = quantified_in p budget
+            if a.found or not a.done
+                a
+            else
+                let b = quantified_patterns rest a.left
+                Looked b.found b.left b.done
 
 # The search over `inputs`, and, while what it finds is an assignment that
 # equality or arithmetic rules out, or that calls for datatype steps,
@@ -1163,6 +1250,7 @@ fn hash t depth -> h : t~Term, depth~Nat, h~Nat
         App head args -> if depth == 0 then mix 2 (head_hash head) else hash_all args (depth - 1) (mix 2 (head_hash head))
         Let _ body    -> if depth == 0 then 3 else mix 3 (hash body (depth - 1))
         Lam _ _ body  -> if depth == 0 then 4 else mix 4 (hash body (depth - 1))
+        All _ body _  -> if depth == 0 then 5 else mix 5 (hash body (depth - 1))
 
 fn hash_all ts depth h -> r : ts~List Term, depth~Nat, h~Nat, r~Nat
     match ts
@@ -5081,7 +5169,8 @@ let CARRYING = Limits 100000
 
 # `solve` of `goal` under `c`, its first round given `prev`.
 fn carried_in c goal prev -> r : c~Context, goal~Term, prev~List Nat, r~Outcome c goal CARRYING
-    let made = gather c goal CARRYING.work
+    let looked = quantified_axioms (term.axioms c) CARRYING.work (quantified_in (goal :: term.facts c) CARRYING.work)
+    let made = gather c goal looked.left
     if not made.done
         Outcome (Unknown OutOfWork None) 0 0 0
     else

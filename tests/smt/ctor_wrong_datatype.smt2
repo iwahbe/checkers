@@ -1,0 +1,5 @@
+(set-logic ALL)
+(declare-datatypes ((L 1) (Option 1)) ((par (T) ((Nil) (Cons (hd T) (tl (L T))))) (par (a) ((None) (Some (val a))))))
+(declare-const x (L Int))
+(assert (not (= x None)))
+(check-sat)

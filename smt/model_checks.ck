@@ -429,10 +429,10 @@ lemma premises_refuel c m n r s a b i j x env senv xs body : c~Context, m~Model,
         have model.has_value_fuel c m n body
 
 # ── In a total model every term has a value, from another module ───────────
-# As a theorem would use it: a closed term has a value; a `Bool` one holds
-# or fails; its sort is one of the context's.
+# As a theorem would use it: a closed term without a `forall` inside has a
+# value; a `Bool` one holds or fails; its sort is one of the context's.
 
-lemma defined c m t s : c~Context, m~Model, t~Term, s~Sort, term.sort_of (term.signature c) [] t == Ok s,
+lemma defined c m t s : c~Context, m~Model, t~Term, s~Sort, term.sort_of (term.signature c) [] t == Ok s, term.quantifier_free t,
                         total: forall r : r~model.Read, model.gives c m r,
                         arrays_total: forall s2 a2 b2 i2 j2 x2 vs2 ss2 xs2 body2 : s2~Sort, a2~Nat, b2~Nat, i2~Value, j2~Value,
                         x2~Value, vs2~List Value, ss2~List Sort,
@@ -442,7 +442,7 @@ lemma defined c m t s : c~Context, m~Model, t~Term, s~Sort, term.sort_of (term.s
     proof
         have model.total_has_value c m t s
 
-lemma decided c m t : c~Context, m~Model, t~Term, term.sort_of (term.signature c) [] t == Ok Bool,
+lemma decided c m t : c~Context, m~Model, t~Term, term.sort_of (term.signature c) [] t == Ok Bool, term.quantifier_free t,
                       total: forall r : r~model.Read, model.gives c m r,
                       arrays_total: forall s2 a2 b2 i2 j2 x2 vs2 ss2 xs2 body2 : s2~Sort, a2~Nat, b2~Nat, i2~Value, j2~Value,
                       x2~Value, vs2~List Value, ss2~List Sort,
@@ -461,7 +461,7 @@ lemma boolean_of_sort c t : c~Context, t~Term, term.sort_of (term.signature c) [
 lemma sort_of_boolean c t : c~Context, t~Term, model.boolean c t
     ensures term.sort_of (term.signature c) [] t == Ok Bool
 
-lemma boolean_defined c m t : c~Context, m~Model, t~Term, model.boolean c t,
+lemma boolean_defined c m t : c~Context, m~Model, t~Term, model.boolean c t, term.quantifier_free t,
                               total: forall r : r~model.Read, model.gives c m r,
                               arrays_total: forall s2 a2 b2 i2 j2 x2 vs2 ss2 xs2 body2 : s2~Sort, a2~Nat, b2~Nat, i2~Value,
                               j2~Value, x2~Value, vs2~List Value,

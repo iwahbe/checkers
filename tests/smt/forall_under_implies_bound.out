@@ -1,4 +1,8 @@
 -- stdout
-(error "line 3 column 41: a `forall` is in the subset `ckc` writes only at the top of an assertion, under `=>`s with no variable bound, and as a part of an `and` of two or more parts or the second part of `(ite (not A) false …)`, such as `(assert (=> g (and A (forall …))))`")
+(set-logic ALL)
+(declare-fun f (Int) Int)
+(assert (forall ((a Int)) (=> (>= a 0) (forall ((b Int)) (>= (f b) a)))))
+(assert (not (>= (f 1) 0)))
+(check-sat)
 -- stderr
--- exit 1
+-- exit 0

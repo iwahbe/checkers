@@ -499,10 +499,11 @@ export transparent fn run c goal db steps -> r : c~Context, goal~Term, db~List (
                 None    -> None
 
 # Whether `refutation` refutes the facts of `c` and the goal taken as false:
-# the goal is a closed `Bool` term of `c`, every step is right, and the
-# last adds the empty clause.
+# the goal is a closed `Bool` term of `c`, every step is right, the last
+# adds the empty clause, and no term it uses has a `forall` inside
+# (`term.All`), which no model gives a value.
 export transparent fn checks c goal refutation -> r : c~Context, goal~Term, refutation~Refutation, r~Bool
-    model.boolean c goal
+    model.boolean c goal and term.all_quantifier_free (terms c goal refutation)
         and match run c goal [] refutation.steps
             Some (last :: _) -> last == []
             _                -> False
@@ -1971,7 +1972,16 @@ lemma all_defined c goal refutation m : c~Context, goal~Term, refutation~Refutat
     ensures forall t : t~Term, contains (terms c goal refutation) t implies model.has_value c m t
     proof
         have used_boolean c goal refutation t
+        have quantifier_free_member (terms c goal refutation) t
         have model.total_has_value c m t term.Bool
+
+# A term of a list without a `forall` in it has none.
+lemma quantifier_free_member ts t : ts~List Term, t~Term, term.all_quantifier_free ts, contains ts t
+    ensures term.quantifier_free t
+    proof
+        match ts
+            []        -> auto
+            u :: rest -> if u == t then auto else have quantifier_free_member rest t
 
 # `checks_sound` with its premises at all values (S-A): every function of
 # the model total (`model.gives` at every read), and the axioms, the

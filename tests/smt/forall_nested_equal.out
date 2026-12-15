@@ -1,0 +1,9 @@
+-- stdout
+(set-logic ALL)
+(declare-fun p (Int) Bool)
+(declare-const b Bool)
+(assert (= b (forall ((a Int) (c Int)) (=> (p a) (p c)))))
+(assert (not b))
+(check-sat)
+-- stderr
+-- exit 0

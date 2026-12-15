@@ -85,6 +85,7 @@ export enum Op
     Add
     Sub
     Neg
+    Abs
     Mul
     Div
     Mod
@@ -119,11 +120,20 @@ export enum Head
 # indices): binders bind left to right, so the last variable a `let`,
 # `forall` or definition binds is `Var 0`. A `let` binds all its names at
 # once; a `lambda` binds one variable and is an array from it.
+#
+# `All vars body patterns` is `forall vars, body` inside a formula, where a
+# `forall` isn't an `Axiom` of its own: under `not`, as `=>`'s premise, a
+# side of `=` or a part of a fact (`(=> (forall …) A)`, `(= A (forall
+# …))`). It is a `Bool`, true where `body` is true at every value of the
+# variables' sorts; `patterns` are only for E-matching, as an `Axiom`'s
+# are. Nothing here decides one: a model gives it no value
+# (`model.value`), and `solve` answers a problem holding one `Unknown`.
 export enum Term
-    Var i           : i~Nat
-    App head args   : head~Head, args~List Term
-    Let binds body  : binds~List (Name, Term), body~Term
-    Lam name s body : name~Name, s~Sort, body~Term
+    Var i                  : i~Nat
+    App head args          : head~Head, args~List Term
+    Let binds body         : binds~List (Name, Term), body~Term
+    Lam name s body        : name~Name, s~Sort, body~Term
+    All vars body patterns : vars~List (Name, Sort), body~Term, patterns~List (List Term)
 
 # What a walk of `t` costs (finding its sort, comparing it, hashing it,
 # adding it to an e-graph), for the solver's work: a unit per node, and
@@ -138,12 +148,24 @@ export fn size t -> n : t~Term, n~Nat
         App h args      -> 1 + head_size h + sizes args
         Let binds body  -> 1 + bound_sizes binds + size body
         Lam name s body -> 1 + len name + sort_size s + size body
+        All vs body ps  -> 1 + vars_size vs + size body + patterns_size ps
         Var _           -> 1
 
 export fn sizes ts -> n : ts~List Term, n~Nat
     match ts
         []        -> 0
         t :: rest -> size t + sizes rest
+
+fn patterns_size ps -> n : ps~List (List Term), n~Nat
+    match ps
+        []        -> 0
+        p :: rest -> 1 + sizes p + patterns_size rest
+
+# A binder list's names and sorts.
+fn vars_size vs -> n : vs~List (Name, Sort), n~Nat
+    match vs
+        []             -> 0
+        (x, s) :: rest -> len x + sort_size s + vars_size rest
 
 fn head_size h -> n : h~Head, n~Nat
     match h
@@ -463,6 +485,7 @@ export transparent fn prim_sort op found -> r : op~Op, found~List Sort, r~Option
         Div        -> int2 found Int
         Mod        -> int2 found Int
         Neg        -> if found == [Int] then Some Int else None
+        Abs        -> if found == [Int] then Some Int else None
         Lt         -> int2 found Bool
         Le         -> int2 found Bool
         Gt         -> int2 found Bool
@@ -527,6 +550,17 @@ export fn sort_of sig env t -> r : sig~Sig, env~List Sort, t~Term, r~Result Prob
                 check_sort sig 0 s
                 b <- sort_of sig (s :: env) body
                 Ok (Arr s b)
+        All vs body ps ->
+            do
+                check_sorts sig 0 (var_sorts vs)
+                let inner = binder_env vs ++ env
+                b <- sort_of sig inner body
+                if b != Bool
+                    Err (Expected Bool b)
+                else
+                    do
+                        check_patterns sig inner ps
+                        Ok Bool
 
 export fn sorts_of sig env ts -> r : sig~Sig, env~List Sort, ts~List Term, r~Result Problem (List Sort)
     match ts
@@ -594,6 +628,23 @@ export fn sorted sig env t -> r : sig~Sig, env~List Sort, t~Term, r~Sorted, r.so
                         Ok bs -> Sorted (Ok (Arr s bs)) (checking + b.cost)
                         Err e -> Sorted (Err e) (checking + b.cost)
                 Err e -> Sorted (Err e) checking
+        All vs body ps ->
+            let checking = 1 + vars_size vs
+            match check_sorts sig 0 (var_sorts vs)
+                Ok _  ->
+                    let inner = binder_env vs ++ env
+                    let b = sorted sig inner body
+                    match b.sort
+                        Ok bs ->
+                            if bs != Bool
+                                Sorted (Err (Expected Bool bs)) (checking + b.cost)
+                            else
+                                let p = sorted_patterns sig inner ps
+                                match p.ok
+                                    Ok _  -> Sorted (Ok Bool) (checking + b.cost + p.cost)
+                                    Err e -> Sorted (Err e) (checking + b.cost + p.cost)
+                        Err e -> Sorted (Err e) (checking + b.cost)
+                Err e -> Sorted (Err e) checking
 
 fn sorted_all sig env ts -> r : sig~Sig, env~List Sort, ts~List Term, r~SortedAll, r.sorts == sorts_of sig env ts
     match ts
@@ -607,6 +658,24 @@ fn sorted_all sig env ts -> r : sig~Sig, env~List Sort, ts~List Term, r~SortedAl
                         Ok ss -> SortedAll (Ok (s :: ss)) (a.cost + more.cost)
                         Err e -> SortedAll (Err e) (a.cost + more.cost)
                 Err e -> SortedAll (Err e) a.cost
+
+record Checked
+    ok~Result Problem Unit
+    cost~Nat
+
+fn sorted_patterns sig env ps -> r : sig~Sig, env~List Sort, ps~List (List Term), r~Checked, r.ok == check_patterns sig env ps
+    match ps
+        []        -> Checked (Ok ()) 0
+        p :: rest ->
+            if p == []
+                Checked (Err NoPattern) 1
+            else
+                let a = sorted_all sig env p
+                match a.sorts
+                    Ok _  ->
+                        let more = sorted_patterns sig env rest
+                        Checked more.ok (1 + a.cost + more.cost)
+                    Err e -> Checked (Err e) (1 + a.cost)
 
 fn sorted_binds sig env bs -> r : sig~Sig, env~List Sort, bs~List (Name, Term), r~SortedAll,
                                   r.sorts == bound_sorts sig env bs
@@ -1814,6 +1883,16 @@ lemma sort_of_grow sig a b c w env t s : sig~Sig, a~Array SortDecl, b~Array Data
                 match sort_of sig (v :: env) body
                     Ok bs -> have sort_of_grow sig a b c w (v :: env) body bs
                     Err _ -> auto
+            All vs body ps ->
+                let inner = binder_env vs ++ env
+                match (check_sorts sig 0 (var_sorts vs), sort_of sig inner body)
+                    (Ok _, Ok bs) ->
+                        have check_sorts_ok sig 0 (var_sorts vs)
+                        have sorts_ok_grow sig a b c w 0 (var_sorts vs)
+                        have sorts_ok_checked (grow sig a b c w) 0 (var_sorts vs)
+                        have sort_of_grow sig a b c w inner body bs
+                        have check_patterns_grow sig a b c w inner ps
+                    _             -> auto
 
 lemma sorts_of_grow sig a b c w env ts ss : sig~Sig, a~Array SortDecl, b~Array Datatype, c~Array FunDecl, w~Array Witness,
                                             env~List Sort, ts~List Term, ss~List Sort, sorts_of sig env ts == Ok ss
@@ -1827,6 +1906,28 @@ lemma sorts_of_grow sig a b c w env ts ss : sig~Sig, a~Array SortDecl, b~Array D
                         have sort_of_grow sig a b c w env t s
                         have sorts_of_grow sig a b c w env rest more
                     _               -> auto
+
+lemma check_patterns_grow sig a b c w env ps : sig~Sig, a~Array SortDecl, b~Array Datatype, c~Array FunDecl,
+                                               w~Array Witness, env~List Sort, ps~List (List Term),
+                                               check_patterns sig env ps == Ok ()
+    ensures check_patterns (grow sig a b c w) env ps == Ok ()
+    proof
+        match ps
+            []        -> auto
+            p :: rest ->
+                match sorts_of sig env p
+                    Ok ss ->
+                        have sorts_of_grow sig a b c w env p ss
+                        have check_patterns_grow sig a b c w env rest
+                    Err _ -> auto
+
+# `check_sorts` accepts the sorts `sorts_ok` says are sorts.
+lemma sorts_ok_checked sig np ss : sig~Sig, np~Nat, ss~List Sort, sorts_ok sig np ss
+    ensures check_sorts sig np ss == Ok ()
+    proof
+        match ss
+            []        -> auto
+            _ :: rest -> have sorts_ok_checked sig np rest
 
 lemma bound_grow sig a b c w env bs ss : sig~Sig, a~Array SortDecl, b~Array Datatype, c~Array FunDecl, w~Array Witness,
                                          env~List Sort, bs~List (Name, Term), ss~List Sort, bound_sorts sig env bs == Ok ss
@@ -2479,6 +2580,7 @@ export transparent fn scoped n t -> r : n~Nat, t~Term, r~Bool
         App _ args     -> all_scoped n args
         Let binds body -> binds_scoped n binds and scoped (n + len binds) body
         Lam _ _ body   -> scoped (n + 1) body
+        All vs body ps -> scoped (n + len vs) body and patterns_scoped (n + len vs) ps
 
 export transparent fn all_scoped n ts -> r : n~Nat, ts~List Term, r~Bool
     match ts
@@ -2516,6 +2618,7 @@ export transparent fn heads_ok sig t -> r : sig~Sig, t~Term, r~Bool
         App h args     -> head_ok sig h and all_heads_ok sig args
         Let binds body -> binds_heads_ok sig binds and heads_ok sig body
         Lam _ s body   -> sort_ok sig 0 s and heads_ok sig body
+        All vs body ps -> sorts_ok sig 0 (var_sorts vs) and heads_ok sig body and patterns_heads_ok sig ps
 
 export transparent fn all_heads_ok sig ts -> r : sig~Sig, ts~List Term, r~Bool
     match ts
@@ -2592,6 +2695,14 @@ lemma sort_of_heads sig env t s : sig~Sig, env~List Sort, t~Term, s~Sort, sort_o
                 match sort_of sig (v :: env) body
                     Ok b  -> have sort_of_heads sig (v :: env) body b
                     Err _ -> auto
+            All vs body ps ->
+                let inner = binder_env vs ++ env
+                match (check_sorts sig 0 (var_sorts vs), sort_of sig inner body)
+                    (Ok _, Ok bs) ->
+                        have check_sorts_ok sig 0 (var_sorts vs)
+                        have sort_of_heads sig inner body bs
+                        have check_patterns_ok sig inner ps
+                    _             -> auto
 
 lemma sorts_of_heads sig env ts ss : sig~Sig, env~List Sort, ts~List Term, ss~List Sort, sorts_of sig env ts == Ok ss
     ensures all_heads_ok sig ts
@@ -2639,6 +2750,15 @@ lemma sort_of_scoped sig env t s : sig~Sig, env~List Sort, t~Term, s~Sort, sort_
                 match sort_of sig (v :: env) body
                     Ok b  -> have sort_of_scoped sig (v :: env) body b
                     Err _ -> auto
+            All vs body ps ->
+                let inner = binder_env vs ++ env
+                match (check_sorts sig 0 (var_sorts vs), sort_of sig inner body)
+                    (Ok _, Ok bs) ->
+                        have binder_env_length vs
+                        have list.len_append (binder_env vs) env
+                        have sort_of_scoped sig inner body bs
+                        have check_patterns_scoped sig inner ps
+                    _             -> auto
 
 lemma sorts_of_scoped sig env ts ss : sig~Sig, env~List Sort, ts~List Term, ss~List Sort, sorts_of sig env ts == Ok ss
     ensures all_scoped (len env) ts
@@ -2726,6 +2846,10 @@ lemma heads_grow sig a b c w t : sig~Sig, a~Array SortDecl, b~Array Datatype, c~
             Lam _ v body   ->
                 have sort_ok_grow sig a b c w 0 v
                 have heads_grow sig a b c w body
+            All vs body ps ->
+                have sorts_ok_grow sig a b c w 0 (var_sorts vs)
+                have heads_grow sig a b c w body
+                have patterns_heads_grow sig a b c w ps
 
 lemma all_heads_grow sig a b c w ts : sig~Sig, a~Array SortDecl, b~Array Datatype, c~Array FunDecl, w~Array Witness, ts~List Term,
                                       all_heads_ok sig ts
@@ -2987,6 +3111,27 @@ export transparent fn funs_below n t -> r : n~Nat, t~Term, r~Bool
         App h args     -> head_below n h and all_funs_below n args
         Let binds body -> binds_funs_below n binds and funs_below n body
         Lam _ _ body   -> funs_below n body
+        All _ body ps  -> funs_below n body and patterns_funs_below n ps
+
+# Whether `t` has no `forall` (`All`) in it: such a term has a value in a
+# model that answers every read (`model.total_has_value`).
+export transparent fn quantifier_free t -> r : t~Term, r~Bool
+    match t
+        Var _          -> True
+        App _ args     -> all_quantifier_free args
+        Let binds body -> binds_quantifier_free binds and quantifier_free body
+        Lam _ _ body   -> quantifier_free body
+        All _ _ _      -> False
+
+export transparent fn all_quantifier_free ts -> r : ts~List Term, r~Bool
+    match ts
+        []        -> True
+        t :: rest -> quantifier_free t and all_quantifier_free rest
+
+export transparent fn binds_quantifier_free bs -> r : bs~List (Name, Term), r~Bool
+    match bs
+        []             -> True
+        (_, t) :: rest -> quantifier_free t and binds_quantifier_free rest
 
 export transparent fn head_below n h -> r : n~Nat, h~Head, r~Bool
     match h
@@ -2997,6 +3142,11 @@ export transparent fn all_funs_below n ts -> r : n~Nat, ts~List Term, r~Bool
     match ts
         []        -> True
         t :: rest -> funs_below n t and all_funs_below n rest
+
+export transparent fn patterns_funs_below n ps -> r : n~Nat, ps~List (List Term), r~Bool
+    match ps
+        []        -> True
+        p :: rest -> all_funs_below n p and patterns_funs_below n rest
 
 export transparent fn binds_funs_below n bs -> r : n~Nat, bs~List (Name, Term), r~Bool
     match bs
@@ -3020,6 +3170,18 @@ lemma heads_below sig n t : sig~Sig, n~Nat, len sig.funs <= n, t~Term, heads_ok 
                 have binds_heads_below sig n binds
                 have heads_below sig n body
             Lam _ _ body   -> have heads_below sig n body
+            All _ body ps  ->
+                have heads_below sig n body
+                have patterns_heads_below sig n ps
+
+lemma patterns_heads_below sig n ps : sig~Sig, n~Nat, len sig.funs <= n, ps~List (List Term), patterns_heads_ok sig ps
+    ensures patterns_funs_below n ps
+    proof
+        match ps
+            []        -> auto
+            p :: rest ->
+                have all_heads_below sig n p
+                have patterns_heads_below sig n rest
 
 lemma all_heads_below sig n ts : sig~Sig, n~Nat, len sig.funs <= n, ts~List Term, all_heads_ok sig ts
     ensures all_funs_below n ts
@@ -3585,6 +3747,7 @@ export lemma sort_of_ok c env t s : c~Context, env~List Sort, t~Term, s~Sort, so
                 match sort_of sig (v :: env) body
                     Ok b  -> have sort_of_ok c (v :: env) body b
                     Err _ -> auto
+            All _ _ _      -> auto
 
 export lemma sorts_of_ok c env ts ss : c~Context, env~List Sort, ts~List Term, ss~List Sort, sorts_ok (signature c) 0 env,
                                        sorts_of (signature c) env ts == Ok ss

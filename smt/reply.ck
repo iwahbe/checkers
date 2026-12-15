@@ -14,7 +14,7 @@ module reply
 import smtlib (Query, Opt, Atom, SExpr, Node, Leaf, Symbol)
 import term
 import std.string
-import solve (Limits, OutOfWork, Unsupported, Incomplete, Proved, Refuted, GaveUp)
+import solve (Limits, OutOfWork, Unsupported, Quantified, Incomplete, Proved, Refuted, GaveUp)
 
 # Why we give up on a query: `smt.solve`'s reason.
 export type Reason = g~solve.GiveUp
@@ -30,6 +30,7 @@ export fn reason why -> r : why~Reason, r~Bytes
     match why
         OutOfWork        -> b"out of work"
         Unsupported what -> b"unsupported: " ++ string.bytes what
+        Quantified       -> b"unsupported: a `forall` inside a formula (under `not`, as a premise of `=>`, or a side of `=`): nothing here decides whether one holds"
         Incomplete       ->
             b"the Boolean structure has a satisfying assignment that no check rules out (not a model): the equalities the atoms have outside a `let` or a `lambda` (of `Bool`s too) and congruence, with that two predicates in one class (applications of a function, a selector or a tester, `select` or `seq.nth`) have one value, but not that an atom's value puts it in one class with `true` or `false` (where `p` is true, `(f p)` isn't `(f true)`); the datatype steps, without that some tester holds or acyclicity; sequences' lengths (none negative, a unit's 1, a concatenation's its parts' sum) of each sequence `s` whose `(seq.len s)` the atoms have outside a `let` or a `lambda`, of `s`'s parts, and of the units and concatenations the e-graph makes equal to `s` or to one of its parts, but not that the empty sequence's is 0, nor that sequences with the same contents are equal, nor anything of `seq.nth` but that two `Bool` ones in one class have one value, and, for each `(seq.nth s i)` the atoms have outside a `let` or a `lambda`, that it is `x` where `s`'s class has a unit `(seq.unit x)` and `i`'s class the numeral 0, and that it is `(seq.nth x_0 i)` where `s`'s class has a concatenation whose first part is `x_0` and `i` is from 0 to below `x_0`'s length, but where an element is a `Bool` that is a connective or a constant (`(seq.unit (and p q))`, `(seq.unit true)`), only that equality, nothing of its parts or its value, nor anything of `seq.extract`; `div` and `mod` by a nonzero numeral `k` (the remainder from 0 to `|k| - 1`, and `k` times the quotient plus it the dividend), and `mod` by any other term `k` (at least 0 and below `|k|` where `k` isn't 0, but nothing of `div` by it), where the atoms have them outside a `let` or a `lambda`; an `ite` term that isn't a `Bool`, the branch its condition picks, where the atoms have it outside a `let` or a `lambda`; and rational combinations of the comparisons, with `<` as `<= -1` and equalities given to arithmetic, and taken from it only between the arguments at one position of two applications of one function, constructor, selector, tester or constant array (or an operation other than `+`, `-`, a comparison, `=`, a connective, `ite` and a product arithmetic sees as a constant times a sum), in different classes, where at every position at which the two differ, the difference of the arguments, its terms summed by class, is the constant 0 or every class whose sum isn't 0 has a term of a comparison given to arithmetic, and a product of two terms, neither a constant, an opaque term but for that it isn't negative where both factors are at least 0 or both at most 0, that it isn't positive where one is at least 0 and the other at most 0, and that it is at least either factor where the other is at least 1 and that one isn't negative, where the atoms have it outside a `let` or a `lambda` (not that it is positive or negative where its factors' signs say so, nor that it isn't 0 where neither factor is, nor its value where the factors' are known, nor that `(* x y)` is `(* y x)`)"
 
@@ -38,6 +39,7 @@ export fn key why -> r : why~Reason, r~String
     match why
         OutOfWork     -> "out-of-work"
         Unsupported _ -> "unsupported"
+        Quantified    -> "unsupported"
         Incomplete    -> "incomplete"
 
 # The work `solve` may do on one query (`solve.Limits`' units).

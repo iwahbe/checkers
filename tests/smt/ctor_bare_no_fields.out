@@ -1,4 +1,9 @@
 -- stdout
-(error "line 4 column 14: write `bottom` as `(as bottom SORT)`: its datatype has parameters")
+(set-logic ALL)
+(declare-datatypes ((Stack 1)) ((par (T) ((bottom) (onto (top T) (below (Stack T)))))))
+(declare-const s (Stack Int))
+(assert (= s (as bottom (Stack Int))))
+(assert (not (= (as bottom (Stack Int)) s)))
+(check-sat)
 -- stderr
--- exit 1
+-- exit 0

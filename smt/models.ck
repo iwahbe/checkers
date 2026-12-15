@@ -75,7 +75,7 @@ import std.bytes
 import std.collection.list
 import smtlib (Query, SExpr, Leaf, Node, Symbol)
 import term (Name, Context, Command, DefineFuns, Def, Axiom, Head, Fun, Prim, Sel, ConstArr, Div, Mod, SeqNth, Select, Store, MapAdd, Recursive, Plain, App)
-import model (Value, Truth, Unknown, NotGiven, LambdaNotGiven, OutOfFuel, NotTerminating, WrongSort, IllSorted)
+import model (Value, Truth, Unknown, NotGiven, LambdaNotGiven, Quantified, OutOfFuel, NotTerminating, WrongSort, IllSorted)
 import answer (Verdict, Sat, Unsat, GaveUp, Other)
 import z3model
 import printed
@@ -151,6 +151,7 @@ fn reason c u kind -> r : c~Context, u~Unknown, kind~Bool, r~Bytes
         NotGiven (ConstArr _)  -> printed.NO_NORMAL_FORM
         NotGiven _             -> b"something Z3 didn't print"
         LambdaNotGiven         -> b"a `lambda`, which has no normal form"
+        Quantified             -> b"a `forall` inside a formula, which evaluation doesn't decide"
         OutOfFuel              -> b"evaluation needed more levels than it may go down"
         NotTerminating         -> b"a definition, not taken as terminating (`--terminating` takes it so)"
         WrongSort              -> b"a value Z3 printed isn't of its term's sort"

@@ -1,0 +1,4 @@
+-- stdout
+unknown: unsupported: a `forall` inside a formula (under `not`, as a premise of `=>`, or a side of `=`): nothing here decides whether one holds
+-- stderr
+-- exit 0
