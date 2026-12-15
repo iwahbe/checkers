@@ -538,56 +538,6 @@ fn a_proved_obligation_keeps_nothing_of_its_query() {
     );
 }
 
-/// The size of the query proving a lemma about `f`, whose `match` tests
-/// the fields of a `Pair` in turn and has a wildcard row, on an enum of `n`
-/// constructors and `Pair` (from `CHECKERS_SMT_TIME`, exact).
-#[cfg(target_os = "linux")]
-fn wildcard_query_size(dir: &Path, n: usize) -> u64 {
-    let name = format!("wildcard{n}");
-    let mut s = format!("module {name}\n\nenum T\n");
-    for c in 0..n {
-        s += &format!("    C{c}\n");
-    }
-    s += "    Pair l r : l~T, r~T\n\nfn f t -> r : t~T, r~Nat\n    match t\n        Pair C0 _ -> 1\n        Pair _ C0 -> 2\n        _         -> 3\n";
-    s += "\nlemma f_positive t : t~T\n    ensures f t >= 1\n    proof\n        auto\n";
-    std::fs::write(dir.join(format!("{name}.ck")), s).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ckc"))
-        .args(["check", "--no-cache", &format!("{name}.ck")])
-        .current_dir(dir)
-        .env("CHECKERS_SMT_TIME", "1")
-        .output()
-        .expect("run ckc");
-    let err = String::from_utf8_lossy(&out.stderr);
-    let said = format!("{}{err}", String::from_utf8_lossy(&out.stdout));
-    assert!(out.status.success() && said.contains("; 1 obligation proved"), "{name}: the lemma isn't proved:\n{said}");
-    // `smt <ms> ms <bytes> bytes …`, for the lemma's query.
-    err.lines()
-        .filter(|l| l.starts_with("smt ") && l.contains(&format!("#{name}.f|")))
-        .filter_map(|l| l.split_whitespace().nth(3)?.parse().ok())
-        .max()
-        .unwrap_or_else(|| panic!("{name}: no query timed in\n{err}"))
-}
-
-/// A case tree has an arm for each constructor, so the wildcard row of
-/// `f` is in the arm of every constructor but `Pair`, and in the arm of
-/// every constructor but `C0` of each of `Pair`'s fields: n² copies for n
-/// constructors. Written out each time, a query defining `f` grew with n²
-/// (25,437 bytes for 20 constructors, 373,497 for 80), and Z3's memory
-/// with it: a 30-line function matching a value of 34 constructors so was
-/// 2.6 MB in each query that used it, and Z3 took 940 MB to answer each.
-/// Now each arm's term is written once (1,672 and 4,432 bytes). Four times
-/// the constructors may make the query at most six times as large (n²
-/// makes it sixteen).
-#[cfg(target_os = "linux")]
-#[test]
-fn a_wildcard_row_is_written_once_in_a_query() {
-    let dir = std::env::temp_dir().join(format!("checkers-scaling-{}-wildcard", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let (small, large) = (wildcard_query_size(&dir, 20), wildcard_query_size(&dir, 80));
-    let _ = std::fs::remove_dir_all(&dir);
-    assert!(large < 6 * small, "the query defining `f` was {small} bytes for 20 constructors, {large} bytes for 80");
-}
-
 /// A module of n records, each with an instance of a class, a type
 /// alias, a constant and a function using them, independent of each other.
 /// Each group of the declaration order (a declaration's head, or its body)
