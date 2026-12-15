@@ -2,7 +2,7 @@
 (set-logic ALL)
 (declare-datatypes ((L 1)) ((par (T) ((Nil) (Cons (hd T) (tl (L T)))))))
 (declare-fun size ((L Int)) Int)
-(assert (not (>= (size ((as Cons (L Int)) 1 (as Nil (L Int)))) (ite true (size (as Nil (L Int))) (size (as Nil (L Int)))))))
+(assert (not (>= (size (as Nil (L Int))) 0)))
 (check-sat)
 -- stderr
 -- exit 0

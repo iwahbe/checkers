@@ -16,7 +16,7 @@ import std.collection.list
 import smtlib (Query)
 import term (Term, Context, App, Boolean, Let, Var, Fun)
 import cert (Step, Linear, Cong, LenConcat)
-import solve (Limits, Proved, GaveUp, Incomplete, OutOfWork, Valid)
+import solve (Limits, Proved, GaveUp, Incomplete, OutOfWork, Valid, Quantified)
 
 fn query src -> q : src~Bytes, q~Option Query
     match smtlib.parse src
@@ -123,6 +123,15 @@ fn worked src work -> n : src~Bytes, work~Nat, n~Nat
     (solve.solve (solve.prepare (context src)) (goal src) (Limits work)).work
 
 check solved DOUBLED 100000 == Proved
+# A `forall` inside a formula in the goal, a fact or a definition's body:
+# `Unknown Quantified`, whatever else would prove the goal.
+let NESTED_ALL = b"(forall ((x Int)) (= x x))"
+let ALL_IN_GOAL = b"(set-logic ALL)(declare-const q Bool)(assert q)(assert (not (or q " ++ NESTED_ALL ++ b")))(check-sat)"
+let ALL_IN_FACT = b"(set-logic ALL)(declare-const q Bool)(assert q)(assert (or q " ++ NESTED_ALL ++ b"))(assert (not q))(check-sat)"
+let ALL_IN_DEF = b"(set-logic ALL)(declare-const q Bool)(define-fun d () Bool " ++ NESTED_ALL ++ b")(assert q)(assert (not q))(check-sat)"
+check solved ALL_IN_GOAL 100000 == GaveUp Quantified
+check solved ALL_IN_FACT 100000 == GaveUp Quantified
+check solved ALL_IN_DEF 100000 == GaveUp Quantified
 check solved DOUBLED (worked DOUBLED 100000 - 1) == GaveUp OutOfWork
 # The rounds spend work: the transitivity case runs out with too little.
 check solved (euf b"(assert (= a b))(assert (= b c))" b"(= a c)") 30 == GaveUp OutOfWork

@@ -35,7 +35,9 @@
 # false, whatever the others are, and true only if all are true; `or`
 # dually; `=>` is `(not a) or b`. This is exact: every term has a value in
 # every structure, so a conjunction with a false argument is false whatever
-# the unknown arguments' values are. `ite` evaluates its condition, then
+# the unknown arguments' values are. A `forall` inside a formula
+# (`term.All`) has a truth value in every structure too, but evaluation
+# never decides one (`Quantified`), so it is always unknown here. `ite` evaluates its condition, then
 # only the branch it chooses. So a definite answer depends only on the
 # parts it evaluated: an argument it didn't need may be unknown, or even a
 # value of the wrong sort from the model, and the answer stands, because
@@ -97,7 +99,9 @@
 # datatype, which may be finite. A `lambda` has none (`LambdaNotGiven`),
 # and nor has an array Z3 prints as a function over a range. So `refutes`
 # is false for a context or goal with a `lambda` anywhere in it, reached or
-# not, and for one with a store at an `Opaque` index sort in a definition
+# not (`without_lambda`), for one with a `forall` inside a formula
+# (`without_forall`: `term.All`, which evaluation never decides), and for
+# one with a store at an `Opaque` index sort in a definition
 # (`defs_store_normal`), a fact or the goal (`buildable`), reached or not.
 # (`refutes` also refuses a definition that computes with an array,
 # `defs_array_free`, whatever its index sort; the reason is not a normal
@@ -116,7 +120,9 @@
 #   facts; the axioms and definitions' equations, `holds_at`; `arrays_ok`
 #   with `arrays_total` but `lambda`'s; every function of the model total)
 #   only at the values of the finite set of terms the certificate uses:
-#   every satisfiable context has such a model, so it is never vacuous. The
+#   every satisfiable context has such a model, so it is never vacuous for
+#   a context `cert.checks` accepts, none of which has a `forall` inside a
+#   formula (`term.All`, which no model gives a value). The
 #   second, a corollary in one step, asks them at all values. Either way the
 #   conclusion is that the goal `holds`.
 # - Monotonicity: a definite answer in a model is the answer in every model
@@ -198,7 +204,10 @@
 # every `Model` …"; that means "in every interpretation of the context"
 # because each interpretation 𝔄 that satisfies the context, among the
 # structures whose arrays include every `lambda`'s (above), gives a `Model`
-# that satisfies the premises and evaluates the goal as 𝔄 does. 𝔄 is a
+# that satisfies the premises and evaluates the goal as 𝔄 does. That is
+# for a context without a `forall` inside a formula (`term.All`): one with
+# an `All` in a fact has no `Model` whose facts hold, as evaluation never
+# decides one, and `cert.checks` accepts nothing for it. 𝔄 is a
 # mathematical object, not a Checkers value, so this is an argument, not a
 # lemma; each step below is mathematics outside Checkers. What a `Model`
 # holds, against SMT-LIB 2.6 (§5.3, Definitions 6 and 8, pp. 76–77):
@@ -223,8 +232,9 @@
 #   `define-funs-rec`, so every solution is a `Model`'s.
 #
 # Toward the converse, a lemma: in a `Model` that answers every question
-# (`gives`, `arrays_total_at`), every closed term of the context has a value
-# of its sort (`total_has_value`). That alone doesn't make the model an
+# (`gives`, `arrays_total_at`), every closed term of the context without a
+# `forall` inside it (`term.quantifier_free`) has a value of its sort
+# (`total_has_value`); a `forall` inside a formula never has one. That alone doesn't make the model an
 # interpretation: the array laws (`arrays_ok_at`) and the definitions'
 # equations (`definition_axiom`) are premises of their own.
 #
@@ -1765,43 +1775,15 @@ fn all_marked ds -> r : ds~List (Nat, Def), r~Bool
         []             -> True
         (_, d) :: rest -> unfolds d and all_marked rest
 
-# Whether `t` has no `lambda` in it, and no `forall` (which has no value).
+# Whether `t` has no `lambda` in it (a `forall` inside a formula is a
+# separate question: `term.quantifier_free`).
 export fn lambda_free t -> r : t~Term, r~Bool
     match t
         Var _          -> True
         App _ args     -> all_lambda_free args
         Let binds body -> binds_lambda_free binds and lambda_free body
         Lam _ _ _      -> False
-        All _ _ _      -> False
-
-# A term without a `lambda` or `forall` is without a `forall`.
-lemma lambda_free_quantifier_free t : t~Term, lambda_free t
-    ensures term.quantifier_free t
-    proof
-        match t
-            App _ args     -> have all_lambda_free_quantifier_free args
-            Let binds body ->
-                have binds_lambda_free_quantifier_free binds
-                have lambda_free_quantifier_free body
-            _              -> auto
-
-lemma all_lambda_free_quantifier_free ts : ts~List Term, all_lambda_free ts
-    ensures term.all_quantifier_free ts
-    proof
-        match ts
-            []        -> auto
-            t :: rest ->
-                have lambda_free_quantifier_free t
-                have all_lambda_free_quantifier_free rest
-
-lemma binds_lambda_free_quantifier_free bs : bs~List (Name, Term), binds_lambda_free bs
-    ensures term.binds_quantifier_free bs
-    proof
-        match bs
-            []             -> auto
-            (_, t) :: rest ->
-                have lambda_free_quantifier_free t
-                have binds_lambda_free_quantifier_free rest
+        All _ body _   -> lambda_free body
 
 fn all_lambda_free ts -> r : ts~List Term, r~Bool
     match ts
@@ -1822,6 +1804,23 @@ fn defs_lambda_free ds -> r : ds~List (Nat, Def), r~Bool
 export fn without_lambda c goal -> r : c~Context, goal~Term, r~Bool
     lambda_free goal and all_lambda_free (term.facts c) and defs_lambda_free (term.defs c)
 
+# Whether no fact or definition of `c`, nor `goal`, has a `forall` inside a
+# formula (`term.All`), which no model gives a value.
+export fn without_forall c goal -> r : c~Context, goal~Term, r~Bool
+    term.quantifier_free goal and term.all_quantifier_free (term.facts c) and defs_forall_free (term.defs c)
+
+fn defs_forall_free ds -> r : ds~List (Nat, Def), r~Bool
+    match ds
+        []             -> True
+        (_, d) :: rest -> term.quantifier_free d.body and defs_forall_free rest
+
+lemma defs_forall_free_listed ds n d : ds~List (Nat, Def), n~Nat, d~Def, defs_forall_free ds, contains ds (n, d)
+    ensures term.quantifier_free d.body
+    proof
+        match ds
+            []        -> auto
+            _ :: rest -> if list.head ds == Some (n, d) then auto else have defs_forall_free_listed rest n d
+
 # Whether `m` is a counterexample to `goal` in `c`. It asks that:
 #
 # - `goal` is a closed `Bool` term of `c` (`term.fact_ok`), and `c` has no
@@ -1829,7 +1828,8 @@ export fn without_lambda c goal -> r : c~Context, goal~Term, r~Bool
 # - every recursive definition is marked terminating (`Def.terminates`,
 #   which only the caller sets: `models --terminating` does, on its user's
 #   word); a `define-fun` needs no mark (`unfolds`);
-# - no fact, definition or the goal has a `lambda` in it;
+# - no fact, definition or the goal has a `lambda` in it, nor a `forall`
+#   inside a formula (`without_forall`: `term.All` has no value);
 # - no definition stores into an array whose index sort the normal forms
 #   can't store at (`defs_store_normal`), and every fact and the goal can be
 #   evaluated in the normal forms (`buildable`: the same test);
@@ -1861,8 +1861,8 @@ export fn without_lambda c goal -> r : c~Context, goal~Term, r~Bool
 # normal forms, and the `Invalid` theorem's model would not satisfy it.
 export fn refutes c goal m -> r : c~Context, goal~Term, m~Model, r~Bool
     let n = normal_arrays (term.signature c) m
-    term.fact_ok c goal and term.axioms c == [] and defs_run c and without_lambda c goal and defs_store_normal c m
-        and defs_array_free c
+    term.fact_ok c goal and term.axioms c == [] and defs_run c and without_lambda c goal and without_forall c goal
+        and defs_store_normal c m and defs_array_free c
         and buildable c m goal and all_buildable c m (term.facts c) and facts_hold_unfolding c n (term.facts c)
         and eval_unfolding c n goal == Ok (Truth False)
 
@@ -1870,7 +1870,7 @@ export fn refutes c goal m -> r : c~Context, goal~Term, m~Model, r~Bool
 # is a closed `Bool` term, `c` has no axioms, and the goal and every fact
 # can be built (`buildable`) and, unfolding in `normal_arrays` of `m`,
 # every fact is true and the goal false. It is one direction: these don't
-# give `refutes`, which also asks `defs_run`, `without_lambda`,
+# give `refutes`, which also asks `defs_run`, `without_lambda`, `without_forall`,
 # `defs_store_normal` and `defs_array_free`, and this lemma doesn't state
 # them.
 export lemma refutes_is c goal m : c~Context, goal~Term, m~Model, refutes c goal m
@@ -2063,13 +2063,15 @@ fn ctors_field_sorts args cs -> r : args~List Sort, cs~List Ctor, r~List Sort
         []        -> []
         c :: rest -> list.map (\f -> term.instantiate args f.sort) c.fields ++ ctors_field_sorts args rest
 
-# Whether every array `t` builds has a normal form for `m`'s domains:
-# `t` has no `lambda` (`lambda_free`), and every store in it is into an
-# array of a storable sort. That is `defs_store_normal`'s test of a
-# definition's body (`stores_normal`), here at a closed term. Other modules
-# test it; they don't prove it, because it is sealed over private functions.
+# Whether `t` can be evaluated in the normal forms for `m`'s domains: it
+# has no `lambda` (`lambda_free`), no `forall` inside a formula
+# (`term.quantifier_free`, which evaluation never decides), and every store
+# in it is into an array of a storable sort. That is `defs_store_normal`'s
+# test of a definition's body (`stores_normal`), here at a closed term.
+# Other modules test it; they don't prove it, because it is sealed over
+# private functions.
 export fn buildable c m t -> r : c~Context, m~Model, t~Term, r~Bool
-    lambda_free t and stores_normal (term.signature c) m.domain [] t
+    lambda_free t and term.quantifier_free t and stores_normal (term.signature c) m.domain [] t
 
 # Whether each of `ts` is `buildable`.
 fn all_buildable c m ts -> r : c~Context, m~Model, ts~List Term, r~Bool
@@ -2289,7 +2291,10 @@ export fn sum_law c m s a b i -> r : c~Context, m~Model, s~Sort, a~Nat, b~Nat, i
         _         -> True
 
 # A `lambda` is, at every index `i`, its body with the variable at `i`,
-# wherever the body has a value there.
+# wherever the body has a value there. A body with a `forall` inside a
+# formula (`term.All`) has none where it is reached, so this asks nothing
+# of such a `lambda`'s array: the model may name any array for it. No
+# context `cert.checks` accepts has one (`term.context_quantifier_free`).
 export fn lambda_law c m s env senv xs body i -> r : c~Context, m~Model, s~Sort, env~List Value, senv~List Sort,
                                                      xs~Sort, body~Term, i~Value, r~Bool
     if lambda_sorted c m s env senv xs body and of_sort c m xs i
@@ -8129,7 +8134,6 @@ export lemma completed_has_value c m fuel_of t s : c~Context, m~Model, fuel_of~(
         have completed_total_all c m fuel_of
         have completed_arrays c m fuel_of
         have completed_stores c m fuel_of
-        have lambda_free_quantifier_free t
         have value_total (level AsGiven c cm cm.fuel) True c cm [] [] t s
         have eval c cm t == value (level AsGiven c cm cm.fuel) AsGiven c cm [] [] t
 
@@ -8812,6 +8816,7 @@ lemma body_total c m fuel_of d vs : c~Context, m~Model, fuel_of~(Nat -> List Val
                                                  values_of_sorts c (completed_base c m) (term.var_sorts d2.params) ws,
                                                  unfolds_within c m n2 ws (fuel_of n2 ws)),
                                     values_of_sorts c (completed c m fuel_of) (term.var_sorts d.params) vs, lambda_free d.body,
+                                    term.quantifier_free d.body,
                                     stores_normal (term.signature c) m.domain (term.binder_env d.params) d.body,
                                     term.sort_of (term.signature c) (term.binder_env d.params) d.body == Ok d.result,
                                     term.sorts_ok (term.signature c) 0 (term.binder_env d.params)
@@ -8825,7 +8830,6 @@ lemma body_total c m fuel_of d vs : c~Context, m~Model, fuel_of~(Nat -> List Val
         have completed_array_in c m fuel_of
         have completed_base_is c m Bool 0 0 (Truth True) (Truth True) (Truth True) (Truth True) [] [] Bool d.body
         have results_bound c cm d vs
-        have lambda_free_quantifier_free d.body
         have value_total (level AsGiven c cm cm.fuel) True c cm (list.reverse (list.map (\v -> Ok v) vs)) (term.binder_env d.params) d.body d.result
 
 # An equation whose two sides are one value is true.
@@ -8870,6 +8874,7 @@ export lemma completed_defines c m fuel_of goal n d vs : c~Context, m~Model, fue
             have list.append_nil e
             have args_bound c cm d vs
             have defs_lambda_free_listed (term.defs c) n d
+            have defs_forall_free_listed (term.defs c) n d
             have defs_stores_listed sig m.domain (term.defs c) n d
             have completed_def_answer c m fuel_of n d vs
             match unfolded c m n vs (fuel_of n vs)

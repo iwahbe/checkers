@@ -3133,6 +3133,30 @@ export transparent fn binds_quantifier_free bs -> r : bs~List (Name, Term), r~Bo
         []             -> True
         (_, t) :: rest -> quantifier_free t and binds_quantifier_free rest
 
+export transparent fn patterns_quantifier_free ps -> r : ps~List (List Term), r~Bool
+    match ps
+        []        -> True
+        p :: rest -> all_quantifier_free p and patterns_quantifier_free rest
+
+# Whether no command of `c` has a `forall` inside a formula (`All`): not a
+# fact, an axiom's body or patterns, nor a definition's body.
+export transparent fn context_quantifier_free c -> r : c~Context, r~Bool
+    commands_quantifier_free c.commands
+
+export transparent fn commands_quantifier_free cs -> r : cs~List Command, r~Bool
+    match cs
+        []                      -> True
+        Assert t _ :: rest      -> quantifier_free t and commands_quantifier_free rest
+        Assume a _ :: rest      ->
+            quantifier_free a.body and patterns_quantifier_free a.patterns and commands_quantifier_free rest
+        DefineFuns _ ds :: rest -> defs_quantifier_free ds and commands_quantifier_free rest
+        _ :: rest               -> commands_quantifier_free rest
+
+export transparent fn defs_quantifier_free ds -> r : ds~List Def, r~Bool
+    match ds
+        []        -> True
+        d :: rest -> quantifier_free d.body and defs_quantifier_free rest
+
 export transparent fn head_below n h -> r : n~Nat, h~Head, r~Bool
     match h
         Fun f -> f < n

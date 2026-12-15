@@ -271,12 +271,13 @@ fn check_with terminating q make printed_own why -> o : terminating~Bool, q~Quer
                                     let stores = not lambda and stores_refused c m q.goal
                                     Holds (term.defs c != []) lambda stores (not lambda and not stores and not (model.defs_array_free c))
                         # `refutes` takes a model where every assertion holds, unless
-                        # there is a `lambda`, an unmarked definition, a store the
+                        # there is a `lambda`, a `forall` inside a formula (which can
+                        # hold only where it isn't reached), an unmarked definition, a store the
                         # normal forms have no store for, in a definition, a fact or
                         # the goal, or a definition that computes with an array.
                         let refutable =
                             match verdict
-                                Holds _ False False False -> model.defs_run c
+                                Holds _ False False False -> model.defs_run c and model.without_forall c q.goal
                                 _                         -> False
                         if refutable != model.refutes c q.goal m then Disagrees else verdict
 
@@ -703,8 +704,9 @@ fn name_of sig f -> r : sig~term.Sig, f~Nat, r~Bytes
 
 # Whether `refutes` refuses for a store the normal forms can't make: in a
 # definition (`model.defs_store_normal`), a fact or the goal
-# (`model.buildable`). `buildable` refuses a `lambda` too, so this says
-# something about stores only where there is none.
+# (`model.buildable`). `buildable` refuses a `lambda` and a `forall` inside
+# a formula too, so this says something about stores only where there is
+# neither (`refutes_text` asks about both first).
 fn stores_refused c m goal -> r : c~Context, m~model.Model, goal~term.Term, r~Bool
     not (model.defs_store_normal c m and model.buildable c m goal and list.all (\t -> model.buildable c m t) (term.facts c))
 
@@ -726,6 +728,8 @@ fn refutes_text c goal m -> r : c~Context, goal~term.Term, m~model.Model, r~Byte
         b"no (a `forall`)"
     else if not (model.without_lambda c goal)
         b"no (a `lambda`)"
+    else if not (model.without_forall c goal)
+        b"no (a `forall` inside a formula)"
     else if not (model.defs_run c)
         b"no (recursive definitions not taken as terminating)"
     else if stores_refused c m goal

@@ -123,6 +123,16 @@ check model.eval (context X) X_IS_3 (App (Prim term.Mul) [XT, XT]) == Ok (Intege
 check model.eval (context X) X_IS_3 (App (Prim term.Le) [XT, App (Num 3) []]) == Ok (Truth True)
 check model.eval (context X) X_IS_3 (App (Prim term.Gt) [XT, App (Num 3) []]) == Ok (Truth False)
 check model.eval (context X) X_IS_3 (App (Prim term.Ge) [XT, App (Num 4) []]) == Ok (Truth False)
+# `abs` at a negative, zero and a positive integer.
+check model.eval (context X) X_IS_3 (App (Prim term.Abs) [App (Prim term.Neg) [XT]]) == Ok (Integer 3)
+check model.eval (context X) X_IS_3 (App (Prim term.Abs) [App (Num 0) []]) == Ok (Integer 0)
+check model.eval (context X) X_IS_3 (App (Prim term.Abs) [XT]) == Ok (Integer 3)
+# A `forall` inside a formula has no value; `or` with a true part holds
+# without it, as Kleene's connectives do.
+let ALL_Y = term.All [(b"y", term.Int)] (App (Prim term.Ge) [Var 0, XT]) []
+check model.eval (context X) X_IS_3 ALL_Y == Err model.Quantified
+check model.eval (context X) X_IS_3 (App (Prim term.Or) [App (Boolean True) [], ALL_Y]) == Ok (Truth True)
+check model.eval (context X) X_IS_3 (App (Prim term.And) [App (Boolean True) [], ALL_Y]) == Err model.Quantified
 # `(+ true 1)` isn't a term of any sort: it has no value, so `int_meaning`
 # says nothing of it.
 check model.eval (context X) X_IS_3 (App (Prim term.Add) [App (Boolean True) [], App (Num 1) []]) == Err IllSorted

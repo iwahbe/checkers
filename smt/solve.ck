@@ -73,10 +73,11 @@ export enum GiveUp
     OutOfWork
     # The query needs something it doesn't do, named by `what`.
     Unsupported what : what~String
-    # The problem holds a `forall` inside a formula (`term.All`), which no
-    # model gives a value (`model.value`): `cert.checks` could accept a
-    # refutation that holds of no model, and the search, which would take
-    # one for an atom, knows nothing of its parts.
+    # The problem holds a `forall` inside a formula (`term.All`), in the
+    # goal, a fact, an axiom or a definition's body: no model gives one a
+    # value (`model.value`), so `cert.checks` accepts no refutation of such
+    # a problem, and the search, which would take one for an atom, knows
+    # nothing of its parts.
     Quantified
     # Nothing left to try: the search found an assignment of true and false
     # to the atoms that satisfies every clause it has (the Boolean structure
@@ -749,7 +750,9 @@ fn satisfies values clauses -> r : values~Array Bool, clauses~List (List Nat), r
 
 # The clauses `solve` searches for `goal` under `p`: over atoms numbered
 # from 0, atom `v` true the literal `2 v` and false `2 v + 1` (`smt.cdcl`'s);
-# none if `lim` runs out before they are made. These are the first round's
+# `OutOfWork` if `lim` runs out before they are made, and `Quantified` for a
+# problem holding a `forall` inside a formula, for which `solve` searches
+# nothing (looking for one is charged first, as in `solve`). These are the first round's
 # clauses, the Boolean structure's, before equality adds any. For measuring
 # the search against another SAT solver: `solve` should refute the goal
 # when these can't all be satisfied, unless it runs out of work, and may
@@ -762,13 +765,20 @@ export record Clauses
     atoms~Nat
     clauses~List (List Nat)
 
-export fn clauses_of p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Option Clauses
-    let made = gather p.context goal lim.work
-    if not made.done
-        None
+export fn clauses_of p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Result GiveUp Clauses
+    let c = p.context
+    let looked = quantified_defs (term.defs c) lim.work (quantified_axioms (term.axioms c) lim.work (quantified_in (goal :: term.facts c) lim.work))
+    if not looked.done
+        Err OutOfWork
+    else if looked.found
+        Err Quantified
     else
-        let numbered = numbered_clauses p.context made.inputs made.left
-        if numbered.done then Some (Clauses numbered.atoms.count (list.reverse numbered.backwards)) else None
+        let made = gather c goal looked.left
+        if not made.done
+            Err OutOfWork
+        else
+            let numbered = numbered_clauses c made.inputs made.left
+            if numbered.done then Ok (Clauses numbered.atoms.count (list.reverse numbered.backwards)) else Err OutOfWork
 
 # ── The clauses ──────────────────────────────────────────────────────────────
 
@@ -5223,8 +5233,10 @@ let CARRYING = Limits 100000
 fn carried_in c goal prev -> r : c~Context, goal~Term, prev~List Nat, r~Outcome c goal CARRYING
     let looked = quantified_defs (term.defs c) CARRYING.work (quantified_axioms (term.axioms c) CARRYING.work (quantified_in (goal :: term.facts c) CARRYING.work))
     let made = gather c goal looked.left
-    if not made.done
+    if not looked.done or not made.done
         Outcome (Unknown OutOfWork None) 0 0 0
+    else if looked.found
+        Outcome (Unknown Quantified None) 0 0 0
     else
         let lits = lits_in made.inputs 0
         let walk = Walk True 0 None [] (atoms_for 0)

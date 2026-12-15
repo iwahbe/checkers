@@ -1,4 +1,4 @@
 -- stdout
-unknown: unsupported: a `forall` inside a formula (under `not`, as a premise of `=>`, or a side of `=`): nothing here decides whether one holds
+unknown: unsupported: a `forall` inside a formula, anywhere but at the top of an assertion or under its `=>`s and `and`s (under `not`, inside `or`, `=` or another `forall`, in the goal or a definition): nothing here decides whether one holds
 -- stderr
 -- exit 0

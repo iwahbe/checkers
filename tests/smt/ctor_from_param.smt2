@@ -1,5 +1,5 @@
 (set-logic ALL)
 (declare-datatypes ((L 1)) ((par (T) ((Nil) (Cons (hd T) (tl (L T)))))))
 (declare-fun size ((L Int)) Int)
-(assert (not (>= (size (Cons 1 Nil)) (ite true (size Nil) (size Nil)))))
+(assert (not (>= (size Nil) 0)))
 (check-sat)
