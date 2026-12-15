@@ -162,7 +162,7 @@ export fn solve p goal lim -> r : p~Prepared c, goal~Term, lim~Limits, r~Outcome
 # nothing; a check gives it one that has, to reach `Unexpected`).
 fn solve_from p goal lim lengths -> r : p~Prepared c, goal~Term, lim~Limits, lengths~Walk, r~Outcome c goal lim
     let c = p.context
-    let looked = quantified_axioms (term.axioms c) lim.work (quantified_in (goal :: term.facts c) lim.work)
+    let looked = quantified_defs (term.defs c) lim.work (quantified_axioms (term.axioms c) lim.work (quantified_in (goal :: term.facts c) lim.work))
     if not looked.done
         Outcome (Unknown OutOfWork None) (lim.work - looked.left) 0 0
     else if looked.found
@@ -241,6 +241,18 @@ fn quantified_axioms xs budget before -> r : xs~List Axiom, budget~Nat, before~L
                 else
                     let q = quantified_patterns a.patterns b.left
                     quantified_axioms rest budget (Looked q.found q.left q.done)
+
+# The definitions' bodies walked, after `before`, if it found none: a
+# definition is a fact a `Define` step can cite.
+fn quantified_defs ds budget before -> r : ds~List (Nat, term.Def), budget~Nat, before~Looked budget, r~Looked budget
+    match ds
+        []             -> before
+        (_, d) :: rest ->
+            if before.found or not before.done
+                before
+            else
+                let b = quantified d.body before.left
+                quantified_defs rest budget (Looked b.found b.left b.done)
 
 fn quantified_patterns ps budget -> r : ps~List (List Term), budget~Nat, r~Looked budget
     match ps
@@ -5209,7 +5221,7 @@ let CARRYING = Limits 100000
 
 # `solve` of `goal` under `c`, its first round given `prev`.
 fn carried_in c goal prev -> r : c~Context, goal~Term, prev~List Nat, r~Outcome c goal CARRYING
-    let looked = quantified_axioms (term.axioms c) CARRYING.work (quantified_in (goal :: term.facts c) CARRYING.work)
+    let looked = quantified_defs (term.defs c) CARRYING.work (quantified_axioms (term.axioms c) CARRYING.work (quantified_in (goal :: term.facts c) CARRYING.work))
     let made = gather c goal looked.left
     if not made.done
         Outcome (Unknown OutOfWork None) 0 0 0
