@@ -1,2 +1,2 @@
-CHECKERS_NATIVE_DUMP=power,walk,main ckc build --release tests/tool/unroll.ck -o target/unroll-release
-CHECKERS_NATIVE_DUMP=power,walk,main ckc build tests/tool/unroll.ck -o target/unroll-dev
+CHECKERS_NATIVE_DUMP=power,walk,main ckc build --release tests/tool/unroll.ck -o $TMP/unroll-release
+CHECKERS_NATIVE_DUMP=power,walk,main ckc build tests/tool/unroll.ck -o $TMP/unroll-dev

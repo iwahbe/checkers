@@ -40,6 +40,9 @@
 //!                         this build's), or, if it starts with `ckc `, this build's
 //!                         `ckc` with the rest, after any `VAR=value` words, which set
 //!                         those variables for it; NAME.out is their output.
+//!                         `$TMP` in an argument is a directory of the case's own,
+//!                         outside the repository and removed after it (for files a
+//!                         command writes); it is shown as `$TMP`, in the output too.
 //! tests/doc/NAME/     → a package (`.ck` files): NAME.out is `ckc doc` on each
 //!                         file, then every page `checkers doc` writes for it
 //!                         (with a checkers.json, `checkers doc .` run in NAME/);
@@ -685,6 +688,9 @@ fn cases() -> Vec<Trial> {
                 cases.push_tool(name(&path), move |exe| {
                     let mut failures = Vec::new();
                     let mut actual = String::new();
+                    let tmp = RemovedDir(std::env::temp_dir().join(format!("checkers-golden-{}-{}", std::process::id(), name(&path).replace('/', "-"))));
+                    fs::create_dir_all(&tmp.0).unwrap();
+                    let tmp_text = tmp.0.display().to_string();
                     for line in fs::read_to_string(&path).unwrap().lines() {
                         // Leading `VAR=value` words set variables for the command.
                         let mut vars = Vec::new();
@@ -703,10 +709,11 @@ fn cases() -> Vec<Trial> {
                             None => ("checkers", cmd),
                         };
                         let program = if tool == "ckc" { Path::new(env!("CARGO_BIN_EXE_ckc")) } else { exe };
-                        let args: Vec<&str> = rest.split_whitespace().collect();
+                        let args: Vec<String> = rest.split_whitespace().map(|a| a.replace("$TMP", &tmp_text)).collect();
+                        let args: Vec<&str> = args.iter().map(|a| a.as_str()).collect();
                         let set = line[..line.len() - cmd.len()].trim_end();
                         let echo = if set.is_empty() { format!("{tool} {rest}") } else { format!("{set} {tool} {rest}") };
-                        actual += &format!("$ {echo}\n{}", shown(&run_with_vars(program, &args, b"", root, &vars)));
+                        actual += &format!("$ {echo}\n{}", shown(&run_with_vars(program, &args, b"", root, &vars)).replace(&tmp_text, "$TMP"));
                     }
                     compare(root, &path.with_extension("out"), &actual, update, &mut failures);
                     failures
