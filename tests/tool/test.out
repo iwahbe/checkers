@@ -1,0 +1,117 @@
+$ checkers test --seed 1 --timeout 1s tests/tool/props.ck
+-- stdout
+ok    tests/tool/props.ck: reverse_twice
+FAIL  tests/tool/props.ck: sum_below: failed
+      input: xs = [2, 3]
+      seed:  1
+      again: checkers test --seed 1 --run '^sum_below$' tests/tool/props.ck
+ok    tests/tool/props.ck: once
+ok    tests/tool/props.ck: prints
+FAIL  tests/tool/props.ck: keeps: failed
+      input: n = 10
+      seed:  1
+      again: checkers test --seed 1 --run '^keeps$' tests/tool/props.ck
+      | wrote and read
+FAIL  tests/tool/props.ck: hangs: ran past its timeout
+      input: x = -10555030274157133317
+      seed:  1
+      again: checkers test --seed 1 --run '^hangs$' tests/tool/props.ck
+      | checkers runtime: the test ran past its timeout
+FAIL  tests/tool/props.ck: never: no inputs met its preconditions
+3 passed, 4 failed
+-- stderr
+-- exit 1
+$ checkers test --seed 1 examples/sort.ck examples/wc.ck
+-- stdout
+ok    examples/sort.ck: sorts_once
+ok    examples/wc.ck: counts_a_file
+2 passed, 0 failed
+-- stderr
+-- exit 0
+$ checkers test --seed 1 --run reverse|once tests/tool/props.ck
+-- stdout
+ok    tests/tool/props.ck: reverse_twice
+ok    tests/tool/props.ck: once
+2 passed, 0 failed
+-- stderr
+-- exit 0
+$ checkers test --seed 1 --verbose --run ^prints$ tests/tool/props.ck
+-- stdout
+ok    tests/tool/props.ck: prints
+      | hello from a test
+1 passed, 0 failed
+-- stderr
+-- exit 0
+$ checkers test --seed 1 --iterations 3 --run sum tests/tool/props.ck
+-- stdout
+FAIL  tests/tool/props.ck: sum_below: failed
+      input: xs = [2, 3]
+      seed:  1
+      again: checkers test --seed 1 --run '^sum_below$' tests/tool/props.ck
+0 passed, 1 failed
+-- stderr
+-- exit 1
+$ checkers test --run ( tests/tool/props.ck
+-- stdout
+-- stderr
+checkers: `--run (`: a `(` without its `)`
+
+usage: checkers test [--run REGEX] [--seed N] [--iterations N] [--timeout D] [--verbose] [FILE.ck]...
+
+Runs the package's tests (each `test` of its modules), or those of the files named.
+    --run REGEX       only the tests whose names REGEX matches part of
+    --seed N          the random choices of seed N (else a seed of each test's own)
+    --iterations N    N cases of each test with inputs (default 100)
+    --timeout D       how long a test may run, as 90s, 5m or 1h30m (default 5m)
+    --verbose         show what each test wrote, passed or not
+A test that passed is run again only when something it depends on changed,
+or with --seed or --iterations.
+-- exit 2
+$ checkers test --timeout 5 tests/tool/props.ck
+-- stdout
+-- stderr
+checkers: `--timeout` needs a duration, as 90s, 5m or 1h30m
+
+usage: checkers test [--run REGEX] [--seed N] [--iterations N] [--timeout D] [--verbose] [FILE.ck]...
+
+Runs the package's tests (each `test` of its modules), or those of the files named.
+    --run REGEX       only the tests whose names REGEX matches part of
+    --seed N          the random choices of seed N (else a seed of each test's own)
+    --iterations N    N cases of each test with inputs (default 100)
+    --timeout D       how long a test may run, as 90s, 5m or 1h30m (default 5m)
+    --verbose         show what each test wrote, passed or not
+A test that passed is run again only when something it depends on changed,
+or with --seed or --iterations.
+-- exit 2
+$ checkers test --frobnicate
+-- stdout
+-- stderr
+checkers: `test` has no option `--frobnicate`
+
+usage: checkers test [--run REGEX] [--seed N] [--iterations N] [--timeout D] [--verbose] [FILE.ck]...
+
+Runs the package's tests (each `test` of its modules), or those of the files named.
+    --run REGEX       only the tests whose names REGEX matches part of
+    --seed N          the random choices of seed N (else a seed of each test's own)
+    --iterations N    N cases of each test with inputs (default 100)
+    --timeout D       how long a test may run, as 90s, 5m or 1h30m (default 5m)
+    --verbose         show what each test wrote, passed or not
+A test that passed is run again only when something it depends on changed,
+or with --seed or --iterations.
+-- exit 2
+$ checkers test props.txt
+-- stdout
+-- stderr
+checkers: `props.txt` isn't a `.ck` file
+
+usage: checkers test [--run REGEX] [--seed N] [--iterations N] [--timeout D] [--verbose] [FILE.ck]...
+
+Runs the package's tests (each `test` of its modules), or those of the files named.
+    --run REGEX       only the tests whose names REGEX matches part of
+    --seed N          the random choices of seed N (else a seed of each test's own)
+    --iterations N    N cases of each test with inputs (default 100)
+    --timeout D       how long a test may run, as 90s, 5m or 1h30m (default 5m)
+    --verbose         show what each test wrote, passed or not
+A test that passed is run again only when something it depends on changed,
+or with --seed or --iterations.
+-- exit 2

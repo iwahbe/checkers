@@ -1,0 +1,15 @@
+error[E0379]: test `says_nothing` doesn't say what it checks
+ --> test_postcondition.ck:8:6
+  |
+8 | test says_nothing x -> r : x~Int, r~Int
+  |      ^^^^^^^^^^^^ no postcondition on `r`
+  = help: state what `r` must be: `r~Bool, r`
+
+error[E0379]: test `action_says_nothing` doesn't say what it checks
+  --> test_postcondition.ck:11:6
+   |
+11 | test action_says_nothing t -> r : t~Term, r~Io Bool
+   |      ^^^^^^^^^^^^^^^^^^^ no postcondition on `r`
+   = help: state what the action must give: `r~Io (ok~Bool, ok)`
+
+test_postcondition.ck: 2 errors, 0 warnings

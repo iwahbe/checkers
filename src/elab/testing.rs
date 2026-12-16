@@ -253,7 +253,7 @@ impl Elab {
                 Unmade::Function => (format!("a function{inside}: no function can be made from its type"), "take the values the function is built from, and build it in the test".to_string()),
                 Unmade::Param(l) => {
                     let a = sig.cx.locals.get(l).map(|x| crate::core::local_named(&x.name)).unwrap_or_default();
-                    (format!("`{a}` is a type parameter: inputs are made from a type written out"), "write the type out: `xs~List Int`".to_string())
+                    (format!("`{a}` is a type parameter: inputs are made from a type written out"), format!("write the type out: `{}`", self.example("xs~List Int")))
                 }
                 Unmade::Type => (format!("a field that holds a type{inside}"), "take the values the type is built from".to_string()),
                 Unmade::Ghost => (format!("a `ghost` field{inside}: no run has its value"), "take the values it is built from, and build it in the test".to_string()),
@@ -299,10 +299,9 @@ impl Elab {
             let rty = eval(&self.g, &sig.cx.env(), &sig.result);
             let action = matches!(force(&self.g, rty), Val::TyCon(t, _) if Some(t) == self.g.well_known.io);
             let help = if action {
-                let ok = crate::core::local_named("ok");
-                format!("state what the action must give: `{r}~Io ({ok}~Bool, {ok})`")
+                format!("state what the action must give: `{}`", self.example(&format!("{}~Io (ok~Bool, ok)", sig.result_name)))
             } else {
-                format!("state what `{r}` must be: `{r}~Bool, {r}`")
+                format!("state what `{r}` must be: `{}`", self.example(&format!("{0}~Bool, {0}", sig.result_name)))
             };
             self.err(
                 Diagnostic::error("E0379", format!("test `{test}` doesn't say what it checks"), name.span)
@@ -310,6 +309,15 @@ impl Elab {
                     .with_help(help),
             );
         }
+    }
+}
+
+impl Elab {
+    /// An example of code for a `help:`, as the module refers to the names
+    /// in it; a word that names nothing in scope is a local.
+    fn example(&self, text: &str) -> String {
+        let cur = self.cur.clone();
+        self.mark_written_with(&cur, text, true, &|w| self.written_sym(&cur, w, true).is_none().then(|| crate::core::mark(Marked::Local, w)))
     }
 }
 

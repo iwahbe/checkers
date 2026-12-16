@@ -110,6 +110,17 @@ partial fn try_count path fs -> r : path~Bytes, fs~Fs, r~Io (Result IoError Coun
             Ok f  -> count_file f False (Counts 0 0 0)
             Err e -> pure (Err e)
 
+# Counting a file a block at a time gives what counting its bytes at once
+# does. A test may take capabilities (SPEC §17): its file system is a
+# directory of its own, made for each case.
+test counts_a_file fs text -> r : fs~Fs, text~Bytes, r~Io (ok~Bool, ok)
+    do
+        _ <- files.write b"input" text fs
+        counted <- try_count b"input" fs
+        match counted
+            Ok c  -> pure (c == count text)
+            Err _ -> pure False
+
 check count b"hello world\nbye\n" == Counts 2 3 16
 check count b"" == Counts 0 0 0
 check render (Counts 1 2 3) b"f.txt" == b"1 2 3 f.txt\n"

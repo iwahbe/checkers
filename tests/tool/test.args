@@ -1,4 +1,5 @@
 test --seed 1 --timeout 1s tests/tool/props.ck
+test --seed 1 examples/sort.ck examples/wc.ck
 test --seed 1 --run reverse|once tests/tool/props.ck
 test --seed 1 --verbose --run ^prints$ tests/tool/props.ck
 test --seed 1 --iterations 3 --run sum tests/tool/props.ck

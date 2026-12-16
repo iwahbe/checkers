@@ -1047,7 +1047,7 @@ impl Elab {
                     let twice = self.tests.iter().find(|(m, t, _)| *m == cur && *self.g.defs[t.0 as usize].name == *name.name).map(|(_, _, at)| *at);
                     if let Some(at) = twice {
                         self.err(
-                            Diagnostic::error("E0350", format!("test `{}` is defined twice in this module", name.name), name.span)
+                            Diagnostic::error("E0350", format!("test `{}` is defined twice in this module", self.named_def(id)), name.span)
                                 .with_secondary(at, "first defined here")
                                 .with_help("give each test of a module a name of its own"),
                         );

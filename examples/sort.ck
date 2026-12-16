@@ -49,3 +49,10 @@ export lemma sort_of_sorted xs : Ord a, xs~List a, sorted xs
 check sort [3, 1, 2] == [1, 2, 3]
 check sort [5, 5, -1, 0] == [-1, 0, 5, 5]
 check sort ["pear", "apple", "fig"] == ["apple", "fig", "pear"]
+
+# Sorting what is sorted changes nothing. The postcondition doesn't say so
+# (a sorted permutation of a sorted list is that list, which takes a lemma
+# about permutations), so this test checks it by running it on lists made
+# from their type (SPEC §17): `checkers test examples/sort.ck`.
+test sorts_once xs -> ok : xs~List Int, ok~Bool, ok
+    sort (sort xs) == sort xs
