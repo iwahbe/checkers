@@ -1,4 +1,4 @@
-$ CHECKERS_NATIVE_DUMP=power,walk,main ckc build --release tests/tool/unroll.ck -o target/unroll-release
+$ CHECKERS_NATIVE_DUMP=power,walk,main ckc build --release tests/tool/unroll.ck -o $TMP/unroll-release
 -- stdout
 -- stderr
 kept in main: a call of `blackbox` on …, 2: it reaches a builtin that runs only when the program does (one with effects, or `blackbox`)
@@ -69,7 +69,7 @@ ckf_7 power: put into ckf_3, its one caller
 ckf_8 power: put into ckf_3, its one caller
 ckf_9 power: put into ckf_3, its one caller
 -- exit 0
-$ CHECKERS_NATIVE_DUMP=power,walk,main ckc build tests/tool/unroll.ck -o target/unroll-dev
+$ CHECKERS_NATIVE_DUMP=power,walk,main ckc build tests/tool/unroll.ck -o $TMP/unroll-dev
 -- stdout
 -- stderr
 kept in main: a call of `blackbox` on …, 2: it reaches a builtin that runs only when the program does (one with effects, or `blackbox`)
