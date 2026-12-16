@@ -1,0 +1,18 @@
+# Whether an `Option` holds a value, for an element type with no `Eq`:
+# `!= None` can't compare it, `is_some` can.
+module option_is_some_no_eq
+
+record Handler
+    run~(Int -> Int)
+
+fn found h -> r : h~Option Handler, r~Bool
+    is_some h
+
+fn missing h -> r : h~Option Handler, r~Bool
+    is_none h
+
+fn compared h -> r : h~Option Handler, r~Bool
+    h != None
+
+check found (Some (Handler (\x -> x)))
+check missing None
