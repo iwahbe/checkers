@@ -1,0 +1,13 @@
+error[E0450]: cannot prove that `walk` terminates: `y1` may not get smaller in this call
+ --> measure_param_hidden.ck:9:22
+  |
+5 | fn walk y xs -> r : y~Nat, xs~List Nat, r~Nat
+  |         - `y1` is this `y`
+...
+9 |         y :: rest -> walk y rest
+  |         - this `y` hides `y1`
+  |                      ^^^^^^^^^^^ `decreasing y1` must be smaller here than on entry to `walk`
+  = note: counterexample: y1 = 0, xs = [0]
+  = help: make sure the recursive call's arguments make the measure smaller, e.g. by checking a bound first
+
+measure_param_hidden.ck: 1 error, 0 warnings

@@ -281,7 +281,8 @@ pub fn repeat(l: Layout, n: usize, x: W) -> W {
     unsafe {
         match l {
             Words => {
-                if is_ptr(x) {
+                if is_ptr(x) && crate::word::counted(x) {
+                    crate::word::ck_rc_atomic_counted();
                     hdr(x).rc.fetch_add(n as i64, std::sync::atomic::Ordering::Relaxed);
                 }
                 std::slice::from_raw_parts_mut(p as *mut W, n).fill(x);

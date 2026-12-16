@@ -33,7 +33,6 @@ pub enum Kw {
     Partial,
     Ghost,
     Own,
-    Comptime,
     When,
     Using,
     Par,
@@ -76,7 +75,6 @@ impl Kw {
             "partial" => Kw::Partial,
             "ghost" => Kw::Ghost,
             "own" => Kw::Own,
-            "comptime" => Kw::Comptime,
             "when" => Kw::When,
             "using" => Kw::Using,
             "par" => Kw::Par,
@@ -114,7 +112,6 @@ impl Kw {
             Kw::Partial => "partial",
             Kw::Ghost => "ghost",
             Kw::Own => "own",
-            Kw::Comptime => "comptime",
             Kw::When => "when",
             Kw::Using => "using",
             Kw::Par => "par",
@@ -306,3 +303,5 @@ pub struct Token {
     /// list literal (#526).
     pub space_before: bool,
 }
+
+crate::persist_enum!(Op { Dot, Mul, Div, Rem, Add, Sub, Concat, Cons, EqEq, Ne, Lt, Le, Gt, Ge, And, Or, Implies, Dollar });

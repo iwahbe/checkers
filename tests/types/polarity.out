@@ -1,8 +1,8 @@
 error[E0354]: `Tree` occurs in field `c` as an argument of `Cell`, which may use it in a negative position
-  --> polarity.ck:22:1
+  --> polarity.ck:24:21
    |
-22 | enum Tree
-   | ^^^^^^^^^
+24 |     Node c : c~Cell Tree                   # error E0354
+   |                     ^^^^
    = note: a recursive type may appear only directly or in a parameter marked `+`, and `Cell`'s parameter has no mark
    = help: `Cell`'s module can mark it `+` if `Cell` only holds values of it
 

@@ -112,7 +112,7 @@ export enum GiveUp
 
 # The work shared by every goal under `c`. Persistent: extending it with
 # `assume` leaves it usable.
-export abstract record Prepared c : c~ghost Context
+export abstract record Prepared c : c~Context
     context~Context, context == c
 
 export fn prepare c -> p : c~Context, p~Prepared c
@@ -123,7 +123,7 @@ export fn prepare c -> p : c~Context, p~Prepared c
 # before it.
 
 # The answer about `goal` under `c`.
-export enum Answer c goal : c~ghost Context, goal~ghost Term
+export enum Answer c goal : c~Context, goal~Term
     # `goal` follows: `refutation` refutes the facts and `not goal`.
     Valid refutation  : refutation~Refutation, cert.checks c goal refutation
     # `m` is a counterexample: the facts hold in it, and `goal` fails.
@@ -149,7 +149,7 @@ export fn verdict a -> v : a~Answer c goal, v~Verdict
 # propagation alone found it. 0 where it found none. `rounds` is the round it
 # ended in: 1 for the first search, one more each time the checks added
 # clauses; 0 if the first round's clauses weren't made.
-export record Outcome c goal lim : c~ghost Context, goal~ghost Term, lim~ghost Limits
+export record Outcome c goal lim : c~Context, goal~Term, lim~Limits
     answer~Answer c goal
     work~Nat, work <= lim.work
     learned~Nat
@@ -180,7 +180,7 @@ fn solve_from p goal lim lengths -> r : p~Prepared c, goal~Term, lim~Limits, len
 
 # Whether a walk found a `forall` inside a formula (`found`), or ran out
 # of work first (`done` false), and the work left, a unit per node walked.
-record Looked budget : budget~ghost Nat
+record Looked budget : budget~Nat
     found~Bool
     left~Nat, left <= budget
     done~Bool
@@ -328,8 +328,8 @@ fn rounds p goal lim inputs fresh table base done known shapes lengths budget ro
                 # (`equality_cost`) before it reads them.
                 let atoms = array.from (list.reverse numbered.atoms.terms)
                 let sorts = array.from (list.reverse numbered.atoms.sorts)
-                have list.len_reverse numbered.atoms.terms
-                have list.len_reverse numbered.atoms.sorts
+                have len (list.reverse numbered.atoms.terms) == len numbered.atoms.terms
+                have len (list.reverse numbered.atoms.sorts) == len numbered.atoms.sorts
                 have array.len_from (list.reverse numbered.atoms.terms)
                 have array.len_from (list.reverse numbered.atoms.sorts)
                 let vals = array.from values
@@ -353,7 +353,7 @@ fn rounds p goal lim inputs fresh table base done known shapes lengths budget ro
                             # the walks for `atoms`, `sorts` and `vals`; its
                             # four units per atom cover them.
                             let numbers = array.from (list.reverse based.base.sides)
-                            have list.len_reverse based.base.sides
+                            have len (list.reverse based.base.sides) == len based.base.sides
                             have array.len_from (list.reverse based.base.sides)
                             let checked = equality c atoms based.base.graph numbers vals cands.list (if round == 1 then measuring lengths cands.measures else lengths) based.left
                             match checked.found
@@ -1725,7 +1725,7 @@ fn step_inputs c goal steps budget -> r : c~Context, goal~Term, steps~List Step,
 fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
     match s
         Fact k              ->
-            match list.head (list.drop k (term.facts c))
+            match term.element k (term.facts c)
                 Some f -> 1 + k + term.size f
                 None   -> 1 + k
         NotGoal             -> 1 + term.size goal
@@ -4363,14 +4363,14 @@ fn named_equality s -> r : s~Step, r~Option Term
         SelCon t j   ->
             match t
                 App (Con d k _) xs ->
-                    match list.head (list.drop j xs)
+                    match term.element j xs
                         Some x -> Some (cert.eq (App (Sel d k j) [t]) x)
                         None   -> None
                 _                  -> None
         Inject t u j ->
             match (t, u)
                 (App (Con _ _ _) xs, App (Con _ _ _) ys) ->
-                    match (list.head (list.drop j xs), list.head (list.drop j ys))
+                    match (term.element j xs, term.element j ys)
                         (Some x, Some y) -> Some (cert.eq x y)
                         _                -> None
                 _                                        -> None
@@ -4542,7 +4542,7 @@ check (sequences [NTH_A, NTH_B, NTH_A] [] [] (atoms_for 0) 1000).indexed.terms =
 let NESTED = in_classes WITH_S euf.empty [(nest 1000, 3001)] [] [] [] 100000
 
 check NESTED.done and NESTED.complete
-check NESTED.steps == list.drop 1 (top_steps (nest 1000))
+check NESTED.steps == drop 1 (top_steps (nest 1000))
 check NESTED.left == 100000 - adding_sized euf.empty (nest 1000) 3001 - (1 + 1)
 
 # The gate on a nest 100 deep whose levels are all measured, as the rounds
@@ -5396,7 +5396,7 @@ fn classed ls flags t u -> r : ls~List Lit, flags~List Bool, t~Term, u~Term, r~M
     MadeFor (renumbered (o.numbered ++ class_numbered pairs) (array.repeat (euf.size o.graph) None) 0 [] 0 0) o.flags o.given o.new
 
 let THROUGH = classed [le_n CZ 0, le_n CX 0, ge_n CY 1] [False, True] CX CY
-let THROUGH_PART = renumbered (list.drop 1 THROUGH.all.numbered) (array.repeat 3 None) 0 [] 0 0
+let THROUGH_PART = renumbered (drop 1 THROUGH.all.numbered) (array.repeat 3 None) 0 [] 0 0
 check THROUGH.all.constraints == 5 and THROUGH.all.terms == 7 and THROUGH.all.count == 3 and THROUGH.given == 3
 check changed_first THROUGH.all THROUGH.flags THROUGH.given THROUGH.new 10000
       == lia.refute_numbered THROUGH_PART.numbered THROUGH_PART.count (10000 - (15 + 26 + 5 + 13))

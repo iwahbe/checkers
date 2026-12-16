@@ -7,7 +7,7 @@ import std.files (File)
 import std.cown (Cown, Sched)
 import std.io (Io)
 
-fn give v -> r : v~own a, r~own a
+fn give v -> r : v~own a, r~a
     v
 
 fn ignore v -> r : v~a, r~Unit

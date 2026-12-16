@@ -77,14 +77,13 @@ pub enum Mult {
     Many,
     Ghost,
     Own,
-    /// `x~comptime T`: known at compile time (§8.9, #541).
-    Comptime,
 }
 
 #[derive(Clone, Debug)]
 pub enum Constraint {
-    /// `x~T`, `x~ghost T`, `x~own T`
-    Typed { name: Ident, mult: Mult, ty: Expr },
+    /// `x~T`, `x~ghost T`, `x~own T`; `kw` is where `ghost` or `own` is
+    /// written (empty for `Many`).
+    Typed { name: Ident, mult: Mult, kw: Span, ty: Expr },
     /// A Bool/Prop predicate.
     Pred(Expr),
     /// `name: p`, a precondition with a name, which may contain `forall`
@@ -435,4 +434,89 @@ impl InstMember {
             InstMember::Type { name, .. } | InstMember::Fn { name, .. } | InstMember::Lemma { name, .. } => name,
         }
     }
+}
+
+/// Syntax written and read back (`crate::persist`): what the elaborated
+/// modules kept across builds hold of it (classes' members, instances'
+/// heads).
+mod kept {
+    use super::*;
+    use crate::{persist_enum, persist_struct};
+
+    persist_struct!(Ident { name, span });
+    persist_struct!(Module { name, imports, decls, templates });
+    persist_struct!(QName { parts, span });
+    persist_struct!(Import { path, items, alias, span, reexport });
+    persist_enum!(Reexport { Export, Internal });
+    persist_enum!(Export { No, Yes, Abstract, Transparent });
+    persist_struct!(Decl { export, internal, kind, span });
+    persist_enum!(Mult { Many, Ghost, Own });
+    persist_enum!(Constraint { Typed { name, mult, kw, ty }, Pred(a), Named(a, b) });
+    persist_struct!(RefineTy { param, own, dom, arrow, preds });
+    persist_enum!(Polarity { Pos, Neg });
+    persist_struct!(Param { polarity, name });
+    persist_struct!(Ctor { name, params, constraints, span });
+    persist_struct!(Field { name, mult, ty, preds, span });
+    persist_enum!(DeclKind {
+        Fn { partial, name, params, result, constraints, decreasing, body },
+        Enum { name, params, constraints, ctors },
+        Record { name, params, constraints, fields },
+        Alias { name, params, constraints },
+        Lemma { name, params, constraints, decreasing, lets, ensures, proof },
+        Const { name, value },
+        Check { expr },
+        Class { name, params, context, members },
+        Instance { class, tys, context, members }
+    });
+    persist_enum!(ClassMember {
+        Type { name, default, constraints, span },
+        Fn { name, params, result, constraints, default, span },
+        Lemma { name, params, constraints, lets, ensures, span }
+    });
+    persist_struct!(ClassDefault { transparent, decreasing, body });
+    persist_enum!(InstMember {
+        Type { name, ty, span },
+        Fn { transparent, name, params, sig, decreasing, body, span },
+        Lemma { name, params, decreasing, proof, span }
+    });
+    persist_struct!(Block { stmts, result, span });
+    persist_enum!(Stmt { Let(a, b), Have(a), HaveType(a, b), Expr(a), Bind(a, b), Then(a), GhostLet(a, b) });
+    persist_struct!(When { binds, sched, body, span });
+    persist_struct!(Expr { kind, span });
+    persist_enum!(Lit { Int(a), Byte(a), Char(a), Str(a), Bytes(a) });
+    persist_enum!(ExprKind {
+        When(a),
+        Var(a),
+        Con(a),
+        Lit(a),
+        Unit,
+        Tuple(a),
+        List(a),
+        App(a, b),
+        Binary(a, b, c),
+        Arrow(a, b),
+        Refine(a),
+        Neg(a),
+        Own(a),
+        OpRef(a),
+        SectionL(a, b),
+        SectionR(a, b),
+        Field(a, b),
+        Index(a, b),
+        If(a, b, c),
+        Match(a, b),
+        Lambda(a, b),
+        Block(a),
+        Do(a),
+        Auto,
+        Admit,
+        Par(a),
+        Forall(a, b),
+        Template(a, b),
+        Error
+    });
+    persist_enum!(TemplatePiece { Text(a, b), Hole { value, options, span } });
+    persist_struct!(Arm { pat, guard, body, span });
+    persist_struct!(Pattern { kind, span });
+    persist_enum!(PatKind { Wild, Var(a), Lit(a), Neg(a), Unit, Con(a, b), Tuple(a), List(a), Cons(a, b), Or(a), Record(a, b) });
 }

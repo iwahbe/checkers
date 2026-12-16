@@ -1,0 +1,8 @@
+error[E0204]: unknown name `list`
+  --> std_export_unqualified.ck:10:5
+   |
+10 |     list dir fs
+   |     ^^^^ not found
+   = help: `list` is in `std.files`: add `import std.files (list)`
+
+std_export_unqualified.ck: 1 error, 0 warnings

@@ -190,9 +190,9 @@ export fn max m -> r : m~Map k v, r~Option (k, v)
     treap.last (tree m)
 
 # The map of the pairs of any sequence, the last value given for a key
-# kept. One whose keys never decrease takes time linear in its length;
-# any other, O(n log n).
-export fn from xs -> m : Seq t, Seq.Elem t == (k, v), Ord k, Hash k, xs~t, m~Map k v
+# kept: at most as many pairs as it has. One whose keys never decrease
+# takes time linear in its length; any other, O(n log n).
+export fn from xs -> m : Seq t, Seq.Elem t == (k, v), Ord k, Hash k, xs~t, m~Map k v, Seq.len m <= Seq.len xs
     Map (treap.from (list.from xs))
 
 # The set of `m`'s keys, in the same shape: O(n).

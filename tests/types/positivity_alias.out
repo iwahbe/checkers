@@ -1,40 +1,40 @@
 error[E0354]: `ByAlias` occurs in a negative position in field `f`
- --> positivity_alias.ck:8:1
+ --> positivity_alias.ck:9:21
   |
-8 | enum ByAlias
-  | ^^^^^^^^^^^^
+9 |     WrapAlias f : f~Takes                                   # error E0354
+  |                     ^^^^^
   = note: field `f`'s type is checked with `Takes` unfolded to its definition
   = help: a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent
 
 error[E0354]: `ByParams` occurs in a negative position in field `f`
-  --> positivity_alias.ck:13:1
+  --> positivity_alias.ck:14:26
    |
-13 | enum ByParams
-   | ^^^^^^^^^^^^^
+14 |     WrapParams f : f~Arg ByParams                           # error E0354
+   |                          ^^^^^^^^
    = note: field `f`'s type is checked with `Arg` unfolded to its definition
    = help: a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent
 
 error[E0354]: `Chained` occurs in a negative position in field `f`
-  --> positivity_alias.ck:19:1
+  --> positivity_alias.ck:20:29
    |
-19 | enum Chained
-   | ^^^^^^^^^^^^
+20 |     WrapChained f : f~Again Chained                         # error E0354
+   |                             ^^^^^^^
    = note: field `f`'s type is checked with `Again` unfolded to its definition
    = help: a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent
 
 error[E0354]: `A` occurs in a negative position in field `f` of `B`
-  --> positivity_alias.ck:28:1
+  --> positivity_alias.ck:29:15
    |
-28 | enum B
-   | ^^^^^^
+29 |     MkB f : f~TakesA                                        # error E0354
+   |               ^^^^^^
    = note: field `f`'s type is checked with `TakesA` unfolded to its definition
    = help: `A` holds `B`, so it may not appear to the left of `->` in `B`'s constructors, as in its own; this would make the logic inconsistent
 
 error[E0354]: `Through` occurs in field `x` as an argument of `Hide`, which may use it in a negative position
-  --> positivity_alias.ck:36:1
+  --> positivity_alias.ck:37:28
    |
-36 | enum Through
-   | ^^^^^^^^^^^^
+37 |     WrapThrough x : x~Hide Through                          # error E0354
+   |                            ^^^^^^^
    = help: a recursive type may appear only where it is strictly positive; `Hide` uses that parameter to the left of an `->`
 
 error[E0359]: `Plus` marks `+v`, but field `f` has `v` to the left of an `->`

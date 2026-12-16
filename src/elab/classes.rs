@@ -185,7 +185,7 @@ fn misheld_param<'m>(m: &'m ClassMember, cparams: &[String], ctors: &[(String, &
     };
     let pinned = pinned_params(m, cparams);
     cs.iter().find_map(|c| match c {
-        Constraint::Typed { name, mult: ast::Mult::Ghost, ty } if pinned.contains(&name.name) => {
+        Constraint::Typed { name, mult: ast::Mult::Ghost, ty, .. } if pinned.contains(&name.name) => {
             let arity = ctors.iter().find(|(p, _)| *p == name.name).map_or(0, |(p, e)| applied_arity(e, p));
             (super::decls::kind_arity(ty) != Some(arity)).then_some((name, ty, arity))
         }
@@ -328,7 +328,7 @@ fn vars_in(e: &Expr) -> Vec<String> {
     };
     let none = |_: &str, _: Span| None;
     let nq = |_: &str, _: &str, _: Span| None;
-    Rewrite { var: &see, con: &none, qualified: &nq }.expr(e, &[]);
+    Rewrite { var: &see, con: &none, qualified: &nq, bound: None }.expr(e, &[]);
     out.into_inner()
 }
 
@@ -452,7 +452,7 @@ fn cons_in(e: &Expr) -> Vec<String> {
     };
     let none = |_: &str, _: Span| None;
     let nq = |_: &str, _: &str, _: Span| None;
-    Rewrite { var: &none, con: &see, qualified: &nq }.expr(e, &[]);
+    Rewrite { var: &none, con: &see, qualified: &nq, bound: None }.expr(e, &[]);
     out.into_inner()
 }
 
@@ -509,7 +509,7 @@ fn vars_and_cons_in(e: &Expr) -> Vec<String> {
         None
     };
     let nq = |_: &str, _: &str, _: Span| None;
-    Rewrite { var: &see, con: &see, qualified: &nq }.expr(e, &[]);
+    Rewrite { var: &see, con: &see, qualified: &nq, bound: None }.expr(e, &[]);
     out.into_inner()
 }
 
@@ -797,7 +797,7 @@ fn map_expr_spans(e: &Expr, at: &mut dyn FnMut(Span) -> Span) -> Expr {
             vs.iter().map(|v| id(v, at)).collect(),
             cs.iter()
                 .map(|c| match c {
-                    Constraint::Typed { name, mult, ty } => Constraint::Typed { name: id(name, at), mult: *mult, ty: map_expr_spans(ty, at) },
+                    Constraint::Typed { name, mult, kw, ty } => Constraint::Typed { name: id(name, at), mult: *mult, kw: *kw, ty: map_expr_spans(ty, at) },
                     Constraint::Pred(e) => Constraint::Pred(map_expr_spans(e, at)),
                     Constraint::Named(n, e) => Constraint::Named(id(n, at), map_expr_spans(e, at)),
                 })
@@ -881,7 +881,7 @@ fn map_pieces(ps: &[ast::TemplatePiece], mut f: impl FnMut(&Expr) -> Expr, s: Op
 fn respan_constraints(cs: &[Constraint], s: Span) -> Vec<Constraint> {
     cs.iter()
         .map(|c| match c {
-            Constraint::Typed { name, mult, ty } => Constraint::Typed { name: Ident { name: name.name.clone(), span: s }, mult: *mult, ty: respan(ty, s) },
+            Constraint::Typed { name, mult, ty, .. } => Constraint::Typed { name: Ident { name: name.name.clone(), span: s }, mult: *mult, kw: Span::empty_at(s.start), ty: respan(ty, s) },
             Constraint::Pred(e) => Constraint::Pred(respan(e, s)),
             Constraint::Named(n, e) => Constraint::Named(Ident { name: n.name.clone(), span: s }, respan(e, s)),
         })
@@ -1064,7 +1064,7 @@ impl Elab {
         for ((p, ty), kind) in pinned.iter().zip(kinds) {
             let n = &p.name;
             let s = self.synthetic_span(p.span);
-            out.push(Constraint::Typed { name: ident(n, s), mult: ast::Mult::Ghost, ty: respan(kind, s) });
+            out.push(Constraint::Typed { name: ident(n, s), mult: ast::Mult::Ghost, kw: Span::empty_at(s.start), ty: respan(kind, s) });
             let text = format!("{n} == {}", self.src_text(ty.span));
             self.text_override.insert((self.cur.clone(), s.start, s.end), text);
             let eq = Expr { kind: ExprKind::Binary(Op::EqEq, Box::new(var(n, s)), Box::new(respan(ty, s))), span: s };
@@ -1178,10 +1178,113 @@ fn default_text(text: &str, start: u32, e: &Expr, heads: &HashMap<String, String
     out
 }
 
+/// `text`, an expression or a type as written, with each free use of a
+/// name that `names` gives a value replaced by that value (the last entry
+/// for a name winning), and each name `text` binds named as `rebind` names
+/// it, else as it is written, unless that is a name a value or `avoid` has
+/// (or, renamed, another of `text`'s): then numbered (`x1`), as no name
+/// there is. What `text` binds never takes a name a value means (`(x~a,
+/// contains xs x)`, with `x` for `xs`, is `(x1~a, contains x x1)`), nor
+/// one of `avoid` (the locals a message refers to). A name `text` binds is
+/// never replaced by a value, even if `names` gives one of its name. Word
+/// by word (`rename_each_word`) where `text` doesn't parse.
+pub(crate) fn subst_text(text: &str, names: &[(String, String)], rebind: &[(String, String)], avoid: &[&str]) -> String {
+    let Some((e, off)) = parse_text(text) else {
+        let all: Vec<(String, String)> = names.iter().chain(rebind).cloned().collect();
+        return crate::core::rename_each_word(text, &all);
+    };
+    let free = std::cell::RefCell::new(Vec::new());
+    let bound = std::cell::RefCell::new(Vec::new());
+    // A use or a binding, where its name is written as it is.
+    let at = |n: &str, sp: Span| {
+        let (a, b) = ((sp.start as usize).checked_sub(off)?, (sp.end as usize).checked_sub(off)?);
+        (text.get(a..b) == Some(n)).then_some((a, b, n.to_string()))
+    };
+    let see = |n: &str, sp: Span| {
+        free.borrow_mut().extend(at(n, sp));
+        None
+    };
+    let binds = |n: &str, sp: Span| bound.borrow_mut().extend(at(n, sp));
+    let none = |_: &str, _: Span| None;
+    let nq = |_: &str, _: &str, _: Span| None;
+    Rewrite { var: &see, con: &none, qualified: &nq, bound: Some(&binds) }.expr(&e, &[]);
+    let words = |t: &str| -> Vec<String> {
+        crate::core::unmark(t, &mut |_, n| n.to_string()).split(|c: char| !c.is_alphanumeric() && c != '_' && c != '\'').filter(|w| !w.is_empty()).map(str::to_string).collect()
+    };
+    let used: std::collections::BTreeSet<String> = names.iter().flat_map(|(_, v)| words(v)).chain(avoid.iter().map(|a| a.to_string())).collect();
+    let own = words(text);
+    let mut taken: std::collections::BTreeSet<String> = used.iter().cloned().chain(own.iter().cloned()).collect();
+    let mut renamed: HashMap<String, String> = HashMap::new();
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    for (a, b, n) in bound.into_inner() {
+        if !renamed.contains_key(&n) {
+            let want = rebind.iter().rev().find(|(k, _)| *k == n).map_or(n.clone(), |(_, x)| x.clone());
+            let chosen = renamed.values().any(|r| *r == want);
+            let r = if !used.contains(&want) && (want == n || !own.contains(&want)) && !chosen {
+                want
+            } else {
+                (1..).map(|k| format!("{want}{k}")).find(|r| !taken.contains(r)).expect("a free name")
+            };
+            taken.insert(r.clone());
+            renamed.insert(n.clone(), r);
+        }
+        if renamed[&n] != n {
+            edits.push((a, b, renamed[&n].clone()));
+        }
+    }
+    for (a, b, n) in free.into_inner() {
+        if let Some((_, v)) = names.iter().rev().find(|(k, _)| *k == n) {
+            edits.push((a, b, v.clone()));
+        }
+    }
+    edits.sort_by_key(|e| e.0);
+    edits.dedup_by_key(|e| e.0);
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    for (a, b, r) in edits {
+        if a < done {
+            continue;
+        }
+        out.push_str(&text[done..a]);
+        out.push_str(&r);
+        done = b;
+    }
+    out.push_str(&text[done..]);
+    out
+}
+
+/// `text` parsed, as an expression or else as a type, and the offset of
+/// its first byte in the spans of what is parsed.
+fn parse_text(text: &str) -> Option<(Expr, usize)> {
+    let parsed = |pre: &str, post: &str| {
+        let (m, diags) = crate::syntax::parse_module(&format!("{pre}{text}{post}"));
+        if !diags.is_empty() {
+            return None;
+        }
+        match m.decls.into_iter().next().map(|d| d.kind) {
+            Some(DeclKind::Check { expr }) => Some(expr),
+            Some(DeclKind::Fn { mut constraints, .. }) => match constraints.pop() {
+                Some(Constraint::Typed { ty, .. }) if constraints.is_empty() => Some(ty),
+                _ => None,
+            },
+            _ => None,
+        }
+    };
+    const CHECK: &str = "module m\ncheck ";
+    const TYPE: &str = "module m\nfn f x : x~";
+    parsed(CHECK, "\n").map(|e| (e, CHECK.len())).or_else(|| parsed(TYPE, "\n    x\n").map(|e| (e, TYPE.len())))
+}
+
+/// Told of a name an expression binds, or a use of one, and where it is.
+type SeeBound<'a> = &'a dyn Fn(&str, Span);
+
 struct Rewrite<'a> {
     var: &'a dyn Fn(&str, Span) -> Option<Expr>,
     con: &'a dyn Fn(&str, Span) -> Option<Expr>,
     qualified: &'a dyn Fn(&str, &str, Span) -> Option<Expr>,
+    /// Told of each name the expression binds and each use of one: the
+    /// name, and where it is written.
+    bound: Option<SeeBound<'a>>,
 }
 
 impl Rewrite<'_> {
@@ -1192,6 +1295,10 @@ impl Rewrite<'_> {
                 Some(r) => return r,
                 None => e.kind.clone(),
             },
+            ExprKind::Var(n) => {
+                self.binds(n, e.span);
+                e.kind.clone()
+            }
             ExprKind::Con(n) => match (self.con)(n, e.span) {
                 Some(r) => return r,
                 None => e.kind.clone(),
@@ -1243,6 +1350,7 @@ impl Rewrite<'_> {
             ExprKind::Refine(r) => {
                 let mut b = bound.to_vec();
                 b.extend(r.binders());
+                r.param.iter().chain(r.arrow.as_ref().and_then(|a| a.0.as_ref())).for_each(|x| self.binds(&x.name, x.span));
                 ExprKind::Refine(Box::new(ast::RefineTy {
                     param: r.param.clone(),
                     own: r.own,
@@ -1254,12 +1362,14 @@ impl Rewrite<'_> {
             ExprKind::Forall(vs, cs) => {
                 let mut b = bound.to_vec();
                 b.extend(vs.iter().map(|v| v.name.clone()));
+                vs.iter().for_each(|v| self.binds(&v.name, v.span));
                 ExprKind::Forall(vs.clone(), self.constraints(cs, &b))
             }
             ExprKind::When(w) => {
                 let binds = w.binds.iter().map(|(n, e)| (n.clone(), self.expr(e, bound))).collect();
                 let mut b = bound.to_vec();
                 b.extend(w.binds.iter().map(|(n, _)| n.name.clone()));
+                w.binds.iter().for_each(|(n, _)| self.binds(&n.name, n.span));
                 ExprKind::When(ast::When { binds, sched: w.sched.clone(), body: self.block(&w.body, &b), span: w.span })
             }
             ExprKind::Block(blk) => ExprKind::Block(self.block(blk, bound)),
@@ -1270,8 +1380,19 @@ impl Rewrite<'_> {
         Expr { kind, span: e.span }
     }
 
+    /// `bound`, if it is given.
+    fn binds(&self, name: &str, at: Span) {
+        if let Some(f) = self.bound {
+            f(name, at);
+        }
+    }
+
     fn pat(&self, p: &Pattern) -> Pattern {
         let kind = match &p.kind {
+            PatKind::Var(n) => {
+                self.binds(n, p.span);
+                p.kind.clone()
+            }
             PatKind::Con(c, ps) => {
                 let c = match (self.con)(&c.name, c.span) {
                     Some(Expr { kind: ExprKind::Con(n), .. }) => Ident { name: n, span: c.span },
@@ -1283,6 +1404,7 @@ impl Rewrite<'_> {
             PatKind::List(ps) => PatKind::List(ps.iter().map(|q| self.pat(q)).collect()),
             PatKind::Or(ps) => PatKind::Or(ps.iter().map(|q| self.pat(q)).collect()),
             PatKind::Cons(a, b) => PatKind::Cons(Box::new(self.pat(a)), Box::new(self.pat(b))),
+            PatKind::Record(c, fs) => PatKind::Record(c.clone(), fs.iter().map(|(f, q)| (f.clone(), self.pat(q))).collect()),
             k => k.clone(),
         };
         Pattern { kind, span: p.span }
@@ -1310,6 +1432,7 @@ impl Rewrite<'_> {
                 Stmt::GhostLet(x, e) => {
                     let e = self.expr(e, &b);
                     b.push(x.name.clone());
+                    self.binds(&x.name, x.span);
                     Stmt::GhostLet(x.clone(), e)
                 }
             });
@@ -1320,7 +1443,12 @@ impl Rewrite<'_> {
     fn constraints(&self, cs: &[Constraint], bound: &[String]) -> Vec<Constraint> {
         cs.iter()
             .map(|c| match c {
-                Constraint::Typed { name, mult, ty } => Constraint::Typed { name: name.clone(), mult: *mult, ty: self.expr(ty, bound) },
+                Constraint::Typed { name, mult, kw, ty } => {
+                    if bound.contains(&name.name) {
+                        self.binds(&name.name, name.span);
+                    }
+                    Constraint::Typed { name: name.clone(), mult: *mult, kw: *kw, ty: self.expr(ty, bound) }
+                }
                 Constraint::Pred(e) => Constraint::Pred(self.expr(e, bound)),
                 Constraint::Named(n, e) => Constraint::Named(n.clone(), self.expr(e, bound)),
             })
@@ -1340,7 +1468,7 @@ pub(super) fn mentions_var(e: &Expr, name: &str) -> bool {
     };
     let none = |_: &str, _: Span| None;
     let nq = |_: &str, _: &str, _: Span| None;
-    Rewrite { var: &f, con: &none, qualified: &nq }.expr(e, &[]);
+    Rewrite { var: &f, con: &none, qualified: &nq, bound: None }.expr(e, &[]);
     found.get()
 }
 
@@ -1353,7 +1481,7 @@ fn rename_vars(cs: &[Constraint], map: &HashMap<String, String>) -> Vec<Constrai
     let f = |n: &str, s: Span| map.get(n).map(|m| var(m, s));
     let none = |_: &str, _: Span| None;
     let nq = |_: &str, _: &str, _: Span| None;
-    let rw = Rewrite { var: &f, con: &none, qualified: &nq };
+    let rw = Rewrite { var: &f, con: &none, qualified: &nq, bound: None };
     rw.constraints(cs, &[])
 }
 
@@ -1361,13 +1489,13 @@ fn rename_binders(cs: &[Constraint], map: &HashMap<String, String>) -> Vec<Const
     let f = |n: &str, s: Span| map.get(n).map(|m| var(m, s));
     let none = |_: &str, _: Span| None;
     let nq = |_: &str, _: &str, _: Span| None;
-    let rw = Rewrite { var: &f, con: &none, qualified: &nq };
+    let rw = Rewrite { var: &f, con: &none, qualified: &nq, bound: None };
     rw.constraints(cs, &[])
         .into_iter()
         .map(|c| match c {
-            Constraint::Typed { name, mult, ty } => {
+            Constraint::Typed { name, mult, kw, ty } => {
                 let name = map.get(&name.name).map(|m| ident(m, name.span)).unwrap_or(name);
-                Constraint::Typed { name, mult, ty }
+                Constraint::Typed { name, mult, kw, ty }
             }
             c => c,
         })
@@ -1531,12 +1659,12 @@ impl Elab {
             );
             Some(var(&name, s))
         };
-        let rw = Rewrite { var: &v, con: &k, qualified: &q };
+        let rw = Rewrite { var: &v, con: &k, qualified: &q, bound: None };
         // A default's body (#338) keeps the class's functions by name: at
         // an instance they are its own.
         let methods = c.methods();
         let bv = |n: &str, s: Span| -> Option<Expr> { if methods.iter().any(|m| m == n) { None } else { v(n, s) } };
-        let brw = Rewrite { var: &bv, con: &k, qualified: &q };
+        let brw = Rewrite { var: &bv, con: &k, qualified: &q, bound: None };
         c.members
             .iter()
             .map(|m| match m {
@@ -1785,8 +1913,8 @@ impl Elab {
         let to_assoc = |n: &str, s: Span| if tnames.iter().any(|t| t == n) { Some(assoc_use(&cname, &pnames, n, s)) } else { None };
         let none = |_: &str, _: Span| None;
         let nq = |_: &str, _: &str, _: Span| None;
-        let frw = Rewrite { var: &none, con: &to_field, qualified: &nq };
-        let arw = Rewrite { var: &none, con: &to_assoc, qualified: &nq };
+        let frw = Rewrite { var: &none, con: &to_field, qualified: &nq, bound: None };
+        let arw = Rewrite { var: &none, con: &to_assoc, qualified: &nq, bound: None };
         // Clauses on its parameters (#1272): each a class applied to the
         // class's parameters, held in a field made when asked (`() -> D m`),
         // after its types' clauses'.
@@ -1969,7 +2097,7 @@ impl Elab {
                     let to_q = |n: &str, s: Span| ren.get(n).map(|m| var(m, s));
                     let none = |_: &str, _: Span| None;
                     let nq = |_: &str, _: &str, _: Span| None;
-                    let qrw = Rewrite { var: &to_q, con: &none, qualified: &nq };
+                    let qrw = Rewrite { var: &to_q, con: &none, qualified: &nq, bound: None };
                     let mut fty = qrw.expr(&frw.expr(&rty, &[]), &[]);
                     for (t, p) in tys.into_iter().zip(params).rev() {
                         fty = match t {
@@ -2110,9 +2238,9 @@ impl Elab {
                             None
                         };
                         let nocon = |_: &str, _: Span| None;
-                        Rewrite { var: &by_name, con: &nocon, qualified: &by_class }.block(&dflt.body, &bound);
+                        Rewrite { var: &by_name, con: &nocon, qualified: &by_class, bound: None }.block(&dflt.body, &bound);
                         if let Some(e) = &dflt.decreasing {
-                            Rewrite { var: &by_name, con: &nocon, qualified: &by_class }.expr(e, &bound);
+                            Rewrite { var: &by_name, con: &nocon, qualified: &by_class, bound: None }.expr(e, &bound);
                         }
                         self.default_ref_spans.insert(default_key(&self.cur, &name.name, &f.name), refs.into_inner());
                         let at = self.synthetic_span(f.span);
@@ -2261,7 +2389,7 @@ impl Elab {
                 kind = Expr { kind: ExprKind::Arrow(Box::new(con("Type", sp)), Box::new(kind)), span: sp };
             }
             if arity > 0 {
-                rcs.push(Constraint::Typed { name: param.clone(), mult: ast::Mult::Many, ty: kind });
+                rcs.push(Constraint::Typed { name: param.clone(), mult: ast::Mult::Many, kw: Span::empty_at(sp.start), ty: kind });
             }
         }
         decls.push(Decl {
@@ -2452,7 +2580,7 @@ impl Elab {
             };
             let none = |_: &str, _: Span| None;
             let nq = |_: &str, _: &str, _: Span| None;
-            Rewrite { var: &at, con: &none, qualified: &nq }.expr(rty, &[]);
+            Rewrite { var: &at, con: &none, qualified: &nq, bound: None }.expr(rty, &[]);
             if spans.iter().any(|(n, _)| !cparams.contains(n) && !sub.contains_key(n)) {
                 continue;
             }
@@ -2797,7 +2925,11 @@ impl Elab {
             if let ExprKind::Var(q) = &x.kind {
                 match self.qualifier(q) {
                     None => {
-                        self.err(Diagnostic::error("E0204", format!("unknown name `{q}`"), x.span).with_label("not found"));
+                        let mut d = Diagnostic::error("E0204", format!("unknown name `{q}`"), x.span).with_label("not found");
+                        if let Some(h) = self.std_module_help(q) {
+                            d = d.with_help(h);
+                        }
+                        self.err(d);
                         return;
                     }
                     Some(m) if self.resolve_qualified(&m, &n.name, true).is_none() => {
@@ -3047,7 +3179,7 @@ impl Elab {
                         let heads: HashMap<String, String> = cparams.iter().cloned().zip(tys.iter().map(|t| self.src_text(t.span))).collect();
                         let text = default_text(&self.text_in(&module, dflt.span), dflt.span.start, dflt, &heads);
                         let sub = |n: &str, _s: Span| cparams.iter().position(|p| p == n).map(|k| tys[k].clone());
-                        t = Rewrite { var: &sub, con: &|_, _| None, qualified: &|_, _, _| None }.expr(&t, &[]);
+                        t = Rewrite { var: &sub, con: &|_, _| None, qualified: &|_, _, _| None, bound: None }.expr(&t, &[]);
                         let at = self.synthetic_span(if foreign.is_some() { header } else { dflt.span });
                         self.text_override.insert((self.cur.clone(), at.start, at.end), text);
                         t.span = at;
@@ -3070,15 +3202,15 @@ impl Elab {
         let renamer = |n: &str, s: Span| rename.get(n).map(|g| var(g, s));
         let none = |_: &str, _: Span| None;
         let nq = |_: &str, _: &str, _: Span| None;
-        let rw = Rewrite { var: &renamer, con: &none, qualified: &nq };
-        let trw = Rewrite { var: &none, con: &tsub, qualified: &nq };
+        let rw = Rewrite { var: &renamer, con: &none, qualified: &nq, bound: None };
+        let trw = Rewrite { var: &none, con: &tsub, qualified: &nq, bound: None };
         for ty in tys {
             self.inst_heads.insert((self.cur.clone(), ty.span.start));
         }
         let subst: HashMap<String, Expr> = cparams.iter().cloned().zip(tys.iter().cloned()).collect();
         let subst_ty = |n: &str| subst[n].clone();
         let sub = |n: &str, _s: Span| subst.get(n).cloned();
-        let srw = Rewrite { var: &sub, con: &none, qualified: &nq };
+        let srw = Rewrite { var: &sub, con: &none, qualified: &nq, bound: None };
         let mut member_list = Vec::new();
         // Functions first: an instance missing one gets no lemmas, which
         // need its dictionary.
@@ -3141,7 +3273,7 @@ impl Elab {
                             mark(&field)
                         };
                         let nocon = |_: &str, _: Span| None;
-                        let mrw = Rewrite { var: &by_name, con: &nocon, qualified: &by_field };
+                        let mrw = Rewrite { var: &by_name, con: &nocon, qualified: &by_field, bound: None };
                         let in_body: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
                         let body = mrw.block(&dflt.body, &in_body);
                         let decreasing = dflt.decreasing.as_ref().map(|e| mrw.expr(e, &in_body));
@@ -3242,7 +3374,7 @@ impl Elab {
                         Some((iresult, icons)) => {
                             let pinned_names: Vec<String> = pinned_types.iter().map(|(n, _)| n.clone()).collect();
                             for c in icons {
-                                if let Constraint::Typed { name: pn, mult, ty } = c {
+                                if let Constraint::Typed { name: pn, mult, ty, .. } = c {
                                     let Some(k) = pinned_names.iter().position(|n| *n == pn.name) else { continue };
                                     // The class's kind for it: `Type`, `Type -> Type`, ….
                                     let want = super::decls::kind_arity(&kinds[k]).unwrap_or(0);
@@ -3258,7 +3390,7 @@ impl Elab {
                                 }
                             }
                             let to_type = |n: &str, _s: Span| pinned_types.iter().find(|(p, _)| p == n).map(|(_, t)| t.clone());
-                            let prw = Rewrite { var: &to_type, con: &none, qualified: &nq };
+                            let prw = Rewrite { var: &to_type, con: &none, qualified: &nq, bound: None };
                             // The context is the instance's; a clause of it
                             // written here too is the same one.
                             let ctx_texts: Vec<String> = context.iter().map(|c| self.src_text(c.span)).collect();
@@ -3373,8 +3505,8 @@ impl Elab {
                     let (fresh, back) = fresh_names(&map);
                     let to_fresh = |n: &str, s: Span| fresh.get(n).map(|m| var(m, s));
                     let from_fresh = |n: &str, s: Span| back.get(n).map(|m| var(m, s));
-                    let prw = Rewrite { var: &to_fresh, con: &none, qualified: &nq };
-                    let brw = Rewrite { var: &from_fresh, con: &none, qualified: &nq };
+                    let prw = Rewrite { var: &to_fresh, con: &none, qualified: &nq, bound: None };
+                    let brw = Rewrite { var: &from_fresh, con: &none, qualified: &nq, bound: None };
                     let mut cs = ctx_preds.clone();
                     let theirs = at_instance(constraints, &map, &|c| trw.constraints(&srw.constraints(c, &[]), &[]));
                     cs.extend(self.shown_here(foreign.as_deref(), constraints, theirs, span));
@@ -3449,7 +3581,7 @@ impl Elab {
                 self.text_override.insert((self.cur.clone(), s.start, s.end), ptext);
                 let ens = respan(&trw.expr(&srw.expr(p, std::slice::from_ref(&binder.name)), std::slice::from_ref(&binder.name)), s);
                 let mut cs = ctx_preds.clone();
-                cs.push(Constraint::Typed { name: ident(&binder.name, s), mult: ast::Mult::Many, ty: ty.clone() });
+                cs.push(Constraint::Typed { name: ident(&binder.name, s), mult: ast::Mult::Many, kw: Span::empty_at(s.start), ty: ty.clone() });
                 decls.push(Decl {
                     export: Export::No,
                     internal: false,
@@ -3514,7 +3646,7 @@ impl Elab {
         self.inst_type_spans.insert(text.clone(), (header, given_types.iter().map(|(n, _, s)| (n.clone(), *s)).collect()));
         let mut cs = ctx_preds.clone();
         let dict_ty = tys.iter().fold(con(key, sp), |f, t| app(f, t.clone()));
-        cs.push(Constraint::Typed { name: ident("$dict", sp), mult: ast::Mult::Many, ty: dict_ty });
+        cs.push(Constraint::Typed { name: ident("$dict", sp), mult: ast::Mult::Many, kw: Span::empty_at(sp.start), ty: dict_ty });
         decls.push(Decl {
             export: Export::No,
             internal: false,
@@ -3828,7 +3960,7 @@ impl Elab {
             let to_assoc = |n: &str, s: Span| if tnames.iter().any(|t| t == n) { Some(assoc_use(&cname, &pnames, n, s)) } else { None };
             let none = |_: &str, _: Span| None;
             let nq = |_: &str, _: &str, _: Span| None;
-            let arw = Rewrite { var: &none, con: &to_assoc, qualified: &nq };
+            let arw = Rewrite { var: &none, con: &to_assoc, qualified: &nq, bound: None };
             for (k, m) in c.members.iter().filter(|m| matches!(m, ClassMember::Type { .. })).enumerate() {
                 let ClassMember::Type { name: member, constraints, default, .. } = m else { continue };
                 // Its default, which an instance leaving it out takes.
@@ -3913,6 +4045,17 @@ impl Elab {
     }
 
     fn register_type_bases(&mut self, c: &ClassDef) {
+        // A class's type's typing names its values in its predicates, as an
+        // alias's binder does: `ghost` and `own` do nothing there.
+        for m in &c.members {
+            if let ClassMember::Type { constraints, .. } = m {
+                for t in constraints {
+                    if let Constraint::Typed { mult, kw, .. } = t {
+                        self.no_effect(*mult, *kw, "a class's type's binder", "its binder names the type's values in its predicates", None);
+                    }
+                }
+            }
+        }
         let Some(&con) = self.g.tys[c.tid.0 as usize].ctors.first() else { return };
         if let Some((t, path, span)) = base_cycle(&c.members, &c.params) {
             let through = if path.len() > 1 { format!(", through `{}`", path[1..].join("`, `")) } else { String::new() };
@@ -3928,7 +4071,7 @@ impl Elab {
         let none = |_: &str, _: Span| None;
         let nq = |_: &str, _: &str, _: Span| None;
         let to_field = |n: &str, s: Span| if tnames.iter().any(|t| t == n) { Some(var(&assoc_field_name(n), s)) } else { None };
-        let rw = Rewrite { var: &none, con: &to_field, qualified: &nq };
+        let rw = Rewrite { var: &none, con: &to_field, qualified: &nq, bound: None };
         for (k, m) in c.members.iter().filter(|m| matches!(m, ClassMember::Type { .. })).enumerate() {
             let ClassMember::Type { name, constraints, .. } = m else { continue };
             let bs = type_bases(&name.name, constraints);
@@ -4778,7 +4921,7 @@ impl Elab {
             names.borrow_mut().push(self.resolve_qualified(m, n, true));
             None
         };
-        Rewrite { var: &none, con: &con, qualified: &qualified }.expr(e, &[]);
+        Rewrite { var: &none, con: &con, qualified: &qualified, bound: None }.expr(e, &[]);
         let mut seen = HashSet::new();
         names.into_inner().into_iter().flatten().any(|s| self.sym_has_clauses(s, &mut seen))
     }
@@ -5039,13 +5182,13 @@ impl Elab {
     pub fn reduce_assoc(&self, lvl: usize, t: &Tm) -> Tm {
         if let (Tm::Def(d), args) = t.spine() {
             if self.g.assoc_def(*d).is_some_and(|(_, _, n)| args.len() == n + 1) {
+                // The instance's type as it gives it: an alias kept (`Char`,
+                // not its base), so its name and refinement are.
                 let env = (0..lvl).map(Val::var).collect::<crate::core::Env>();
-                let v = force(&self.g, eval(&self.g, &env, t));
-                let stuck = matches!(&v, Val::Neutral(_, sp) if matches!(sp.last(), Some(Elim::Field(..))));
-                if !stuck {
-                    return quote(&self.g, lvl, &v);
-                }
-                return t.clone();
+                return match crate::core::class_type_at(&self.g, &eval(&self.g, &env, t)) {
+                    Some(v) => quote(&self.g, lvl, &v),
+                    None => t.clone(),
+                };
             }
         }
         t.map_sub(|x, n| self.reduce_assoc(lvl + n, x))
@@ -5997,7 +6140,7 @@ impl Elab {
                             }
                         };
                         let case = |g: Tm| {
-                            Tm::Case(Rc::new(v.clone()), Rc::new(CaseTm { branches: vec![(c, n, g)], lits: Vec::new(), default: Some(tru.clone()), moot: Vec::new(), arms: Vec::new() }))
+                            Tm::Case(Rc::new(v.clone()), Rc::new(CaseTm { branches: vec![(c, n, g)], lits: Vec::new(), default: Some(tru.clone()), moot: Vec::new(), arms: Vec::new(), names: Default::default() }))
                         };
                         for g in goals {
                             out.push(match g {

@@ -15,7 +15,7 @@ fn power b e -> r : b~Int, e~Nat, r~Int
     decreasing e
     if e == 0 then 1 else b * power b (e - 1)
 
-fn boxed n -> r : n~comptime Int, r~Box
+fn boxed n -> r : n~Int, r~Box
     Box n
 
 fn unbox b -> n : b~Box, n~Int

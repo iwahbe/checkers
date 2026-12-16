@@ -7,10 +7,10 @@ module constructor_field_index
 export record Index
     key~Nat
 
-export enum At n : n~ghost Nat
+export enum At n : n~Nat
     Here
 
-export enum Box i : i~ghost Index
+export enum Box i : i~Index
     Wrap x : x~At i.key
 
 export fn wrap i x -> r : i~Index, x~At i.key, r~Box i

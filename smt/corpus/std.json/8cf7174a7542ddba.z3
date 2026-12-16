@@ -1,3 +1,0 @@
-;; work 3582
-unsat
-(error "line 192 column 50: model is not available")
