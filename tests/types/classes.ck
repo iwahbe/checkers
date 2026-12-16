@@ -58,13 +58,13 @@ fn at_least x -> r : Ord a, x~a, r~Bool, r
     have refl x
     Ord.le x x
 
-lemma total_holds
+lemma total_counts_true
     ensures total [True, False, True] == 2
-lemma size_pair
+lemma size_of_nested_pairs
     ensures size (Pair True (Pair False True)) == 2
-lemma size_node_leaf
+lemma size_of_tree
     ensures size (Node Leaf True (Node Leaf True Leaf)) == 2
-lemma both_holds
+lemma both_sizes_true
     ensures both True == 1
-lemma at_least_holds
+lemma at_least_is_reflexive
     ensures at_least "x"

@@ -25,13 +25,13 @@ Before a program runs, what is known when compiling is computed ([Staging](stagi
 ```checkers
 import std.string (format, display, debug, Hex, Digits, Quoted)
 
-lemma format_three
+lemma format_interpolates
     ensures format"{1 + 2} is {"three"}" == "3 is three"
-lemma format_holds
+lemma format_hex_digits
     ensures format"{255 | Hex, Digits 4}" == "0x00ff"
-lemma display_quoted
+lemma display_quoted_text
     ensures display "hi" [Quoted] == "\"hi\""
-lemma debug_some
+lemma debug_some_string
     ensures debug (Some "hi") == "Some \"hi\""
 ```
 
@@ -61,13 +61,13 @@ Where two options conflict, the later one wins. Containers (`List`, `Option`, tu
 ```checkers
 import std.string (debug)
 
-lemma debug_some_ok
+lemma debug_nested_constructors
     ensures debug (Some (Ok 1)) == "Some (Ok 1)"
-lemma debug_holds
+lemma debug_tuple
     ensures debug (1, "a") == "(1, \"a\")"
-lemma debug_2
+lemma debug_string_quoted
     ensures debug "hi" == "\"hi\""
-lemma debug_3
+lemma debug_bytes_prefixed
     ensures debug b"hi" == "b\"hi\""
 ```
 

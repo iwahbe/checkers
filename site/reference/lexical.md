@@ -83,13 +83,13 @@ fn first own n -> r : own~Nat, n~Nat, r~Nat
 | `\u{N…}` | the Unicode scalar value `N…` (one to six hex digits), as UTF-8 | strings, characters, bytes literals |
 
 ```checkers
-lemma holds_holds
+lemma char_plus_int
     ensures 'a' + 1 == 98
-lemma holds_2
+lemma string_unicode_escape
     ensures "caf\u{e9}" == "café"
-lemma holds_3
+lemma bytes_unicode_escape
     ensures b"\u{e9}" == b"\xc3\xa9"
-lemma holds_4
+lemma bytes_hex_escape
     ensures b"\xff"[0] == 255
 ```
 
@@ -133,13 +133,13 @@ record Point
 fn inc n -> m : n~Int, m~Int
     n + 1
 
-lemma inc_holds
+lemma spaced_composition
     ensures (inc . inc) 1 == 3
-lemma len_holds
+lemma spaced_list_argument
     ensures len [1, 2, 3] == 3
-lemma holds_5
+lemma glued_index
     ensures b"abc"[1] == 'b'
-lemma point_holds
+lemma glued_field_access
     ensures (Point 1 2).y == 2
 ```
 
@@ -158,11 +158,11 @@ A sign negates the argument it is glued to, so `f -1` passes `-1` to `f`; at the
 fn abs x -> y : x~Int, y~Int
     if x < 0 then -x else x
 
-lemma abs_holds
+lemma sign_on_argument
     ensures abs -3 == 3
-lemma holds_6
+lemma minus_negative
     ensures 3 - -1 == 4
-lemma holds_7
+lemma sign_in_list
     ensures [1, -2] == [1, 0 - 2]
 ```
 

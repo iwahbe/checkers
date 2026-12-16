@@ -16,5 +16,5 @@ instance Make Int
     fn made x
         x
 
-lemma show_made
+lemma show_of_made_literal
     ensures show (made 1) == "i"

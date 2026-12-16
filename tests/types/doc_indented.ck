@@ -6,13 +6,13 @@ module doc_indented
 # One more than `n`:
 #
 #     #! import doc_indented (add1)
-#     lemma add1_holds
+#     lemma add1_adds_one
 #         ensures add1 1 == 2
 #
 # Wrong, so reported:
 #
 #     #! import doc_indented (add1)
-#     lemma add1_2
+#     lemma add1_wrong_type
 #         ensures add1 1 == "two"
 #
 # Not code: a paragraph's line, however indented, continues it,
@@ -24,7 +24,7 @@ module doc_indented
 #
 #   and four spaces in from the item's text is code:
 #
-#       lemma holds
+#       lemma addition_in_item
 #           ensures 1 + 1 == 2
 export fn add1 n -> m : n~Nat, m~Nat
     n + 1

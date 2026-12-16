@@ -39,6 +39,3 @@ warning[W032]: this example has error[E0204]: unknown name `thrice`
    |               ^^^^^^ not found
 
 doc_links.ck: 0 errors, 6 warnings
-
--- checkers bug: named without a mark (`Elab::named_def`, `show_marked`):
-E0261 `Nat` in "lemma `holds_holds` stopped with a runtime error" in "runtime error: `-` on `Nat` would go below zero (1 - 2)"

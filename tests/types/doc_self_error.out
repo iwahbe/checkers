@@ -1,4 +1,4 @@
-error[E0260]: lemma `one` is false
+error[E0260]: lemma `one_is_two` is false
   --> doc_self_error.ck:11:13
    |
 11 |     ensures ONE == 2

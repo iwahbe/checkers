@@ -39,7 +39,7 @@ fn isqrt n -> r : n~Nat, r~Nat, r * r <= n, n < (r + 1) * (r + 1)
         let s = isqrt (n / 4) * 2
         if (s + 1) * (s + 1) <= n then s + 1 else s
 
-lemma isqrt_holds
+lemma isqrt_rounds_down
     ensures isqrt 17 == 4
 ```
 
@@ -54,9 +54,9 @@ fn is_space b : b~U8
 fn add x y : x~Int, y~Int
     x + y
 
-lemma is_space_holds
+lemma space_is_space
     ensures is_space ' '
-lemma add_holds
+lemma add_sums
     ensures add 1 2 == 3
 ```
 

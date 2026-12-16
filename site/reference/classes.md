@@ -44,7 +44,7 @@ instance Ord Version
     fn le v w
         v.major < w.major or (v.major == w.major and v.minor <= w.minor)
 
-lemma le_version
+lemma version_minor_numeric
     ensures le (Version 1 2) (Version 1 10)
 ```
 
@@ -65,9 +65,9 @@ instance Size (List a) : Size a
             []        -> 0
             x :: rest -> Size.size x + size rest
 
-lemma size_holds
+lemma size_counts_items
     ensures size [True, False] == 2
-lemma size_2
+lemma size_nested_lists
     ensures size [[True], [], [False, True]] == 3
 ```
 
@@ -99,9 +99,9 @@ instance Shape Line
     fn is_polygon x
         False
 
-lemma is_polygon_square
+lemma square_is_polygon
     ensures is_polygon Square
-lemma is_polygon_line
+lemma line_not_polygon
     ensures not (is_polygon Line)
 ```
 
@@ -176,9 +176,9 @@ fn larger x y -> r : Ord a, x~a, y~a, r~a, le x r and le y r
     have refl y
     if le x y then y else x
 
-lemma larger_holds
+lemma larger_strings
     ensures larger "fig" "apple" == "fig"
-lemma larger_2
+lemma larger_ints
     ensures larger 3 7 == 7
 ```
 
@@ -213,7 +213,7 @@ instance Add Money
     fn add a b
         Money (a.cents + b.cents)
 
-lemma money_cents
+lemma money_adds_cents
     ensures (Money 150 + Money 75).cents == 225
 ```
 
@@ -225,9 +225,9 @@ A class's parameter is a type constructor when its members apply it: in `Functor
 fn doubled xs -> ys : Functor f, xs~f Int, ys~f Int
     fmap (\x -> x * 2) xs
 
-lemma doubled_holds
+lemma doubled_list
     ensures doubled [1, 2] == [2, 4]
-lemma doubled_some
+lemma doubled_option
     ensures doubled (Some 5) == Some 10
 ```
 
@@ -259,7 +259,7 @@ instance Chain Option
 fn pairs mx my -> r : Chain m, mx~m a, my~m b, r~m (a, b)
     chain mx (\x -> chain my (\y -> point (x, y)))
 
-lemma pairs_some
+lemma pairs_both_some
     ensures pairs (Some 1) (Some 2) == Some (1, 2)
 ```
 
@@ -306,9 +306,9 @@ instance Display Int
     fn display x os
         debug x
 
-lemma display_money_cents
+lemma display_money_in_cents
     ensures display (Money 1250) [Cents] == "1250¢"
-lemma display_holds
+lemma display_int_plain
     ensures display 7 [] == "7"
 ```
 
@@ -436,11 +436,11 @@ instance Hole Plain Int
 fn fill t x -> r : Hole s h, t~s, x~h, r~String
     hole t x
 
-lemma hole_format
+lemma format_hole_fills
     ensures hole (Format "#") 3 == "#3"
-lemma hole_page
+lemma page_hole_prefixes
     ensures hole (Page "p: ") "x" == "p: x"
-lemma fill_plain
+lemma plain_fill_appends
     ensures fill (Plain ";") 4 == "4;"
 ```
 
@@ -454,13 +454,13 @@ instance TryFrom String Bool
     fn try_from x t
         if x == "yes" then Some True else if x == "no" then Some False else None
 
-lemma try_from_bool_some
+lemma try_from_yes_bool
     ensures try_from "yes" Bool == Some True
 
 fn convert x t -> r : x~String, t~ghost Type, TryFrom String t, r~Option t
     try_from x t
 
-lemma convert_bool_some
+lemma convert_no_bool
     ensures convert "no" Bool == Some False
 ```
 

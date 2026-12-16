@@ -110,15 +110,15 @@ partial fn try_count path fs -> r : path~Bytes, fs~Fs, r~Io (Result IoError Coun
             Ok f  -> count_file f False (Counts 0 0 0)
             Err e -> pure (Err e)
 
-lemma count_counts
+lemma count_sample_text
     ensures count b"hello world\nbye\n" == Counts 2 3 16
-lemma count_counts_2
+lemma count_empty_input
     ensures count b"" == Counts 0 0 0
-lemma render_counts
+lemma render_report_line
     ensures render (Counts 1 2 3) b"f.txt" == b"1 2 3 f.txt\n"
-lemma ends_in_word_holds
+lemma ends_inside_word
     ensures ends_in_word b"ab" False
-lemma ends_in_word_2
+lemma ends_after_space
     ensures not (ends_in_word b"ab " True)
-lemma ends_in_word_3
+lemma empty_block_keeps_state
     ensures ends_in_word b"" True

@@ -6,11 +6,11 @@ import std.collection.array
 import std.collection.list
 import std.string
 
-lemma string_join
+lemma join_list
     ensures string.join ", " ["a", "b", "c"] == "a, b, c"
-lemma string_join_array
+lemma join_array
     ensures string.join ", " (array.from ["a", "b"]) == "a, b"
-lemma string_join_split
+lemma join_split_strings
     ensures string.join "/" (split (\c -> c == c' ') "x y") == "x/y"
-lemma string_join_array_from
+lemma join_empty_array
     ensures string.join "-" (array.from (the (List String) [])) == ""

@@ -12,5 +12,5 @@ instance Tagged Int
 fn entry -> e : e~(Int, Tag)
     Tagged.tag_of 5
 
-lemma entry_tag
+lemma entry_uses_default
     ensures entry == (5, Tag 1)

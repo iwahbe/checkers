@@ -32,9 +32,9 @@ instance Shape Line
 fn polygon x -> b : Shape s, x~s, b~Bool
     is_polygon x
 
-lemma is_polygon_square
+lemma default_used_by_square
     ensures is_polygon Square
-lemma is_polygon_line
+lemma override_used_by_line
     ensures not (is_polygon Line)
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode

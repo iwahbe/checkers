@@ -10,7 +10,7 @@ fn power n x -> y : n~Nat, x~Int, y~Int
 fn cube x -> y : x~Int, y~Int
     power 3 x               # compiled as x * (x * (x * 1))
 
-lemma cube_holds
+lemma cube_of_two
     ensures cube 2 == 8
 ```
 
@@ -68,7 +68,7 @@ fn go ps acc -> f : ps~List Piece, acc~String, f~format_type ps
 fn greet name age -> s : name~String, age~Int, s~String
     go [Str, Text " is ", Num, Text " years old"] "" name age
 
-lemma greet_holds
+lemma greet_fills_format
     ensures greet "Ada" 36 == "Ada is 36 years old"
 ```
 

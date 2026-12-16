@@ -1,8 +1,1 @@
-warning[W026]: this proof is never used: lemma `uses_import` is decided by running it
-  --> known_own_call_imported.ck:11:9
-   |
-11 |         have by_value
-   |         ^^^^^^^^^^^^^ never used
-   = help: remove the proof
-
-known_own_call_imported.ck: 0 errors, 1 warning
+known_own_call_imported.ck: 0 errors, 0 warnings; 2 obligations proved

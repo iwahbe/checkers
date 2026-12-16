@@ -27,58 +27,58 @@ error[E0263]: `==` can't compare `Handler`: it contains a function, `Nat -> Nat`
    = help: compare what the functions return instead, such as `f x == g x`
 
 error[E0284]: no instance of `Eq` for `Nat -> Nat`: it is a function type
-  --> eq_functions.ck:58:5
+  --> eq_functions.ck:59:5
    |
-58 |     same f inc
+59 |     same f inc
    |     ^^^^ needs `Eq (Nat -> Nat)`
 
 error[E0284]: no instance of `Eq` for `Nat -> Nat`: it is a function type
-  --> eq_functions.ck:61:5
+  --> eq_functions.ck:62:5
    |
-61 |     same_twice f inc
+62 |     same_twice f inc
    |     ^^^^^^^^^^ needs `Eq (Nat -> Nat)`
 
 error[E0284]: no instance of `Eq` for `Nat -> Nat`: it is a function type
-  --> eq_functions.ck:64:5
+  --> eq_functions.ck:65:5
    |
-64 |     same_options (Some f) None
+65 |     same_options (Some f) None
    |     ^^^^^^^^^^^^ needs `Eq (Nat -> Nat)`
 
 error[E0284]: no instance of `Eq` for `(x~Nat) -> Nat`: it is a function type
-  --> eq_functions.ck:67:5
+  --> eq_functions.ck:68:5
    |
-67 |     contains [inc] f
+68 |     contains [inc] f
    |     ^^^^^^^^ needs `Eq ((x~Nat) -> Nat)`
 
 error[E0263]: `==` can't compare `(x~Nat) -> Nat`: it is a function type
-  --> eq_functions.ck:71:18
+  --> eq_functions.ck:72:18
    |
-71 |     let is_inc = (== inc)
+72 |     let is_inc = (== inc)
    |                  ^^^^^^^^ has type `(x~Nat) -> Nat`
    = help: compare what the functions return instead, such as `f x == g x`
 
 error[E0263]: `==` can't compare `Term`: it is a capability
-  --> eq_functions.ck:76:5
+  --> eq_functions.ck:77:5
    |
-76 |     t == u
+77 |     t == u
    |     ^^^^^^ has type `Term`
 
 error[E0263]: `!=` can't compare `Cown Nat`: it is a cown
-  --> eq_functions.ck:79:5
+  --> eq_functions.ck:80:5
    |
-79 |     c != d
+80 |     c != d
    |     ^^^^^^ has type `Cown Nat`
 
 error[E0263]: `==` can't compare `System`: it contains a capability, `Term`
-  --> eq_functions.ck:82:5
+  --> eq_functions.ck:83:5
    |
-82 |     s == s
+83 |     s == s
    |     ^^^^^^ has type `System`
 
 error[E0284]: no instance of `Eq` for `Term`: it is a capability
-  --> eq_functions.ck:85:5
+  --> eq_functions.ck:86:5
    |
-85 |     same t t
+86 |     same t t
    |     ^^^^ needs `Eq Term`
 
 eq_functions.ck: 13 errors, 0 warnings

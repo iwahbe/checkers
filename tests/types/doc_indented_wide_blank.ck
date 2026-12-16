@@ -5,10 +5,10 @@ module doc_indented_wide_blank
 
 # Between lines of the block, and after it:
 #
-#     lemma holds
+#     lemma one_plus_one
 #         ensures 1 + 1 == 2
 # 　　
-#     lemma holds_holds
+#     lemma two_plus_two
 #         ensures 2 + 2 == 4
 # 　　
 export fn twice n -> r : n~Nat, r~Nat

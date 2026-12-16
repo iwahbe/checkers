@@ -27,5 +27,5 @@ fn by_class b -> r : b~Box a Int, r~Box a Int
 fn by_fmap b -> r : b~Box a Int, r~Box a Int
     fmap (\n -> n + 1) b
 
-lemma by_class_box
+lemma by_class_doubles_box
     ensures by_class (Box "k" 21) == Box "k" 42

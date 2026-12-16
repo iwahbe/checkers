@@ -46,5 +46,5 @@ lemma trivial
     proof
         admit
 
-lemma len2_holds
+lemma list_literal_argument
     ensures len2 [1, 2, 3] == 3

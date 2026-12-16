@@ -198,7 +198,7 @@ fn max_by le x y -> r : le~(a -> a -> Bool), x~a, y~a,
     have total y y
     if le x y then y else x
 
-lemma max_by_holds
+lemma max_by_picks_larger
     ensures max_by (\a b -> a <= b) 3 5 == 5
 ```
 

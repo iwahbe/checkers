@@ -9,5 +9,5 @@ fn cast x -> r : a == b, x~a, r~b
 fn back x -> r : a == b, x~b, r~a
     x
 
-lemma cast_holds
+lemma cast_keeps_value
     ensures cast 1 == 1

@@ -123,9 +123,9 @@ export transparent fn all p xs -> r : p~(x~a -> Bool, contains xs x), xs~List a,
 # called only with elements of `xs`, so it may assume `contains xs x`:
 #
 # ```
-# lemma any_holds
+# lemma any_finds_match
 #     ensures any (\x -> x > 2) [1, 2, 3]
-# lemma any_2
+# lemma any_of_empty
 #     ensures not (any (\x -> x > 2) [])
 # ```
 export transparent fn any p xs -> r : p~(x~a -> Bool, contains xs x), xs~List a, r~Bool
@@ -155,9 +155,9 @@ export lemma all_any p xs : p~(x~a -> Bool, contains xs x), xs~List a
 # takes constant stack, however long the sequence.
 #
 # ```
-# lemma foldl_holds
+# lemma foldl_sums
 #     ensures foldl (\acc x -> acc + x) 0 [1, 2, 3] == 6
-# lemma foldl_2
+# lemma foldl_reverses_string
 #     ensures foldl (\acc c -> c :: acc) [] "abc" == [c'c', c'b', c'a']
 # ```
 export transparent fn foldl f init xs -> r : Seq s, f~(b -> Seq.Elem s -> b), init~b, xs~s, r~b
@@ -173,7 +173,7 @@ export transparent fn from xs -> r : Seq s, xs~s, r~List (Seq.Elem s), len r == 
         x :: rest -> x :: from rest
         []        -> []
 
-lemma from_holds
+lemma from_keeps_list
     ensures from [3, 1] == [3, 1]
 
 # The elements of any sequence (a list, an array, a string) combined from
@@ -183,9 +183,9 @@ lemma from_holds
 # stack grows with the sequence's length (`foldl` doesn't).
 #
 # ```
-# lemma foldr_holds
+# lemma foldr_from_last
 #     ensures foldr (\x acc -> acc * 10 + x) 0 [1, 2, 3] == 321
-# lemma foldr_2
+# lemma foldr_keeps_order
 #     ensures foldr (\c acc -> c :: acc) [] "abc" == [c'a', c'b', c'c']
 # ```
 export transparent fn foldr f init xs -> r : Seq s, f~(Seq.Elem s -> b -> b), init~b, xs~s, r~b
@@ -380,13 +380,13 @@ fn merge_by le xs ys -> r : le~(a -> a -> Bool), xs~List a, ys~List a, sorted_by
                         have perm_middle xs y yr
                         y :: merge_by le xs yr
 
-lemma sort_holds
+lemma sort_orders_ints
     ensures sort [3, 1, 2, 2] == [1, 2, 2, 3]
-lemma sort_2
+lemma sort_orders_chars
     ensures sort [c'p', c'a', c'f'] == [c'a', c'f', c'p']
-lemma sort_as_holds
+lemma sort_as_by_key
     ensures sort_as (\x -> x * x) [-3, 2, 1] == [1, 2, -3]
-lemma sort_by_holds
+lemma sort_by_descending
     ensures sort_by (\x y -> x >= y) [1, 3, 2] == [3, 2, 1]
 
 # The first element, if there is one.

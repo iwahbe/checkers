@@ -32,18 +32,11 @@ error[E0284]: no instance of `Eq` for `Tagged`: its field `tag` is ghost, and is
 32 |     eq a b
    |     ^^ needs `Eq Tagged`
 
-error[E0450]: cannot prove lemma `tagged`
-  --> eq_ghost_field.ck:35:13
-   |
-35 |     ensures Tagged 1 2 == Tagged 1 3
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^ `Tagged 1 2 == Tagged 1 3`
-   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
-
 error[E0263]: `==` can't compare `Holder`: its field `m` is ghost, and isn't kept when the program runs
-  --> eq_ghost_field.ck:64:5
+  --> eq_ghost_field.ck:61:5
    |
-64 |     a == b
+61 |     a == b
    |     ^^^^^^ has type `Holder`
    = help: compare the fields that are kept when the program runs instead
 
-eq_ghost_field.ck: 7 errors, 0 warnings
+eq_ghost_field.ck: 6 errors, 0 warnings

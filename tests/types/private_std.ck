@@ -6,7 +6,7 @@ module private_std
 import std.collection.list (reverse_onto)
 import std.collection.list
 
-lemma reverse_onto_holds
+lemma reverse_onto_imported
     ensures reverse_onto [1] [] == [1]
-lemma list_reverse_onto
+lemma reverse_onto_qualified
     ensures list.reverse_onto [1] [] == [1]

@@ -13,9 +13,9 @@ instance Size (a, b) : Size b
         let (_, rest) = p
         1 + Size.size rest
 
-lemma size_holds
+lemma size_nested_pair
     ensures size (1, (2, 3)) == 3
-lemma size_2
+lemma size_triple
     ensures size (1, 2, 3) == 3
-lemma size_3
+lemma size_quadruple
     ensures size (1, 2, 3, 4) == 4

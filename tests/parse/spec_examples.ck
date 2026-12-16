@@ -15,7 +15,7 @@ fn map f xs -> ys : f~(a -> b), xs~List a
         x :: rs -> f x :: map f rs
 
 # #509: '"' is a byte, "'" is a string.
-lemma holds
+lemma char_literal_quote
     ensures '"' == 34
-lemma holds_holds
+lemma string_literal_apostrophe
     ensures "'" ++ "s" == "'s"

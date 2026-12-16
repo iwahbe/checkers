@@ -1341,14 +1341,15 @@ lemma parse_tokens src v : src~Bytes, v~Json, Parsable.parse (tokenize src) Json
         auto
 
 # ── Compile-time checks ──────────────────────────────────────────────────────
-# Evaluated by the compiler; a failing `check` is a compile error.
+# Lemmas with no parameters, run by the compiler; a false one is a compile
+# error.
 
-lemma parse_ok_arr
+lemma parse_reads_array
     ensures parse b"[1, true, \"a\\u00e9\"]"
           == Ok (Arr [Num (decimal.of_int 1), Bool True, Str "aé"])
-lemma parse_err_error
+lemma parse_rejects_duplicate_key
     ensures parse b"{\"a\":1,\"a\":2}" == Err (Error 7 (DuplicateKey "a"))
-lemma parse_err_error_unexpected_byte
+lemma parse_rejects_trailing_comma
     ensures parse b"[1,]" == Err (Error 3 (UnexpectedByte ']'))
-lemma parse_err_error_bad_escape
+lemma parse_rejects_lone_surrogate
     ensures parse b"\"\\ud800\"" == Err (Error 7 BadEscape)

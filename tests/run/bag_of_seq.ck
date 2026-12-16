@@ -11,13 +11,13 @@ import std.collection.bag
 import std.collection.array
 import std.collection.set
 
-lemma bag_of_array
+lemma bag_from_array
     ensures bag.of (array.from [1, 2, 2]) == bag.of [2, 1, 2]
-lemma bag_of
+lemma bag_from_string
     ensures bag.of "aba" == bag.of [c'b', c'a', c'a']
-lemma bag_count_of
+lemma bag_from_bytes
     ensures bag.count 98 (bag.of b"abb") == 2 and bag.count 2 (bag.of b"abb") == 0
-lemma bag_of_set
+lemma bag_from_set
     ensures bag.of (set.from [3, 1, 3]) == bag.of [1, 3]
 
 # The prover knows it at any sequence, from its definition.

@@ -23,23 +23,23 @@ export transparent fn pow n k -> r : n~Int, k~Nat, r~Int, n >= 0 implies r >= 0,
     decreasing k
     if k == 0 then 1 else n * pow n (k - 1)
 
-lemma min_holds
+lemma min_smaller
     ensures min 3 5 == 3
-lemma min_2
+lemma min_negative
     ensures min (-2) 7 == -2
-lemma max_holds
+lemma max_larger
     ensures max 3 5 == 5
-lemma max_2
+lemma max_negatives
     ensures max (-2) (-7) == -2
-lemma min_3
+lemma min_strings
     ensures min "b" "a" == "a"
-lemma max_3
+lemma max_lists
     ensures max [1, 2] [1, 3] == [1, 3]
-lemma pow_holds
+lemma pow_of_two
     ensures pow 2 10 == 1024
-lemma pow_2
+lemma pow_negative_base
     ensures pow (-3) 3 == -27
-lemma pow_3
+lemma pow_zero_zero
     ensures pow 0 0 == 1
-lemma pow_4
+lemma pow_beyond_64_bits
     ensures pow 2 100 == 1267650600228229401496703205376

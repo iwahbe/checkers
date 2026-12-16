@@ -57,7 +57,7 @@ Each block is a module of its own, in the same program as the module it document
 
 ```text
 #     #! import std.collection.list
-#     lemma len_two
+#     lemma len_counts_elements
 #         ensures len [1, 2] == 2
 ```
 

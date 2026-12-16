@@ -87,11 +87,11 @@ export fn fmt s -> f : s~String, valid (string.bytes s) 0,
 fn greet name age -> s : name~String, age~Int, s~String
     fmt "{} is {n} years old" name age
 
-lemma greet_holds
+lemma greet_fills_sentence
     ensures greet "Ada" 36 == "Ada is 36 years old"
-lemma fmt_holds
+lemma fmt_fills_placeholders
     ensures fmt "{n} + {n} = {n}" 1 2 3 == "1 + 2 = 3"
-lemma fmt_2
+lemma fmt_without_placeholders
     ensures fmt "no placeholders" == "no placeholders"
 
 export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode

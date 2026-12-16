@@ -82,7 +82,7 @@ fn next b -> n : b~U8, n~Nat
 fn byte n -> b : n~Nat, n < 256, b~U8
     n
 
-lemma next_holds
+lemma next_past_byte
     ensures next 255 == 256
 ```
 
@@ -100,9 +100,9 @@ fn offset a b -> d : a~Nat, b~Nat, d~Int
     let d = a + (-b)
     d
 
-lemma offset_holds
+lemma offset_negative
     ensures offset 1 3 == -2
-lemma offset_2
+lemma offset_positive
     ensures offset 3 1 == 2
 ```
 
@@ -115,13 +115,13 @@ lemma offset_2
 A `String` is UTF-8 text; it can't hold invalid UTF-8. It is a record of its bytes, `bytes~Bytes, valid_utf8 bytes`, and is stored as them, so `s.bytes` (or `string.bytes s`) costs nothing. `len s` is its number of **characters**, which takes time linear in its length to count, and `len s.bytes` its number of bytes, at once. Building a string from bytes needs them proven UTF-8: `String b` where `valid_utf8 b` is known, or `string.from_utf8 b`, which checks. The prover knows every string's bytes are UTF-8. A `Char` is one Unicode scalar value, written `c'é'`; a byte literal `'a'` is a `U8`. Joining strings is `++`.
 
 ```checkers
-lemma len_holds
+lemma len_counts_chars
     ensures len "é" == 1
-lemma len_bytes
+lemma bytes_len_counts_bytes
     ensures len "é".bytes == 2
-lemma holds_holds
+lemma strings_append
     ensures "ab" ++ "c" == "abc"
-lemma bytes_holds
+lemma bytes_are_utf8
     ensures "é".bytes == b"\xC3\xA9"
 
 fn checked b -> r : b~Bytes, r~Option String
@@ -140,9 +140,9 @@ import std.collection.array
 fn last xs -> x : xs~Array Int, len xs > 0, x~Int
     xs[len xs - 1]
 
-lemma last_array_from
+lemma last_of_array
     ensures last (array.from [1, 2, 3]) == 3
-lemma holds_2
+lemma byte_index_is_char
     ensures b"hi"[0] == 'h'
 ```
 
@@ -165,9 +165,9 @@ fn rest p -> r : p~(a, b, c), r~(b, c)
     let (_, more) = p
     more
 
-lemma rest_holds
+lemma rest_of_triple
     ensures rest (1, 2, 3) == (2, 3)
-lemma holds_3
+lemma tuples_nest_right
     ensures (1, (2, 3)) == (1, 2, 3)
 ```
 
@@ -192,9 +192,9 @@ fn apply f x -> r : f~(x~Int -> y~Int, x >= 5, y >= 0), x~Big, r~Int, r >= 0
 fn sub5 x -> y : x~Int, x >= 5, y~Int, y >= 0
     x - 5
 
-lemma apply_sub5
+lemma apply_named_function
     ensures apply sub5 7 == 2
-lemma apply_holds
+lemma apply_lambda
     ensures apply (\x -> x - 5) 6 == 1
 ```
 
@@ -209,7 +209,7 @@ fn under f n -> r : f~(i~Int -> Int, i < n), n~Int, r~Int
 fn small i -> r : i~Int, i < 3, r~Int
     i
 
-lemma under_small
+lemma under_bounds_argument
     ensures under small 3 == 0
 ```
 
@@ -254,7 +254,7 @@ A lowercase name in a type that isn't in scope is a **type parameter**: an impli
 fn pair x y -> p : x~a, y~b, p~(a, b)
     (x, y)
 
-lemma pair_holds
+lemma pair_mixes_types
     ensures pair 1 "one" == (1, "one")
 ```
 

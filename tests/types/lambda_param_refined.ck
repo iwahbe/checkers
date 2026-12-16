@@ -9,9 +9,9 @@ import std.string
 fn dotted_all cs -> s : cs~List Char, s~String
     string.join "" (list.map (\c -> string.from_char c ++ ".") cs)
 
-lemma dotted_all_holds
+lemma dotted_all_dots
     ensures dotted_all [c'a', c'é'] == "a.é."
-lemma string_join_list
+lemma join_dots
     ensures string.join "" (list.map (\c -> string.from_char c ++ ".") (list.from "aé")) == "a.é."
-lemma string_concat_map_from_char
+lemma concat_map_dots
     ensures string.concat_map (\c -> string.from_char c ++ ".") "aé" == "a.é."

@@ -13,5 +13,5 @@ instance Wrap Int
 instance Wrap Bool
     type Box = Option Bool
 
-lemma wrap_holds
+lemma wrap_default_list
     ensures wrap 3 == [3]

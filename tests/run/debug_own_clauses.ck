@@ -3,7 +3,7 @@ module debug_own_clauses
 # A type's own `Debug` for a type with class clauses in its header is given
 # the clauses' dictionaries, wherever a value of the type is shown: by
 # `debug` at the type, inside other values, through generic code, and when
-# compiling (a constant, a `check`).
+# compiling (a constant, a lemma that runs).
 
 import std.system (System, ExitCode)
 import std.io (Io)
@@ -54,5 +54,5 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         terminal.print_line SHOWN t
         pure Success
 
-lemma shown_some_two
+lemma shown_nested_in_option
     ensures shown (Some (Two 5 "e")) == "Some (5 & \"e\")"

@@ -17,5 +17,5 @@ instance Pointed Box
     fn point x
         Box x
 
-lemma point_box
+lemma point_boxes
     ensures point 1 == Box 1

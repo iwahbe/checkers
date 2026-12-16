@@ -20,9 +20,9 @@ export record String
 export fn valid_utf8 b -> r : b~Bytes, r~Bool
     __builtin
 
-lemma valid_utf8_holds
+lemma valid_utf8_accepts
     ensures valid_utf8 b"h\xE2\x82\xAC" and valid_utf8 b""
-lemma valid_utf8_2
+lemma valid_utf8_rejects_malformed
     ensures not (valid_utf8 b"\xC0\x80") and not (valid_utf8 b"\xED\xA0\x80") and not (valid_utf8 b"\x80")
 
 # Strings by their characters' scalar values, which is the order of their
@@ -97,25 +97,25 @@ fn string_rest s -> r : s~String, len s.bytes > 0, r~String,
                         r.bytes == array_slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
     __builtin
 
-lemma list_from
+lemma list_from_string_chars
     ensures list.from "ab" == [c'a', c'b']
-lemma list_sort
+lemma sort_orders_strings
     ensures list.sort ["pear", "apple", "fig"] == ["apple", "fig", "pear"]
-lemma array_from
+lemma array_from_strings_indexed
     ensures (array.from ["a", "b", "c"])[0] == "a" and (array.from ["a", "b", "c"])[1] == (array.from ["b", "c"])[0]
-lemma string_first_holds
+lemma string_first_multibyte
     ensures string_first "€x" == c'€'
-lemma string_rest_holds
+lemma string_rest_multibyte
     ensures string_rest "€x" == "x"
-lemma string_first_2
+lemma string_first_ascii
     ensures string_first "a" == c'a'
-lemma string_rest_2
+lemma string_rest_last_char
     ensures string_rest "a" == ""
-lemma uncons_none
+lemma uncons_empty_string
     ensures uncons "" == None
-lemma uncons_some
+lemma uncons_multibyte
     ensures uncons "€x" == Some (c'€', "x")
-lemma string_prefix_holds
+lemma string_prefix_whole_char
     ensures string_prefix "€x" 3 == "€"
 
 # Whether `x` comes before `y` by their bytes (`Ord String`).
@@ -212,22 +212,22 @@ export lemma from_char_bytes c : c~Char
         __builtin
 
 # The axioms on a few strings, against the builtins themselves.
-lemma from_char_holds
+lemma from_char_prepends
     ensures from_char c'a' ++ "é€😀" == "aé€😀" and from_char c'😀' ++ "" == "😀"
-lemma from_chars_list_from
+lemma from_chars_round_trip
     ensures from_chars (list.from "aé€😀") == "aé€😀"
-lemma from_chars_from_char
+lemma from_chars_unfolds
     ensures from_chars [] == "" and from_chars [c'é', c'x'] == from_char c'é' ++ from_chars [c'x']
 fn dotted c -> s : c~Char, s~String
     from_char c ++ "."
 
-lemma concat_map_dotted_join
+lemma concat_map_as_join
     ensures concat_map dotted "aé" == join "" (list.map dotted (list.from "aé"))
-lemma concat_join_2
+lemma concat_as_join
     ensures concat ["ab", "", "c"] == join "" ["ab", "", "c"] and concat [] == join "" []
-lemma bytes_from_char
+lemma char_bytes_one_and_two
     ensures bytes (from_char c'A') == b"A" and bytes (from_char c'\u{80}') == b"\xC2\x80"
-lemma bytes_from_char_2
+lemma char_bytes_four
     ensures bytes (from_char c'😀') == b"\xF0\x9F\x98\x80"
 
 # ── Case folding ─────────────────────────────────────────────────────────────
@@ -258,9 +258,9 @@ fn find_fold c lo hi -> r : c~Nat, lo~Nat, hi~Nat, lo <= hi, hi <= len FOLDS, r~
     else
         None
 
-lemma fold_case_holds
+lemma fold_case_sharp_s
     ensures fold_case "Straße" == "strasse" and fold_case "STRASSE" == "strasse"
-lemma fold_case_2
+lemma fold_case_greek_ligature
     ensures fold_case "ΑΒΓ ẞ ﬃ" == "αβγ ss ffi"
 
 # ── Templates ────────────────────────────────────────────────────────────────
@@ -417,9 +417,9 @@ fn escaped c -> s : c~Char, s~String
     else
         from_char c
 
-lemma debug_holds
+lemma debug_escapes
     ensures debug "a\"b\\c\n\u{7}é" == "\"a\\\"b\\\\c\\n\\u{7}é\""
-lemma debug_2
+lemma debug_plain_and_control
     ensures debug "plain é" == "\"plain é\"" and debug "\u{85}" == "\"\\u{85}\""
 
 # The string itself, or as the options say.
@@ -447,9 +447,9 @@ instance Display Bool
     fn display b os
         if b then "True" else "False"
 
-lemma display_hex_digits
+lemma display_number_options
     ensures display 255 [Hex, Digits 4] == "0x00ff" and display (-5) [Plus, Digits 3] == "-005"
-lemma display_take_quoted
+lemma display_string_options
     ensures display "héllo" [Take 2, Quoted] == "\"hé\"" and display True [] == "True"
 
 # ── Whole numbers ────────────────────────────────────────────────────────────
@@ -534,11 +534,11 @@ lemma all_digits_at b i j k : b~Bytes, i~Nat, j~Nat, all_digits b i j, k~Nat, i 
         else
             auto
 
-lemma digits_holds
+lemma digits_decimal
     ensures digits 0 10 == "0" and digits 7 10 == "7" and digits 1234567890 10 == "1234567890"
-lemma digits_2
+lemma digits_beyond_64_bits
     ensures digits 170141183460469231731687303715884105728 10 == "170141183460469231731687303715884105728"
-lemma digits_3
+lemma digits_other_bases
     ensures digits 255 16 == "ff" and digits 5 2 == "101" and digits 35 36 == "z" and digits 0 16 == "0"
 
 # Why no number could be read.
@@ -751,13 +751,13 @@ lemma digits_end_at b i j k : b~Bytes, i~Nat, j~Nat, k~Nat, i <= j, j <= k, k <=
         else
             auto
 
-lemma parsable_parse_int
+lemma parse_int_negative
     ensures Parsable.parse b"-42," Int Int == Ok (-42, b",") and Parsable.parse b"-0" Int Int == Ok (0, b"")
-lemma parsable_parse_int_ok
+lemma parse_int_leading_zeros
     ensures Parsable.parse b"007x" Int Int == Ok (7, b"x") and Parsable.parse b"x" Int Int == Err NotFound
-lemma parsable_parse_int_err
+lemma parse_int_bad_sign
     ensures Parsable.parse b"-" Int Int == Err NotFound and Parsable.parse b"+1" Int Int == Err NotFound
-lemma parsable_parse_int_ok_err
+lemma parse_int_in_string
     ensures Parsable.parse "12 34" Int Int == Ok (12, " 34") and Parsable.parse "" Int Int == Err NotFound
 
 # ── format ───────────────────────────────────────────────────────────────────

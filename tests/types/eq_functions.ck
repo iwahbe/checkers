@@ -31,7 +31,7 @@ fn in_record h : h~Handler
     h == Handler "inc" inc
 
 # A lemma's statement may: the prover compares functions.
-lemma inc_is_inc
+lemma function_equals_itself
     ensures inc == inc
 
 # Allowed: values that contain no function, and specifications, which are

@@ -6,15 +6,15 @@ module typed_twice
 fn refined x -> r : x~Int, x~(n~Int, n > 0), r~Int
     x
 
-lemma refined_holds
+lemma refined_positive
     ensures refined 1 == 1
-lemma refined_2
+lemma refined_zero
     ensures refined 0 == 0
 
 fn reversed x -> r : x~(n~Int, n > 0), x~Int, r~Int
     x
 
-lemma reversed_holds
+lemma reversed_zero
     ensures reversed 0 == 0
 
 fn need_nat n -> r : n~Nat, r~Nat

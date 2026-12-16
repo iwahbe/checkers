@@ -16,17 +16,17 @@ fn equal xs ys -> r : Ord a, xs~Array a, ys~Array a, xs <= ys, ys <= xs, r~Bool,
     xs == ys
 
 # What the order is, at known arrays.
-lemma holds
+lemma empty_before_any
     ensures b"" <= b"a"
-lemma holds_holds
+lemma equal_bytes_ordered
     ensures b"ab" <= b"ab"
-lemma holds_2
+lemma prefix_before_longer
     ensures b"ab" < b"abc"
-lemma holds_3
+lemma first_byte_decides
     ensures b"ab" < b"b"
-lemma holds_4
+lemma later_not_before
     ensures not (b"b" <= b"ab")
-lemma holds_5
+lemma bytes_unsigned_order
     ensures b"\x7F" < b"\x80"
 
 # Not every array comes before a longer one.

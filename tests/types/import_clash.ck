@@ -13,11 +13,11 @@ import import_clash.b (w, Round)
 fn z -> n : n~Nat
     3
 
-lemma holds
+lemma x_means_first_import
     ensures x == 1
-lemma holds_holds
+lemma y_means_first_import
     ensures y == 1
-lemma holds_2
+lemma w_means_first_import
     ensures w == 1
-lemma holds_3
+lemma own_z_hides_import
     ensures z == 3

@@ -9,29 +9,29 @@ import std.collection.list
 fn labels text -> r : text~String, r~List String
     list.map (\d -> d.label) (markdown.parse text).definitions
 
-lemma labels_holds
+lemma no_labels_in_empty
     ensures labels "" == []
-lemma markdown_to_html_parse
+lemma empty_renders_empty
     ensures markdown.to_html (markdown.parse "") == ""
-lemma labels_2
+lemma one_definition_label
     ensures labels "[a]: /u" == ["a"]
-lemma labels_3
+lemma repeated_labels_kept
     ensures labels "[a]: /u\n[b]: /v \"t\"\n[a]: /w\n" == ["a", "b", "a"]
-lemma markdown_to_html_parse_2
+lemma definitions_resolve_links
     ensures markdown.to_html (markdown.parse "[a]: /u\n[b]: /v \"t\"\n[a] [b]") == "<p><a href=\"/u\">a</a> <a href=\"/v\" title=\"t\">b</a></p>\n"
-lemma labels_4
+lemma no_destination_no_label
     ensures labels "[a]:" == []
-lemma markdown_to_html_parse_3
+lemma no_destination_paragraph
     ensures markdown.to_html (markdown.parse "[a]:") == "<p>[a]:</p>\n"
-lemma labels_5
+lemma empty_label_rejected
     ensures labels "[]: /u" == []
-lemma labels_6
+lemma trailing_text_no_label
     ensures labels "[a]: /u \"t\" x" == []
-lemma labels_7
+lemma bad_title_line_kept
     ensures labels "[a]: /u\n\"t\" x" == ["a"]
-lemma markdown_to_html_parse_4
+lemma bad_title_line_paragraph
     ensures markdown.to_html (markdown.parse "[a]: /u\n\"t\" x") == "<p>&quot;t&quot; x</p>\n"
-lemma labels_8
+lemma definition_before_setext
     ensures labels "[a]: /u\nb\n=" == ["a"]
-lemma markdown_to_html_parse_5
+lemma setext_after_definition
     ensures markdown.to_html (markdown.parse "[a]: /u\nb\n=") == "<h1>b</h1>\n"

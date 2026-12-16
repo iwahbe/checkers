@@ -1,12 +1,7 @@
 -- stdout
+[3, 2]
+[3, 2]
+"ab"
 -- stderr
-error[E0451]: cannot prove lemma `take_until_3`
-  --> take_until.ck:16:13
-   |
-16 |     ensures take_until (\x -> x == 0) [0, 1] == []
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `take_until (\x -> x == 0) [0, 1] == []`
-   = note: this obligation is outside what the prover handles: it involves code with a type error
-   = help: state the fact you need as a lemma and bring it in with `have`
-
-take_until.ck: 1 error, 0 warnings
--- exit 2
+checkers runtime: 0 objects live at exit
+-- exit 0

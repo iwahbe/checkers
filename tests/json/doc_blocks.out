@@ -12,7 +12,7 @@
 {"kind":"token","path":"$ROOT/tests/json/doc_blocks.ck","start":[9,7],"end":[9,10],"class":"keyword"}
 {"kind":"token","path":"$ROOT/tests/json/doc_blocks.ck","start":[9,17],"end":[9,18],"class":"number"}
 {"kind":"name","path":"$ROOT/tests/json/doc_blocks.ck","start":[3,12],"end":[3,31],"class":"module","def":{"path":"$ROOT/stdlib/collection/list.ck","start":[0,0],"end":[0,0]},"type_def":null,"renamable":false,"hover":"module std.collection.list","doc":null}
-{"kind":"name","path":"$ROOT/tests/json/doc_blocks.ck","start":[4,8],"end":[4,17],"class":"lemma","def":{"path":"$ROOT/tests/json/doc_blocks.ck","start":[4,8],"end":[4,17]},"type_def":null,"renamable":true,"hover":"lemma len_holds","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/doc_blocks.ck","start":[4,8],"end":[4,24],"class":"lemma","def":{"path":"$ROOT/tests/json/doc_blocks.ck","start":[4,8],"end":[4,24]},"type_def":null,"renamable":true,"hover":"lemma len_of_singleton","doc":null}
 {"kind":"name","path":"$ROOT/tests/json/doc_blocks.ck","start":[5,14],"end":[5,17],"class":"function","def":{"path":"$ROOT/stdlib/seq.ck","start":[27,19],"end":[27,22]},"type_def":null,"renamable":false,"hover":"transparent fn len xs -> n : xs~s, n~Nat","doc":"How many elements: as many as `uncons` takes off."}
 {"kind":"token","path":"$ROOT/tests/json/doc_blocks.ck","start":[3,5],"end":[3,11],"class":"keyword"}
 {"kind":"token","path":"$ROOT/tests/json/doc_blocks.ck","start":[4,2],"end":[4,7],"class":"keyword"}

@@ -46,11 +46,11 @@ export lemma concat_cons x xs : x~Bytes, xs~List Bytes
         __builtin
 
 # The axioms on a few byte strings, against the builtins themselves.
-lemma slice_holds
+lemma slice_picks_range
     ensures slice b"abcde" 1 4 == b"bcd" and (slice b"abcde" 1 4)[2] == b"abcde"[3]
-lemma slice_2
+lemma slice_across_pieces
     ensures slice (b"ab" ++ b"cde" ++ b"f") 2 5 == b"cde" and slice b"" 0 0 == b""
-lemma concat_holds
+lemma concat_joins_bytes
     ensures concat [] == b"" and concat [b"ab", b"", b"c"] == b"ab" ++ concat [b"", b"c"]
 
 # Two byte strings are equal when their lengths are and so are their bytes.

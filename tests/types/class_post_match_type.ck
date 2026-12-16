@@ -47,9 +47,9 @@ fn count xs -> n : Seq s, xs~s, n~Nat
         None           -> 0
         Some (_, rest) -> 1 + count rest
 
-lemma count_holds
+lemma count_list
     ensures count [1, 2, 3] == 3
-lemma count_array_from
+lemma count_array
     ensures count (array.from [1, 2]) == 2
-lemma count_countdown
+lemma count_custom_seq
     ensures count (Countdown 4) == 4

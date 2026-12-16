@@ -16,5 +16,5 @@ instance Sized Box
     fn half s
         s.n / 2
 
-lemma half_box
+lemma half_rounds_down
     ensures half (Box 5) == 2

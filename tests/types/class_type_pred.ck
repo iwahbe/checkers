@@ -47,7 +47,7 @@ fn first x -> b : Encoding s, x~s, b~U8
 fn all_bytes x -> bs : Encoding s, x~s, bs~List U8
     map (\u -> byte u) (units x)
 
-lemma first_ascii
+lemma first_ascii_byte
     ensures first (Ascii "hi") == 104
-lemma all_bytes_ascii
+lemma all_ascii_bytes
     ensures all_bytes (Ascii "ok") == [111, 107]

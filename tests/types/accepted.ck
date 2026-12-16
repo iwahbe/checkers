@@ -83,9 +83,9 @@ fn parallel_sum xs ys -> n : xs~List Nat, ys~List Nat, n~Nat
 
 let ORIGIN = Point 0 0
 
-lemma area_rect
+lemma rect_area
     ensures area (Rect 2 3) == 6
-lemma len_holds
+lemma list_literal_len
     ensures len [1, 2, 3] == 3
-lemma manhattan_origin
+lemma origin_manhattan_zero
     ensures manhattan ORIGIN == 0

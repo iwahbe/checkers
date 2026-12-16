@@ -8,5 +8,5 @@ fn first_three xs -> r : xs~List Int, r~List Int
 fn first_three_checked xs -> r : xs~List Int, r~List Int
     if at_least 3 xs then take 3 xs else xs
 
-lemma split_at_holds
+lemma split_at_whole_list
     ensures split_at 2 [1, 2] == ([1, 2], [])

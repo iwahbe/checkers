@@ -8,29 +8,29 @@ import std.terminal
 import std.string (debug)
 import std.collection.list
 
-lemma list_map_from
+lemma split_newlines
     ensures list.map list.from (list.from (split (\c -> c == c'\n') "ab\n\ncd")) == [[c'a', c'b'], [], [c'c', c'd']]
-lemma list_map_from_split
+lemma split_multibyte
     ensures list.map list.from (list.from (split (\c -> c == c'\n') "€\n")) == [[c'€'], []]
-lemma list_map_from_2
+lemma split_list
     ensures list.map list.from (list.from (split (\x -> x == 0) [1, 0, 2, 3])) == [[1], [2, 3]]
-lemma list_map_from_3
+lemma split_bytes
     ensures list.map list.from (list.from (split (\x -> x == 10) b"a\nb")) == [[97], [98]]
-lemma list_map_from_4
+lemma split_empty
     ensures list.map list.from (list.from (split (\c -> c == c',') "")) == [[]]
-lemma list_map_from_5
+lemma split_separators_at_ends
     ensures list.map list.from (list.from (split (\c -> c == c',') ",a,")) == [[], [c'a'], []]
-lemma list_map_from_6
+lemma split_without_separator
     ensures list.map list.from (list.from (split (\c -> c == c',') "abc")) == [[c'a', c'b', c'c']]
 
 # A view's length is at most its count, and its sequence's.
-lemma seq_len_view
+lemma view_len_counts
     ensures Seq.len (View "abc" 1) == 1
-lemma seq_len_view_2
+lemma view_len_multibyte
     ensures Seq.len (View "€x" 1) == 1
-lemma seq_len_view_3
+lemma view_len_past_end
     ensures Seq.len (View "ab" 5) == 2
-lemma list_map_seq
+lemma split_view
     ensures list.map Seq.len (list.from (split (\c -> c == c',') (View "a€,,b" 5))) == [2, 0, 1]
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode

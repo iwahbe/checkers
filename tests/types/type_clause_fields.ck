@@ -10,5 +10,5 @@ record NonEmpty s : Seq s
 fn count p -> n : p~NonEmpty s, n~Nat, n > 0
     Seq.len p.items
 
-lemma count_non_empty
+lemma count_of_non_empty
     ensures count (NonEmpty [1, 2]) == 2

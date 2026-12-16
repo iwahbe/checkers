@@ -32,7 +32,7 @@ fn steps xs -> n : Peel s, xs~s, n~Nat
         None   -> 0
         Some y -> 1 + steps y
 
-lemma steps_holds
+lemma steps_counts_int
     ensures steps 3 == 3
-lemma steps_2
+lemma steps_counts_list
     ensures steps [1, 2] == 2

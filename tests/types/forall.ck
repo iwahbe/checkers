@@ -25,7 +25,7 @@ fn below n k -> r : n~Nat, k~Nat, k < n, h : n > 0 implies forall i : i~Nat, i <
     have h k
     k + 1 <= n
 
-lemma uses_below
+lemma foralls_hold
     ensures uses and below 3 1
 
 # Wrong uses.

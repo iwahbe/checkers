@@ -16,7 +16,7 @@ fn double n -> m : n~Nat, m~Nat
 let TOTAL = PART + PART
 let PART = double 3
 
-lemma total
+lemma total_from_later_parts
     ensures TOTAL == 12
 
 # A type computed by a function declared later.

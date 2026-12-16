@@ -11,7 +11,7 @@ fn skip_spaces src i -> j : src~Bytes, i~Nat, i <= len src, j~Nat, i <= j, j <= 
     decreasing len src - i
     if i < len src and src[i] == ' ' then skip_spaces src (i + 1) else i
 
-lemma skip_spaces_holds
+lemma skip_spaces_to_text
     ensures skip_spaces b"  x" 0 == 2
 ```
 

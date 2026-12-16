@@ -24,5 +24,5 @@ fn reached x -> d : x~Int, d~Meters
 fn origin x -> d : x~Int, d~(Meters, Int)
     (far 0, x)
 
-lemma doubled_reached_meters
+lemma known_meters_read_back
     ensures doubled 2 == 12 and reached 1 == Meters 11 and origin 4 == (Meters 1, 4)

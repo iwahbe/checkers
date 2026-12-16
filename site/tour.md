@@ -12,7 +12,7 @@ module first
 fn max a b -> m : a~Int, b~Int, m~Int, m >= a, m >= b, m == a or m == b
     if a >= b then a else b
 
-lemma max_holds
+lemma max_picks_larger
     ensures max 3 7 == 7
 ```
 
@@ -142,14 +142,14 @@ fn larger x y -> r : Ord a, x~a, y~a, r~a, le x r and le y r
     have refl y
     if le x y then y else x
 
-lemma sort_version
+lemma sort_orders_versions
     ensures sort [Version 1 2, Version 0 9, Version 1 0] == [Version 0 9, Version 1 0, Version 1 2]
-lemma larger_holds
+lemma larger_of_strings
     ensures larger "fig" "apple" == "fig"
 
 # `sort_by` takes any comparison that orders every two values one way or
 # the other: a `forall` it requires, proved where it is called.
-lemma sort_by_holds
+lemma sort_by_descending
     ensures sort_by (\x y -> x >= y) [2, 3, 1] == [3, 2, 1]
 ```
 

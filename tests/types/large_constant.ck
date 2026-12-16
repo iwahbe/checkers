@@ -15,9 +15,9 @@ fn find k lo hi -> r : k~Nat, lo~Nat, hi~Nat, lo <= hi, hi <= len PAIRS, r~Optio
     else
         None
 
-lemma find_len_pairs
+lemma find_present_key
     ensures find 7 0 (len PAIRS) == Some 14
-lemma find_len_pairs_none
+lemma find_absent_key
     ensures find 9999 0 (len PAIRS) == None
 
 # Its length and its elements are known.

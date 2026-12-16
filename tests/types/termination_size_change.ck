@@ -25,7 +25,7 @@ fn walk_all ts -> r : ts~List Tree, r~Nat
         []        -> 0
         t :: rest -> walk t + walk_all rest
 
-lemma walk_node_leaf
+lemma walk_counts_leaves
     ensures walk (Node [Leaf, Leaf]) == 2
 
 # The arguments change places: every second call, both are smaller.
@@ -34,7 +34,7 @@ fn swap a b -> r : a~Peano, b~Peano, r~Nat
         Zero   -> 0
         Succ p -> 1 + swap b p
 
-lemma swap_succ_zero
+lemma swap_alternates
     ensures swap (Succ (Succ Zero)) (Succ Zero) == 3
 
 # Lexicographic: `a` gets smaller, or stays and `b` does.
@@ -46,7 +46,7 @@ fn lex a b -> r : a~Peano, b~Peano, r~Nat
                 Zero   -> 1 + lex p (Succ Zero)
                 Succ q -> lex a q + lex p b
 
-lemma lex_succ_zero
+lemma lex_descends
     ensures lex (Succ Zero) (Succ Zero) == 1
 
 # Around `spin` → `spin_all` → `spin`, nothing is smaller.

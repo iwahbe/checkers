@@ -20,7 +20,7 @@ instance Count Ones
     fn evens xs t
         count xs t
 
-lemma count_ones
+lemma count_ones_recursive
     ensures Count.count [1, 2, 1] Ones == 2
 
 record Twos
@@ -37,7 +37,7 @@ instance Count Twos
             []        -> 0
             _ :: rest -> 1 + count rest a
 
-lemma count_twos
+lemma count_twos_mutual
     ensures Count.count [1, 2, 1] Twos == 1
 
 class Bound a

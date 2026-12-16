@@ -40,15 +40,15 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         terminal.print_line (debug (list.map (Pair n) [True, False])) t
         pure Success
 
-lemma pair
+lemma pairs_are_tuples
     ensures Pair 1 (Pair 2 3) == (1, 2, 3)
-lemma holds
+lemma nested_tuple_flattens
     ensures (1, (2, 3)) == (1, 2, 3)
-lemma rest_holds
+lemma rest_drops_first
     ensures rest (1, True, "a") == (True, "a")
-lemma over_pair
+lemma over_maps_second
     ensures over (\x -> x * 2) (Pair "k" 4) == ("k", 8)
-lemma by_fields_by_pattern
+lemma fields_match_pattern
     ensures by_fields (1, 2, 3) == by_pattern (1, 2, 3)
-lemma debug_pair
+lemma debug_shows_tuple
     ensures debug (Pair 1 (Pair 2 3)) == "(1, 2, 3)"

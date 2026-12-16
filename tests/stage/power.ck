@@ -36,7 +36,7 @@ fn line_value l -> n : l~Result IoError (Option Bytes), n~Int
         Ok (Some _) -> 7
         _           -> 0
 
-lemma cube_holds
+lemma cube_of_two
     ensures cube 2 == 8
-lemma square_of_sum_holds
+lemma square_of_sum_adds_first
     ensures square_of_sum 1 2 == 9

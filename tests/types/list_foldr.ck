@@ -6,16 +6,16 @@ module list_foldr
 
 import std.collection.list
 
-lemma list_foldr_2
+lemma foldr_string_in_order
     ensures list.foldr (\c acc -> c :: acc) [] "abc" == [c'a', c'b', c'c']
 
 # From the right: `10 - (4 - (1 - 0))`.
 fn minus x acc -> r : x~Int, acc~Int, r~Int
     x - acc
 
-lemma list_foldr_minus
+lemma foldr_from_right
     ensures list.foldr minus 0 [10, 4, 1] == 7
-lemma list_foldr_3
+lemma foldr_empty_list
     ensures list.foldr (\x acc -> x :: acc) [] [] == []
 
 # A program's own sequence: the numbers from `from` down to 1.
@@ -27,7 +27,7 @@ instance Seq Countdown
     fn uncons c
         if c.from == 0 then None else Some (c.from, Countdown (c.from - 1))
 
-lemma list_foldr_countdown
+lemma foldr_own_seq
     ensures list.foldr (\x acc -> x :: acc) [] (Countdown 3) == [3, 2, 1]
 
 # Its value on `[]` and on `x :: rest`, at a list and at any `Seq`.

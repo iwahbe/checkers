@@ -22,41 +22,41 @@ instance Seq Ints
             []        -> None
             x :: rest -> Some (x, Ints rest)
 
-lemma split_at_holds
+lemma split_at_list
     ensures split_at 2 [1, 2, 3] == ([1, 2], [3])
-lemma split_at_2
+lemma split_at_whole_list
     ensures split_at 2 [1, 2] == ([1, 2], [])
-lemma split_at_3
+lemma split_at_zero
     ensures split_at 0 [1, 2] == ([], [1, 2])
-lemma split_at_4
+lemma split_at_string_chars
     ensures split_at 1 "€x" == ("€", "x")
-lemma split_at_5
+lemma split_at_bytes
     ensures split_at 2 b"abc" == (b"ab", b"c")
 lemma split_at_view
     ensures split_at 1 (View "abc" 2) == (View "abc" 1, View "bc" 1)
-lemma split_at_ints_view
+lemma split_at_ints
     ensures split_at 1 (Ints [7, 8]) == (View (Ints [7, 8]) 1, Ints [8])
-lemma take_holds
+lemma take_string_prefix
     ensures take 2 "abc" == "ab"
-lemma drop_holds
+lemma drop_string_prefix
     ensures drop 2 "abc" == "c"
-lemma at_least_holds
+lemma at_least_exact_length
     ensures at_least 2 [1, 2]
-lemma at_least_2
+lemma at_least_too_short
     ensures not (at_least 3 [1, 2])
-lemma at_least_view
+lemma at_least_view_length
     ensures at_least 1 (View "abc" 1)
-lemma at_least_view_2
+lemma at_least_view_too_short
     ensures not (at_least 2 (View "abc" 1))
-lemma at_least_ints
+lemma at_least_ints_too_short
     ensures not (at_least 3 (Ints [7, 8]))
-lemma split_while_holds
+lemma split_while_at_space
     ensures split_while (\c -> c != c' ') "ab cd" == ("ab", " cd")
-lemma take_while_holds
+lemma take_while_stops
     ensures take_while (\x -> x > 0) [1, 2, 0, 3] == [1, 2]
-lemma drop_while_holds
+lemma drop_while_stops
     ensures drop_while (\x -> x > 0) [1, 2, 0, 3] == [0, 3]
-lemma take_while_2
+lemma take_while_takes_all
     ensures take_while (\x -> x > 0) [1, 2] == [1, 2]
 
 # The first three, or all of them if there are fewer.

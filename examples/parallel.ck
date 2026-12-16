@@ -82,7 +82,7 @@ fn read_failed path e term -> code : path~Bytes, e~IoError, term~Term, code~Io E
         terminal.ewrite_bytes (b"parallel: " ++ path ++ b": " ++ string.bytes (files.describe e) ++ b"\n") term
         pure (Failure 2)
 
-lemma sort_holds
+lemma sort_orders
     ensures sort [3, 1, 2] == [1, 2, 3]
-lemma sort_2
+lemma sort_empty_list
     ensures sort [] == []

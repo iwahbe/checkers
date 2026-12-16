@@ -89,7 +89,7 @@ enum Tree a : a~Type
 fn size xs -> n : xs~f Int, n~Int
     0
 
-lemma size_holds
+lemma size_of_list
     ensures size [1, 2] == 0
-lemma size_some
+lemma size_of_option
     ensures size (Some 1) == 0

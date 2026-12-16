@@ -9,9 +9,9 @@ import gives_nothing.instance_only
 # Its instance is of a type no other module can name: it gives nothing.
 import gives_nothing.private_instance
 
-lemma internal_only_shared
+lemma internal_seen_in_package
     ensures internal_only.shared == 1
-lemma private_only_hidden
+lemma private_not_imported
     ensures private_only.hidden == 1
-lemma the_int_pick
+lemma internal_class_picks
     ensures the Int Pick.pick == 3

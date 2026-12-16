@@ -29,9 +29,9 @@ lemma doubled_twice xs : Functor f, xs~f Int
     proof
         have Functor.fmap_comp (\x -> x * 2) (\x -> x * 2) xs
 
-lemma doubled_holds
+lemma doubled_list
     ensures doubled [1, 2] == [2, 4]
-lemma doubled_two
+lemma doubled_own_instance
     ensures doubled (Two 3 4) == Two 6 8
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode

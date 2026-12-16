@@ -13,11 +13,11 @@ export enum List
 export enum Char
     Letter
 
-lemma holds
+lemma string_literals_equal
     ensures "ab" == "ab"
-lemma holds_holds
+lemma list_literals_equal
     ensures [1, 2] == [1, 2]
-lemma holds_2
+lemma char_literals_equal
     ensures c'a' == c'a'
-lemma holds_3
+lemma bytes_literals_equal
     ensures b"ab" == b"ab"

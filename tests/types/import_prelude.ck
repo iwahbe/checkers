@@ -5,9 +5,9 @@ module import_prelude
 import std.time (Unit)
 import import_prelude.a (size, not)
 
-lemma the_unit_seconds
+lemma unit_imported
     ensures the Unit Seconds == Seconds
-lemma size_holds
+lemma size_imported
     ensures size == 7
-lemma holds
+lemma not_imported
     ensures not 2 == 3

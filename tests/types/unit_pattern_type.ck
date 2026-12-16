@@ -18,7 +18,7 @@ fn some o -> r : o~Option (), r~Int
         Some () -> 1
         None    -> 0
 
-lemma some_holds
+lemma some_unit_matches
     ensures some (Some ()) == 1
-lemma unit_holds
+lemma unit_matches
     ensures unit () == 0

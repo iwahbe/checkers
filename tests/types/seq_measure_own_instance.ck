@@ -18,7 +18,7 @@ export fn count xs -> r : xs~Ints, r~Nat
         []        -> 0
         _ :: rest -> 1 + count rest
 
-lemma count_ints
+lemma count_own_seq
     ensures count (Ints [4, 5, 6]) == 3
-lemma seq_len_ints
+lemma seq_len_own_seq
     ensures Seq.len (Ints [4, 5, 6]) == 3

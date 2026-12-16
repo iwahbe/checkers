@@ -186,7 +186,7 @@ internal partial fn uri_of path -> r : path~String, r~String
         Some u -> u
         None   -> "file://" ++ path
 
-lemma natural_some
+lemma natural_reads_digits
     ensures natural b"12.3" == Some (12, b".3") and natural b"007" == Some (7, b"")
-lemma natural_none
+lemma natural_rejects_signs
     ensures natural b"-0" == None and natural b"+1" == None and natural b"" == None

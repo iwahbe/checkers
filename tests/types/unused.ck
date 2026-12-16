@@ -1,4 +1,4 @@
-# Unused code: `main` and every module's exports are the roots; `check`s,
+# Unused code: `main` and every module's exports are the roots;
 # lemmas and instances count as uses; anything else no root reaches is
 # reported.
 module unused
@@ -18,11 +18,11 @@ partial fn pong n -> r : n~Nat, r~Nat
         0 -> 0
         _ -> ping (n - 1)
 
-# Used only by a `check`: used.
+# Used only by a lemma: used.
 fn tested n -> r : n~Int, r~Int
     n + 1
 
-lemma tested_holds
+lemma tested_increments
     ensures tested 1 == 2
 
 # Used only in a postcondition: used.

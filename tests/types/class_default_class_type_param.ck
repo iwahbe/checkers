@@ -26,5 +26,5 @@ instance Sq (List a)
             []        -> None
             x :: rest -> Some (x, rest)
 
-lemma count_holds
+lemma count_positives
     ensures count (\x -> x > 0) [1, 2, -3, 4] == 2

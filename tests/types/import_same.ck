@@ -6,5 +6,5 @@ import import_same.r (x)
 import import_same.a (x)
 export import import_same.r (x)
 
-lemma holds
+lemma x_imported_twice
     ensures x == 1

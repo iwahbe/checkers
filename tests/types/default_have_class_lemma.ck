@@ -15,5 +15,5 @@ instance Count Bool
     fn count b
         if b then 1 else 0
 
-lemma small_holds
+lemma small_by_default
     ensures small True

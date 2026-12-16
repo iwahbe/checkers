@@ -2,30 +2,30 @@
 # glued to what follows. Every other `-` subtracts.
 module signs
 
-lemma holds
+lemma minus_unspaced
     ensures 5-1
-lemma holds_holds
+lemma minus_spaced
     ensures 5 - 1
-lemma holds_2
+lemma negative_argument
     ensures f -1
-lemma holds_3
+lemma minus_after_name
     ensures f - 1
-lemma holds_4
+lemma times_negative
     ensures 2*-1
-lemma holds_5
+lemma minus_negative
     ensures x - -1
-lemma holds_6
+lemma negative_in_list
     ensures [1,-2]
-lemma holds_7
+lemma negated_in_parens
     ensures (-x)
-lemma holds_8
+lemma negated_spaced_in_parens
     ensures (- x)
-lemma holds_9
+lemma minus_operator_section
     ensures (-)
-lemma holds_10
+lemma negated_application
     ensures -f x
-lemma holds_11
+lemma negated_field_argument
     ensures f -x.y
-lemma holds_12
+lemma minus_on_next_line
     ensures a
         -1

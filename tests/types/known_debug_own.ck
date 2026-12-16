@@ -15,9 +15,9 @@ instance Debug Meters
 let SHOWN = debug [Meters 1]
 let WIDTH = len SHOWN
 
-lemma shown_holds
+lemma shown_by_own_debug
     ensures SHOWN == "[m]"
-lemma width
+lemma width_of_shown
     ensures WIDTH == 3
 
 # (Its parameter makes the prover decide it: a lemma without one is run.)

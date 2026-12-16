@@ -29,5 +29,5 @@ fn then_is x k -> r : Chain m, x~a, k~(a -> m b), r~m b, r == k x
     have Chain.left_id x k
     chain (point x) k
 
-lemma twice_some
+lemma twice_pairs
     ensures twice 1 == Some (1, 1)

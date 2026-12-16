@@ -106,11 +106,11 @@ fn depth t -> n : t~Tree, n~Nat
         Leaf       -> 0
         Node l _ r -> 1 + depth l + depth r
 
-lemma size_holds
+lemma size_ignores_elements
     ensures size [5] < size [0, 0]
-lemma size_2
+lemma size_counts_chars
     ensures size "é" == size "a"
-lemma size_node_leaf
+lemma size_counts_nodes
     ensures size (Node Leaf 100 Leaf) < size (Node Leaf 0 (Node Leaf 0 Leaf))
 ```
 

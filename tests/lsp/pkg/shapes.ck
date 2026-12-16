@@ -9,7 +9,7 @@ export record Point
 # ```
 # import shapes (Point, area)
 #
-# lemma area_point
+# lemma area_multiplies_sides
 #     ensures area (Point 2 3) == 6
 # ```
 export fn area p -> n : p~Point, n~Nat

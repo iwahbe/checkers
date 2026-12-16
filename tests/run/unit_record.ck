@@ -30,11 +30,11 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         terminal.print_line (debug (len args, Empty, ())) sys.term
         pure Success
 
-lemma same_unit
+lemma unit_is_parens
     ensures same Unit == ()
-lemma either_unit
+lemma parens_pattern_matches_unit
     ensures either Unit == 1
-lemma debug_empty
+lemma empty_record_shown
     ensures debug Empty == "Empty"
-lemma debug_unit
+lemma unit_shown_as_parens
     ensures debug Unit == "()"

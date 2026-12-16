@@ -10,11 +10,11 @@ fn empty_first s -> n : s~String, n~Nat
         "abc" -> 1
         _     -> 2
 
-lemma empty_first_holds
+lemma empty_first_empty
     ensures empty_first "" == 0
-lemma empty_first_2
+lemma empty_first_literal
     ensures empty_first "abc" == 1
-lemma empty_first_3
+lemma empty_first_other
     ensures empty_first "ab" == 2
 
 fn literal_first s -> n : s~String, n~Nat
@@ -23,11 +23,11 @@ fn literal_first s -> n : s~String, n~Nat
         []     -> 0
         _ :: _ -> 2
 
-lemma literal_first_holds
+lemma literal_first_literal
     ensures literal_first "abc" == 1
-lemma literal_first_2
+lemma literal_first_empty
     ensures literal_first "" == 0
-lemma literal_first_3
+lemma literal_first_other
     ensures literal_first "x" == 2
 
 # A literal after a sequence pattern that covers it isn't reached.
@@ -37,9 +37,9 @@ fn shadowed s -> n : s~String, n~Nat
         "abc"    -> 1
         _        -> 2
 
-lemma shadowed_holds
+lemma shadowed_literal_unreached
     ensures shadowed "abc" == 0
-lemma shadowed_2
+lemma shadowed_other
     ensures shadowed "b" == 2
 
 # The empty literal and `[]` match the same value.
@@ -48,9 +48,9 @@ fn empty_literal s -> n : s~String, n~Nat
         ""     -> 0
         _ :: _ -> 1
 
-lemma empty_literal_holds
+lemma empty_literal_empty
     ensures empty_literal "" == 0
-lemma empty_literal_2
+lemma empty_literal_other
     ensures empty_literal "a" == 1
 
 # Literals in the rest a sequence pattern leaves.
@@ -60,11 +60,11 @@ fn in_rest s -> n : s~String, n~Nat
         'a' :: []   -> 2
         _           -> 3
 
-lemma in_rest_holds
+lemma in_rest_literal
     ensures in_rest "abc" == 1
-lemma in_rest_2
+lemma in_rest_short
     ensures in_rest "a" == 2
-lemma in_rest_3
+lemma in_rest_other
     ensures in_rest "abd" == 3
 
 fn bytes b -> n : b~Bytes, n~Nat
@@ -73,9 +73,9 @@ fn bytes b -> n : b~Bytes, n~Nat
         b"\x01" -> 1
         x :: _  -> 2 + x
 
-lemma bytes_holds
+lemma bytes_empty
     ensures bytes b"" == 0
-lemma bytes_2
+lemma bytes_one
     ensures bytes b"\x01" == 1
-lemma bytes_3
+lemma bytes_two
     ensures bytes b"\x05\x01" == 7

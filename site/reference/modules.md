@@ -22,7 +22,7 @@ fn sum xs -> n : xs~List Nat, n~Nat
         []        -> 0
         x :: rest -> x + sum rest
 
-lemma total_len
+lemma total_sums_list
     ensures total [1, 2, 3] == len [0, 0, 0, 0, 0, 0]
 ```
 
@@ -44,7 +44,7 @@ import std.files (Fs, IoError)  # files.read; Fs and IoError unqualified
 fn count xs -> n : xs~List String, n~Nat
     len xs
 
-lemma str_concat
+lemma str_concat_joins
     ensures str.concat ["a", "b"] == "ab"
 ```
 
@@ -141,9 +141,9 @@ module uses_shapes
 import shapes (Circle, area)
 import shapes
 
-lemma area_circle
+lemma circle_area_imported
     ensures area (Circle 2) == 12
-lemma shapes_side_area
+lemma side_area_qualified
     ensures shapes.side_area 3 == 9
 ```
 

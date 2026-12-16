@@ -9,13 +9,13 @@ fn shout s -> r : s~String, r~String
 fn next b -> n : b~U8, n~Nat
     b + 1
 
-lemma next_holds
+lemma next_takes_byte
     ensures next 'a' == 98
-lemma holds
+lemma byte_plus_large_nat
     ensures 'a' + 1000 == 1097
-lemma holds_holds
+lemma char_plus_nat
     ensures c'a' + 1 == 98
-lemma holds_2
+lemma char_list_equal
     ensures [c'é'] == [c'é']
 
 fn wrong -> r : r~String

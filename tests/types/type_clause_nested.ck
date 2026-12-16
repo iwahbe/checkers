@@ -11,5 +11,5 @@ fn sizes ps -> r : ps~List (Packed s), r~List Nat
         []        -> []
         p :: rest -> Seq.len p.items :: sizes rest
 
-lemma sizes_packed
+lemma sizes_nested_packed
     ensures sizes [Packed [1, 2], Packed [3]] == [2, 1]

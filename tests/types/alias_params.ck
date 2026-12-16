@@ -27,9 +27,9 @@ fn too_big -> b : b~Bounded 0 10
 fn narrow x -> y : x~Bounded 0 10, y~Bounded 2 5
     x
 
-lemma mid_holds
+lemma mid_in_bounds
     ensures mid == 5
-lemma clamp_holds
+lemma clamp_to_high
     ensures clamp 0 3 7 == 3
-lemma swap_holds
+lemma swap_keeps_pairs
     ensures swap [(1, 2)] == [(1, 2)]

@@ -11,7 +11,7 @@ fn nested -> r : r~Int
         Wrap B -> 1
         Empty  -> 2
 
-lemma nested_holds
+lemma nested_pattern_matches
     ensures nested == 1
 
 fn unknown -> r : r~Int

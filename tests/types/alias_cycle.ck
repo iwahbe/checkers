@@ -22,5 +22,5 @@ fn list_size ts -> n : ts~Forest, n~Nat
         []        -> 0
         t :: rest -> 1 + size t + list_size rest
 
-lemma size_node
+lemma size_counts_descendants
     ensures size (Node [Node [], Node []]) == 2

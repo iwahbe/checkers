@@ -47,11 +47,11 @@ fn by_signature xs -> r : Seq s, Add (Seq.Elem s), xs~s, r~Option (Seq.Elem s)
         None        -> None
         Some (x, _) -> Some (x + x)
 
-lemma by_operator_holds
+lemma by_operator_lists
     ensures by_operator [1, 2] [3] == True
-lemma by_operator_2
+lemma by_operator_strings
     ensures by_operator "b" "a" == False
-lemma by_clause_some
+lemma by_clause_larger
     ensures by_clause "ab" "c" == Some 'c'
-lemma by_signature_some
+lemma by_signature_doubles
     ensures by_signature [3, 4] == Some 6

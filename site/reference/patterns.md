@@ -54,11 +54,11 @@ fn pair_sum xs -> n : xs~List (Int, Int), n~Int
         (a, _) :: _ :: _ -> a
         []               -> 0
 
-lemma first_size_rect
+lemma first_size_of_rect
     ensures first_size (Rect 2 3) == 2
-lemma describe_holds
+lemma describe_minus_one
     ensures describe (-1) == "minus one"
-lemma pair_sum_holds
+lemma pair_sum_single_pair
     ensures pair_sum [(1, 2)] == 3
 ```
 
@@ -75,7 +75,7 @@ fn manhattan p -> n : p~Point, n~Nat
     let Point { x, y } = p
     (if x < 0 then 0 - x else x) + (if y < 0 then 0 - y else y)
 
-lemma manhattan_point
+lemma manhattan_of_point
     ensures manhattan (Point 3 (-4)) == 7
 ```
 
@@ -94,13 +94,13 @@ fn first_two s -> r : s~String, r~Option (Char, Char)
         a :: b :: _ -> Some (a, b)
         _           -> None
 
-lemma count_holds
+lemma count_list_items
     ensures count [1, 2, 3] == 3
-lemma count_2
+lemma count_bytes
     ensures count b"abcd" == 4
-lemma count_3
+lemma count_chars_not_bytes
     ensures count "h€llo" == 5
-lemma first_two_some
+lemma first_two_chars
     ensures first_two "h€llo" == Some (c'h', c'€')
 ```
 
@@ -182,7 +182,7 @@ fn value_type k -> t : k~Kind, t~Type
         Number -> Int
         Text   -> String
 
-lemma default_of_text
+lemma default_text_empty
     ensures default_of Text == ""
 ```
 
@@ -206,9 +206,9 @@ fn first s x -> n : s~Shape, x~values s Int, n~Int
                 []     -> 0
                 y :: _ -> y
 
-lemma first_one
+lemma first_of_one
     ensures first One 4 == 4
-lemma first_many
+lemma first_of_many
     ensures first Many [5, 6] == 5
 ```
 

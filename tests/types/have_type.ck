@@ -30,9 +30,9 @@ fn mismatch x -> r : x~Int, r~Int
     have x~String
     x
 
-lemma below_holds
+lemma below_settles_int
     ensures below 1 == -1
-lemma half_holds
+lemma half_doubles
     ensures half 50 == 100
-lemma empty_holds
+lemma empty_list_length
     ensures empty == 0

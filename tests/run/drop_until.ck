@@ -8,13 +8,13 @@ import std.io (Io)
 import std.terminal
 import std.string (debug)
 
-lemma drop_until_holds
+lemma drop_until_at_match
     ensures drop_until (\x -> x == 0) [1, 2, 0, 3] == [0, 3]
-lemma drop_until_2
+lemma drop_until_without_match
     ensures drop_until (\x -> x == 0) [1, 2] == []
-lemma drop_until_3
+lemma drop_until_first_matches
     ensures drop_until (\x -> x == 0) [0, 1] == [0, 1]
-lemma drop_until_4
+lemma drop_until_string
     ensures drop_until (\c -> c == c' ') "ab cd" == " cd"
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode

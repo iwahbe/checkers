@@ -18,7 +18,7 @@ $ ckc doc tests/doc/pkg/shapes.ck
 {"kind":"decl","what":"fn","name":"undocumented","line":68,"signature":"export fn undocumented x -> y : x~Int, y~Int","doc":null,"items":[]}
 {"kind":"private","name":"hidden"}
 {"kind":"private","name":"shared"}
-{"kind":"private","name":"down_holds"}
+{"kind":"private","name":"down_reaches_zero"}
 -- stderr
 -- exit 0
 $ ckc doc tests/doc/pkg/sub/broken.ck
@@ -31,7 +31,7 @@ $ ckc doc tests/doc/pkg/sub/broken.ck
 $ ckc doc tests/doc/pkg/units.ck
 -- stdout
 {"kind":"module","name":"pkg.units","doc":"Units of measure.","public":true}
-{"kind":"decl","what":"let","name":"UNIT","line":19,"signature":"export let UNIT = 1","doc":"One. A block may import this package's modules, as this module does; its\n`#!` lines are left out of the page, the Markdown one too:\n\n    #! import pkg.units (UNIT)\n    lemma unit\n        ensures UNIT == 1\n\nIt needn't: a module's blocks import it (#650).\n\n    lemma unit_holds\n        ensures UNIT + UNIT == 2\n\n```\n#! import pkg.units (UNIT)\n```","items":[]}
+{"kind":"decl","what":"let","name":"UNIT","line":19,"signature":"export let UNIT = 1","doc":"One. A block may import this package's modules, as this module does; its\n`#!` lines are left out of the page, the Markdown one too:\n\n    #! import pkg.units (UNIT)\n    lemma unit_is_one\n        ensures UNIT == 1\n\nIt needn't: a module's blocks import it (#650).\n\n    lemma unit_sum_is_two\n        ensures UNIT + UNIT == 2\n\n```\n#! import pkg.units (UNIT)\n```","items":[]}
 -- stderr
 -- exit 0
 $ checkers doc tests/doc/pkg -o OUT
@@ -404,11 +404,11 @@ Shapes' kinds.
 </code></pre>
 <p>One. A block may import this package's modules, as this module does; its
 <code>#!</code> lines are left out of the page, the Markdown one too:</p>
-<pre><code class="language-checkers"><span class="kw">lemma</span> unit
+<pre><code class="language-checkers"><span class="kw">lemma</span> unit_is_one
     <span class="kw">ensures</span> <a href="#let-unit"><span class="ty">UNIT</span></a> == <span class="nu">1</span>
 </code></pre>
 <p>It needn't: a module's blocks import it (#650).</p>
-<pre><code class="language-checkers"><span class="kw">lemma</span> unit_holds
+<pre><code class="language-checkers"><span class="kw">lemma</span> unit_sum_is_two
     <span class="kw">ensures</span> <a href="#let-unit"><span class="ty">UNIT</span></a> + <a href="#let-unit"><span class="ty">UNIT</span></a> == <span class="nu">2</span>
 </code></pre>
 
@@ -431,12 +431,12 @@ let UNIT = 1
 One. A block may import this package's modules, as this module does; its
 `#!` lines are left out of the page, the Markdown one too:
 
-    lemma unit
+    lemma unit_is_one
         ensures UNIT == 1
 
 It needn't: a module's blocks import it (#650).
 
-    lemma unit_holds
+    lemma unit_sum_is_two
         ensures UNIT + UNIT == 2
 
 

@@ -30,7 +30,7 @@ instance sized.Sized (Box a) : sized.Sized a
 fn by_instance -> n : n~Int
     sized.size (Box True)
 
-lemma by_member_holds
+lemma by_member_size
     ensures by_member True == 1
-lemma by_instance_holds
+lemma by_instance_size
     ensures by_instance == 1

@@ -20,5 +20,5 @@ fn g xs -> r : xs~List I8, r~List I8
 fn n a b -> r : a~U8, b~U8, r~Nat
     a + b
 
-lemma holds
+lemma h_sum_past_i8
     ensures h [127] == 1

@@ -14,5 +14,5 @@ import reexport_errors.radii
 export fn same -> n : n~Nat
     3
 
-lemma same_holds
+lemma same_declared_and_reexported
     ensures same == 1

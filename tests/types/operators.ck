@@ -52,11 +52,11 @@ instance Ord Version
 fn newer v w -> r : v~Version, w~Version, r~Version, v <= r and w <= r
     if v < w then w else v
 
-lemma sum_v2
+lemma sum_adds_vectors
     ensures sum [V2 1 2, V2 3 4] == V2 4 6 and sum [1, 2, 3] == 6
-lemma v2
+lemma vector_negate_subtract
     ensures -(V2 1 2) == V2 (-1) (-2) and V2 5 5 - V2 1 2 == V2 4 3
-lemma holds
+lemma ordering_lexicographic
     ensures "apple" < "banana" and [1, 2] <= [1, 3] and not ([2] < [1, 9])
-lemma newer_version
+lemma newer_by_minor
     ensures newer (Version 1 2) (Version 1 10) == Version 1 10

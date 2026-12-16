@@ -1,11 +1,11 @@
-error[E0261]: lemma `deep_holds` stopped with a runtime error
+error[E0261]: lemma `deep_overflows_stack` stopped with a runtime error
   --> stack_overflow.ck:11:13
    |
 11 |     ensures deep 100000000 == 0
    |             ^^^^^^^^^^^^^^^^^^^ evaluating this failed
    = note: runtime error: stack overflow
 
-error[E0260]: lemma `deep_2` is false
+error[E0260]: lemma `deep_runs_after_overflow` is false
   --> stack_overflow.ck:13:13
    |
 13 |     ensures deep 3 == 1

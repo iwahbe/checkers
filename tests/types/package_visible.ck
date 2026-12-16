@@ -7,9 +7,9 @@ module package_visible
 import package_visible.geometry (twice, Point, Token, first, Sized)
 import package_visible.geometry as g
 
-lemma twice_holds
+lemma twice_imported
     ensures twice 2 == 4
-lemma twice_2
+lemma twice_qualified
     ensures g.twice 3 == 6
 
 fn origin -> p : p~Point
@@ -24,13 +24,13 @@ lemma sealed_here x : x~Int
 fn measure x -> n : Sized a, x~a, n~Nat
     Sized.size x
 
-lemma sized_size_twice
+lemma sized_size_qualified
     ensures g.Sized.size (twice 1) == 0
 
 fn forged -> t : t~Token
     Token 1
 
-lemma hidden_holds
+lemma hidden_not_visible
     ensures g.hidden 1 == 1
-lemma square
+lemma square_constructor_private
     ensures g.Square 2 == g.Square 2

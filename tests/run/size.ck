@@ -25,31 +25,31 @@ export record Pair
     a~Int
     b~Int
 
-lemma size_holds
+lemma size_shorter_list_less
     ensures size [5] < size [0, 0]
-lemma size_2
+lemma size_string_by_chars
     ensures size "€x" == size "ab"
-lemma size_bytes
+lemma size_bytes_by_length
     ensures size "€".bytes == size b"abc"
-lemma size_3
+lemma size_ignores_sign
     ensures size (-4) == size 4
-lemma size_node_leaf
+lemma size_tree_by_nodes
     ensures size (Node Leaf 100 Leaf) < size (Node Leaf 0 (Node Leaf 0 Leaf))
-lemma size_wrap
+lemma size_record_adds_fields
     ensures size (Wrap [1, 2] 3) == size (Wrap [1, 2, 3, 4, 5] 0)
-lemma size_meters
+lemma size_field_ignores_sign
     ensures size (Meters (-7)) == size (Meters 7)
-lemma size_pair
+lemma size_tuple_adds_parts
     ensures size (1, Pair 2 3) == size (6, Pair 0 0)
-lemma size_some
+lemma size_option_by_content
     ensures size (Some [1, 2]) > size (Some [3])
-lemma size_4
+lemma size_bools_equal
     ensures size True == size False
 
 # Sizes are ordered (`Ord`): sorted, and the least of two.
-lemma list_sort_size
+lemma sizes_sort
     ensures list.sort [size [1, 2], size [], size [3]] == [size [], size [3], size [1, 2]]
-lemma math_min_size
+lemma sizes_min
     ensures math.min (size "abc") (size "x") == size "y"
 
 # At a type parameter: given the type's descriptor.

@@ -19,9 +19,9 @@ fn sum2 a b -> r : a~Int, b~Int, r~Result String Int,
         let z = x + y
         pure z
 
-lemma sum2_ok
+lemma sum2_small_digits
     ensures sum2 1 2 == Ok 3
-lemma sum2_err
+lemma sum2_big_digit
     ensures sum2 1 12 == Err "big"
 
 fn half n -> r : n~Int, r~Option Int
@@ -32,9 +32,9 @@ fn quarter n -> r : n~Int, r~Option Int
         h <- half n
         half h
 
-lemma quarter_some
+lemma quarter_divisible
     ensures quarter 8 == Some 2
-lemma quarter_none
+lemma quarter_odd_half
     ensures quarter 6 == None
 
 fn pairs -> r : r~List (Int, Int)
@@ -43,7 +43,7 @@ fn pairs -> r : r~List (Int, Int)
         y <- [10, 20]
         pure (x, y)
 
-lemma pairs_holds
+lemma pairs_all_combinations
     ensures pairs == [(1, 10), (1, 20), (2, 10), (2, 20)]
 
 # Any monad.
@@ -53,9 +53,9 @@ fn twice mx -> r : Monad m, mx~m Int, r~m Int
         y <- mx
         pure (x + y)
 
-lemma twice_some
+lemma twice_option
     ensures twice (Some 2) == Some 4
-lemma twice_holds
+lemma twice_list
     ensures twice [1, 2] == [2, 3, 3, 4]
 
 fn split n -> r : n~Int, r~Option (Int, Int)
@@ -73,9 +73,9 @@ fn by_pattern n -> r : n~Int, r~Option (Option Int)
             (_, e) <- split c
             pure e
 
-lemma by_pattern_some
+lemma by_pattern_positive
     ensures by_pattern 2 == Some (Some 8)
-lemma by_pattern_none
+lemma by_pattern_odd_half
     ensures by_pattern 3 == None
 
 fn in_lambda xs -> r : xs~List Int, r~List (Option Int)
@@ -84,7 +84,7 @@ fn in_lambda xs -> r : xs~List Int, r~List (Option Int)
         pure a
     list.map f xs
 
-lemma in_lambda_some_none
+lemma in_lambda_maps
     ensures in_lambda [1, 0] == [Some 1, None]
 
 # A line that stops the block decides the result.
@@ -105,7 +105,7 @@ lemma walked xs : xs~List Int, by_do xs == Ok ()
 fn bumped r -> s : r~Result String Int, s~Result String Int
     fmap (\x -> x + 1) r
 
-lemma bumped_ok
+lemma bumped_maps_ok
     ensures bumped (Ok 1) == Ok 2
-lemma bumped_err
+lemma bumped_keeps_err
     ensures bumped (Err "no") == Err "no"
