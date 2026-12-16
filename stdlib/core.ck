@@ -56,6 +56,30 @@ export type Char = n~Nat, n < 0x110000, (n < 0xD800 or 0xE000 <= n)
 export transparent fn not b -> r : b~Bool, r~Bool
     if b then False else True
 
+# Whether `o` holds a value. It compares `o` with `None` without `==`, so
+# the type of what `o` holds needs no `Eq`.
+#
+# ```
+# check is_some (Some 1)
+# check not (is_some (the (Option Int) None))
+# ```
+export transparent fn is_some o -> r : o~Option a, r~Bool
+    match o
+        Some _ -> True
+        None   -> False
+
+# Whether `o` is `None`: `not (is_some o)`. The type of what `o` would hold
+# needs no `Eq`.
+#
+# ```
+# check is_none (the (Option Int) None)
+# check not (is_none (Some 1))
+# ```
+export transparent fn is_none o -> r : o~Option a, r~Bool
+    match o
+        Some _ -> False
+        None   -> True
+
 # ── Equality ─────────────────────────────────────────────────────────────────
 
 # Values that compare with `==` and `!=`. Generic code that compares values

@@ -1,0 +1,8 @@
+error[E0263]: `!=` can't compare `Option Handler`: it contains a function, `Int -> Int`
+  --> option_is_some_no_eq.ck:17:5
+   |
+17 |     h != None
+   |     ^^^^^^^^^ has type `Option Handler`
+   = help: compare what the functions return instead, such as `f x == g x`
+
+option_is_some_no_eq.ck: 1 error, 0 warnings
