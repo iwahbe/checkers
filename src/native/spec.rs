@@ -107,6 +107,22 @@ pub const MAX_DEPTH: usize = 16;
 /// In a development build, the most copies in a program.
 pub const MAX_COPIES: usize = 4096;
 
+thread_local! {
+    static STEPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// One step of deciding copies: a copy looked at on another's chain, or
+/// among the copies one copies (`CHECKERS_SPEC_STEPS`, so a test can see
+/// the work grow faster than the copies without timing it).
+fn step() {
+    STEPS.with(|s| s.set(s.get() + 1));
+}
+
+/// The steps taken on this thread so far.
+pub fn steps() -> u64 {
+    STEPS.with(|s| s.get())
+}
+
 /// A function's copy: the function, its body with the arguments put in,
 /// and the definition or copy whose code made it.
 #[derive(Clone)]
@@ -126,6 +142,21 @@ pub struct Copy {
     /// passing static data that gets no copy of its own runs its code in
     /// place (`runs_in_place`).
     pub for_fn: bool,
+    /// Its chain: the copy, then the copy or definition whose code made it
+    /// (`parent`), and so on; as `Specs::nearest` and `Specs::chain_len`
+    /// ask about it.
+    pub lineage: Lineage,
+}
+
+/// What a copy's chain holds: how many it is, and for each function, the
+/// nearest copy of it. Each copy's shares its parent's, so making a copy
+/// and asking about its chain take time in proportion to the logarithm of
+/// the copies, not to how deep the copy is: a chain of copies one inside
+/// the next, as unrolling makes, is made in time proportional to it.
+#[derive(Clone, Default)]
+pub struct Lineage {
+    len: usize,
+    nearest: crate::pmap::PMap<u32, u32>,
 }
 
 /// A copy's code.
@@ -195,6 +226,31 @@ impl Specs {
         d.checked_sub(self.base).and_then(|i| self.copies.get(i as usize))
     }
 
+    /// The chain (`Copy::lineage`) of a copy `id` of `of` made in the code
+    /// of `parent`.
+    fn lineage(&self, id: u32, of: DefId, parent: Option<u32>) -> Lineage {
+        let mut l = match parent {
+            None => Lineage::default(),
+            Some(p) => self.copy(p).map_or_else(|| Lineage { len: 1, ..Lineage::default() }, |c| c.lineage.clone()),
+        };
+        l.len += 1;
+        l.nearest.insert(of.0, id);
+        l
+    }
+
+    /// The nearest copy of definition `of` on the chain of `d` (`Copy::lineage`),
+    /// `d` itself included.
+    pub fn nearest(&self, d: u32, of: u32) -> Option<u32> {
+        step();
+        self.copy(d).and_then(|c| c.lineage.nearest.get(&of).copied())
+    }
+
+    /// How many the chain of `d` is (`Copy::lineage`): 1 for a definition.
+    fn chain_len(&self, d: u32) -> usize {
+        step();
+        self.copy(d).map_or(1, |c| c.lineage.len)
+    }
+
     /// Take on the copies of `other` made since the last call: this
     /// table's become a frozen mirror of its.
     pub fn mirror(&mut self, other: &Specs) {
@@ -256,7 +312,8 @@ pub fn report(g: &Globals, cx: SpecCx, owner: Option<DefId>, f: DefId) -> DefId 
         return f;
     }
     let id = t.base + t.copies.len() as u32;
-    t.copies.push(Copy { of: f, body: Body::Term(body), parent: cx.here, label: String::new(), binders: (0..n).map(Some).collect(), owner, for_fn: false });
+    let lineage = t.lineage(id, f, cx.here);
+    t.copies.push(Copy { of: f, body: Body::Term(body), parent: cx.here, label: String::new(), binders: (0..n).map(Some).collect(), owner, for_fn: false, lineage });
     t.memo.insert(key, id);
     DefId(id)
 }
@@ -613,7 +670,7 @@ pub fn specialize(g: &Globals, cx: SpecCx, owner: Option<DefId>, f: DefId, args:
         None => {
             // A step of recursion passing other values: they don't end it.
             // A development build has its limits instead (§8.9 *Code size*).
-            if !t.limited && cx.here.is_some_and(|h| t.chain(h).into_iter().any(|c| t.copy(c).is_some() && t.origin(c) == f.0)) {
+            if !t.limited && cx.here.is_some_and(|h| t.nearest(h, f.0).is_some()) {
                 return None;
             }
             let largest = pick.iter().flatten().map(|p| size(p, MAX_ARG)).max().unwrap_or(0);
@@ -642,7 +699,8 @@ pub fn specialize(g: &Globals, cx: SpecCx, owner: Option<DefId>, f: DefId, args:
             // after the first `k`.
             let binders = (0..k).filter(|j| !gone[*j]).map(Some).chain((0..m).map(|j| Some(captured(id, j)))).chain((k..n).map(Some)).collect();
             let for_fn = pick.iter().zip(args).any(|(p, (a, m))| p.is_some() && *m != Mult::Zero && !closed_dict(g, a));
-            t.copies.push(Copy { of: f, body: Body::Term(put_in(&body, &picked, &kept, &gone, m)), parent: cx.here, label, binders, owner: named, for_fn });
+            let lineage = t.lineage(id, f, cx.here);
+            t.copies.push(Copy { of: f, body: Body::Term(put_in(&body, &picked, &kept, &gone, m)), parent: cx.here, label, binders, owner: named, for_fn, lineage });
             t.memo.insert(key, id);
             id
         }
@@ -898,7 +956,7 @@ pub fn specialize_folded(
     // before, if that is fewer values than it has (`ends`).
     // A step of recursion, however it is reached (directly, through other
     // functions or copies of them): the chain has a copy of `of`.
-    let before = t.chain(here).into_iter().find(|c| t.copy(*c).is_some() && t.origin(*c) == of);
+    let before = t.nearest(here, of);
     // A development build doesn't unroll (§8.9 *Unrolling*): the step
     // calls the function, unless a copy for those values exists already.
     if t.limited && before.is_some() {
@@ -950,7 +1008,8 @@ pub fn specialize_folded(
     };
     let code = Arc::new(put_in_code(body, &put));
     let owner = t.owner(h);
-    t.copies.push(Copy { of: DefId(of), body: Body::Folded { from: h, put, code }, parent: Some(here), label, binders, owner, for_fn: false });
+    let lineage = t.lineage(id, DefId(of), Some(here));
+    t.copies.push(Copy { of: DefId(of), body: Body::Folded { from: h, put, code }, parent: Some(here), label, binders, owner, for_fn: false, lineage });
     t.memo.insert(memo_key, id);
     Some((DefId(id), rest))
 }
@@ -970,6 +1029,7 @@ pub fn runs_in_place(table: &std::cell::RefCell<Specs>, here: u32, h: u32, activ
     }
     let mut at = here;
     loop {
+        step();
         if at == h {
             return false;
         }
@@ -986,8 +1046,7 @@ impl Specs {
     /// of the function `c` copies (`specialize_folded`).
     pub fn step(&self, here: u32, c: u32) -> bool {
         matches!(self.copy(c), Some(Copy { body: Body::Folded { .. }, .. })) && {
-            let of = self.origin(c);
-            self.chain(here).into_iter().any(|x| self.copy(x).is_some() && self.origin(x) == of)
+            self.nearest(here, self.origin(c)).is_some()
         }
     }
 
@@ -1064,6 +1123,7 @@ fn general_calls(ir: &Ir, chosen: &dyn Fn(u32) -> bool, specs: &Specs) -> Ir {
                 let mut args: Vec<Arc<Ir>> = args.iter().map(|a| Arc::new(general_calls(a, chosen, specs))).collect();
                 let mut at = c.0;
                 while let Some(Copy { body: Body::Folded { from, put, .. }, .. }) = specs.copy(at) {
+                    step();
                     let takes = put.iter().filter(|p| p.is_none()).count();
                     if args.len() < takes {
                         break;
@@ -1113,24 +1173,13 @@ impl Specs {
     /// Whether a copy made in the code of `here`, with an argument of
     /// `arg_size` nodes put in, is past the limits of a development build.
     fn past_limits(&self, here: Option<u32>, arg_size: usize) -> bool {
-        self.limited && (arg_size > MAX_ARG || self.copies.len() >= MAX_COPIES || here.map_or(0, |h| self.chain(h).len()) > MAX_DEPTH)
-    }
-
-    /// `d`, then the copy or definition whose code made it, and so on.
-    pub fn chain(&self, d: u32) -> Vec<u32> {
-        let mut out = vec![d];
-        let mut at = d;
-        while let Some(p) = self.copy(at).and_then(|c| c.parent) {
-            // A copy's parent was made before it, so the chain ends.
-            out.push(p);
-            at = p;
-        }
-        out
+        self.limited && (arg_size > MAX_ARG || self.copies.len() >= MAX_COPIES || here.map_or(0, |h| self.chain_len(h)) > MAX_DEPTH)
     }
 
     /// The static data known for the binders of the function definition
     /// or copy `d` is code of: put into it, or into the copies it copies.
     pub fn known_binders(&self, d: u32) -> Vec<(usize, Arc<Ir>)> {
+        step();
         match self.copy(d) {
             Some(Copy { body: Body::Folded { from, put, .. }, .. }) => {
                 let mut out = self.known_binders(*from);

@@ -8425,18 +8425,21 @@ fn drop_members(x: Sx, changed: &mut bool) -> Sx {
 /// Z3 has no instance to pick. So each such sort not written before its
 /// datatype's first use is declared; the rest of the text is unchanged.
 /// Decided on each text Z3 is given, as a lighter one can leave out the
-/// line that writes the sort in the full one.
+/// line that writes the sort in the full one. A text made from one that
+/// already has them (`Query::without_lemmas`) has them decided afresh:
+/// those declarations are no uses, and are left out first, so each sort is
+/// declared once, as for a text that never had them.
 fn with_inst_sorts(t: &str, sorts_end: usize, inst: &[(usize, String, Vec<String>)]) -> String {
-    let uses = &t[sorts_end..];
+    let mut uses = &t[sorts_end..];
+    while uses.starts_with("(declare-const |sort#") {
+        uses = uses.split_once('\n').map_or("", |(_, rest)| rest);
+    }
     let mut written = String::new();
     for (k, r, syms) in inst {
         let first_use = syms.iter().filter_map(|f| uses.find(&format!("({f} "))).min();
         if first_use.is_some_and(|u| uses.find(r.as_str()).is_none_or(|w| w > u)) {
             written += &format!("(declare-const |sort#{k}| {r})\n");
         }
-    }
-    if written.is_empty() {
-        return t.to_string();
     }
     format!("{}{written}{uses}", &t[..sorts_end])
 }
@@ -9008,5 +9011,28 @@ mod tests {
         }
         let goal = format!("(declare-fun {P} ((Seq Int)) Bool)\n(assert ({P} ys))\n(assert (not ({P} ys)))\n(check-sat)\n");
         assert!(unguarded_doms(&goal, &[P]).is_none());
+    }
+
+    /// A text that already declares its instances' sorts, given to
+    /// `with_inst_sorts` again with a line changed: each sort is declared
+    /// once, as for the changed text given once. The declarations already
+    /// there are no uses: each writes `(|Pair| `, the first use of every
+    /// instance of `Pair`.
+    #[test]
+    fn instance_sorts_are_declared_once_however_often_decided() {
+        let sorts = "(declare-datatypes ((|Pair| 2)) ((par (A B) ((|Pair| (|fst| A) (|snd| B))))))\n";
+        let inst = [(2, "(|Pair| Int Bool)".to_string(), vec!["|Pair|".to_string()]), (4, "(|Pair| Bool Int)".to_string(), vec!["|Pair|".to_string()])];
+        let decide = |t: &str| super::with_inst_sorts(t, sorts.len(), &inst);
+        let declared = |t: &str, k: usize| t.matches(&format!("(declare-const |sort#{k}| ")).count();
+        let body = "(assert (= x (|Pair| 1 true)))\n(assert (= y (|Pair| false 2)))\n(check-sat)\n";
+        let once = decide(&format!("{sorts}{body}"));
+        assert_eq!((declared(&once, 2), declared(&once, 4)), (1, 1), "{once}");
+        assert_eq!(decide(&once), once);
+        // A line taken out after the sorts were decided: decided again, the
+        // text is as if it never had it.
+        let without = once.replace("(assert (= y (|Pair| false 2)))\n", "(assert (= y (|snd| x)))\n");
+        let again = decide(&without);
+        assert_eq!(again, decide(&format!("{sorts}{}", body.replace("(assert (= y (|Pair| false 2)))\n", "(assert (= y (|snd| x)))\n"))));
+        assert_eq!((declared(&again, 2), declared(&again, 4)), (1, 1), "{again}");
     }
 }
