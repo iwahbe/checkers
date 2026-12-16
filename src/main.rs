@@ -61,10 +61,12 @@ const USAGE: &str = "\
 ckc — the Checkers compiler (usually run through `checkers`, the build tool)
 
 USAGE:
-    ckc build [--release] [--overlay MAP] <FILE.ck> -o <PROGRAM>
+    ckc build [--release] [--tests] [--overlay MAP] <FILE.ck> -o <PROGRAM>
                                                check and prove, then write an executable
                                                (its threads: CHECKERS_THREADS, default: cores);
-                                               --release refuses any `admit` the program relies on
+                                               --release refuses any `admit` the program relies on;
+                                               --tests: a program of the module's tests, which
+                                               `checkers test` runs
     ckc check [--deny-warnings] <FILE.ck>...   type-check and run `check`s; report diagnostics
     ckc check --json [--overlay MAP] <FILE.ck> the same as JSON lines, phase by phase, for tools (§15.5);
                                                MAP is a JSON object from paths to unsaved text
@@ -258,12 +260,12 @@ fn stage(args: &[String]) -> u8 {
 }
 
 /// The cache of this build (`build_cache`), unless caching is off.
-fn build_cache(path: &str, release: bool) -> Option<checkers::build_cache::Cache> {
+fn build_cache(path: &str, release: bool, tests: bool) -> Option<checkers::build_cache::Cache> {
     let off = NO_CACHE.load(std::sync::atomic::Ordering::Relaxed) || std::env::var_os("CHECKERS_NO_CACHE").is_some();
     if off {
         return None;
     }
-    checkers::build_cache::Cache::new(checkers::dir_of(path).join(".checkers"), path, release)
+    checkers::build_cache::Cache::new(checkers::dir_of(path).join(".checkers"), path, release, tests)
 }
 
 /// `CHECKERS_PHASE_TIME`: a build found unchanged, and how long that took.
@@ -279,12 +281,14 @@ fn build(args: &[String]) -> u8 {
         Err(_) => return 2,
     };
     let mut release = false;
+    let mut tests = false;
     let mut out: Option<String> = None;
     let mut file: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--release" => release = true,
+            "--tests" => tests = true,
             "-o" => {
                 i += 1;
                 out = args.get(i).map(|o| o.to_string());
@@ -308,8 +312,8 @@ fn build(args: &[String]) -> u8 {
     use_cache(&path);
     let out = std::path::Path::new(&out);
     let start = std::time::Instant::now();
-    let Some(cache) = build_cache(&path, release) else {
-        let ran = checkers::build(&path, &text, &checkers::dir_of(&path), out, release);
+    let Some(cache) = build_cache(&path, release, tests) else {
+        let ran = checkers::build(&path, &text, &checkers::dir_of(&path), out, release, tests);
         eprint!("{}", ran.report);
         return ran.code;
     };
@@ -329,7 +333,12 @@ fn build(args: &[String]) -> u8 {
             Err(_) => {}
         }
     }
-    let mut ready = match checkers::prepare(&path, &text, &checkers::dir_of(&path), release) {
+    let prepared = if tests {
+        checkers::prepare_tests(&path, &text, &checkers::dir_of(&path), release)
+    } else {
+        checkers::prepare(&path, &text, &checkers::dir_of(&path), release)
+    };
+    let mut ready = match prepared {
         Ok(r) => r,
         Err(ran) => {
             eprint!("{}", ran.report);

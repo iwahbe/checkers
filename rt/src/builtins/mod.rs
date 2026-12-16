@@ -39,6 +39,7 @@ pub mod net;
 pub mod time;
 pub mod core;
 pub mod hint;
+pub mod testing;
 
 /// A builtin: its standard-library name (`std.terminal.print_line`), its
 /// symbol, and its function. Each takes its kept (non-erased) arguments as
@@ -64,6 +65,7 @@ pub const MODULES: &[&[Builtin]] = &[
     time::TABLE,
     core::TABLE,
     hint::TABLE,
+    testing::TABLE,
 ];
 
 /// Builtins that get their type parameters' words: `std.collection.array`'s, as

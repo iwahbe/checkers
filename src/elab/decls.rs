@@ -1039,6 +1039,24 @@ impl Elab {
                     self.index_header(index::Target::Def(id), name.span, d);
                     Some(Sym::Def(id))
                 }
+                // A test (§17) has no name in scope: tests are named apart
+                // from everything else, and no code calls one.
+                DeclKind::Fn { test: true, name, .. } => {
+                    let id = self.new_def(&name.name);
+                    let cur = self.cur.clone();
+                    let twice = self.tests.iter().find(|(m, t, _)| *m == cur && *self.g.defs[t.0 as usize].name == *name.name).map(|(_, _, at)| *at);
+                    if let Some(at) = twice {
+                        self.err(
+                            Diagnostic::error("E0350", format!("test `{}` is defined twice in this module", name.name), name.span)
+                                .with_secondary(at, "first defined here")
+                                .with_help("give each test of a module a name of its own"),
+                        );
+                    }
+                    self.tests.push((cur, id, name.span));
+                    self.def_class.insert(id, "test");
+                    self.index_header(index::Target::Def(id), name.span, d);
+                    Some(Sym::Def(id))
+                }
                 DeclKind::Fn { name, .. } | DeclKind::Lemma { name, .. } | DeclKind::Const { name, .. } => {
                     let id = self.new_def(&name.name);
                     self.declare(name, false, Sym::Def(id), vis);
@@ -3537,7 +3555,9 @@ impl Elab {
             // class's shape (#225): the class's type.
             let mut class_ty = None;
             let sig = match &d.kind {
-                DeclKind::Fn { name, params, result, constraints, partial, decreasing, body } => {
+                DeclKind::Fn { name, params, result, constraints, partial, decreasing, body, test } => {
+                    // A test may call `partial` code, as a `partial fn` may (§17).
+                    let partial = &(*partial || *test);
                     let diags_before = self.diags.len();
                     // An instance's function without a signature of its own
                     // has the class's, asked about where the class declares it.
@@ -3649,6 +3669,9 @@ impl Elab {
                         self.refined_inst_fns.insert(*did);
                         class_ty = self.check_inst_refines(k, *did, d, &sig, sig_failed);
                     }
+                    if *test && !sig_failed {
+                        self.check_test_sig(*did, name, params, constraints, result.is_some(), &sig);
+                    }
                     sig
                 }
                 DeclKind::Lemma { name, params, constraints, decreasing, .. } => {
@@ -3697,7 +3720,7 @@ impl Elab {
             }
             let ty = class_ty.take().unwrap_or_else(|| Self::pi_of(&sig.binders, sig.result.clone()));
             self.g.defs[did.0 as usize].ty = ty;
-            if let DeclKind::Fn { partial: true, .. } = &d.kind {
+            if let DeclKind::Fn { partial: true, .. } | DeclKind::Fn { test: true, .. } = &d.kind {
                 self.g.defs[did.0 as usize].opaque = true;
             }
             // An instance's dictionary's implied clauses (#385), from its
@@ -3764,8 +3787,12 @@ impl Elab {
                     }
                     let posts: Vec<Pred> = sig.preds.iter().filter(|p| p.is_post).cloned().collect();
                     let fname = self.named_def(*did);
+                    // A test's postcondition, and its result's refinements,
+                    // are checked by running it, never proved (§17).
+                    let test = matches!(d.kind, DeclKind::Fn { test: true, .. });
+                    let rty = if test { self.test_result_base(&rty) } else { rty };
                     // A class's function: each instance proves its postconditions (#615).
-                    let checked = !posts.is_empty() && !self.class_methods.contains(did);
+                    let checked = !posts.is_empty() && !self.class_methods.contains(did) && !test;
                     self.post_target =
                         checked.then(|| PostTarget { posts, func: fname, binders: sig.cx.env.to_vec(), result: sig.result_name.clone(), invariants: Vec::new() });
                     let _ = decreasing;

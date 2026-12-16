@@ -69,7 +69,7 @@ impl Cache {
     /// `.checkers` directory `dir`; None when a build can't be kept: no
     /// runtime library to link with, or the environment asks to see the
     /// compiler's work.
-    pub fn new(dir: PathBuf, name: &str, release: bool) -> Option<Cache> {
+    pub fn new(dir: PathBuf, name: &str, release: bool, tests: bool) -> Option<Cache> {
         let mut env: Vec<(String, String)> = std::env::vars_os()
             .filter_map(|(k, v)| Some((k.into_string().ok()?, v.to_string_lossy().into_owned())))
             .filter(|(k, _)| (k.starts_with("CHECKERS_") && !IGNORED.contains(&k.as_str())) || k == "CC")
@@ -89,12 +89,13 @@ impl Cache {
         key += &format!("runtime {} {}\n", rt.display(), stamp(&rt).unwrap_or_default());
         key += &format!("file {name:?} {:?}\n", overlay::absolute(Path::new(name)));
         key += &format!("release {release}\n");
+        key += &format!("tests {tests}\n");
         key += &format!("packages {dirs:?}\nuses {uses:?}\n");
         for (k, v) in env {
             key += &format!("env {k}={v:?}\n");
         }
         let record = dir.join("builds").join(crate::verify::digest(&key));
-        let code = dir.join("code").join(crate::verify::digest(&format!("{:?} {release}", overlay::absolute(Path::new(name)))));
+        let code = dir.join("code").join(crate::verify::digest(&format!("{:?} {release}{}", overlay::absolute(Path::new(name)), if tests { " tests" } else { "" })));
         Some(Cache { dir, key, record, code })
     }
 

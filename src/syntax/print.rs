@@ -49,10 +49,16 @@ fn decl(d: &Decl) -> String {
         (Export::Transparent, true) => "internal-transparent ",
     };
     match &d.kind {
-        DeclKind::Fn { partial, name, params, result, constraints, decreasing, body } => {
+        DeclKind::Fn { partial, test, name, params, result, constraints, decreasing, body } => {
             let mut s = format!(
-                "({ex}{}fn {} ({})",
-                if *partial { "partial " } else { "" },
+                "({ex}{} {} ({})",
+                if *test {
+                    "test"
+                } else if *partial {
+                    "partial fn"
+                } else {
+                    "fn"
+                },
                 name.name,
                 names(params)
             );

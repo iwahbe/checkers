@@ -1046,7 +1046,7 @@ impl<'a> Shower<'a> {
             self.out.push_str(match w {
                 CAP_TERM => "<Term>",
                 CAP_FS => "<Fs>",
-                CAP_ENV => "<Env>",
+                CAP_ENV | CAP_ENV_EMPTY => "<Env>",
                 CAP_PROC => "<Proc>",
                 CAP_NET => "<Net>",
                 CAP_CLOCK => "<Clock>",

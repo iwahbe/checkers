@@ -127,6 +127,7 @@ impl Persist for Elab {
             ends_everywhere,
             saturated_heads,
             checks,
+            tests,
             check_eq_tys,
             last_eq_ty,
             resource_vars,
@@ -344,6 +345,7 @@ impl Persist for Elab {
         ends_everywhere.put(w);
         saturated_heads.put(w);
         checks.put(w);
+        tests.put(w);
         check_eq_tys.put(w);
         last_eq_ty.put(w);
         resource_vars.put(w);
@@ -568,6 +570,7 @@ impl Persist for Elab {
         e.ends_everywhere = Persist::get(r)?;
         e.saturated_heads = Persist::get(r)?;
         e.checks = Persist::get(r)?;
+        e.tests = Persist::get(r)?;
         e.check_eq_tys = Persist::get(r)?;
         e.last_eq_ty = Persist::get(r)?;
         e.resource_vars = Persist::get(r)?;

@@ -34,6 +34,8 @@ mod template;
 mod tyeq;
 pub mod stdlib;
 pub mod termination;
+pub mod testing;
+mod test_build;
 pub mod unused;
 
 use crate::core::*;
@@ -1456,6 +1458,9 @@ pub struct Elab {
     pub saturated_heads: HashSet<Span>,
     /// `check` declarations: module, span, elaborated `Bool` term (#532).
     pub checks: Vec<(String, Span, Tm)>,
+    /// `test` declarations (§17): module, definition and where its name
+    /// is, in order. A test has no name in scope: no code refers to one.
+    pub tests: Vec<(String, DefId, Span)>,
     /// For a `check` that is an `==`: the type of its sides, so a false one
     /// can show them as values of that type (a `Char` as `c'a'`).
     pub check_eq_tys: HashMap<Span, Tm>,
@@ -1842,6 +1847,7 @@ impl Elab {
             decl_sig: HashMap::new(),
             def_class: HashMap::new(),
             checks: Vec::new(),
+            tests: Vec::new(),
             check_eq_tys: HashMap::new(),
             last_eq_ty: None,
             specs: HashMap::new(),
@@ -5157,9 +5163,27 @@ pub fn check_module_at(name_hint: &str, file: &SourceFile, m: &ast::Module, dir:
     if is_std && e.modules.contains_key(&name) {
         return e;
     }
+    // A program of tests (§17) is made of `std.testing` too.
+    if TESTING.with(|t| t.get()) {
+        e.load_stdlib("std.testing");
+    }
     e.sources.insert(name.clone(), SourceFile::new(file.name.clone(), file.text.clone()));
     e.elab_module(&name, m, is_std);
     e
+}
+
+thread_local! {
+    /// Whether the module is checked to build its tests (§17).
+    static TESTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `f`, checking modules to build their tests: `std.testing` is loaded
+/// with each.
+pub fn with_testing<T>(f: impl FnOnce() -> T) -> T {
+    let was = TESTING.with(|t| t.replace(true));
+    let r = f();
+    TESTING.with(|t| t.set(was));
+    r
 }
 
 impl Elab {

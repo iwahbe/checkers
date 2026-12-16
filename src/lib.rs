@@ -159,6 +159,8 @@ fn module_functions(e: &elab::Elab, user: &str) -> Vec<core::DefId> {
             let info = &e.g.defs[d.0 as usize];
             *info.module == *user && info.body.is_some() && !core::is_type_former(&info.ty)
         })
+        // A test is never compiled into a program (§17).
+        .filter(|d| !e.tests.iter().any(|(_, t, _)| t == d))
         .collect()
 }
 
@@ -887,8 +889,9 @@ pub struct Ran {
 }
 
 /// `checkers build`: check and prove, then write an executable.
-pub fn build(name: &str, text: &str, dir: &std::path::Path, out: &std::path::Path, release: bool) -> Ran {
-    let mut ready = match prepare(name, text, dir, release) {
+pub fn build(name: &str, text: &str, dir: &std::path::Path, out: &std::path::Path, release: bool, tests: bool) -> Ran {
+    let prepared = if tests { prepare_tests(name, text, dir, release) } else { prepare(name, text, dir, release) };
+    let mut ready = match prepared {
         Ok(r) => r,
         Err(ran) => return ran,
     };
@@ -968,6 +971,24 @@ pub fn prepare(name: &str, text: &str, dir: &std::path::Path, release: bool) -> 
     Ok(Ready { e, main, user, c, name: name.to_string() })
 }
 
+/// `ckc build --tests` (§17): check and prove the module, then make the
+/// program of its tests, ready for code generation.
+pub fn prepare_tests(name: &str, text: &str, dir: &std::path::Path, release: bool) -> Result<Ready, Ran> {
+    let made: std::cell::RefCell<Option<Result<core::DefId, String>>> = std::cell::RefCell::new(None);
+    let roots = |e: &mut elab::Elab, user: &str| {
+        let r = e.test_program(user);
+        let out = r.clone().into_iter().collect();
+        *made.borrow_mut() = Some(r);
+        out
+    };
+    let (e, user, c) = elab::with_testing(|| ready(name, text, dir, release, &roots))?;
+    match made.into_inner() {
+        Some(Ok(main)) => Ok(Ready { e, main, user, c, name: name.to_string() }),
+        Some(Err(msg)) => Err(Ran { report: format!("{}error: {msg}\n", shown_report(&c)), code: 2 }),
+        None => Err(Ran { report: shown_report(&c), code: 2 }),
+    }
+}
+
 /// Check and prove a program for running: the elaborated program, `main`,
 /// and the report so far (warnings). A program with any error doesn't run
 /// (§7.4).
@@ -1032,7 +1053,7 @@ fn ready(
     text: &str,
     dir: &std::path::Path,
     release: bool,
-    roots: &dyn Fn(&elab::Elab, &str) -> Vec<core::DefId>,
+    roots: &dyn Fn(&mut elab::Elab, &str) -> Vec<core::DefId>,
 ) -> Result<(elab::Elab, String, Checked), Ran> {
     let (mut c, e) = phase::time("types", || elaborate(name, text, dir));
     let Some((mut e, user)) = e else { return Err(Ran { report: c.report(), code: 2 }) };
@@ -1045,7 +1066,7 @@ fn ready(
     // values, static data (§8.9): those the program reaches from its roots,
     // in a development build within a work limit when only code generation
     // wants them.
-    let mut seen: std::collections::HashSet<core::DefId> = roots(&e, &user).into_iter().collect();
+    let mut seen: std::collections::HashSet<core::DefId> = roots(&mut e, &user).into_iter().collect();
     let mut todo: Vec<core::DefId> = seen.iter().copied().collect();
     while let Some(d) = todo.pop() {
         let Some(body) = &e.g.defs[d.0 as usize].body else { continue };
@@ -1101,9 +1122,10 @@ fn ready(
 /// `Err` holds the report of a program with errors; `Ok`, the report
 /// (warnings) and the code.
 pub fn stage(name: &str, text: &str, dir: &std::path::Path) -> Result<(String, String), String> {
-    let roots = |e: &elab::Elab, user: &str| module_functions(e, user);
-    let (e, user, mut c) = ready(name, text, dir, true, &roots).map_err(|r| r.report)?;
-    match native::stage(&e.g, &roots(&e, &user)) {
+    let roots = |e: &mut elab::Elab, user: &str| module_functions(e, user);
+    let (mut e, user, mut c) = ready(name, text, dir, true, &roots).map_err(|r| r.report)?;
+    let rs = roots(&mut e, &user);
+    match native::stage(&e.g, &rs) {
         Ok(shown) => Ok((shown_report(&c), shown)),
         Err(failed) => {
             file_failed(&mut c, &e, &user, failed);

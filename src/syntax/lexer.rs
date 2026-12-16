@@ -714,6 +714,7 @@ fn never_bracketed(t: &Tok) -> bool {
                 | Kw::Class
                 | Kw::Instance
                 | Kw::Check
+                | Kw::Test
                 | Kw::Let
                 | Kw::Have
                 | Kw::When

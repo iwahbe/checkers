@@ -138,7 +138,7 @@ pub struct Candidate {
 
 /// The keywords that can stand at a place (#626 c), from the grammar (§9.2).
 pub fn keywords(p: &Place) -> Vec<&'static str> {
-    const DECLS: [&str; 10] = ["fn", "partial", "enum", "record", "type", "lemma", "let", "class", "instance", "check"];
+    const DECLS: [&str; 11] = ["fn", "partial", "enum", "record", "type", "lemma", "let", "class", "instance", "check", "test"];
     let mut k: Vec<&'static str> = Vec::new();
     match &p.kind {
         PlaceKind::Top { first } => {
