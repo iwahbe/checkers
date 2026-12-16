@@ -1,0 +1,15 @@
+;; work 3759
+sat
+(error "line 62 column 15: unsat core is not available")
+((|#o#9| |#std.core.None|)
+ (|#p#3| ((as const (Array |#k#0| (Array |#v#1| Bool)))
+  ((as const (Array |#v#1| Bool)) true)))
+ (|#x#5| |#k#0!val!0|)
+ (|#d#6| |#v#1!val!0|)
+ (|#u#7| |#std.core.None|)
+ (|#w#4| |#k#0!val!0|)
+ (|#b#13| |#std.core.None|)
+ (|#a#12| (|#std.core.Some| |#v#1!val!1|))
+ (|#l#10| (|#std.core.Some| |#v#1!val!2|))
+ (|#r#11| |#std.core.None|)
+ (|#t#8| (|#std.core.Some| |#v#1!val!0|)))

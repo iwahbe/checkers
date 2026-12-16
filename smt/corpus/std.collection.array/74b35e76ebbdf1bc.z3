@@ -1,5 +1,0 @@
-;; work 26724
-sat
-((|#r#1| (seq.unit |#a#0!val!4|))
- (|#i#2| 0)
- (|#xs#3| (|#std.collection.list.Cons| |#a#0!val!4| |#std.collection.list.Nil|)))
