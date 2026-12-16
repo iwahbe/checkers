@@ -367,7 +367,7 @@ fn complete p goal lim inputs table base done known shapes checked atoms probe l
         Some why -> Outcome (Unknown why None) (lim.work - x.left) 0 round
         None     ->
             let d = term_steps c atoms x.left
-            let q = definition_steps c d.left
+            let q = definition_steps c False d.left
             if not d.done or not q.done
                 Outcome (Unknown OutOfWork None) lim.work 0 round
             else
@@ -706,18 +706,25 @@ fn gather c goal budget -> r : c~Context, goal~Term, budget~Nat, r~Made, r.left 
         let s :: ss = e.sorts
         let g = if is_bool s then [Input [Lit False goal] NotGoal] else []
         let units = fact_units sig facts ss 0 (g ++ e.made.inputs) (e.made.left - 1)
-        units
+        if units.done
+            let q = definition_steps c True units.left
+            match step_inputs c goal q.steps q.left
+                Some m -> Made (units.inputs ++ m.inputs) m.left (q.done and m.done)
+                None   -> Made [] 0 False
+        else
+            units
 
 # The functions a `define-fun` without parameters defines, as `ckc` names
 # a `let`'s value, each with its equation `(= f body)`: `cert.Define`'s
 # clause (`model.constant_body`).
-fn constants ds -> r : ds~List (Nat, term.Def), r~List (Nat, Term)
+fn constants ds eager -> r : ds~List (Nat, term.Def), eager~Bool, r~List (Nat, Term)
     match ds
         []             -> []
         (n, d) :: rest ->
-            let more = constants rest
+            let more = constants rest eager
+            let scalar = d.result == term.Int or d.result == term.Bool
             match d.kind
-                Plain     -> if d.params == [] then (n, cert.eq (App (Fun n) []) d.body) :: more else more
+                Plain     -> if d.params == [] and scalar == eager then (n, cert.eq (App (Fun n) []) d.body) :: more else more
                 Recursive -> more
 
 # A `Define` step for each constant's equation (`constants`), and the
@@ -727,9 +734,9 @@ fn constants ds -> r : ds~List (Nat, term.Def), r~List (Nat, Term)
 # without its constants' equations never walks them, round after round,
 # in the theory checks (#1444). Charged: a unit per definition looked at
 # and per equation, and `expand`'s.
-fn definition_steps c budget -> r : c~Context, budget~Nat, r~Instances, r.left <= budget
+fn definition_steps c eager budget -> r : c~Context, eager~Bool, budget~Nat, r~Instances, r.left <= budget
     let ds = term.defs c
-    let consts = constants ds
+    let consts = constants ds eager
     let cost = len ds + len consts
     if cost > budget
         Instances [] 0 False
