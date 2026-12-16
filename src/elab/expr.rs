@@ -209,6 +209,11 @@ impl Elab {
             cx.pop();
             return Tm::Lam(x.clone(), *m, Icit::Impl, Rc::new(t));
         }
+        // A tuple expected: its parts, as many as written (§9.5).
+        let tuple_tys = match &e.kind {
+            ExprKind::Tuple(items) => crate::core::tuple_ty_split(&self.g, &exp, items.len()),
+            _ => None,
+        };
         match (&e.kind, &exp) {
             // A branch whose type is inferred: its lambda's type is too,
             // below, from what it holds (§8.4).
@@ -254,7 +259,7 @@ impl Elab {
             {
                 Tm::Lit(Lit::int(self.number(s)))
             }
-            (ExprKind::Lit(ast::Lit::Int(_)), Val::TyCon(..) | Val::TupleTy(_) | Val::Pi(..)) => {
+            (ExprKind::Lit(ast::Lit::Int(_)), Val::TyCon(..) | Val::Pi(..)) => {
                 let shown = self.show_written(cx, expected);
                 self.err(
                     Diagnostic::error("E0201", format!("type mismatch: expected `{shown}`, found a number"), e.span)
@@ -289,7 +294,8 @@ impl Elab {
             // parts: each part is a join of its own, whose earlier branches
             // gave it the earlier branches' part, so that no branch's part
             // decides a later one's (§7.5), `own` included (§8.4).
-            (ExprKind::Tuple(items), Val::TupleTy(tys)) if items.len() == tys.len() && self.join_of(expected).is_some() => {
+            (ExprKind::Tuple(items), _) if tuple_tys.is_some() && self.join_of(expected).is_some() => {
+                let tys = tuple_tys.unwrap_or_default();
                 let facts = cx.facts.len();
                 let mut ts = Vec::new();
                 let mut parts = Vec::new();
@@ -298,7 +304,10 @@ impl Elab {
                     ts.push(self.check(cx, it, &p, false));
                     parts.push(self.joined_type(cx, facts, m, &p));
                 }
-                self.branch_of_parts(cx, expected, Tm::Tuple(ts), Val::TupleTy(parts.into()), e.span)
+                let quoted = parts.iter().map(|t| quote(&self.g, cx.lvl(), t)).collect();
+                let t = crate::core::tuple_tm(&self.g, quoted, ts);
+                let ty = crate::core::tuple_ty(&self.g, parts);
+                self.branch_of_parts(cx, expected, t, ty, e.span)
             }
             (ExprKind::List(items), Val::TyCon(id, args)) if Some(*id) == self.g.well_known.list && self.join_of(expected).is_some() => {
                 // The elements are branches of their own join, as in a list
@@ -372,14 +381,17 @@ impl Elab {
                 }
                 t
             }
-            (ExprKind::Tuple(items), Val::TupleTy(tys)) if items.len() == tys.len() => {
+            (ExprKind::Tuple(items), _) if tuple_tys.is_some() => {
+                let tys = tuple_tys.unwrap_or_default();
                 let start = self.once_lifted.len();
                 let parts: Vec<&Expr> = items.iter().collect();
-                let tys_v: Vec<Val> = tys.iter().cloned().collect();
-                let t = Tm::Tuple(self.check_parts(cx, &parts, &tys_v));
+                let ts = self.check_parts(cx, &parts, &tys);
+                let quoted = tys.iter().map(|t| quote(&self.g, cx.lvl(), t)).collect();
+                let t = crate::core::tuple_tm(&self.g, quoted, ts);
                 let parts = self.once_lifted.split_off(start);
                 if !parts.is_empty() {
-                    let given = Val::TupleTy(
+                    let given = crate::core::tuple_ty(
+                        &self.g,
                         items.iter().zip(tys.iter()).map(|(it, ty)| self.or_once_all(cx, ty, parts.iter().filter(|p| p.span == it.span).map(|p| p.given.clone()))).collect(),
                     );
                     self.once_holder(cx, expected, &given, &t, e.span, tail, parts);
@@ -387,9 +399,10 @@ impl Elab {
                 t
             }
             (ExprKind::Tuple(items), Val::Univ(_)) => {
-                Tm::TupleTy(items.iter().map(|it| self.elab_type(cx, it)).collect())
+                let parts = items.iter().map(|it| self.elab_type(cx, it)).collect();
+                crate::core::tuple_ty_tm(&self.g, parts)
             }
-            (ExprKind::Unit, Val::Univ(_)) => Tm::TupleTy(vec![]),
+            (ExprKind::Unit, Val::Univ(_)) => crate::core::unit_ty_tm(&self.g),
             (ExprKind::Template(..), _) => self.elab_template(cx, e, Some(expected)).0,
             _ => {
                 // A dictionary (#615): its class's type constructor (M25) comes
@@ -633,9 +646,9 @@ impl Elab {
             ExprKind::Lit(l) => self.infer_lit(cx, l, e.span),
             ExprKind::Unit => {
                 if cx.type_pos {
-                    (Tm::TupleTy(vec![]), Val::Univ(0))
+                    (crate::core::unit_ty_tm(&self.g), Val::Univ(0))
                 } else {
-                    (Tm::Tuple(vec![]), self.unit())
+                    (crate::core::unit_tm(&self.g), self.unit())
                 }
             }
             ExprKind::Tuple(items) => {
@@ -647,9 +660,10 @@ impl Elab {
                     tys.push(ty);
                 }
                 if tys.iter().all(|t| matches!(self.force(t), Val::Univ(_))) {
-                    (Tm::TupleTy(ts), Val::Univ(0))
+                    (crate::core::tuple_ty_tm(&self.g, ts), Val::Univ(0))
                 } else {
-                    (Tm::Tuple(ts), Val::TupleTy(tys.into()))
+                    let quoted = tys.iter().map(|t| quote(&self.g, cx.lvl(), t)).collect();
+                    (crate::core::tuple_tm(&self.g, quoted, ts), crate::core::tuple_ty(&self.g, tys))
                 }
             }
             ExprKind::List(items) => {
@@ -695,7 +709,7 @@ impl Elab {
                             self.err(
                                 Diagnostic::error("E0358", format!("`own` here makes a function used exactly once, but `{shown}` is not a function type"), e.span)
                                     .with_label("`own` has no use here")
-                                    .with_help("remove `own`; a parameter that may receive a resource is written `x~own a`"),
+                                    .with_help(format!("remove `own`; a parameter that may receive a resource is written `{}`", self.prelude_example("x~own a", true))),
                             );
                         }
                         (t, Val::Univ(0))
@@ -800,7 +814,8 @@ impl Elab {
                 let it = self.check(cx, i, &nat, false);
                 let (av, iv) = (self.eval(cx, &at), self.eval(cx, &it));
                 let goal = Self::prim_val(Prim::Lt, vec![iv, Self::prim_val(Prim::Len, vec![av])]);
-                let text = format!("{} < len {}", self.src_marked(cx, i.span, false), self.src_marked(cx, a.span, false));
+                let len = crate::core::std_named(&self.g, self.g.well_known.len, "len");
+                let text = format!("{} < {len} {}", self.src_marked(cx, i.span, false), self.src_marked(cx, a.span, false));
                 self.oblige(cx, e.span, ObKind::Index, text, goal, None);
                 let et = quote(&self.g, cx.lvl(), &elem);
                 (Tm::PrimApp(Prim::Index, vec![at, it, et], crate::core::Pos::new(e.span)), elem)
@@ -914,8 +929,8 @@ impl Elab {
             ExprKind::Par(items) => {
                 let tuple = mk(ExprKind::Tuple(items.clone()), e.span);
                 let (t, ty) = self.infer(cx, &tuple);
-                if let Tm::Tuple(ts) = &t {
-                    for (c, it) in ts.iter().zip(items) {
+                if let Some(ts) = crate::core::tuple_tm_split(&self.g, &t, items.len()) {
+                    for (c, it) in ts.into_iter().zip(items) {
                         self.pending_par.push((cx.clone(), c.clone(), it.span));
                     }
                 }
@@ -932,7 +947,7 @@ impl Elab {
                     } else {
                         self.admits.push(Admit { module: self.cur.clone(), span: e.span, what: format!("admit: {text}") });
                     }
-                    (Tm::Tuple(vec![]), self.unit())
+                    (crate::core::unit_tm(&self.g), self.unit())
                 }
                 None => {
                     self.err(Diagnostic::error("E0212", "`auto` and `admit` are only allowed in proofs", e.span));
@@ -975,13 +990,13 @@ impl Elab {
         if n == "__class_lemma" {
             // A class's lemma: assumed, each instance proving it (#615).
             if self.proof_goal.is_some() && self.cur_fn.is_some_and(|d| self.class_lemmas.contains(&d)) {
-                return (Tm::Tuple(vec![]), self.unit());
+                return (crate::core::unit_tm(&self.g), self.unit());
             }
         }
         if n == "__builtin" {
             // In a standard-library proof: an axiom about a primitive (#552).
             if self.stdlib_mode && self.proof_goal.is_some() {
-                return (Tm::Tuple(vec![]), self.unit());
+                return (crate::core::unit_tm(&self.g), self.unit());
             }
             self.err(Diagnostic::error("E0356", "`__builtin` bodies are only allowed in the standard library", span));
             return (Tm::Error, Val::Error);
@@ -1269,7 +1284,7 @@ impl Elab {
             at += 1;
         }
         let Val::TyCon(head, _) = self.force(&v) else { return None };
-        let inst = self.instances.get(&(layout.class, super::classes::HeadKey::Ty(head)))?.first()?;
+        let inst = self.instances.get(&(layout.class, head))?.first()?;
         let mine = *inst.members.get(&*self.g.defs[f.0 as usize].name)?;
         // The instance's `k`th explicit parameter.
         let mut ity = eval(&self.g, &crate::core::Env::new(), &self.g.defs[mine.0 as usize].ty);
@@ -2495,7 +2510,11 @@ impl Elab {
         if self.forall_ok == 0 {
             self.err(
                 Diagnostic::error("E0289", "`forall` is only allowed in a named precondition or a lemma's `ensures`", e.span)
-                    .with_help("write it as a precondition with a name, `name: forall …`, and use it in the body with `have name …`"),
+                    .with_help(format!(
+                        "write it as a precondition with a name, `{}`, and use it in the body with `{}`",
+                        self.prelude_example("name: forall …", false),
+                        self.prelude_example("have name …", false)
+                    )),
             );
             return (Tm::Error, Val::Error);
         }
@@ -2541,7 +2560,7 @@ impl Elab {
         let Some(concl) = preds.pop() else {
             self.err(
                 Diagnostic::error("E0289", "this `forall` has no conclusion", e.span)
-                    .with_help("its last clause is what holds for all of its variables, e.g. `forall x : x~a, le x x`"),
+                    .with_help(format!("its last clause is what holds for all of its variables, e.g. `{}`", self.prelude_example("forall x : x~a, le x x", false))),
             );
             return (Tm::Error, Val::Error);
         };
@@ -2584,7 +2603,7 @@ impl Elab {
             let label = if args.len() == 1 { "a value too many".to_string() } else { format!("{} values too many", args.len()) };
             let mut d = Diagnostic::error("E0290", msg, extra).with_label(label);
             let kept = Span { start: base.start, end: if used == 0 { base.end } else { given[used - 1].span.end } };
-            let text = self.src_text(kept);
+            let text = self.src_marked(cx, kept, false);
             if !text.contains('\n') {
                 d = d.with_help(format!("remove {}: `have {text}`", if args.len() == 1 { "it" } else { "them" }));
             }
@@ -3228,7 +3247,7 @@ impl Elab {
         }
         let (p, alts) = found?;
         let j = shown.map_or(alts[0].2, |(j, _)| j);
-        let arg = self.src_text(args[j].span);
+        let arg = self.src_marked(cx, args[j].span, false);
         let cond = self.new_elem_cond(alts);
         let head = self.arg_of.clone().unwrap_or_else(|| self.named_def(d));
         self.elem_cond_at.insert(cond, (head, arg, j));
@@ -3439,9 +3458,7 @@ impl Elab {
         let found = match &t {
             // A number's or a size's comparisons are built in (§5.3).
             Val::TyCon(id, _) if Some(*id) == self.g.well_known.int || Some(*id) == self.g.well_known.size => false,
-            Val::TyCon(id, _) => self.instances.contains_key(&(ctid, super::classes::HeadKey::Ty(*id))),
-            Val::TupleTy(xs) if xs.is_empty() => self.instances.contains_key(&(ctid, super::classes::HeadKey::Unit)),
-            Val::TupleTy(xs) if xs.len() >= 2 => self.instances.contains_key(&(ctid, super::classes::HeadKey::Pair)),
+            Val::TyCon(id, _) => self.instances.contains_key(&(ctid, *id)),
             Val::Neutral(Head::Meta(_), _) | Val::Error => false,
             // A class's type with the clause declared on it (#176).
             Val::Neutral(_, sp)
@@ -3658,15 +3675,17 @@ impl Elab {
         self.index_class(class, tid);
         self.index_sym(name.span, Sym::Def(acc));
         // The class as written: `C`, or `m.C` through its module.
-        let written = self.src_text(class.span).trim().to_string();
+        let written = self.mark_written(&self.cur.clone(), self.src_text(class.span).trim(), true, &[]);
         let Some(cd) = self.class_defs.get(&tid) else { return (Tm::Error, Val::Error) };
         let (cn, n) = (self.named_ty(tid), name.name.clone());
+        let l = |x: &str| crate::core::mark(crate::core::Marked::Local, x);
         let d = if cd.params.len() == 1 {
+            let (t, a) = (l("t"), l("a"));
             Diagnostic::error("E0291", format!("`{written}.{n}` needs the type it is for"), span)
                 .with_label(format!("each instance of `{cn}` gives its own `{n}`"))
-                .with_help(format!("write `{written}.{n} t` for the type `t`, e.g. `{written}.{n} a` under a clause `{written} a`"))
+                .with_help(format!("write `{written}.{n} {t}` for the type `{t}`, e.g. `{written}.{n} {a}` under a clause `{written} {a}`"))
         } else {
-            let ps = cd.params.join(" ");
+            let ps = cd.params.iter().map(|p| l(p)).collect::<Vec<_>>().join(" ");
             Diagnostic::error("E0291", format!("`{written}.{n}` needs the {} types it is for", cd.params.len()), span)
                 .with_label(format!("each instance of `{cn}` gives its own `{n}`"))
                 .with_help(format!("write `{written}.{n} {ps}` under a clause `{written} {ps}`"))
@@ -3929,7 +3948,7 @@ impl Elab {
                 // A number is never `Unit`; don't let unification decide that it is.
                 let numeric = self.default_if_numeric(&ty);
                 if numeric
-                    || (!matches!(self.force(&ty), Val::TupleTy(ref v) if v.is_empty())
+                    || (!crate::core::is_unit_ty(&self.g, &ty)
                         && unify(&self.g, cx.lvl(), &unit, &ty).is_err())
                 {
                     let shown = self.show_written(cx, &ty);
@@ -3945,7 +3964,7 @@ impl Elab {
                 cx.define("_", unit, v, Mult::Many);
                 let body = self.block_from(cx, rest, result, expected, tail);
                 cx.pop();
-                Tm::Let(Rc::from("_"), Mult::Many, Rc::new(Tm::TupleTy(vec![])), Rc::new(t), Rc::new(body))
+                Tm::Let(Rc::from("_"), Mult::Many, Rc::new(crate::core::unit_ty_tm(&self.g)), Rc::new(t), Rc::new(body))
             }
 
         }
@@ -4200,7 +4219,11 @@ impl Elab {
                     self.err(
                         Diagnostic::error("E0235", format!("a `do` block is a computation of a monad, but {} `{shown}` is expected here", super::tyeq::article(&shown)), kw)
                             .with_label(format!("expected `{shown}`"))
-                            .with_help("a `do` block's value is a computation such as an `Option a` or a `Result e a`; for a plain value, write its lines without `do`"),
+                            .with_help(format!(
+                                "a `do` block's value is a computation such as an `{}` or a `{}`; for a plain value, write its lines without `do`",
+                                self.prelude_example("Option a", true),
+                                self.prelude_example("Result e a", true)
+                            )),
                     );
                 }
                 None
@@ -4468,7 +4491,7 @@ impl Elab {
                 let an = super::tyeq::article(&shown);
                 Diagnostic::error("E0235", format!("this line is {an} `{shown}`, not a computation{of}"), act.span)
                     .with_label(format!("this is {an} `{shown}`"))
-                    .with_help("a `do` block's lines are computations; bind a plain value with `let x = …`")
+                    .with_help(format!("a `do` block's lines are computations; bind a plain value with `{}`", self.prelude_example("let x = …", false)))
             }
         };
         self.err(d);
@@ -4618,7 +4641,7 @@ impl Elab {
             }
         }
         // The body's type is in the outer context; shift by evaluating in the extended one.
-        let contents = if tys.len() == 1 { tys[0].clone() } else { Val::TupleTy(tys.clone().into()) };
+        let contents = crate::core::tuple_ty(&self.g, tys.clone());
         let expected = self.ty_val(self.g.well_known.io, vec![contents]);
         let body = self.check_block(cx, &w.body, &expected, true);
         self.post_target = None;
@@ -4627,7 +4650,10 @@ impl Elab {
         for (n, _) in w.binds.iter().rev() {
             lam = Tm::Lam(Rc::from(n.name.as_str()), Mult::Many, Icit::Expl, Rc::new(lam));
         }
-        Tm::PrimApp(Prim::When, vec![st, Tm::Tuple(cowns), lam], crate::core::Pos::NONE)
+        // The cowns, a tuple of them for more than one.
+        let cown_tys = tys.iter().map(|t| Tm::TyConApp(self.g.well_known.cown.expect("Cown"), vec![quote(&self.g, start, t)])).collect();
+        let cowns = crate::core::tuple_tm(&self.g, cown_tys, cowns);
+        Tm::PrimApp(Prim::When, vec![st, cowns, lam], crate::core::Pos::NONE)
     }
 }
 

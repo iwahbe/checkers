@@ -924,7 +924,10 @@ impl Ready {
 
     /// Write the program as an executable at `out`: the report (warnings).
     pub fn write(&mut self, out: &std::path::Path, code: Option<code_cache::Place>) -> Result<String, NotWritten> {
-        let built = native::build(&self.e.g, self.main, out, code);
+        // Linked under the file's name, without `.ck`.
+        let path = std::path::Path::new(&self.name);
+        let name = path.file_stem().map_or("program".into(), |n| n.to_string_lossy());
+        let built = native::build(&self.e.g, self.main, &name, out, code);
         phase::report(&self.name);
         match built {
             Ok(()) => Ok(shown_report(&self.c)),
@@ -948,12 +951,14 @@ pub fn prepare(name: &str, text: &str, dir: &std::path::Path, release: bool) -> 
         let mut admits: Vec<&elab::Admit> = e.admits.iter().collect();
         admits.sort_by(|a, b| (a.module.as_str(), a.span.start).cmp(&(b.module.as_str(), b.span.start)));
         for a in &admits {
+            // What it assumes, its names as its module refers to them.
+            let what = e.named_in(&a.module, &a.what);
             let d = Diagnostic::error("E0455", "a release build can't rely on an `admit`", a.span)
-                .with_label(format!("assumed, not proven: {}", a.what.trim_start_matches("admit: ")))
+                .with_label(format!("assumed, not proven: {}", what.trim_start_matches("admit: ")))
                 .with_help("prove it, or build without `--release`");
             report += &match e.sources.get(&a.module) {
                 Some(f) => d.render(f),
-                None => format!("error[E0455]: a release build can't rely on an `admit` ({}: {})\n", a.module, a.what),
+                None => format!("error[E0455]: a release build can't rely on an `admit` ({}: {what})\n", a.module),
             };
             report.push('\n');
         }

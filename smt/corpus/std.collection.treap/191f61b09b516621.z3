@@ -1,0 +1,17 @@
+;; work 1713
+sat
+(error "line 56 column 15: unsat core is not available")
+((|#o#8| (|#std.core.Some| |#v#1!val!0|))
+ (|#h#10| false)
+ (|#o1#9| (|#std.core.Some| |#v#1!val!0|))
+ (|#p#5| (|#std.core.Some| |#v#1!val!0|))
+ (|#w#3| |#k#0!val!0|)
+ (|#x#4| |#k#0!val!0|)
+ (|#pb#16| |#std.core.None|)
+ (|#pa#15| (|#std.core.Some| |#v#1!val!1|))
+ (|#ha#12| false)
+ (|#a1#11| (|#std.core.Some| |#v#1!val!1|))
+ (|#hb#14| true)
+ (|#b1#13| (|#std.core.Some| |#v#1!val!2|))
+ (|#v1#6| (|#std.core.Some| |#v#1!val!0|))
+ (|#h2#7| false))

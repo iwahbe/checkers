@@ -297,13 +297,10 @@ fn hex_value b -> n : b~U8, hex_digit b, n~Nat, n < 16
 
 # Four hex digits.
 fn hex4 xs -> r : xs~Bytes, r~Result LexError (Hex16, Bytes), consumed r xs, fails_within r xs
-    match xs
-        a :: b :: c :: d :: _ ->
-            if hex_digit a and hex_digit b and hex_digit c and hex_digit d
-                Ok (hex_value a * 4096 + hex_value b * 256 + hex_value c * 16 + hex_value d, skip xs 4)  # < 0x10000: each digit < 16
-            else
-                Err (LexError (len xs) BadEscape)
-        _                     -> Err (LexError (len xs) BadEscape)
+    if len xs >= 4 and hex_digit xs[0] and hex_digit xs[1] and hex_digit xs[2] and hex_digit xs[3]
+        Ok (hex_value xs[0] * 4096 + hex_value xs[1] * 256 + hex_value xs[2] * 16 + hex_value xs[3], skip xs 4)  # < 0x10000: each digit < 16
+    else
+        Err (LexError (len xs) BadEscape)
 
 # The character after `\u`: four hex digits, or a surrogate pair of them.
 fn unicode_escape xs -> r : xs~Bytes, r~Result LexError (Char, Bytes), consumed r xs, fails_within r xs
@@ -311,24 +308,33 @@ fn unicode_escape xs -> r : xs~Bytes, r~Result LexError (Char, Bytes), consumed 
         Err e          -> Err e
         Ok (hi, after) ->
             if 0xD800 <= hi and hi < 0xDC00                 # high surrogate: needs a pair
-                match after
-                    '\\' :: 'u' :: more ->
-                        have suffix_refl more
-                        have suffix_trans more after xs
-                        match hex4 more
-                            Err e         -> Err e
-                            Ok (lo, rest) ->
-                                if 0xDC00 <= lo and lo < 0xE000
-                                    have suffix_trans rest more xs
-                                    have suffix_size rest more
-                                    Ok (char.from_surrogates hi lo, rest)
-                                else
-                                    Err (LexError (len after) BadEscape)
-                    _                   -> Err (LexError (len after) BadEscape)
+                match low_surrogate hi after
+                    Err e        -> Err e
+                    Ok (c, rest) ->
+                        have size rest < size after
+                        have suffix_trans rest after xs
+                        Ok (c, rest)
             else if 0xDC00 <= hi and hi < 0xE000            # lone low surrogate
                 Err (LexError (len xs) BadEscape)
             else
                 Ok (char.from_scalar hi, after)             # requires: not a surrogate — proven above
+
+# The character a high surrogate `hi` and the low one after it, `\u` and
+# four hex digits, stand for.
+fn low_surrogate hi after -> r : hi~Nat, 0xD800 <= hi, hi < 0xDC00, after~Bytes, r~Result LexError (Char, Bytes),
+                                 consumed r after, fails_within r after
+    match after
+        '\\' :: 'u' :: more ->
+            have suffix_refl more
+            match hex4 more
+                Err e         -> Err e
+                Ok (lo, rest) ->
+                    if 0xDC00 <= lo and lo < 0xE000
+                        have suffix_trans rest more after
+                        Ok (char.from_surrogates hi lo, rest)
+                    else
+                        Err (LexError (len after) BadEscape)
+        _                   -> Err (LexError (len after) BadEscape)
 
 # ── Values from tokens ───────────────────────────────────────────────────────
 
@@ -558,7 +564,7 @@ fn hex4_string n -> s : n~Nat, n < 0x10000, s~String
     string.from_chars [hex_char (n / 4096), hex_char (n / 256 % 16), hex_char (n / 16 % 16), hex_char (n % 16)]
 
 fn hex_char d -> c : d~Nat, d < 16, c~Char
-    char.from_ascii b"0123456789abcdef"[d]      # d < 16 ⇒ index in bounds
+    if d < 10 then char.from_ascii ('0' + d) else char.from_ascii ('a' + (d - 10))
 
 # ── Proofs ───────────────────────────────────────────────────────────────────
 #
@@ -637,11 +643,15 @@ lemma lex_value v post total d : v~Json, post~Bytes, delimits post, total~Nat, d
     proof
         have render_first v
         match v
-            Null       -> have lex_step xs NullToken post total d
+            Null       ->
+                have read_null post
+                have lex_step xs NullToken post total d
             Bool b     ->
                 if b
+                    have read_true post
                     have lex_step xs TrueToken post total d
                 else
+                    have read_false post
                     have lex_step xs FalseToken post total d
             Num n      ->
                 have decimal.render_starts n
@@ -673,6 +683,22 @@ lemma lex_value v post total d : v~Json, post~Bytes, delimits post, total~Nat, d
                 have lex_step xs BeginObject ys total d
                 have lex_fields fields post total (d + 1)
 
+# `null`, `true` and `false` are read as their tokens, whatever follows.
+lemma read_null post : post~Bytes
+    ensures read_token (b"null" ++ post) == Ok (NullToken, post)
+    proof
+        auto
+
+lemma read_true post : post~Bytes
+    ensures read_token (b"true" ++ post) == Ok (TrueToken, post)
+    proof
+        auto
+
+lemma read_false post : post~Bytes
+    ensures read_token (b"false" ++ post) == Ok (FalseToken, post)
+    proof
+        auto
+
 # One token read off the front of `xs`, which doesn't start with whitespace.
 lemma lex_step xs t rest total d : xs~Bytes, len xs > 0, not (is_ws xs[0]), total~Nat, len xs <= total, d~Nat,
                                    not ((xs[0] == '[' or xs[0] == '{') and d >= MAX_DEPTH),
@@ -695,13 +721,27 @@ lemma uncons_one a rest : a~Bytes, len a == 1, rest~Bytes
         have array.uncons_slice (a ++ rest)
         have array.slice_append a rest b""
 
+# Reading one byte off `a ++ b` leaves the rest of `a`, then `b`.
+lemma uncons_append a b : a~Bytes, len a > 0, b~Bytes
+    ensures Seq.uncons (a ++ b) == Some (a[0], array.slice a 1 (len a) ++ b)
+    proof
+        let h = array.slice a 0 1
+        let t = array.slice a 1 (len a)
+        have array.slice_join a 0 1 (len a)
+        have array.slice_append b"" a b""
+        have array.slice_append h (t ++ b) b""
+        have array.uncons_slice (a ++ b)
+
 # Taking `len a` bytes off `a ++ b` leaves `b`.
 lemma skip_append a b : a~Bytes, len a > 0, b~Bytes
     ensures skip (a ++ b) (len a) == b
     proof
         match a
             []        -> auto
-            _ :: rest -> if len rest == 0 then auto else have skip_append rest b
+            _ :: rest ->
+                have array.uncons_slice a
+                have uncons_append a b
+                if len rest == 0 then auto else have skip_append rest b
 
 # A punctuation byte is read as its token, whatever follows.
 lemma lex_punct p t post total d : p~Bytes, len p == 1, t~JsonToken, post~Bytes, total~Nat, d~Nat,
@@ -719,6 +759,7 @@ lemma lex_items items post total d : items~List Json, post~Bytes, delimits post,
     let ys = utf8.encode (join "," (map render items) ++ "]") ++ post
     ensures lex ys total d == items_of items (total - len ys) (lex post total (d - 1))
     proof
+        have nested d EndArray == d - 1 and nested d ValueSeparator == d
         match items
             []        ->
                 have uncons_one b"]" post
@@ -736,7 +777,6 @@ lemma lex_items items post total d : items~List Json, post~Bytes, delimits post,
                         let at = total - len ys
                         let e = at + width x
                         have total - len (b"]" ++ post) == e
-                        have nested d EndArray == d - 1
                         have lex (b"]" ++ post) total d == More (Located e EndArray) (lex post total (d - 1))
                         have lex ys total d == tokens_of x at (More (Located e EndArray) (lex post total (d - 1)))
                     _  ->
@@ -751,7 +791,6 @@ lemma lex_items items post total d : items~List Json, post~Bytes, delimits post,
                         let e = at + width x
                         have total - len (b"," ++ zs) == e
                         have total - len zs == e + 1
-                        have nested d ValueSeparator == d
                         let more = items_of rest (e + 1) (lex post total (d - 1))
                         have lex (b"," ++ zs) total d == More (Located e ValueSeparator) more
                         have lex ys total d == tokens_of x at (More (Located e ValueSeparator) more)
@@ -789,21 +828,44 @@ lemma lex_after rest post total d : rest~List (String, Json), post~Bytes, delimi
     let after = utf8.encode (fields_tail rest) ++ post
     ensures delimits after and lex after total d == fields_after rest (total - len after) (lex post total (d - 1))
     proof
+        have nested d EndObject == d - 1
         let e = total - len after
         match rest
             [] ->
                 have after == b"}" ++ post
                 have uncons_one b"}" post
                 have lex_punct b"}" EndObject post total d
-                have nested d EndObject == d - 1
             _  ->
                 let zs = utf8.encode (join "," (map member_text rest) ++ "}") ++ post
+                let tail = lex post total (d - 1)
                 have after == b"," ++ zs
-                have uncons_one b"," zs
-                have lex_punct b"," ValueSeparator zs total d
-                have nested d ValueSeparator == d
+                have delimits after
+                have lex_comma zs after total d
                 have lex_fields rest post total d
-                have total - len zs == e + 1
+                have fields_at rest (total - len zs) (e + 1) tail
+                let members = fields_of rest (total - len zs) tail
+                have more_eq (lex after total d) members (fields_of rest (e + 1) tail) (fields_after rest e tail) (Located e ValueSeparator)
+
+# `x` is `w` where both are `l` before equal tokens. The last step of
+# `lex_after`: the tokens `lex`, `fields_of` and `fields_after` make taken as
+# values, so Z3 compares them without unfolding those functions.
+lemma more_eq x y z w l : x~Tokens, y~Tokens, z~Tokens, w~Tokens, l~Located, x == More l y, y == z, w == More l z
+    ensures x == w
+
+# The members' tokens from `a` are those from `b` where `a == b`: apart, so
+# no goal needs that arithmetic inside an application of `fields_of`.
+lemma fields_at fields a b tail : fields~List (String, Json), a~Nat, b~Nat, a == b, tail~Tokens
+    ensures fields_of fields a tail == fields_of fields b tail
+
+# A `,` read off the front of `after`, then `zs`, at `d`.
+# `after` is a parameter, not a `let`, for the reason `lex_member`'s `ys`
+# is: the goal applies `lex` to `after` itself, as the facts at the use do.
+lemma lex_comma zs after total d : zs~Bytes, after~Bytes, after == b"," ++ zs, total~Nat, len after <= total, d~Nat
+    ensures lex after total d == More (Located (total - len after) ValueSeparator) (lex zs total d)
+    proof
+        have uncons_one b"," zs
+        have lex_punct b"," ValueSeparator zs total d
+        have nested d ValueSeparator == d
 
 # One member, `"k":x`, before what follows it.
 # `ys` is a parameter, not a `let`: at a use where the bytes are written
@@ -873,30 +935,50 @@ lemma hex4_bytes n : n~Nat, n < 0x10000
 lemma hex4_round n post : n~Nat, n < 0x10000, post~Bytes
     ensures len (utf8.encode (hex4_string n)) == 4 and hex4 (utf8.encode (hex4_string n) ++ post) == Ok (n, post)
     proof
+        let b = utf8.encode (hex4_string n)
         have hex4_bytes n
-        have hex_char_round (n / 4096)
-        have hex_char_round (n / 256 % 16)
-        have hex_char_round (n / 16 % 16)
-        have hex_char_round (n % 16)
-        let xs = utf8.encode (hex4_string n) ++ post
-        have skip_append (utf8.encode (hex4_string n)) post
-        have skip xs 4 == post
-        have hex_digit xs[0] and hex_digit xs[1] and hex_digit xs[2] and hex_digit xs[3]
-        have hex_value xs[0] * 4096 + hex_value xs[1] * 256 + hex_value xs[2] * 16 + hex_value xs[3] == n
+        have hex_at b post 0 (n / 4096)
+        have hex_at b post 1 (n / 256 % 16)
+        have hex_at b post 2 (n / 16 % 16)
+        have hex_at b post 3 (n % 16)
+        have skip_append b post
+        have skip (b ++ post) 4 == post
+        have hex4_value (b ++ post) n
+
+# A hex digit's character in `b` is read as that digit in `b ++ post`.
+lemma hex_at b post k d : b~Bytes, post~Bytes, k~Nat, k < len b, d~Nat, d < 16, b[k] == char.code (hex_char d)
+    ensures hex_digit (b ++ post)[k] and hex_value (b ++ post)[k] == d
+    proof
+        have hex_char_round d
+
+# Four bytes that are the hex digits of `n` are read as `n`.
+lemma hex4_value xs n : xs~Bytes, len xs >= 4, n~Nat, n < 0x10000,
+                        hex_digit xs[0] and hex_value xs[0] == n / 4096, hex_digit xs[1] and hex_value xs[1] == n / 256 % 16,
+                        hex_digit xs[2] and hex_value xs[2] == n / 16 % 16, hex_digit xs[3] and hex_value xs[3] == n % 16
+    ensures hex4 xs == Ok (n, skip xs 4)
+    proof
+        have hex_digits n
+
+# A number below 0x10000 is its four hex digits.
+lemma hex_digits n : n~Nat, n < 0x10000
+    ensures n / 4096 * 4096 + n / 256 % 16 * 256 + n / 16 % 16 * 16 + n % 16 == n
+    proof
+        auto
 
 # One character, escaped, is read back as itself, whatever follows.
 lemma char_step c post acc : c~Char, post~Bytes, acc~List Char
     ensures chars (utf8.encode (escape_char c) ++ post) acc == chars post (c :: acc)
     proof
         match c
-            c'"'  -> auto
-            c'\\' -> auto
-            c'\n' -> auto
-            c'\r' -> auto
-            c'\t' -> auto
+            c'"'  -> have escape_step b"\"" c post acc
+            c'\\' -> have escape_step b"\\" c post acc
+            c'\n' -> have escape_step b"n" c post acc
+            c'\r' -> have escape_step b"r" c post acc
+            c'\t' -> have escape_step b"t" c post acc
             _ if char.code c < 0x20 ->
                 let h = utf8.encode (hex4_string (char.code c)) ++ post
                 have hex4_round (char.code c) post
+                have unicode_plain h (char.code c) post
                 have unicode_escape h == Ok (c, post)
                 have utf8.encode (escape_char c) ++ post == b"\\" ++ (b"u" ++ h)
                 have chars_unicode h c post acc
@@ -905,13 +987,32 @@ lemma char_step c post acc : c~Char, post~Bytes, acc~List Char
                 have utf8.decode_from_char c b"" post
                 have skip_append (utf8.encode (escape_char c)) post
 
+# Four hex digits that aren't a surrogate are read as their character.
+lemma unicode_plain h n after : h~Bytes, n~Nat, n < 0xD800, after~Bytes, hex4 h == Ok (n, after)
+    ensures unicode_escape h == Ok (char.from_scalar n, after)
+    proof
+        auto
+
 # A `\u` escape is read as its character, whatever follows.
 lemma chars_unicode h c after acc : h~Bytes, c~Char, after~Bytes, acc~List Char, unicode_escape h == Ok (c, after)
     ensures chars (b"\\" ++ (b"u" ++ h)) acc == chars after (c :: acc)
     proof
-        have uncons_one b"\\" (b"u" ++ h)
         have uncons_one b"u" h
         have escape (b"u" ++ h) == Ok (c, after)
+        have chars_escape (b"u" ++ h) c after acc
+
+# A one-byte escape of `c`, `\` and `e`, is read as `c`, whatever follows.
+lemma escape_step e c post acc : e~Bytes, len e == 1, c~Char, post~Bytes, acc~List Char,
+                                 utf8.encode (escape_char c) == b"\\" ++ e, escape (e ++ post) == Ok (c, post)
+    ensures chars (utf8.encode (escape_char c) ++ post) acc == chars post (c :: acc)
+    proof
+        have chars_escape (e ++ post) c post acc
+
+# An escape, `\` and `ys`, that `escape` reads as `c` is read as `c`.
+lemma chars_escape ys c after acc : ys~Bytes, c~Char, after~Bytes, acc~List Char, escape ys == Ok (c, after)
+    ensures chars (b"\\" ++ ys) acc == chars after (c :: acc)
+    proof
+        have uncons_one b"\\" ys
         # `chars` gives back what its recursive call gives: `Ok` or `Err`.
         match chars after (c :: acc)
             Ok _  -> auto
@@ -938,8 +1039,16 @@ lemma string_token_render s post : s~String, post~Bytes
         have string.concat_map_chars escape_char s
         have string.from_chars_from s
         have xs == b"\"" ++ body
-        have uncons_one b"\"" body
         have chars_render (list.from s) [] post
+        have reverse [] ++ list.from s == list.from s
+        have chars body [] == Ok (s, post)
+        have read_quoted body s post
+
+# A `"` and a string's characters are read as the string.
+lemma read_quoted body s post : body~Bytes, s~String, post~Bytes, chars body [] == Ok (s, post)
+    ensures read_token (b"\"" ++ body) == Ok (StringToken s, post)
+    proof
+        have uncons_one b"\"" body
 
 # ── Objects' text ────────────────────────────────────────────────────────────
 
@@ -1016,29 +1125,99 @@ lemma build v at tail : v~Json, at~Nat, tail~Tokens
     ensures fix (\zs self -> value self zs zs) (tokens_of v at tail) == Ok (v, tail)
     proof
         let ts = tokens_of v at tail
-        have fix_unfold (\zs self -> value self zs zs) ts
         match v
             Arr items  ->
                 match items
-                    []        -> auto
+                    []        ->
+                        let inner = More (Located (at + 1) EndArray) tail
+                        have ts == More (Located at BeginArray) inner
+                        have size inner < size ts
+                        have array_end (at + 1) tail ts
+                        have value_array at inner [] tail
                     x :: rest ->
+                        let inner = items_of items (at + 1) tail
+                        have ts == More (Located at BeginArray) inner
+                        have size inner < size ts
                         have tokens_size v at tail
                         have reverse [] ++ items == items
                         have build_items x rest [] (at + 1) tail ts
-                        let inner = items_of items (at + 1) tail
-                        have array (\ys -> fix (\zs self -> value self zs zs) ys) ts inner
-                             == elements (\ys -> fix (\zs self -> value self zs zs) ys) ts inner []
+                        have array_items x rest (at + 1) tail ts
+                        have value_array at inner items tail
             Obj fields ->
                 match fields
-                    []             -> auto
+                    []             ->
+                        let inner = More (Located (at + 1) EndObject) tail
+                        have ts == More (Located at BeginObject) inner
+                        have size inner < size ts
+                        have object_end (at + 1) tail ts
+                        have value_object at inner [] tail
                     (k, x) :: rest ->
+                        let inner = fields_of fields (at + 1) tail
+                        have ts == More (Located at BeginObject) inner
+                        have size inner < size ts
                         have tokens_size v at tail
                         have reverse [] ++ fields == fields
                         have build_fields k x rest [] (at + 1) tail ts
-                        let inner = fields_of fields (at + 1) tail
-                        have object (\ys -> fix (\zs self -> value self zs zs) ys) ts inner
-                             == members (\ys -> fix (\zs self -> value self zs zs) ys) ts inner []
-            _          -> auto
+                        have object_fields k x rest (at + 1) tail ts
+                        have value_object at inner fields tail
+            _          -> have fix_unfold (\zs self -> value self zs zs) ts
+
+# `]` ends an empty array.
+lemma array_end at tail top : at~Nat, tail~Tokens, top~Tokens, size (More (Located at EndArray) tail) < size top
+    ensures array (\ys -> fix (\zs self -> value self zs zs) ys) top (More (Located at EndArray) tail) == Ok ([], tail)
+    proof
+        auto
+
+# `}` ends an empty object.
+lemma object_end at tail top : at~Nat, tail~Tokens, top~Tokens, size (More (Located at EndObject) tail) < size top
+    ensures object (\ys -> fix (\zs self -> value self zs zs) ys) top (More (Located at EndObject) tail) == Ok ([], tail)
+    proof
+        auto
+
+# `array` reads the items of a non-empty array with `elements`: they don't
+# start with `]`.
+lemma array_items x rest at tail top : x~Json, rest~List Json, at~Nat, tail~Tokens, top~Tokens,
+                                       size (items_of (x :: rest) at tail) < size top
+    ensures array (\ys -> fix (\zs self -> value self zs zs) ys) top (items_of (x :: rest) at tail)
+         == elements (\ys -> fix (\zs self -> value self zs zs) ys) top (items_of (x :: rest) at tail) []
+    proof
+        have items_head x rest at tail
+
+# A non-empty array's items start with a token other than `]`.
+lemma items_head x rest at tail : x~Json, rest~List Json, at~Nat, tail~Tokens
+    ensures match items_of (x :: rest) at tail
+        More (Located _ t) _ -> t != EndArray
+        _                    -> False
+    proof
+        match x
+            Arr _ -> auto
+            Obj _ -> auto
+            _     -> auto
+
+# `object` reads the members of a non-empty object with `members`: they
+# don't start with `}`.
+lemma object_fields k x rest at tail top : k~String, x~Json, rest~List (String, Json), at~Nat, tail~Tokens, top~Tokens,
+                                           size (fields_of ((k, x) :: rest) at tail) < size top
+    ensures object (\ys -> fix (\zs self -> value self zs zs) ys) top (fields_of ((k, x) :: rest) at tail)
+         == members (\ys -> fix (\zs self -> value self zs zs) ys) top (fields_of ((k, x) :: rest) at tail) []
+    proof
+        auto
+
+# `[` and an array's items are read as the array.
+lemma value_array at inner items after : at~Nat, inner~Tokens, items~List Json, after~Tokens,
+                                         array (\ys -> fix (\zs self -> value self zs zs) ys) (More (Located at BeginArray) inner) inner
+                                         == Ok (items, after)
+    ensures fix (\zs self -> value self zs zs) (More (Located at BeginArray) inner) == Ok (Arr items, after)
+    proof
+        have fix_unfold (\zs self -> value self zs zs) (More (Located at BeginArray) inner)
+
+# `{` and an object's members are read as the object.
+lemma value_object at inner fields after : at~Nat, inner~Tokens, fields~Members, after~Tokens,
+                                           object (\ys -> fix (\zs self -> value self zs zs) ys) (More (Located at BeginObject) inner) inner
+                                           == Ok (fields, after)
+    ensures fix (\zs self -> value self zs zs) (More (Located at BeginObject) inner) == Ok (Obj fields, after)
+    proof
+        have fix_unfold (\zs self -> value self zs zs) (More (Located at BeginObject) inner)
 
 # An array's items' tokens, as `elements` reads them after those in `acc`.
 lemma build_items x rest acc at tail top : x~Json, rest~List Json, acc~List Json, at~Nat, tail~Tokens, top~Tokens,
@@ -1069,7 +1248,7 @@ lemma elements_next xs acc top x e more : xs~Tokens, acc~List Json, top~Tokens, 
     ensures elements (\ys -> fix (\zs self -> value self zs zs) ys) top xs acc
          == elements (\ys -> fix (\zs self -> value self zs zs) ys) top more (x :: acc)
     proof
-        auto
+        have size more < size top
 
 # `elements` reading an item followed by `]`.
 lemma elements_last xs acc top x e tail : xs~Tokens, acc~List Json, top~Tokens, size xs < size top, x~Json,
@@ -1119,6 +1298,8 @@ lemma members_next k inner acc top x e more at c
     ensures members (\ys -> fix (\zs self -> value self zs zs) ys) top xs acc
          == members (\ys -> fix (\zs self -> value self zs zs) ys) top more ((k, x) :: acc)
     proof
+        have size inner < size top
+        have size more < size top
         have list.unique_cons k (keys acc)
         # `members` gives back what its recursive call gives: `Ok` or `Err`.
         match members (\ys -> fix (\zs self -> value self zs zs) ys) top more ((k, x) :: acc)
@@ -1134,6 +1315,7 @@ lemma members_last k inner acc top x e tail at c
     ensures members (\ys -> fix (\zs self -> value self zs zs) ys) top xs acc
          == Ok (reverse ((k, x) :: acc), tail)
     proof
+        have size inner < size top
         have list.unique_cons k (keys acc)
         have list.keys_reverse ((k, x) :: acc)
         have list.unique_reverse (keys ((k, x) :: acc))
@@ -1147,8 +1329,16 @@ export lemma roundtrip v : v~Json, depth v <= MAX_DEPTH
     proof
         let src = utf8.encode (render v)
         have lex_value v b"" (len src) 0
+        have tokenize src == tokens_of v 0 End
         have build v 0 End
-        have Parsable.parse (tokens_of v 0 End) Json JsonToken == Ok (v, End)
+        have Parsable.parse (tokenize src) Json JsonToken == Ok (v, End)
+        have parse_tokens src v
+
+# Bytes whose tokens are read as a value, with none left, are parsed as it.
+lemma parse_tokens src v : src~Bytes, v~Json, Parsable.parse (tokenize src) Json JsonToken == Ok (v, End)
+    ensures parse src == Ok v
+    proof
+        auto
 
 # ── Compile-time checks ──────────────────────────────────────────────────────
 # Evaluated by the compiler; a failing `check` is a compile error.

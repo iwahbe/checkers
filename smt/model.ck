@@ -7251,6 +7251,10 @@ lemma normal_store_law c m s k j x i : c~Context, m~Model, s~Sort, k~Nat, j~Valu
                             have normal_store_in sig m.domain ix w k j x l (code f)
                             have index_indexed c n ix i
                             have normal_store_read sig m.domain ix w k j x l i
+                            have n.store s k j x == Some l
+                            have n.array_in s l
+                            have n.select s l i == normal_select l i
+                            have n.select s k i == normal_select k i
                         None   -> auto
                 else
                     auto
@@ -7336,6 +7340,7 @@ export lemma normal_select_total c m s k i : c~Context, m~Model, s~Sort, k~Nat, 
                             have normal_parts sig m.domain ix w k f k
                             have read_normal sig m.domain w f.stores f.base i ix k
                             have normal_sorted c m w (read_stores_at f.stores f.base i) k
+                            have n.select s k i == Some (read_stores_at f.stores f.base i)
                 else
                     auto
             _        -> auto

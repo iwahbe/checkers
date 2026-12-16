@@ -17,8 +17,8 @@ export enum Bool
     False
     True
 
-# The type with one value, `()`.
-export type Unit = u~()
+# The type with one value: `()`, which is `Unit`, as a type and a value.
+export record Unit
 
 # A value of type `a`, or nothing.
 export enum Option a : a~Type
@@ -241,3 +241,10 @@ export fn size x -> r : x~a, r~Size a
 # `Option Int`. It says the type of a value whose type nothing else tells.
 export transparent fn the t x -> r : t~ghost Type, x~t, r~t, r == x
     x
+
+# Two values, `first` and then `second`. A tuple is pairs: `(x, y)` is
+# `Pair x y`, and `(x, y, z)` is `Pair x (Pair y z)`, as values, types and
+# patterns.
+export record Pair a b : a~Type, b~Type
+    first~a
+    second~b

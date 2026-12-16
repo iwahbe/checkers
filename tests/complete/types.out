@@ -15,6 +15,7 @@ replaces 10:33-10:33
   List               type            export enum List a : a~Type  (documented)
   Nat                type            export type Nat = n~Int, n >= 0  (documented)
   Option             type            export enum Option a : a~Type  (documented)
+  Pair               type            export record Pair a b : a~Type, b~Type  (documented)
   Result             type            export enum Result e a : e~Type, a~Type  (documented)
   Size               type            export abstract enum Size +a : a~Type  (documented)
   Split              type            export abstract record Split s : Seq s  (documented)
@@ -24,7 +25,7 @@ replaces 10:33-10:33
   U32                type            export type U32 = n~Nat, n < 4294967296  (documented)
   U64                type            export type U64 = n~Nat, n < 18446744073709551616  (documented)
   U8                 type            export type U8 = n~Nat, n < 256  (documented)
-  Unit               type            export type Unit = u~()  (documented)
+  Unit               type            export record Unit  (documented)
   View               type            export record View s  (documented)
 == line 13, column 29
 replaces 13:29-13:29
@@ -40,6 +41,7 @@ replaces 13:29-13:29
   List               type            export enum List a : a~Type  (documented)
   Nat                type            export type Nat = n~Int, n >= 0  (documented)
   Option             type            export enum Option a : a~Type  (documented)
+  Pair               type            export record Pair a b : a~Type, b~Type  (documented)
   Result             type            export enum Result e a : e~Type, a~Type  (documented)
   Size               type            export abstract enum Size +a : a~Type  (documented)
   Split              type            export abstract record Split s : Seq s  (documented)
@@ -49,7 +51,7 @@ replaces 13:29-13:29
   U32                type            export type U32 = n~Nat, n < 4294967296  (documented)
   U64                type            export type U64 = n~Nat, n < 18446744073709551616  (documented)
   U8                 type            export type U8 = n~Nat, n < 256  (documented)
-  Unit               type            export type Unit = u~()  (documented)
+  Unit               type            export record Unit  (documented)
   View               type            export record View s  (documented)
 == line 16, column 33
 replaces 16:33-16:33
@@ -84,10 +86,12 @@ replaces 16:33-16:33
   None               constructor     None  (of `Option`)
   Ok                 constructor     Ok x : x~a  (of `Result`)
   Ord                class           export class Ord a : Eq a  (documented)
+  Pair               constructor     export record Pair a b : a~Type, b~Type  (documented)
   Seq                class           export class Seq s  (documented)
   Some               constructor     Some x : x~a  (of `Option`)
   String             constructor     export record String  (documented)
   Sub                class           export class Sub a  (documented)
+  Unit               constructor     export record Unit  (documented)
   View               constructor     export record View s  (documented)
   add                function        fn add x y -> r : x~a, y~a, r~a
   bind               function        fn bind mx k -> r : mx~m a, k~(a -> m b), r~m b  (documented)
@@ -131,6 +135,7 @@ replaces 20:10-20:10
   List               type            export enum List a : a~Type  (documented)
   Nat                type            export type Nat = n~Int, n >= 0  (documented)
   Option             type            export enum Option a : a~Type  (documented)
+  Pair               type            export record Pair a b : a~Type, b~Type  (documented)
   Result             type            export enum Result e a : e~Type, a~Type  (documented)
   Size               type            export abstract enum Size +a : a~Type  (documented)
   Split              type            export abstract record Split s : Seq s  (documented)
@@ -140,5 +145,5 @@ replaces 20:10-20:10
   U32                type            export type U32 = n~Nat, n < 4294967296  (documented)
   U64                type            export type U64 = n~Nat, n < 18446744073709551616  (documented)
   U8                 type            export type U8 = n~Nat, n < 256  (documented)
-  Unit               type            export type Unit = u~()  (documented)
+  Unit               type            export record Unit  (documented)
   View               type            export record View s  (documented)

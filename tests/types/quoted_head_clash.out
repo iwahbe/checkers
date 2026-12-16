@@ -1,0 +1,8 @@
+error[E0284]: no instance of `Ord` for `Opaque`
+  --> quoted_head_clash.ck:13:5
+   |
+13 |     [x] < [y]
+   |     ^^^^^^^^^ needs `Ord Opaque`, for `instance Ord (std.collection.list.List a)`
+   = help: declare `instance Ord …` for this type, beside the type
+
+quoted_head_clash.ck: 1 error, 0 warnings

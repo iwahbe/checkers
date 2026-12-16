@@ -60,7 +60,6 @@ impl reach::Holds for Comparable {
                 None => Look::Hit,
             },
             Val::TyCon(id, _) if e.ghost_field(*id).is_some() => Look::Hit,
-            Val::TupleTy(ts) => Look::Parts(ts.to_vec()),
             Val::TyCon(id, args) => Look::Fields(*id, args.to_vec()),
             // A type parameter, one applied, or a class's type at one: what
             // it is, the caller decides.
@@ -129,7 +128,7 @@ impl Elab {
     /// The declared `instance Eq` for type constructor `id`, if any.
     fn eq_instance(&self, id: TyId) -> Option<&super::classes::InstInfo> {
         let eq = self.eq_class()?;
-        self.instances.get(&(eq, super::classes::HeadKey::Ty(id)))?.first()
+        self.instances.get(&(eq, id))?.first()
     }
 
     /// Where `id` at `args` compares by its module's `instance Eq`: the
@@ -556,7 +555,7 @@ impl Elab {
         let mut diag = Diagnostic::error("E0263", format!("{} can't compare `{shown}`: {why}", d.what), d.span).with_label(format!("has type `{shown}`"));
         match &bad {
             Bad::NoEq(f) => match self.force(f) {
-                Val::Pi(..) => diag = diag.with_help("compare what the functions return instead, such as `f x == g x`"),
+                Val::Pi(..) => diag = diag.with_help(format!("compare what the functions return instead, such as `{}`", self.prelude_example("f x == g x", false))),
                 Val::TyCon(id, _) if self.is_action(&Val::TyCon(id, vec![].into())) => {
                     diag = diag.with_help("compare what the actions give instead: bind each with `<-` in a `do` block")
                 }
@@ -683,7 +682,7 @@ impl Elab {
         let mine: Vec<super::classes::InstInfo> =
             self.instances.iter().filter(|((c, _), _)| *c == eq).flat_map(|(_, v)| v.iter()).filter(|i| i.module == self.cur).cloned().collect();
         for inst in mine {
-            let Some(super::classes::InstPat::Head(super::classes::HeadKey::Ty(id), vs)) = inst.pats.first().cloned() else { continue };
+            let Some(super::classes::InstPat::Head(id, vs)) = inst.pats.first().cloned() else { continue };
             let (n, dicts, one_ctor) = {
                 let ti = &self.g.tys[id.0 as usize];
                 if ti.ctors.is_empty() {

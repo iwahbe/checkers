@@ -45,6 +45,8 @@ const RUNTIME: &[(&str, usize, bool)] = &[
     ("ck_concat_own", 2, true),
     ("ck_concat_all", 2, true),
     ("ck_concat_push", 2, true),
+    ("ck_concat_push_own", 2, true),
+    ("ck_concat_all_own", 2, true),
     ("ck_concat_after", 2, true),
     ("ck_concat_after_all", 2, true),
     ("ck_len", 1, true),
@@ -2040,17 +2042,22 @@ impl<'p, M: Module> Gen<'p, M> {
     /// `op args`, then `drops` dropped.
     fn borrow_e(&mut self, b: &mut FunctionBuilder, st: &mut St, op: BOp, args: &[E], drops: &[V]) -> Value {
         let vs: Vec<Value> = args.iter().map(|a| self.val(b, st, a)).collect();
+        // The runtime's function taking the left side, and whether it always
+        // does (an accumulator) or only where this is its last use.
         let takes = match op {
-            BOp::Prim(Op::Concat, _) => Some("ck_concat_own"),
-            BOp::ConcatAfter => Some("ck_concat_after"),
-            BOp::ConcatAfterAll => Some("ck_concat_after_all"),
+            BOp::Prim(Op::Concat, _) => Some(("ck_concat_own", false)),
+            BOp::ConcatPush => Some(("ck_concat_push_own", false)),
+            BOp::ConcatAll => Some(("ck_concat_all_own", false)),
+            BOp::ConcatAfter => Some(("ck_concat_after", true)),
+            BOp::ConcatAfterAll => Some(("ck_concat_after_all", true)),
             _ => None,
         };
-        if let Some(sym) = takes {
+        if let Some((sym, always)) = takes {
             let given = Self::gives_left(args, drops);
-            if given.is_some() || sym != "ck_concat_own" {
+            if given.is_some() || always {
                 // The last use of the left side: `++` takes it, so a string
-                // or array no one else holds is appended to in place. The
+                // or array no one else holds is appended to in place, and a
+                // list's cells no one else refers to are the result's. The
                 // accumulators always take theirs: given one more reference
                 // if this isn't its last use.
                 if given.is_none() {
@@ -2058,7 +2065,7 @@ impl<'p, M: Module> Gen<'p, M> {
                 }
                 // `ConcatAfter`'s accumulator is, but for its first piece, a
                 // string being built: appended to as `++` appends.
-                let x = if sym == "ck_concat_after_all" { self.call1(b, st, sym, &[vs[0], vs[1]]) } else { self.concat_own(b, st, sym, vs[0], vs[1]) };
+                let x = if matches!(sym, "ck_concat_own" | "ck_concat_after") { self.concat_own(b, st, sym, vs[0], vs[1]) } else { self.call1(b, st, sym, &[vs[0], vs[1]]) };
                 for d in drops.iter().filter(|d| Some(**d) != given) {
                     let dv = self.var(b, st, *d);
                     self.drop_v(b, st, dv);

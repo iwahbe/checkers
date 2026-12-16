@@ -20,7 +20,7 @@ import fmt
 import lsp
 import doc
 import ck.packages (Caps)
-import ck.text (bytes_end_with, eprint_bytes, natural)
+import ck.text (bytes_end_with, natural)
 
 let VERSION = "0.1.0"
 
@@ -63,7 +63,7 @@ fn beside exe -> r : exe~Option Bytes, r~Option Bytes
 
 fn report program e term -> code : program~Bytes, e~files.IoError, term~Term, code~Io ExitCode
     do
-        eprint_bytes (b"checkers: could not run `" ++ program ++ b"`: " ++ string.bytes (files.describe e)) term
+        terminal.ewrite_bytes (b"checkers: could not run `" ++ program ++ b"`: " ++ string.bytes (files.describe e) ++ b"\n") term
         pure (Failure 2)
 
 # Run `ckc` with `args`, each passed on as its bytes are.
@@ -156,7 +156,7 @@ partial fn run_program args threads release flags package c -> code : args~List 
 
 fn usage_error msg term -> code : msg~Bytes, term~Term, code~Io ExitCode
     do
-        eprint_bytes (b"checkers: " ++ msg ++ b"\n\n" ++ string.bytes USAGE) term
+        terminal.ewrite_bytes (b"checkers: " ++ msg ++ b"\n\n" ++ string.bytes USAGE ++ b"\n") term
         pure (Failure 2)
 
 # Where `checkers run` keeps the program of `file`: `.checkers/run/dev/NAME`
@@ -180,7 +180,7 @@ partial fn build_and_run file args threads release flags c -> code : file~Bytes,
         match made
             Err x ->
                 do
-                    eprint_bytes (b"checkers: could not create `" ++ dir ++ b"`: " ++ string.bytes (files.describe x)) c.term
+                    terminal.ewrite_bytes (b"checkers: could not create `" ++ dir ++ b"`: " ++ string.bytes (files.describe x) ++ b"\n") c.term
                     pure (Failure 2)
             Ok _  ->
                 do
@@ -295,7 +295,7 @@ partial fn command args term fs e p -> code : args~List Bytes, term~Term, fs~Fs,
                         Ok _  -> in_package c rest (Caps fs e p term)
             else
                 do
-                    eprint_bytes (b"checkers: unknown command `" ++ c ++ b"`\n\n" ++ string.bytes USAGE) term
+                    terminal.ewrite_bytes (b"checkers: unknown command `" ++ c ++ b"`\n\n" ++ string.bytes USAGE ++ b"\n") term
                     pure (Failure 2)
 
 # An argument of `doc` or `site` that isn't UTF-8.

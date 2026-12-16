@@ -2097,7 +2097,7 @@ impl Elab {
 
     /// `reduce_type`, stopping at any alias with `every_alias`, one
     /// without a refinement too (`Bytes`): how a message shows a type.
-    fn reduce_type_to(&self, v: &Val, every_alias: bool) -> Val {
+    pub(super) fn reduce_type_to(&self, v: &Val, every_alias: bool) -> Val {
         let mut v = crate::core::force_meta(&self.g, v.clone());
         // However many: unfolding ends (see `core::unfold`).
         while let Val::Neutral(Head::Def(d), _) = &v {
@@ -2433,7 +2433,7 @@ impl Elab {
                     self.err(
                         Diagnostic::error("E0201", format!("type mismatch: expected `{e}`, found `{a}`"), span)
                             .with_label(format!("this takes a resource, but `{e}` doesn't take its parameter as `own`"))
-                            .with_help("write `own` on that parameter where the type is declared (for a class's function, `x~own a` in the class)"),
+                            .with_help(format!("write `own` on that parameter where the type is declared (for a class's function, `{}` in the class)", self.prelude_example("x~own a", true))),
                     );
                     return false;
                 }
@@ -2461,7 +2461,7 @@ impl Elab {
                     self.err(
                         Diagnostic::error("E0201", format!("the result type of `{name}` isn't known yet here"), span)
                             .with_label(format!("`{name}` is checked after this, since they call each other"))
-                            .with_help(format!("write `{name}`'s result type in its signature (`-> r : …, r~{e}`)")),
+                            .with_help(format!("write `{name}`'s result type in its signature (`-> {r} : …, {r}~{e}`)", r = crate::core::mark(crate::core::Marked::Local, "r"))),
                     );
                     return false;
                 }
@@ -2594,7 +2594,7 @@ impl Elab {
     fn variable_subject(&self, cx: &Cx, a: &Tm, depth: usize) -> Option<(Tm, usize)> {
         let level = match a {
             Tm::Var(i) if *i >= depth => cx.lvl().checked_sub(1 + i - depth)?,
-            Tm::Field(x, ..) | Tm::Proj(x, ..) => return self.variable_subject(cx, x, depth).map(|(_, l)| (crate::core::rename_free(a, 0, &|v| v - depth), l)),
+            Tm::Field(x, ..) => return self.variable_subject(cx, x, depth).map(|(_, l)| (crate::core::rename_free(a, 0, &|v| v - depth), l)),
             _ => return None,
         };
         let is_type = matches!(self.force(&cx.locals[level].ty), Val::Univ(_) | Val::Pi(..));
@@ -2693,7 +2693,7 @@ impl Elab {
                     go(g, b, lvl + 1, out);
                 }
                 Tm::Lam(_, _, _, b) => go(g, b, lvl + 1, out),
-                Tm::TyConApp(_, v) | Tm::TupleTy(v) | Tm::ConApp(_, v) | Tm::Tuple(v) => v.iter().for_each(|x| go(g, x, lvl, out)),
+                Tm::TyConApp(_, v) | Tm::ConApp(_, v) => v.iter().for_each(|x| go(g, x, lvl, out)),
                 _ => {}
             }
         }
@@ -2813,7 +2813,7 @@ impl Elab {
             Marked::Def(d) => self.g.defs[d.0 as usize].name.clone(),
             Marked::Ty(t) => self.g.tys[t.0 as usize].name.clone(),
             Marked::Con(c) => self.g.cons[c.0 as usize].name.clone(),
-            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } => Name::from(""),
+            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } | Marked::Local => Name::from(""),
         }
     }
 }
@@ -2947,7 +2947,6 @@ impl Elab {
                 }
                 args.iter().fold(self.ty_lin(*id, visiting), |r, a| r.or(self.field_lin(a, visiting)))
             }
-            Tm::TupleTy(ts) => ts.iter().fold(Lin::No, |r, a| r.or(self.field_lin(a, visiting))),
             Tm::Meta(m) => match self.g.meta(*m) {
                 Some(v) => Lin::of(self.val_linear(&v)),
                 None => Lin::No,
@@ -2982,7 +2981,6 @@ impl Elab {
                 }
                 args.iter().fold(self.ty_lin(id, visiting), |r, a| r.or(self.val_lin(a, visiting)))
             }
-            Val::TupleTy(ts) => ts.iter().fold(Lin::No, |r, a| r.or(self.val_lin(a, visiting))),
             other => Lin::of(self.val_linear(&other)),
         }
     }
@@ -3012,7 +3010,6 @@ impl Elab {
                     Lin::Depends => self.closed_linear(t),
                 }
             }
-            Tm::TupleTy(ts) => ts.iter().any(|a| self.tm_linear(a, visiting)),
             Tm::Meta(m) => match self.g.meta(*m) {
                 Some(v) => self.val_linear(&v),
                 None => false,
@@ -3087,7 +3084,6 @@ impl Elab {
                         }
                     }
                 }
-                Val::TupleTy(ts) => work.extend(ts.iter().map(|a| (a.clone(), path.clone()))),
                 // A function used exactly once (§8.4).
                 Val::Pi(.., true) => return true,
                 // A type variable of an `own` parameter, in its function's
@@ -3160,7 +3156,7 @@ impl Elab {
         let h = t.head();
         match h {
             Tm::Def(d) => self.def_gives_type(*d),
-            Tm::Field(..) | Tm::Proj(..) | Tm::Case(..) | Tm::Let(..) => true,
+            Tm::Field(..) | Tm::Case(..) | Tm::Let(..) => true,
             _ => false,
         }
     }
@@ -3232,7 +3228,6 @@ impl Elab {
                         work.extend(args.iter().enumerate().filter(|(k, _)| self.type_param(id, *k)).map(|(_, a)| a.clone()));
                     }
                 }
-                Val::TupleTy(ts) => work.extend(ts.iter().cloned()),
                 Val::Neutral(Head::Var(_) | Head::Meta(_), _) => return true,
                 Val::Neutral(Head::Def(d), _) if self.def_gives_type(d) => return true,
                 Val::Neutral(_, sp) if sp.iter().any(|e| matches!(e, Elim::Case(..))) => return true,
@@ -3333,7 +3328,7 @@ impl Elab {
         match force_meta(&self.g, ty.clone()) {
             Val::Neutral(Head::Def(_), _) | Val::Neutral(Head::Prim(..), _) => {
                 let f = self.force(ty);
-                if matches!(f, Val::TyCon(..) | Val::TupleTy(_)) {
+                if matches!(f, Val::TyCon(..)) {
                     return self.show_val(cx, &f);
                 }
                 self.show_val(cx, ty)
@@ -3454,7 +3449,7 @@ impl Elab {
             self.err(
                 Diagnostic::error("E0358", format!("`own` on `{shown}`, which holds no resource"), span)
                     .with_label("`own` has no use here")
-                    .with_help("`own` is for generic parameters that may receive a resource, as in `v~own a`; remove it"),
+                    .with_help(format!("`own` is for generic parameters that may receive a resource, as in `{}`; remove it", self.prelude_example("v~own a", true))),
             );
             true
         } else {
@@ -3494,7 +3489,7 @@ impl Elab {
                 }
             }
             Tm::App(f, a, ..) => self.mentions_type_var(cx, f, under) || self.mentions_type_var(cx, a, under),
-            Tm::TyConApp(_, v) | Tm::TupleTy(v) => v.iter().any(|a| self.mentions_type_var(cx, a, under)),
+            Tm::TyConApp(_, v) => v.iter().any(|a| self.mentions_type_var(cx, a, under)),
             Tm::Pi(_, _, _, a, b, _) => self.mentions_type_var(cx, a, under) || self.mentions_type_var(cx, b, under + 1),
             Tm::Meta(m) => self.g.meta(*m).is_none(),
             _ => false,
@@ -3732,11 +3727,6 @@ impl Elab {
                     self.bind_params(cx, x, y, lvl, base, binds);
                 }
             }
-            (Val::TupleTy(x1), Val::TupleTy(x2)) if x1.len() == x2.len() => {
-                for (x, y) in x1.iter().zip(x2.iter()) {
-                    self.bind_params(cx, x, y, lvl, base, binds);
-                }
-            }
             _ => {}
         }
     }
@@ -3787,7 +3777,6 @@ impl Elab {
                 let id = if id != id2 { self.g.well_known.io_once.unwrap_or(*id) } else { *id };
                 Tm::TyConApp(id, x1.iter().zip(x2.iter()).map(|(x, y)| self.or_once_tm(x, y)).collect())
             }
-            (Tm::TupleTy(x1), Tm::TupleTy(x2)) if x1.len() == x2.len() => Tm::TupleTy(x1.iter().zip(x2.iter()).map(|(x, y)| self.or_once_tm(x, y)).collect()),
             // A type constructor applied as written (`Option (Unit -> Int)`).
             (Tm::App(..), Tm::TyConApp(id2, x2)) if a.spine().1.len() == x2.len() => self.or_once_app(a, *id2, x2).unwrap_or_else(|| a.clone()),
             _ => a.clone(),
@@ -3844,9 +3833,6 @@ impl Elab {
                     }
                     work.extend(x1.iter().zip(x2.iter()).map(|(x, y)| (x.clone(), y.clone(), l)));
                 }
-                (Val::TupleTy(x1), Val::TupleTy(x2)) if x1.len() == x2.len() => {
-                    work.extend(x1.iter().zip(x2.iter()).map(|(x, y)| (x.clone(), y.clone(), l)));
-                }
                 _ => {}
             }
         }
@@ -3886,9 +3872,6 @@ impl Elab {
             (Val::TyCon(id, x1), Val::TyCon(id2, x2)) if (id == id2 || self.g.same_action(id, id2)) && x1.len() == x2.len() => {
                 let id = if id != id2 { self.g.well_known.io_once.unwrap_or(id) } else { id };
                 Tm::TyConApp(id, x1.iter().zip(x2.iter()).map(|(x, y)| self.or_once(lvl, x, y)).collect())
-            }
-            (Val::TupleTy(x1), Val::TupleTy(x2)) if x1.len() == x2.len() => {
-                Tm::TupleTy(x1.iter().zip(x2.iter()).map(|(x, y)| self.or_once(lvl, x, y)).collect())
             }
             _ => quote(&self.g, lvl, a),
         }
@@ -4114,7 +4097,9 @@ impl Elab {
             return;
         }
         let f = self.false_val();
-        let ob = self.obligation(cx, span, ObKind::Have, String::new(), f, None);
+        // An `if`'s condition, as its warning quotes it.
+        let text = if matches!(kind, ProbeKind::Then | ProbeKind::Else) { self.src_marked(cx, span, false) } else { String::new() };
+        let ob = self.obligation(cx, span, ObKind::Have, text, f, None);
         self.probes.push(Probe { ob, kind, region, before });
     }
 
@@ -4130,8 +4115,20 @@ impl Elab {
             free_levels(&quote(&self.g, lvl, v), lvl, 0, &mut out);
             out
         };
+        // That a value is its type's only constructor, which has no
+        // invariants, holds of every value: it contradicts nothing.
+        let always = |v: &Val| match v {
+            Val::Neutral(Head::Prim(Prim::Eq, args), sp) if sp.is_empty() && args.len() == 2 => match &args[1] {
+                Val::Con(c, _) => {
+                    let ty = self.g.cons[c.0 as usize].ty;
+                    self.g.tys[ty.0 as usize].ctors.len() == 1 && self.con_invs.get(c).is_none_or(|i| i.is_empty()) && self.con_teqs.get(c).is_none_or(|q| q.is_empty())
+                }
+                _ => false,
+            },
+            _ => false,
+        };
         let earlier: HashSet<usize> = cx.facts.iter().take(before).flat_map(|(_, v)| levels(v)).collect();
-        let own: Vec<usize> = cx.facts.iter().skip(before).flat_map(|(_, v)| levels(v)).collect();
+        let own: Vec<usize> = cx.facts.iter().skip(before).filter(|(_, v)| !always(v)).flat_map(|(_, v)| levels(v)).collect();
         own.iter().any(|l| earlier.contains(l) || cx.locals.get(*l).is_some_and(|x| !x.bound || self.refined_ty(&x.ty)))
     }
 
@@ -4145,7 +4142,6 @@ impl Elab {
                 self.g.tys[id.0 as usize].ctors.iter().any(|c| self.con_invs.get(c).is_some_and(|v| !v.is_empty()))
                     || args.iter().any(|a| self.refined_ty(a))
             }
-            Val::TupleTy(ts) => ts.iter().any(|t| self.refined_ty(t)),
             Val::Neutral(Head::Var(_), _) | Val::Pi(..) | Val::Univ(_) => false,
             _ => true,
         }
@@ -4278,7 +4274,7 @@ impl Elab {
         for inv in &pt.invariants {
             let subject = match (inv.proj, &v) {
                 (None, _) => v.clone(),
-                (Some((k, last)), _) => eval(&self.g, &crate::core::Env::from(vec![v.clone()]), &Tm::Proj(Rc::new(Tm::Var(0)), k, last)),
+                (Some((k, last)), _) => eval(&self.g, &crate::core::Env::from(vec![v.clone()]), &crate::core::tuple_proj(&self.g, Tm::Var(0), k, last)),
             };
             for (p, args) in &inv.preds {
                 let mut env = args.clone();
@@ -4341,7 +4337,7 @@ impl Elab {
     pub fn text_marked(&self, cx: &Cx, n: usize, text: &str, type_pos: bool, plain: &[&str]) -> String {
         let local = |w: &str| {
             if plain.contains(&w) {
-                return Some(w.to_string());
+                return Some(crate::core::mark(crate::core::Marked::Local, w));
             }
             let l = *cx.named.get(w)?.iter().rev().find(|l| **l < n)?;
             Some(crate::core::marked_local(cx, l, &cx.locals[l].name))
@@ -4596,7 +4592,7 @@ impl Elab {
         self.ty_val(self.g.well_known.array, vec![elem])
     }
     pub fn unit(&self) -> Val {
-        Val::TupleTy(vec![].into())
+        crate::core::unit_ty(&self.g)
     }
 
     /// The module of an abstract type declared in another module: its
@@ -5282,12 +5278,12 @@ fn touches(t: &Tm, g: &Globals, defs: &HashSet<DefId>, tys: &HashSet<TyId>) -> b
         Tm::Var(_) | Tm::Meta(_) | Tm::Univ(_) | Tm::Lit(_) | Tm::Shown(_) => false,
         Tm::Known(k) => k.any_con(|c| con(&c)),
         Tm::Pi(_, _, _, a, b, _) | Tm::App(a, b, ..) => go(a) || go(b),
-        Tm::Lam(_, _, _, b) | Tm::Proj(b, _, _) => go(b),
+        Tm::Lam(_, _, _, b) => go(b),
         Tm::Field(b, c, _, _) => con(c) || go(b),
         Tm::Let(_, _, a, b, c) => go(a) || go(b) || go(c),
         Tm::TyConApp(ty, v) => tys.contains(ty) || v.iter().any(go),
         Tm::ConApp(c, v) => con(c) || v.iter().any(go),
-        Tm::TupleTy(v) | Tm::Tuple(v) | Tm::PrimApp(_, v, _) => v.iter().any(go),
+        Tm::PrimApp(_, v, _) => v.iter().any(go),
         // A branch that is only `Error` is a case the `match` leaves out
         // (#633 e), not a type error: those are reported where they are.
         Tm::Case(s, c) => {
@@ -5453,7 +5449,7 @@ fn part_of_plain_param(cx: &Cx, t: &Tm, at: usize) -> bool {
                 (None, None) => false,
             }
         }
-        Tm::Field(x, ..) | Tm::Proj(x, ..) => part_of_plain_param(cx, x, at),
+        Tm::Field(x, ..) => part_of_plain_param(cx, x, at),
         _ => false,
     }
 }

@@ -1,0 +1,8 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-datatypes ((|#std.core.Pair| 2)) ((par (|#T0| |#T1|) ((|#std.core.Pair| (|#std.core.Pair.0| |#T0|) (|#std.core.Pair.1| |#T1|))))))
+(define-funs-rec ((|#fun_eq_domain.ident| ((p0 Int)) Int) (|#fun_eq_domain.clamp| ((p0 Int)) Int)) (p0 (ite (not (> p0 0)) 0 p0)))
+(assert (not (= ((as |#std.core.Pair| (|#std.core.Pair| Int (Array Int Int))) (|#std.core.Pair.0| ((as |#std.core.Pair| (|#std.core.Pair| Int (Array Int Int))) 1 (lambda ((|lam0.0| Int)) (|#fun_eq_domain.ident| |lam0.0|)))) (lambda ((|lam0.0| Int)) (ite (>= |lam0.0| 0) (select (|#std.core.Pair.1| ((as |#std.core.Pair| (|#std.core.Pair| Int (Array Int Int))) 1 (lambda ((|lam0.0| Int)) (|#fun_eq_domain.ident| |lam0.0|)))) |lam0.0|) 0))) ((as |#std.core.Pair| (|#std.core.Pair| Int (Array Int Int))) (|#std.core.Pair.0| ((as |#std.core.Pair| (|#std.core.Pair| Int (Array Int Int))) 1 (lambda ((|lam0.0| Int)) (|#fun_eq_domain.clamp| |lam0.0|)))) (lambda ((|lam0.0| Int)) (ite (>= |lam0.0| 0) (select (|#std.core.Pair.1| ((as |#std.core.Pair| (|#std.core.Pair| Int (Array Int Int))) 1 (lambda ((|lam0.0| Int)) (|#fun_eq_domain.clamp| |lam0.0|)))) |lam0.0|) 0))))))
+(check-sat)

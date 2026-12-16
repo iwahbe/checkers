@@ -167,7 +167,6 @@ pub enum Sort {
     Bag(Box<Sort>),
     /// A datatype with its type arguments.
     Data(TyId, Vec<Sort>),
-    Tuple(Vec<Sort>),
     /// An uninterpreted sort: an abstract type or a type variable.
     Unin(String, Vec<Sort>),
     /// A function value (#630): Z3's array from its parameter's sort to its
@@ -197,7 +196,7 @@ impl Sort {
         match self {
             Sort::Int | Sort::Bool | Sort::Str => false,
             Sort::Seq(x) | Sort::Bag(x) => x.mentions(n),
-            Sort::Data(_, args) | Sort::Tuple(args) => args.iter().any(|a| a.mentions(n)),
+            Sort::Data(_, args) => args.iter().any(|a| a.mentions(n)),
             Sort::Unin(m, args) => m == n || args.iter().any(|a| a.mentions(n)),
             Sort::Fun(p, r) => p.mentions(n) || r.mentions(n),
         }
@@ -213,7 +212,6 @@ impl Sort {
             Sort::Seq(x) => format!("(Seq {})", x.render(e)),
             Sort::Bag(x) => format!("(Array {} Int)", x.render(e)),
             Sort::Data(t, args) => apply_sort(ty_sym(e, *t), args, e),
-            Sort::Tuple(args) => apply_sort(tuple_sym(args.len()), args, e),
             Sort::Unin(n, args) => apply_sort(sym(n), args, e),
             Sort::Fun(p, r) => format!("(Array {} {})", p.render(e), r.render(e)),
         }
@@ -276,17 +274,6 @@ fn base_tester(e: &Elab, id: TyId) -> String {
     is_sym(&base_sym(e, id))
 }
 
-fn tuple_sym(n: usize) -> String {
-    format!("|Tuple{n}|")
-}
-
-fn tuple_con(n: usize) -> String {
-    format!("|tuple{n}|")
-}
-
-fn tuple_sel(n: usize, k: usize) -> String {
-    format!("|tuple{n}.{k}|")
-}
 
 /// How many datatypes deep `value_terms` looks into a value's fields:
 /// `Result (Error src) (Parsed a src i)` gives what `Parsed`'s fields say,
@@ -1252,7 +1239,6 @@ type Slots = (String, Vec<(String, Sort)>);
 #[derive(Clone, Default)]
 struct Delta {
     datatypes: Vec<(TyId, usize)>,
-    tuples: Vec<usize>,
     sorts: Vec<(String, usize)>,
     funs: Vec<(String, String)>,
     /// Size functions' definitions (`size_fun`), as `size_defs` has them.
@@ -1385,7 +1371,9 @@ pub struct Builder<'a> {
     defs: Option<&'a Defs>,
     user: String,
     datatypes: BTreeMap<TyId, usize>,
-    tuples: HashSet<usize>,
+    /// The restrictions being written inline (`restrict_data`): one met
+    /// again inside itself is a function of its own.
+    restricting: Vec<String>,
     sorts: BTreeMap<String, usize>,
     /// Types with a field whose type can't be a sort (opaque to Z3).
     computed: HashMap<TyId, bool>,
@@ -1568,7 +1556,7 @@ impl<'a> Builder<'a> {
             defs: None,
             user: user.to_string(),
             datatypes: BTreeMap::new(),
-            tuples: HashSet::new(),
+            restricting: Vec::new(),
             sorts: BTreeMap::new(),
             computed: HashMap::new(),
             need_values: HashMap::new(),
@@ -1703,7 +1691,6 @@ impl<'a> Builder<'a> {
                 let mut saved_sizes = std::mem::take(&mut self.size_defs);
                 let saved = (
                     std::mem::take(&mut self.datatypes),
-                    std::mem::take(&mut self.tuples),
                     std::mem::take(&mut self.sorts),
                     std::mem::take(&mut self.funs),
                     std::mem::take(&mut self.insts),
@@ -1730,37 +1717,35 @@ impl<'a> Builder<'a> {
                 let r = self.define(inst);
                 let d = Delta {
                     datatypes: std::mem::replace(&mut self.datatypes, saved.0).into_iter().collect(),
-                    tuples: std::mem::replace(&mut self.tuples, saved.1).into_iter().collect(),
-                    sorts: std::mem::replace(&mut self.sorts, saved.2).into_iter().collect(),
-                    funs: std::mem::replace(&mut self.funs, saved.3).into_iter().collect(),
+                    sorts: std::mem::replace(&mut self.sorts, saved.1).into_iter().collect(),
+                    funs: std::mem::replace(&mut self.funs, saved.2).into_iter().collect(),
                     size_defs: std::mem::replace(&mut self.size_defs, std::mem::take(&mut saved_sizes)).into_iter().collect(),
-                    insts: std::mem::replace(&mut self.insts, saved.4).into_keys().collect(),
+                    insts: std::mem::replace(&mut self.insts, saved.3).into_keys().collect(),
                     known: self.known.iter().filter(|(k, _)| !known_before.contains(*k)).map(|(k, v)| (k.clone(), v.clone())).collect(),
                     dict_args: self.dict_args.iter().filter(|(k, _)| !dict_before.contains(*k)).map(|(k, v)| (k.clone(), v.clone())).collect(),
                     slots: self.slots.iter().filter(|(k, _)| !slots_before.contains(*k)).map(|(k, v)| (k.clone(), v.clone())).collect(),
-                    axioms: std::mem::replace(&mut self.axioms, saved.6).into_iter().collect(),
-                    asserts: std::mem::replace(&mut self.asserts, saved.7),
-                    consts: std::mem::replace(&mut self.consts, saved.8),
-                    inst_sorts: std::mem::replace(&mut self.inst_sorts, saved.9).into_iter().collect(),
-                    body_axioms: std::mem::replace(&mut self.body_axioms, saved.10).into_iter().collect(),
-                    reached_defs: std::mem::replace(&mut self.reached_defs, saved.11).into_iter().collect(),
-                    doms: std::mem::replace(&mut self.doms, saved.12).into_iter().collect(),
-                    dom_guards: std::mem::replace(&mut self.dom_guards, saved.14).into_iter().collect(),
-                    lam_sorts: std::mem::replace(&mut self.lam_sorts, saved.17).into_iter().collect(),
-                    lemmas: std::mem::replace(&mut self.lemmas, saved.19).into_iter().collect(),
-                    model_defs: std::mem::replace(&mut self.model_defs, saved.20).into_iter().collect(),
+                    axioms: std::mem::replace(&mut self.axioms, saved.5).into_iter().collect(),
+                    asserts: std::mem::replace(&mut self.asserts, saved.6),
+                    consts: std::mem::replace(&mut self.consts, saved.7),
+                    inst_sorts: std::mem::replace(&mut self.inst_sorts, saved.8).into_iter().collect(),
+                    body_axioms: std::mem::replace(&mut self.body_axioms, saved.9).into_iter().collect(),
+                    reached_defs: std::mem::replace(&mut self.reached_defs, saved.10).into_iter().collect(),
+                    doms: std::mem::replace(&mut self.doms, saved.11).into_iter().collect(),
+                    dom_guards: std::mem::replace(&mut self.dom_guards, saved.13).into_iter().collect(),
+                    lam_sorts: std::mem::replace(&mut self.lam_sorts, saved.16).into_iter().collect(),
+                    lemmas: std::mem::replace(&mut self.lemmas, saved.18).into_iter().collect(),
+                    model_defs: std::mem::replace(&mut self.model_defs, saved.19).into_iter().collect(),
                 };
-                self.dom_memo = saved.13;
-                self.dom_probe = saved.15;
-                self.dom_quiet = saved.16;
-                self.fun_quiet = saved.18;
-                self.inst_queue = saved.5;
+                self.dom_memo = saved.12;
+                self.dom_probe = saved.14;
+                self.dom_quiet = saved.15;
+                self.fun_quiet = saved.17;
+                self.inst_queue = saved.4;
                 defs.0.borrow_mut().insert(inst.clone(), (r.clone(), d.clone()));
                 (r, d)
             }
         };
         self.datatypes.extend(d.datatypes);
-        self.tuples.extend(d.tuples);
         self.sorts.extend(d.sorts);
         self.doms.extend(d.doms);
         self.dom_guards.extend(d.dom_guards);
@@ -2160,21 +2145,6 @@ impl<'a> Builder<'a> {
                 }
                 None => self.unknown_sort(*m),
             },
-            Tm::TupleTy(ts) => {
-                let mut ss = Vec::new();
-                for t in ts {
-                    ss.push(self.sort_of(env, t)?);
-                }
-                // `(a, (b, c))` is `(a, b, c)` (#673).
-                if let Some(Sort::Tuple(ws)) = ss.last().filter(|_| ss.len() >= 2).cloned() {
-                    if ws.len() >= 2 {
-                        ss.pop();
-                        ss.extend(ws);
-                    }
-                }
-                self.tuples.insert(ss.len());
-                Ok(Sort::Tuple(ss))
-            }
             Tm::TyCon(_) | Tm::TyConApp(..) | Tm::App(..) | Tm::Def(_) => {
                 let (h, args) = t.spine_cloned();
                 match h {
@@ -2437,7 +2407,7 @@ impl<'a> Builder<'a> {
             let mut ps = Vec::new();
             for a in targs.iter() {
                 let tm = quote(&self.e.g, l, a);
-                if self.is_type(&tm) || matches!(force(&self.e.g, a.clone()), Val::Neutral(..) | Val::TyCon(..) | Val::TupleTy(_)) {
+                if self.is_type(&tm) || matches!(force(&self.e.g, a.clone()), Val::Neutral(..) | Val::TyCon(..)) {
                     if let Ok(s) = self.sort_of(&env, &tm) {
                         ps.push(s);
                     }
@@ -2601,7 +2571,7 @@ impl<'a> Builder<'a> {
         // Assume not while looking, for recursive types.
         self.computed.insert(id, false);
         let env = self.decl_env(id);
-        let saved = (self.sorts.clone(), self.datatypes.clone(), self.tuples.clone());
+        let saved = (self.sorts.clone(), self.datatypes.clone());
         let mut r = false;
         for c in self.e.g.tys[id.0 as usize].ctors.clone() {
             let fields = self.e.g.cons[c.0 as usize].fields.clone();
@@ -2622,7 +2592,7 @@ impl<'a> Builder<'a> {
             }
         }
         // Looking may have registered sorts; keep only what the query needs.
-        (self.sorts, self.datatypes, self.tuples) = saved;
+        (self.sorts, self.datatypes) = saved;
         self.computed.insert(id, r);
         r
     }
@@ -2686,7 +2656,7 @@ impl<'a> Builder<'a> {
         let fs = self.decl_fields_as(c, env, made)?;
         fn instances(s: &Sort, out_: &mut BTreeSet<Sort>) {
             match s {
-                Sort::Data(_, xs) | Sort::Tuple(xs) => {
+                Sort::Data(_, xs) => {
                     if !xs.is_empty() {
                         out_.insert(s.clone());
                     }
@@ -2727,9 +2697,9 @@ impl<'a> Builder<'a> {
                     env.push(Ent::Ty(s, None));
                 }
                 _ if !made && self.made_clause(c, k) => {
-                    self.tuples.insert(0);
-                    out_.push((k, Sort::Tuple(Vec::new())));
-                    env.push(Ent::Term(String::new(), Sort::Tuple(Vec::new())));
+                    let unit = self.sort_of(&[], &crate::core::unit_ty_tm(&self.e.g))?;
+                    out_.push((k, unit.clone()));
+                    env.push(Ent::Term(String::new(), unit));
                 }
                 ty => {
                     let s = self.sort_of(&env, ty)?;
@@ -2788,7 +2758,6 @@ impl<'a> Builder<'a> {
         // Each declaration: (head, body, the heads its fields mention).
         #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
         enum Head {
-            Tuple(usize),
             Data(TyId),
         }
         fn mentions(s: &Sort, out_: &mut BTreeSet<Head>) {
@@ -2796,10 +2765,6 @@ impl<'a> Builder<'a> {
                 Sort::Data(t, args) => {
                     out_.insert(Head::Data(*t));
                     args.iter().for_each(|a| mentions(a, out_));
-                }
-                Sort::Tuple(xs) => {
-                    out_.insert(Head::Tuple(xs.len()));
-                    xs.iter().for_each(|a| mentions(a, out_));
                 }
                 Sort::Unin(_, xs) => xs.iter().for_each(|a| mentions(a, out_)),
                 Sort::Fun(p, r) => {
@@ -2814,13 +2779,6 @@ impl<'a> Builder<'a> {
         // reject as not well-founded (`base_sym`).
         let mut fields_of: BTreeMap<TyId, Vec<Vec<Sort>>> = BTreeMap::new();
         let mut decls: BTreeMap<Head, (String, String, BTreeSet<Head>)> = BTreeMap::new();
-        for &n in &self.tuples {
-            let ps: Vec<String> = (0..n).map(|k| format!("T{k}")).collect();
-            let fields: Vec<String> = (0..n).map(|k| format!("({} T{k})", tuple_sel(n, k))).collect();
-            let ctor = format!("({} {})", tuple_con(n), fields.join(" "));
-            let body = if n == 0 { format!("(({}))", tuple_con(0)) } else { format!("(par ({}) ({ctor}))", ps.join(" ")) };
-            decls.insert(Head::Tuple(n), (format!("({} {n})", tuple_sym(n)), body, BTreeSet::new()));
-        }
         let ids: Vec<(TyId, usize)> = self.datatypes.iter().map(|(a, b)| (*a, *b)).collect();
         for (id, n) in ids {
             let env = self.decl_env(id);
@@ -2860,7 +2818,6 @@ impl<'a> Builder<'a> {
             let mut m = BTreeSet::new();
             match s {
                 Sort::Data(t, _) if group.contains(&Head::Data(*t)) => known.contains(&Head::Data(*t)),
-                Sort::Tuple(xs) => xs.iter().all(|x| based(x, group, known)),
                 Sort::Seq(_) | Sort::Bag(_) | Sort::Fun(..) => {
                     mentions(s, &mut m);
                     !m.iter().any(|h| group.contains(h))
@@ -2902,14 +2859,14 @@ impl<'a> Builder<'a> {
                 if !ready {
                     continue;
                 }
-                let mut known: BTreeSet<Head> = group.iter().copied().filter(|h| matches!(h, Head::Tuple(_))).collect();
+                let mut known: BTreeSet<Head> = BTreeSet::new();
                 loop {
                     let more: Vec<Head> = group
                         .iter()
                         .copied()
                         .filter(|h| !known.contains(h))
                         .filter(|h| {
-                            let Head::Data(id) = h else { return false };
+                            let Head::Data(id) = h;
                             fields_of[id].iter().any(|fs| fs.iter().all(|s| based(s, &group, &known)))
                         })
                         .collect();
@@ -2923,7 +2880,6 @@ impl<'a> Builder<'a> {
                 for h in &group {
                     let body = &decls[h].1;
                     bodies.push(match h {
-                        Head::Tuple(_) => body.clone(),
                         Head::Data(id) => {
                             let n = self.datatypes[id];
                             let close = if n == 0 { ")" } else { "))" };
@@ -3602,23 +3558,16 @@ impl<'a> Builder<'a> {
             }
         }
         match (&shape, xs) {
-            (Tm::TupleTy(ts), Sort::Tuple(ss)) => {
+            // A plain product's fields (§14), however deeply they nest: it
+            // says nothing of its own, so it is no datatype `DATA_DEPTH`
+            // counts (a tuple's parts, §9.5).
+            (Tm::TyConApp(id, ts), Sort::Data(sid, ss)) if sid == id && self.e.g.plain_con(*id).is_some() && ts.len() == ss.len() => {
                 let mut inside = inside;
-                let n = ss.len();
-                for (k, t) in ts.iter().enumerate() {
-                    // A last part that is a tuple is flattened (#673): the
-                    // last of `ts` is the tuple of the remaining components.
-                    let (part, ps) = if k + 1 == ts.len() && ts.len() < n {
-                        let rest = Sort::Tuple(ss[k..].to_vec());
-                        self.tuples.insert(n - k);
-                        let parts: Vec<String> = (k..n).map(|j| format!("({} {x})", tuple_sel(n, j))).collect();
-                        (format!("((as {} {}) {})", tuple_con(n - k), rest.render(self.e), parts.join(" ")), rest)
-                    } else {
-                        let Some(p) = ss.get(k) else { break };
-                        (format!("({} {x})", tuple_sel(n, k)), p.clone())
-                    };
-                    let ts = self.type_terms(env, t, &part, &ps, inside.as_deref_mut(), true);
-                    add(&mut out, ts);
+                let c = self.e.g.plain_con(*id).expect("a plain product");
+                for (k, p) in self.e.g.plain_params(c).into_iter().enumerate() {
+                    let part = format!("({} {x})", sel_sym(self.e, c, k));
+                    let terms = self.type_terms(env, &ts[p], &part, &ss[p], inside.as_deref_mut(), true);
+                    add(&mut out, terms);
                 }
             }
             (_, Sort::Data(id, sargs)) => {
@@ -3847,7 +3796,6 @@ impl<'a> Builder<'a> {
     fn holds_fun_in(&mut self, s: &Sort, seen: &mut Vec<Sort>) -> bool {
         match s {
             Sort::Fun(..) => true,
-            Sort::Tuple(ss) => ss.iter().any(|x| self.holds_fun_in(x, seen)),
             Sort::Seq(x) | Sort::Bag(x) => self.holds_fun_in(x, seen),
             Sort::Data(id, sargs) => {
                 if seen.contains(s) {
@@ -3883,7 +3831,7 @@ impl<'a> Builder<'a> {
                 let d = self.dflt(r);
                 format!("((as const {}) {d})", s.render(self.e))
             }
-            Sort::Data(..) | Sort::Tuple(_) | Sort::Unin(..) => {
+            Sort::Data(..) | Sort::Unin(..) => {
                 let r = s.render(self.e);
                 let n = sym(&format!("dflt#{r}"));
                 self.funs.entry(n.clone()).or_insert_with(|| format!("(declare-fun {n} () {r})"));
@@ -3907,21 +3855,6 @@ impl<'a> Builder<'a> {
         let shape = self.type_shape(env, &ty);
         match (&shape, s) {
             (Tm::Pi(..), Sort::Fun(..)) => self.restrict_fun(env, &shape, x, s),
-            (Tm::TupleTy(ts), Sort::Tuple(ss)) if ts.len() == ss.len() => {
-                let mut parts = Vec::new();
-                let mut changed = false;
-                for (k, (t, ps)) in ts.iter().zip(ss).enumerate() {
-                    let part = format!("({} {x})", tuple_sel(ss.len(), k));
-                    let r = self.restrict(env, t, &part, ps)?;
-                    changed |= r != part;
-                    parts.push(r);
-                }
-                if !changed {
-                    return Ok(x.to_string());
-                }
-                self.tuples.insert(ss.len());
-                Ok(format!("((as {} {}) {})", tuple_con(ss.len()), s.render(self.e), parts.join(" ")))
-            }
             (_, Sort::Data(id, sargs)) => self.restrict_data(env, &shape, x, *id, sargs, s),
             // An array's elements, each restricted.
             (Tm::TyConApp(id, targs), Sort::Seq(es)) if Some(*id) == self.e.g.well_known.array && targs.len() == 1 => {
@@ -4033,10 +3966,16 @@ impl<'a> Builder<'a> {
             format!("|restrict#{}.{:016x}|", tname.replace('|', "_"), h.finish())
         };
         let sr = s.render(self.e);
-        if self.funs.contains_key(&name) {
+        // A type of one constructor is restricted where it is compared, its
+        // fields each restricted: no function of it, no axiom for Z3 to
+        // instantiate; met again inside itself, it is a function.
+        let inline = self.e.g.tys[id.0 as usize].ctors.len() == 1 && !self.restricting.contains(&name);
+        if !inline && self.funs.contains_key(&name) {
             return Ok(format!("({name} {x})"));
         }
-        self.funs.insert(name.clone(), format!("(declare-fun {name} ({sr}) {sr})"));
+        if !inline {
+            self.funs.insert(name.clone(), format!("(declare-fun {name} ({sr}) {sr})"));
+        }
         let (h, mut args) = ty.spine_cloned();
         if let Tm::TyConApp(_, v) = h {
             let mut all = v.clone();
@@ -4048,8 +3987,12 @@ impl<'a> Builder<'a> {
         let params: Vec<Val> = args.iter().map(|a| eval(&self.e.g, &vars, a)).collect();
         let senv = self.sort_env(id, sargs);
         let ctors = self.e.g.tys[id.0 as usize].ctors.clone();
-        let rx = "|rx|";
-        let saved = std::mem::replace(&mut self.in_def, true);
+        let rx = if inline { x } else { "|rx|" };
+        let in_def = self.in_def || !inline;
+        let saved = std::mem::replace(&mut self.in_def, in_def);
+        if inline {
+            self.restricting.push(name.clone());
+        }
         let r = (|| -> Tx<String> {
             let mut cases: Vec<(ConId, String)> = Vec::new();
             for &c in &ctors {
@@ -4095,6 +4038,10 @@ impl<'a> Builder<'a> {
             Ok(body)
         })();
         self.in_def = saved;
+        if inline {
+            self.restricting.pop();
+            return r;
+        }
         let body = match r {
             Ok(b) => b,
             Err(e) => {
@@ -4756,54 +4703,6 @@ impl<'a> Builder<'a> {
                 self.literal_utf8(b);
                 Ok((smt_bytes(b), Sort::Seq(Box::new(Sort::Int))))
             }
-            Tm::Tuple(xs) => {
-                let mut ts = Vec::new();
-                let mut ss = Vec::new();
-                for x in xs {
-                    let (t, s) = self.term(env, x)?;
-                    ts.push(t);
-                    ss.push(s);
-                }
-                // A last component that is a tuple: its components (#673).
-                if let Some(Sort::Tuple(ws)) = ss.last().filter(|_| ss.len() >= 2).cloned() {
-                    if ws.len() >= 2 {
-                        ss.pop();
-                        let lt = ts.pop().unwrap_or_default();
-                        for k in 0..ws.len() {
-                            ts.push(format!("({} {lt})", tuple_sel(ws.len(), k)));
-                        }
-                        ss.extend(ws);
-                    }
-                }
-                self.tuples.insert(ss.len());
-                let sort = Sort::Tuple(ss);
-                if ts.is_empty() {
-                    Ok((tuple_con(0), sort))
-                } else {
-                    // Qualified, as other constructors are: Z3 can't always
-                    // tell a parametric constructor's sort from its arguments.
-                    Ok((format!("((as {} {}) {})", tuple_con(ts.len()), sort.render(self.e), ts.join(" ")), sort))
-                }
-            }
-            Tm::Proj(x, i, rest) => {
-                let (xt, xs) = self.term(env, x)?;
-                match xs {
-                    // The rest of a longer tuple: a tuple of its components (#673).
-                    Sort::Tuple(ss) if *rest && ss.len() > i + 1 => {
-                        let rs = ss[*i..].to_vec();
-                        self.tuples.insert(rs.len());
-                        let parts: Vec<String> = (*i..ss.len()).map(|k| format!("({} {xt})", tuple_sel(ss.len(), k))).collect();
-                        let sort = Sort::Tuple(rs);
-                        Ok((format!("((as {} {}) {})", tuple_con(ss.len() - i), sort.render(self.e), parts.join(" ")), sort))
-                    }
-                    Sort::Tuple(ss) => {
-                        let s = ss.get(*i).cloned().ok_or_else(|| Outside("a bad projection".into()))?;
-                        let t = format!("({} {xt})", tuple_sel(ss.len(), *i));
-                        Ok((t, s))
-                    }
-                    _ => out("a projection from a non-tuple"),
-                }
-            }
             Tm::Field(x, c, i, _) => {
                 // A field of a value built here (a known instance's
                 // dictionary): the value given for it.
@@ -4823,8 +4722,8 @@ impl<'a> Builder<'a> {
                 if let (Sort::Unin(_, sargs), true) = (&xs, self.made_clause(*c, *i)) {
                     let class = self.e.g.cons[c.0 as usize].ty;
                     if let Some(r) = self.super_sort(class, *i, sargs)? {
-                        let s = Sort::Fun(Box::new(Sort::Tuple(Vec::new())), Box::new(r.clone()));
-                        self.tuples.insert(0);
+                        let unit = self.sort_of(&[], &crate::core::unit_ty_tm(&self.e.g))?;
+                        let s = Sort::Fun(Box::new(unit), Box::new(r.clone()));
                         let name = sym(&format!("{}@{}", sel_sym(self.e, *c, *i).trim_matches('|'), xs.render(self.e)));
                         self.funs.insert(name.clone(), format!("(declare-fun {name} ({}) {})", xs.render(self.e), r.render(self.e)));
                         return Ok((format!("((as const {}) ({name} {xt}))", s.render(self.e)), s));
@@ -5035,7 +4934,7 @@ impl<'a> Builder<'a> {
         for (k, s) in &fs {
             let t = match s {
                 // A clause's dictionary: not held (`made_clause`).
-                _ if self.made_clause(c, *k) => self.term(env, &Tm::Tuple(Vec::new()))?.0,
+                _ if self.made_clause(c, *k) => self.term(env, &crate::core::unit_tm(&self.e.g))?.0,
                 Sort::Fun(..) => self.fun_value(env, &args[np + k], s)?,
                 _ => {
                     let (t, ts) = self.term(env, &args[np + k])?;
@@ -5090,7 +4989,7 @@ impl<'a> Builder<'a> {
             // `if c then f x else g x`, so each arm's function is applied
             // where it is written (a lambda, a known function, #971).
             Tm::Case(..) | Tm::Let(..) => self.term(env, &push_app(h, &args)),
-            Tm::Field(..) | Tm::Proj(..) => {
+            Tm::Field(..) => {
                 let (ft, s) = self.term(env, h)?;
                 self.select(env, &ft, &s, &args)
             }
@@ -5841,7 +5740,6 @@ impl<'a> Builder<'a> {
                 let mut saved_sizes = std::mem::take(&mut self.size_defs);
                 let saved = (
                     std::mem::take(&mut self.datatypes),
-                    std::mem::take(&mut self.tuples),
                     std::mem::take(&mut self.sorts),
                     std::mem::take(&mut self.funs),
                     std::mem::take(&mut self.asserts),
@@ -5856,20 +5754,19 @@ impl<'a> Builder<'a> {
                 let r = self.table_fresh(d, rs);
                 let delta = Delta {
                     datatypes: std::mem::replace(&mut self.datatypes, saved.0).into_iter().collect(),
-                    tuples: std::mem::replace(&mut self.tuples, saved.1).into_iter().collect(),
-                    sorts: std::mem::replace(&mut self.sorts, saved.2).into_iter().collect(),
-                    funs: std::mem::replace(&mut self.funs, saved.3).into_iter().collect(),
+                    sorts: std::mem::replace(&mut self.sorts, saved.1).into_iter().collect(),
+                    funs: std::mem::replace(&mut self.funs, saved.2).into_iter().collect(),
                     size_defs: std::mem::replace(&mut self.size_defs, std::mem::take(&mut saved_sizes)).into_iter().collect(),
-                    asserts: std::mem::replace(&mut self.asserts, saved.4),
-                    inst_sorts: std::mem::replace(&mut self.inst_sorts, saved.6).into_iter().collect(),
-                    doms: std::mem::replace(&mut self.doms, saved.7).into_iter().collect(),
-                    dom_guards: std::mem::replace(&mut self.dom_guards, saved.9).into_iter().collect(),
+                    asserts: std::mem::replace(&mut self.asserts, saved.3),
+                    inst_sorts: std::mem::replace(&mut self.inst_sorts, saved.5).into_iter().collect(),
+                    doms: std::mem::replace(&mut self.doms, saved.6).into_iter().collect(),
+                    dom_guards: std::mem::replace(&mut self.dom_guards, saved.8).into_iter().collect(),
                     ..Delta::default()
                 };
-                self.dom_memo = saved.8;
-                self.dom_probe = saved.10;
-                self.dom_quiet = saved.11;
-                let facts = std::mem::replace(&mut self.table_facts, saved.5);
+                self.dom_memo = saved.7;
+                self.dom_probe = saved.9;
+                self.dom_quiet = saved.10;
+                let facts = std::mem::replace(&mut self.table_facts, saved.4);
                 self.tables_given = given;
                 let Some(indexed) = r? else { return Ok(None) };
                 let table = (delta, facts, indexed);
@@ -5878,7 +5775,6 @@ impl<'a> Builder<'a> {
             }
         };
         self.datatypes.extend(delta.datatypes);
-        self.tuples.extend(delta.tuples);
         self.sorts.extend(delta.sorts);
         for (k, v) in delta.funs {
             self.funs.entry(k).or_insert(v);
@@ -6608,13 +6504,6 @@ impl<'a> Builder<'a> {
                 self.nat_fact(&app);
                 app
             }
-            Sort::Tuple(ss) => {
-                let mut parts = Vec::new();
-                for (k, x) in ss.iter().enumerate() {
-                    parts.push(self.size_term(&format!("({} {t})", tuple_sel(ss.len(), k)), x)?);
-                }
-                sum(parts)
-            }
             Sort::Unin(..) => match self.size_unin(s) {
                 Some(f) => {
                     let app = format!("({f} {t})");
@@ -6726,13 +6615,8 @@ impl<'a> Builder<'a> {
                 let mut parts = Vec::new();
                 for (k, y) in fs {
                     // The datatypes it holds get theirs.
-                    let mut stack = vec![y.clone()];
-                    while let Some(z) = stack.pop() {
-                        match z {
-                            Sort::Tuple(zs) => stack.extend(zs),
-                            Sort::Data(..) => todo.push(z),
-                            _ => {}
-                        }
+                    if let Sort::Data(..) = y {
+                        todo.push(y.clone());
                     }
                     let t = format!("({} p0)", sel_sym(self.e, c, k));
                     let part = self.size_field(&t, &y, &name);
@@ -6757,10 +6641,6 @@ impl<'a> Builder<'a> {
     fn size_field(&mut self, t: &str, s: &Sort, name: &dyn Fn(&Elab, &Sort) -> String) -> String {
         match s {
             Sort::Data(..) => format!("({} {t})", name(self.e, s)),
-            Sort::Tuple(ss) => {
-                let parts = ss.iter().enumerate().map(|(k, x)| self.size_field(&format!("({} {t})", tuple_sel(ss.len(), k)), x, name)).collect();
-                sum(parts)
-            }
             Sort::Unin(..) => match self.size_unin(s) {
                 Some(f) => format!("({f} {t})"),
                 None => "0".into(),
@@ -6860,13 +6740,6 @@ impl<'a> Builder<'a> {
                     let mut env2 = env.to_vec();
                     env2.extend((0..*n).map(|_| Ent::Term(x.clone(), Sort::Seq(Box::new(Sort::Int)))));
                     let (bt, bs) = self.arm(&env2, &arms, None, body)?;
-                    arms.push((None, bt, bs));
-                }
-            }
-            Sort::Tuple(_) => {
-                // A tuple has one constructor.
-                if let Some((_, _, body)) = c.branches.first() {
-                    let (bt, bs) = self.arm(env, &arms, None, body)?;
                     arms.push((None, bt, bs));
                 }
             }
@@ -7322,7 +7195,7 @@ impl<'a> Builder<'a> {
         if let Some(r) = self.need_values.get(&d) {
             return *r;
         }
-        let saved = (self.sorts.clone(), self.datatypes.clone(), self.tuples.clone());
+        let saved = (self.sorts.clone(), self.datatypes.clone());
         let mut env: Vec<Ent> = Vec::new();
         // Each value parameter's level.
         let mut values: Vec<usize> = Vec::new();
@@ -7359,7 +7232,7 @@ impl<'a> Builder<'a> {
                 None => break,
             }
         }
-        (self.sorts, self.datatypes, self.tuples) = saved;
+        (self.sorts, self.datatypes) = saved;
         self.need_values.insert(d, r);
         r
     }
@@ -7452,9 +7325,9 @@ impl<'a> Builder<'a> {
     fn plain_eqs(&mut self, t: &Tm) -> Tm {
         if let Tm::PrimApp(p @ (Prim::Eq | Prim::Ne), args, _) = t {
             if args.len() == 3 && closed(&args[2], 0) {
-                let saved = (self.sorts.clone(), self.datatypes.clone(), self.tuples.clone());
+                let saved = (self.sorts.clone(), self.datatypes.clone());
                 let plain = self.sort_of(&[], &args[2]).is_ok_and(|s| !self.holds_fun(&s));
-                (self.sorts, self.datatypes, self.tuples) = saved;
+                (self.sorts, self.datatypes) = saved;
                 if plain {
                     return Tm::PrimApp(p.clone(), vec![self.plain_eqs(&args[0]), self.plain_eqs(&args[1])], crate::core::Pos::NONE);
                 }
@@ -7469,7 +7342,7 @@ impl<'a> Builder<'a> {
     /// `d` is an instance's function applied to them (`dict_args`).
     fn made_known(&mut self, env: &[Ent], arg: &Tm) -> Option<String> {
         let Tm::App(g, u, ..) = arg else { return None };
-        if !matches!(&**u, Tm::Tuple(v) if v.is_empty()) {
+        if !matches!(&**u, Tm::ConApp(c, v) if v.is_empty() && Some(*c) == self.e.g.well_known.unit_con) {
             return None;
         }
         let Tm::Field(x, c, i, _) = &**g else { return None };
@@ -7687,7 +7560,6 @@ impl<'a> Builder<'a> {
                 let ts = args.iter().map(|a| self.sort_type(a)).collect::<Option<Vec<_>>>()?;
                 Some(Tm::TyConApp(*id, ts))
             }
-            Sort::Tuple(ss) => Some(Tm::TupleTy(ss.iter().map(|a| self.sort_type(a)).collect::<Option<Vec<_>>>()?)),
             _ => None,
         }
     }
@@ -8388,10 +8260,6 @@ impl<'a> Builder<'a> {
                             [tester(self.e, c), con_sym(self.e, c)].into_iter().chain((0..n).map(move |j| sel_sym(self.e, c, j)))
                         })
                         .collect(),
-                    Sort::Tuple(xs) if !xs.is_empty() => {
-                        let n = xs.len();
-                        std::iter::once(tuple_con(n)).chain((0..n).map(|j| tuple_sel(n, j))).collect()
-                    }
                     _ => return None,
                 };
                 Some((k, s.render(self.e), syms))
@@ -9047,13 +8915,13 @@ fn tm_size(t: &Tm, cap: usize) -> usize {
                 stack.push(a);
                 stack.push(b);
             }
-            Tm::Lam(_, _, _, b) | Tm::Proj(b, _, _) | Tm::Field(b, _, _, _) => stack.push(b),
+            Tm::Lam(_, _, _, b) | Tm::Field(b, _, _, _) => stack.push(b),
             Tm::Let(_, _, a, b, c) => {
                 stack.push(a);
                 stack.push(b);
                 stack.push(c);
             }
-            Tm::ConApp(_, v) | Tm::TyConApp(_, v) | Tm::Tuple(v) | Tm::TupleTy(v) | Tm::PrimApp(_, v, _) => stack.extend(v.iter()),
+            Tm::ConApp(_, v) | Tm::TyConApp(_, v) | Tm::PrimApp(_, v, _) => stack.extend(v.iter()),
             Tm::Case(s, c) => {
                 stack.push(s);
                 stack.extend(c.branches.iter().map(|b| &b.2));

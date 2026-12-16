@@ -155,8 +155,7 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
 /// The term a value read back stands for: as `reify` makes one.
 fn term_of(k: Arc<Known>, root: u32) -> Option<Tm> {
     Some(match k.node(root) {
-        Node::Unit | Node::Erased => Tm::Tuple(vec![]),
-        Node::Con(..) | Node::Tuple(_) | Node::Array(..) | Node::Closure(_) | Node::Pap(_) => Tm::Known(Value::new(k, root)),
+        Node::Unit | Node::Erased | Node::Con(..) | Node::Tuple(_) | Node::Array(..) | Node::Closure(_) | Node::Pap(_) => Tm::Known(Value::new(k, root)),
         _ => Tm::Lit(k.lit(root)?),
     })
 }
@@ -890,7 +889,7 @@ impl KnownCache {
         let (k, root) = match value {
             Tm::Known(v) => (v.graph.clone(), v.id),
             Tm::Lit(l) => Known::of_lit(l),
-            Tm::Tuple(xs) if xs.is_empty() => {
+            Tm::ConApp(c, v) if v.is_empty() && Some(*c) == g.well_known.unit_con => {
                 let mut b = Builder::default();
                 let r = b.add(Node::Unit);
                 (Arc::new(b.finish()), r)
@@ -1028,16 +1027,6 @@ impl KnownCache {
                 }
             }
             Tm::Lit(l) => tok(out, &lit_token(l)),
-            Tm::TupleTy(ts) | Tm::Tuple(ts) => {
-                tok(out, &format!("{}{}", if matches!(t, Tm::Tuple(_)) { "U" } else { "Y" }, ts.len()));
-                for t in ts {
-                    self.write_tm(g, t, out)?;
-                }
-            }
-            Tm::Proj(x, i, rest) => {
-                tok(out, &format!("J{i}{}", if *rest { "r" } else { "" }));
-                self.write_tm(g, x, out)?;
-            }
             Tm::Field(x, c, i, _) => {
                 tok(out, &format!("F{i}"));
                 tok(out, &self.con_name(g, c.0));
@@ -1151,12 +1140,6 @@ impl KnownCache {
                     "v" => Tm::Var(count(rest)?),
                     "u" => Tm::Univ(rest.parse().ok()?),
                     "n" | "N" | "s" | "y" => Tm::Lit(read_lit(t)?),
-                    "U" => Tm::Tuple(many(self, count(rest)?, toks)?),
-                    "Y" => Tm::TupleTy(many(self, count(rest)?, toks)?),
-                    "J" => {
-                        let (i, r) = rest.strip_suffix('r').map_or((rest, false), |i| (i, true));
-                        Tm::Proj(Rc::new(self.read_tm(g, toks)?), count(i)?, r)
-                    }
                     "F" => {
                         let c = con(self, toks.next()?)?;
                         Tm::Field(Rc::new(self.read_tm(g, toks)?), c, count(rest)?, crate::core::Pos::NONE)
@@ -1554,7 +1537,7 @@ fn closed(g: &Globals, v: &Val) -> bool {
                 for e in sp.iter() {
                     match e {
                         Elim::App(a, _) => todo.push(a.clone()),
-                        Elim::Proj(..) | Elim::Field(..) => {}
+                        Elim::Field(..) => {}
                         Elim::Case(c, e) => {
                             let bodies = c.branches.iter().map(|b| &b.2).chain(c.lits.iter().map(|b| &b.1)).chain(c.default.iter());
                             if !bodies.into_iter().all(body_closed) {
@@ -1571,7 +1554,7 @@ fn closed(g: &Globals, v: &Val) -> bool {
                 todo.push((*a).clone());
                 env(&mut todo, &c.env);
             }
-            Val::TyCon(_, xs) | Val::Con(_, xs) | Val::TupleTy(xs) | Val::Tuple(xs) => todo.extend(xs.iter().cloned()),
+            Val::TyCon(_, xs) | Val::Con(_, xs) => todo.extend(xs.iter().cloned()),
             Val::Univ(_) | Val::Lit(_) | Val::Known(_) | Val::Error => {}
         }
     }

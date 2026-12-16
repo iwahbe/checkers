@@ -1,0 +1,13 @@
+-- stdout
+out 1
+out 2, out 3
+out 4
+out 4b
+out 5
+-- stderr
+err 1
+err 2, err 3
+err 4
+err 4b
+err 5
+-- exit 0
