@@ -79,10 +79,14 @@ pub fn mul(b: &mut FunctionBuilder, x: Value, y: Value) -> (Value, Value) {
 
 /// Euclidean `x / y` and `x % y` (the remainder never negative), `y` not
 /// zero, and whether the quotient overflowed 128 bits (only `-2^127 / -1`).
-pub fn div_rem(b: &mut FunctionBuilder, x: Value, y: Value) -> (Value, Value, Value) {
+/// With `by`, `y` is that constant, positive and below 2^63.
+pub fn div_rem(b: &mut FunctionBuilder, x: Value, y: Value, by: Option<u64>) -> (Value, Value, Value) {
     let (ux, nx) = magnitude(b, x);
     let (uy, ny) = magnitude(b, y);
-    let (q, r) = udiv_rem(b, ux, uy);
+    let (q, r) = match by {
+        Some(d) => udiv_rem_by(b, ux, d),
+        None => udiv_rem(b, ux, uy),
+    };
     // `x = -(q|y| + r)` with `r > 0` is `-(q + 1)|y| + (|y| - r)`.
     let (rl, rh) = b.ins().isplit(r);
     let rz = b.ins().bor(rl, rh);
@@ -99,6 +103,39 @@ pub fn div_rem(b: &mut FunctionBuilder, x: Value, y: Value) -> (Value, Value, Va
     let pos = b.ins().bxor_imm_s(neg, 1);
     let over = b.ins().band(top, pos);
     (quot, rem, over)
+}
+
+/// Unsigned `u / d` and `u % d`, `d` a constant from 1 to 2^63 - 1: as
+/// `udiv_rem` by a one-word divisor, each division one by the constant,
+/// which Cranelift makes a multiplication. Below 2^32, the low word by its
+/// 32-bit halves (each step's dividend then fits a word); otherwise the
+/// low word is a division of two words by one (`div_two_words`).
+fn udiv_rem_by(b: &mut FunctionBuilder, u: Value, d: u64) -> (Value, Value) {
+    let (ul, uh) = b.ins().isplit(u);
+    let qh = b.ins().udiv_imm_u(uh, d as i64);
+    let qv = b.ins().imul_imm_u(qh, d as i64);
+    let rh = b.ins().isub(uh, qv);
+    let (ql, r) = if d < 1 << 32 {
+        let hi_half = b.ins().ushr_imm_s(ul, 32);
+        let lo_half = b.ins().band_imm_s(ul, (1 << 32) - 1);
+        let t = b.ins().ishl_imm_s(rh, 32);
+        let t = b.ins().bor(t, hi_half);
+        let q1 = b.ins().udiv_imm_u(t, d as i64);
+        let qv = b.ins().imul_imm_u(q1, d as i64);
+        let r1 = b.ins().isub(t, qv);
+        let t = b.ins().ishl_imm_s(r1, 32);
+        let t = b.ins().bor(t, lo_half);
+        let q0 = b.ins().udiv_imm_u(t, d as i64);
+        let qv = b.ins().imul_imm_u(q0, d as i64);
+        let r0 = b.ins().isub(t, qv);
+        let ql = b.ins().ishl_imm_s(q1, 32);
+        (b.ins().bor(ql, q0), r0)
+    } else {
+        let v = b.ins().iconst(I64, d as i64);
+        div_two_words(b, rh, ul, v)
+    };
+    let q = b.ins().iconcat(ql, qh);
+    (q, of_u64(b, r))
 }
 
 /// Unsigned `u / v` and `u % v` of 128-bit values, `v` not zero.
