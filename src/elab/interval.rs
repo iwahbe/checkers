@@ -243,7 +243,7 @@ impl Elab {
         }
         // Open, but a structure: a part of it may be known.
         match t.head() {
-            Tm::Tuple(_) | Tm::ConApp(..) | Tm::Con(_) | Tm::Lam(..) => {
+            Tm::ConApp(..) | Tm::Con(_) | Tm::Lam(..) => {
                 Some(Rc::new(crate::core::rename_free(&t, 0, &|j| depth - 1 - levels[k - 1 - j])))
             }
             _ => None,
@@ -548,14 +548,18 @@ impl Elab {
         if let Some(d) = self.ranges.get(&(r.lo, r.hi)) {
             return eval(&self.g, &crate::core::Env::new(), &Tm::Def(*d));
         }
-        let preds: Vec<Pred> = range_preds(r, nat).into_iter().map(|(tm, text)| Pred { tm, text, span: Span::default(), is_post: false, alias: None, via: Default::default() }).collect();
         let (base, base_text) = match (nat, self.g.well_known.nat, self.g.well_known.int) {
-            (true, Some(n), _) => (Tm::Def(n), "Nat"),
-            (_, _, Some(i)) => (Tm::TyCon(i), "Int"),
+            (true, Some(n), _) => (Tm::Def(n), self.named_def(n)),
+            (_, _, Some(i)) => (Tm::TyCon(i), self.named_ty(i)),
             _ => return self.int(),
         };
-        let text = format!("(n~{base_text}, {})", preds.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(", "));
-        let did = self.new_def(&text);
+        // Its subject a local, as a diagnostic shows it.
+        let n = crate::core::mark(crate::core::Marked::Local, "n");
+        let local = |t: &str| crate::core::rename_each_word(t, &[("n".to_string(), n.clone())]);
+        let preds: Vec<Pred> = range_preds(r, nat).into_iter().map(|(tm, text)| Pred { tm, text: local(&text), span: Span::default(), is_post: false, alias: None, via: Default::default() }).collect();
+        let marked = format!("({n}~{base_text}, {})", preds.iter().map(|p| p.text.clone()).collect::<Vec<_>>().join(", "));
+        let did = self.new_def(&crate::core::plain(&marked));
+        self.g.alias_text.insert(did, Rc::from(marked));
         let info = &mut self.g.defs[did.0 as usize];
         info.body = Some(base);
         info.ty = Tm::Univ(0);

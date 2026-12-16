@@ -664,8 +664,13 @@ impl Parser {
         let name = self.ident("a record name")?;
         let params = self.params()?;
         let constraints = self.opt_constraints()?;
-        self.open_block("list of fields")?;
         let mut fields = Vec::new();
+        // No fields (`record Unit`): one value.
+        if !(self.at(&Tok::Newline) && *self.peek_at(1) == Tok::Indent) {
+            self.end_line()?;
+            return Ok(DeclKind::Record { name, params, constraints, fields });
+        }
+        self.open_block("list of fields")?;
         while !self.at(&Tok::Dedent) && !self.at(&Tok::Eof) {
             let start = self.span();
             let fname = self.ident("a field name")?;

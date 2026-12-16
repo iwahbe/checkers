@@ -207,12 +207,16 @@ impl U<'_> {
                             .with_note(format!(
                                 "`{name}` is passed to `{short}.new`; a cown's handle can be shared, so nothing would make sure what it holds is closed"
                             ))
-                            .with_help("keep the resource with one owner, passing it on through calls, `fork` and `join`; a cown may hold the rest of the state")
+                            .with_help(format!(
+                                "keep the resource with one owner, passing it on through calls, `{}` and `{}`; a cown may hold the rest of the state",
+                                self.e.std_named("std.future", "fork"),
+                                self.e.std_named("std.future", "join")
+                            ))
                         }
                         Some((callee, ..)) => d
                             .with_note(format!("`{name}` is passed to `{callee}`, whose parameter is not `own`, so `{callee}` may copy or drop it"))
-                            .with_help(format!("mark that parameter of `{callee}` with `own` (as in `x~own a`) so it can take a resource")),
-                        None if action => d.with_help("an action of type `own (Io …)` is used up when it runs"),
+                            .with_help(format!("mark that parameter of `{callee}` with `own` (as in `{}`) so it can take a resource", self.e.prelude_example("x~own a", true))),
+                        None if action => d.with_help(format!("an action of type `own ({} …)` is used up when it runs", self.e.std_named("std.io", "Io"))),
                         None if func => d.with_help("a function of type `own (…)` is used up by its call"),
                         None if generic => d.with_help("a value built from an `own` value is used up by its use, as the `own` value is"),
                         None if crate::core::plain(ty).contains("own (") => {
@@ -221,7 +225,7 @@ impl U<'_> {
                         None if crate::core::plain(ty).starts_with("Future ") => {
                             d.with_help("join it once: a future of a resource is one too, joined exactly once")
                         }
-                        None => d.with_help("a resource can't be copied: each operation on it gives back the one to use next, `(x, f) <- op f`"),
+                        None => d.with_help(format!("a resource can't be copied: each operation on it gives back the one to use next, `{}`", self.e.prelude_example("(x, f) <- op f", false))),
                     }
                 }
             };
@@ -318,7 +322,7 @@ impl U<'_> {
                     at.unwrap_or(span),
                 )
                 .with_note(format!("the parameter of `{callee}` is not `own`, so `{callee}` may copy or drop what it is given"))
-                .with_help(format!("mark that parameter of `{callee}` with `own` (as in `x~own a`)")),
+                .with_help(format!("mark that parameter of `{callee}` with `own` (as in `{}`)", self.e.prelude_example("x~own a", true))),
                 None => Diagnostic::error(
                     "E0401",
                     format!("`{name}` is `own`, so it must be used exactly once, but `{fname}` may use it more than once"),
@@ -398,11 +402,7 @@ impl U<'_> {
                 self.under(x, *m, b, true)
             }
             Tm::Let(x, m, _, v, b) => {
-                // A tuple pattern binds each component (`$c0`, `$c1`, …) by
-                // projecting the tuple: together they use it once, counted
-                // at the first.
-                let rest_of_tuple = x.starts_with("$c") && matches!(&**v, Tm::Proj(t, i, _) if *i > 0 && matches!(**t, Tm::Var(_)));
-                let scale = if *m == Mult::Zero || rest_of_tuple { Mult::Zero } else { Mult::One };
+                let scale = if *m == Mult::Zero { Mult::Zero } else { Mult::One };
                 let mut c = scaled(self.go(v), scale);
                 // A pattern's name for a `ghost` field's value.
                 let field = match &**v {
@@ -411,14 +411,6 @@ impl U<'_> {
                 };
                 let cb = self.under_field(x, *m, b, false, field);
                 add(&mut c, &cb);
-                c
-            }
-            Tm::Tuple(v) => {
-                let mut c = self.zero();
-                for x in v {
-                    let cx = self.go(x);
-                    add(&mut c, &cx);
-                }
                 c
             }
             Tm::ConApp(cid, v) => {
@@ -444,7 +436,6 @@ impl U<'_> {
                 }
                 c
             }
-            Tm::Proj(x, _, _) => self.go(x),
             Tm::Field(x, con, i, at) => {
                 let mut c = self.go(x);
                 // A `ghost` field disappears at erasure (§13.1): reading it
@@ -502,8 +493,8 @@ impl U<'_> {
                 }
             }
             Tm::Var(_) | Tm::Lit(_) | Tm::Known(_) | Tm::Def(_) | Tm::Con(_) | Tm::Univ(_) | Tm::TyCon(_) | Tm::Error => {}
-            Tm::Tuple(v) | Tm::ConApp(_, v) => v.iter().for_each(|x| self.carried_into(x, depth, out)),
-            Tm::Proj(x, _, _) | Tm::Field(x, _, _, _) => self.carried_into(x, depth, out),
+            Tm::ConApp(_, v) => v.iter().for_each(|x| self.carried_into(x, depth, out)),
+            Tm::Field(x, _, _, _) => self.carried_into(x, depth, out),
             Tm::Let(_, _, _, v, b) => {
                 self.carried_into(v, depth, out);
                 self.carried_into(b, depth + 1, out);

@@ -142,7 +142,7 @@ impl Elab {
                                 via.push_str(&format!(", in its arm for `{con}`"));
                             } else if known {
                                 // The arms whose names it uses, as they are written.
-                                let wheres: Vec<String> = arm.wheres.iter().filter(|w| uses_level(&cx, &app, w)).map(|w| self.show_where(&cx, w)).collect();
+                                let wheres: Vec<String> = self.nest_wheres(&cx, &arm.wheres).iter().filter(|(_, ls)| uses_levels(&cx, &app, ls)).map(|(s, _)| s.clone()).collect();
                                 if !wheres.is_empty() {
                                     via.push_str(&format!(", where {}", wheres.join(" and ")));
                                 }
@@ -273,19 +273,54 @@ impl Elab {
         }
     }
 
-    /// An arm a call is in, as its pattern is written: `` `xs` is `y :: rest` ``,
-    /// each field by the local it is (`_` where the arm names none).
-    fn show_where(&self, cx: &Cx, w: &Where) -> String {
+    /// The arms a call is in, as their patterns are written: `` `xs` is
+    /// `y :: rest` ``, each field by the local it is (`_` where the arm
+    /// names none). A field no local is that a later arm takes apart is
+    /// shown as that arm's pattern, so a tuple is one: `` `p` is `(y, _,
+    /// rest)` ``, not `p` and then `p.second`. With each, the locals it shows.
+    fn nest_wheres(&self, cx: &Cx, wheres: &[Where]) -> Vec<(String, Vec<usize>)> {
         // Over the context with `_` in it: one more variable.
         let blank = [Name::from("_")];
         let names = crate::core::Under(cx, &blank);
         let lvl = cx.lvl();
-        let scrut = crate::core::shift(&cx.quote_held(&self.g, &w.scrut), 1, 0);
-        let np = self.g.arity_ty(self.g.cons[w.con.0 as usize].ty);
-        let mut args = vec![Tm::Error; np];
-        args.extend(w.fields.iter().map(|l| Tm::Var(l.map_or(0, |l| lvl - l))));
-        let pat = crate::core::show_marked(&self.g, &names, &Tm::ConApp(w.con, args));
-        format!("`{}` is `{pat}`", crate::core::show_marked(&self.g, &names, &scrut))
+        let scrut = |w: &Where| crate::core::shift(&cx.quote_held(&self.g, &w.scrut), 1, 0);
+        let mut taken = vec![false; wheres.len()];
+        // The pattern of arm `k`, the arms after it it takes in marked.
+        fn pattern(e: &super::Elab, wheres: &[Where], k: usize, scrut: &dyn Fn(&Where) -> Tm, lvl: usize, taken: &mut [bool], levels: &mut Vec<usize>) -> Tm {
+            let w = &wheres[k];
+            let np = e.g.arity_ty(e.g.cons[w.con.0 as usize].ty);
+            let mut args = vec![Tm::Error; np];
+            for (i, f) in w.fields.iter().enumerate() {
+                args.push(match f {
+                    Some(l) => {
+                        levels.push(*l);
+                        Tm::Var(lvl - l)
+                    }
+                    None => {
+                        let field = Tm::Field(Rc::new(scrut(w)), w.con, i, Default::default());
+                        match (k + 1..wheres.len()).find(|j| !taken[*j] && crate::core::tm_eq(&scrut(&wheres[*j]), &field)) {
+                            Some(j) => {
+                                taken[j] = true;
+                                pattern(e, wheres, j, scrut, lvl, taken, levels)
+                            }
+                            None => Tm::Var(0),
+                        }
+                    }
+                });
+            }
+            Tm::ConApp(w.con, args)
+        }
+        let mut out = Vec::new();
+        for k in 0..wheres.len() {
+            if taken[k] {
+                continue;
+            }
+            let mut levels = Vec::new();
+            let pat = pattern(self, wheres, k, &scrut, lvl, &mut taken, &mut levels);
+            let pat = crate::core::show_marked(&self.g, &names, &pat);
+            out.push((format!("`{}` is `{pat}`", crate::core::show_marked(&self.g, &names, &scrut(&wheres[k]))), levels));
+        }
+        out
     }
 
     /// What a use of `h` brings conditions from, as a note names it.
@@ -489,7 +524,8 @@ impl Elab {
         let j = *j;
         let rec = self.named_def(rec);
         let params = self.fn_meta.get(&d).map(|m| m.params.clone()).unwrap_or_default();
-        let (pk, pj) = (params.get(k).map(|p| p.0.clone())?, params.get(j).map(|p| p.0.clone())?);
+        let local = |x: &str| crate::core::mark(crate::core::Marked::Local, x);
+        let (pk, pj) = (local(&params.get(k)?.0), local(&params.get(j)?.0));
         let promise = self.specs.get(&d).and_then(|s| s.elems.iter().find(|e| e.k == k && e.j == j).copied());
         let why = match promise {
             Some(e) => {
@@ -506,7 +542,8 @@ impl Elab {
                 "it uses `{pk}` other than by calling it with a part of `{pj}` or passing it on to a function that does"
             ),
             None => format!(
-                "its body is sealed; its signature can promise it with a precondition on `{pk}` such as `{pk}~(x~a -> b, contains {pj} x)`"
+                "its body is sealed; its signature can promise it with a precondition on `{pk}` such as `{}`",
+                self.prelude_example(&format!("{pk}~(x~a -> b, contains {pj} x)"), true)
             ),
         };
         Some(format!("`{head}` isn't known to call `{rec}` only with parts of `{arg}`: {why}"))
@@ -1061,7 +1098,10 @@ impl Elab {
                         format!("`{name}` uses itself, but not on a smaller argument, so this is not an induction"),
                         "the induction hypothesis".to_string(),
                         format!(
-                            "use `{name}` only on a part of a parameter you matched on, such as `rest` in `x :: rest`, or add `decreasing <measure>` as the first line of its proof"
+                            "use `{name}` only on a part of a parameter you matched on, such as `{}` in `{}`, or add `{}` as the first line of its proof",
+                            self.prelude_example("rest", false),
+                            self.prelude_example("x :: rest", false),
+                            self.prelude_example("decreasing <measure>", false)
                         ),
                     )
                 } else {
@@ -1069,7 +1109,8 @@ impl Elab {
                         msg,
                         "recursive call".to_string(),
                         format!(
-                            "recurse on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of `{name}`, or mark it `partial`"
+                            "recurse on a part of a parameter you matched on, or add `{}` as the first line of `{name}`, or mark it `partial`",
+                            self.prelude_example("decreasing <measure>", false)
                         ),
                     )
                 };
@@ -1146,7 +1187,7 @@ impl Elab {
     /// `uncons` gives a rest structural recursion can't see is smaller.
     fn has_seq_instance(&self, id: TyId) -> bool {
         let Some(Sym::Ty(seq)) = self.modules.get("std.seq").and_then(|m| m.types.get("Seq")).copied() else { return false };
-        self.instances.contains_key(&(seq, super::classes::HeadKey::Ty(id)))
+        self.instances.contains_key(&(seq, id))
     }
 
     /// Is `inner` within `outer`? In a default an instance takes (#338),
@@ -1193,6 +1234,7 @@ impl Elab {
         let wk = &self.g.well_known;
         // The binders' names, for the measures' text.
         let mut names: Vec<Name> = Vec::new();
+        let local = |x: &str| crate::core::mark(crate::core::Marked::Local, x);
         let mut sizes: Vec<Measure> = Vec::new();
         // Parameters' `size`s (§5.3): tried after the rest, and never added
         // to anything, as a size isn't a number.
@@ -1208,9 +1250,10 @@ impl Elab {
             let var = Tm::Var(n - 1 - k);
             if icit == Icit::Expl {
                 match dv {
-                    Val::TyCon(id, _) if Some(id) == wk.int => sizes.push((vec![var], x.to_string())),
+                    Val::TyCon(id, _) if Some(id) == wk.int => sizes.push((vec![var], local(&x))),
                     Val::TyCon(id, _) if [wk.list, wk.string, wk.array].contains(&Some(id)) => {
-                        sizes.push((vec![Tm::PrimApp(Prim::Len, vec![var], crate::core::Pos::NONE)], format!("len {x}")))
+                        let len = crate::core::std_named(&self.g, wk.len, "len");
+                        sizes.push((vec![Tm::PrimApp(Prim::Len, vec![var], crate::core::Pos::NONE)], format!("{len} {}", local(&x))))
                     }
                     // Any other value: its size (§5.3), which the rest
                     // `uncons` leaves of a sequence, or a record holding
@@ -1225,7 +1268,7 @@ impl Elab {
                             let pos = crate::core::Pos::NONE;
                             let at = Tm::App(Rc::new(Tm::Def(f)), Rc::new(a), Icit::Impl, crate::core::Mult::Zero, pos);
                             let app = Tm::App(Rc::new(at), Rc::new(var), Icit::Expl, crate::core::Mult::Many, pos);
-                            of_size.push((vec![app], format!("size {x}")));
+                            of_size.push((vec![app], format!("{} {}", self.named_def(f), local(&x))));
                         }
                     }
                 }
@@ -1266,7 +1309,7 @@ impl Elab {
                     if lv.is_empty() {
                         continue;
                     }
-                    let text = crate::core::show(&self.g, &names, &dist);
+                    let text = crate::core::show_marked(&self.g, &names, &dist);
                     push((vec![dist], text), &mut out);
                 }
             }
@@ -1347,7 +1390,6 @@ fn reindex(t: &Tm, from: usize, to: usize, depth: usize) -> Option<Tm> {
         Tm::PrimApp(p, xs, pos) => Tm::PrimApp(p.clone(), xs.iter().map(|x| go(x, depth)).collect::<Option<_>>()?, *pos),
         Tm::ConApp(c, xs) => Tm::ConApp(*c, xs.iter().map(|x| go(x, depth)).collect::<Option<_>>()?),
         Tm::Field(b, c, k, at) => Tm::Field(Rc::new(go(b, depth)?), *c, *k, *at),
-        Tm::Proj(b, k, r) => Tm::Proj(Rc::new(go(b, depth)?), *k, *r),
         Tm::Def(_) | Tm::Con(_) | Tm::TyCon(_) | Tm::Lit(_) => t.clone(),
         Tm::TyConApp(id, xs) => Tm::TyConApp(*id, xs.iter().map(|x| go(x, depth)).collect::<Option<_>>()?),
         // Anything else without the caller's locals (a type: `size`'s
@@ -1479,7 +1521,7 @@ enum Kind {
 fn kind_of(t: &Tm, ctx: &[Kind]) -> Kind {
     match t {
         Tm::Var(i) => ctx.len().checked_sub(i + 1).map_or(Kind::Other, |l| ctx[l]),
-        Tm::Field(a, _, _, _) | Tm::Proj(a, _, _) => match kind_of(a, ctx) {
+        Tm::Field(a, _, _, _) => match kind_of(a, ctx) {
             Kind::Container | Kind::Part => Kind::Part,
             _ => Kind::Other,
         },
@@ -1544,11 +1586,11 @@ struct Where {
     fields: Vec<Option<usize>>,
 }
 
-/// Whether `t`, over the locals of `cx`, uses a local of arm `w`'s.
-fn uses_level(cx: &Cx, t: &Tm, w: &Where) -> bool {
+/// Whether `t`, over the locals of `cx`, uses one of the locals `ls`.
+fn uses_levels(cx: &Cx, t: &Tm, ls: &[usize]) -> bool {
     let mut fv = BTreeSet::new();
     crate::core::free_vars(t, 0, &mut fv);
-    fv.iter().any(|i| w.fields.contains(&cx.lvl().checked_sub(1 + i)))
+    fv.iter().any(|i| cx.lvl().checked_sub(1 + i).is_some_and(|l| ls.contains(&l)))
 }
 
 /// Whether `t` reads a field (an arm's, in `condition_apps`).

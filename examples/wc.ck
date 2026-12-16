@@ -100,17 +100,8 @@ partial fn report paths status fs term -> code : paths~List Bytes, status~ExitCo
                             report rest status fs term
                     Err e ->
                         do
-                            eprint_bytes (b"wc: " ++ path ++ b": " ++ string.bytes (files.describe e)) term
+                            terminal.ewrite_bytes (b"wc: " ++ path ++ b": " ++ string.bytes (files.describe e) ++ b"\n") term
                             report rest (Failure 1) fs term
-
-# Write `msg` and a newline to standard error: a path in it as its bytes,
-# whatever they are.
-fn eprint_bytes msg term -> r : msg~Bytes, term~Term, r~Io Unit
-    do
-        out <- terminal.stderr term
-        (_, out) <- files.write_bytes (msg ++ b"\n") out
-        files.close out
-        pure ()
 
 partial fn try_count path fs -> r : path~Bytes, fs~Fs, r~Io (Result IoError Counts)
     do

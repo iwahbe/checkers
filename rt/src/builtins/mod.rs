@@ -137,6 +137,8 @@ pub const EFFECTS: &[&str] = &[
     "std.terminal.read_line",
     "std.terminal.write",
     "std.terminal.write_bytes",
+    "std.terminal.ewrite",
+    "std.terminal.ewrite_bytes",
     "std.terminal.stdin",
     "std.terminal.stdout",
     "std.terminal.stderr",
@@ -315,14 +317,7 @@ pub(crate) fn writing<T>(w: W, f: impl FnOnce(&mut dyn Write) -> std::io::Result
     match &mut *g {
         Some(FileState::Write(wr)) => f(&mut **wr),
         Some(FileState::Stdout) => f(&mut *crate::io::stdout()),
-        Some(FileState::Stderr) => {
-            let _out = {
-                let mut o = crate::io::stdout();
-                let _ = o.flush();
-                o
-            };
-            f(&mut std::io::stderr())
-        }
+        Some(FileState::Stderr) => crate::io::with_stderr(f),
         Some(_) => Err(misuse("this file is open for reading, not writing")),
         None => Err(misuse("this file is closed")),
     }

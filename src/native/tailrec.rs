@@ -32,8 +32,10 @@
 //!     `acc` on (`BOp::ConcatPush`), and at the base case appends `acc` to
 //!     its value (`BOp::ConcatAll`). How depends on what `++` copies, which
 //!     the value's representation, and so its type, decides (code generic
-//!     in the type has the same representations): a list's `++` copies only
-//!     its left side, so `acc` is the list, `s ++ acc` copying just `s`; a
+//!     in the type has the same representations): a list's `++` copies at
+//!     most its left side, so `acc` is the list, `s ++ acc` copying just
+//!     `s`, and only where `s` is shared (taken at its last use, an `s` no
+//!     one else holds gives its cells, and so does the base case's value); a
 //!     string's, bytes' or array's copies both, so `s ++ acc` would copy the
 //!     growing value at each step, and `acc` is a list of the pieces instead,
 //!     appended at the end in one new value, each element copied once.
@@ -44,7 +46,8 @@
 //!     array, `acc` is the value so far, which no other code holds: `acc ++
 //!     s` appends in place, with room that doubles. For a list that would
 //!     copy `acc` at each step, so `acc` is a list of the pieces, the last
-//!     first, put in front of the value at the end, each copied once.
+//!     first, put in front of the value at the end, each copied at most
+//!     once (a piece no one else holds by then gives its cells).
 
 use super::lower::*;
 use crate::native::ir::Op;

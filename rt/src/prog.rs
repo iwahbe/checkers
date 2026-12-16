@@ -31,6 +31,9 @@ pub struct TyInfo {
     pub kind: TyKind,
     /// Stored as its one kept field: the constructor and the field.
     pub unboxed: Option<(u32, usize)>,
+    /// A plain product (§14): its constructor, whose fields are a flat
+    /// tuple's words, the last the rest of them where laid out in place.
+    pub flat: Option<u32>,
     /// Its hand-written `debug`: an index into `Prog::debug`, how many
     /// arguments that function takes before the value (the type's), and how
     /// many of them, the last, are its header's dictionaries (§9.8).
@@ -218,8 +221,9 @@ fn parse(desc: &str, invoke: Invoke) -> Prog {
                     _ => TyKind::Other,
                 };
                 let unboxed = it.next().and_then(|x| x.split_once(':')).and_then(|(c, f)| Some((c.parse().ok()?, f.parse().ok()?)));
+                let flat = it.next().and_then(|x| x.parse().ok());
                 let (recursive, order) = p.tys.get(id as usize).map_or((false, Vec::new()), |t| (t.recursive, t.order.clone()));
-                *p.ty_mut(id) = TyInfo { kind, unboxed, debug: None, std_debug: false, recursive, order };
+                *p.ty_mut(id) = TyInfo { kind, unboxed, flat, debug: None, std_debug: false, recursive, order };
             }
             Some("order") => {
                 let Some(id) = it.next().and_then(|x| x.parse().ok()) else { continue };

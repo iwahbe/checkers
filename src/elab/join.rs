@@ -133,10 +133,6 @@ impl Elab {
                 let parts: Vec<Option<Val>> = args.iter().enumerate().map(|(k, a)| (vs.get(k) == Some(&Variance::Co)).then(|| self.fresh_literals(a)).flatten()).collect();
                 parts.iter().any(Option::is_some).then(|| Val::TyCon(t, args.iter().zip(parts).map(|(a, p)| p.unwrap_or_else(|| a.clone())).collect()))
             }
-            Val::TupleTy(xs) => {
-                let parts: Vec<Option<Val>> = xs.iter().map(|a| self.fresh_literals(a)).collect();
-                parts.iter().any(Option::is_some).then(|| Val::TupleTy(xs.iter().zip(parts).map(|(a, p)| p.unwrap_or_else(|| a.clone())).collect()))
-            }
             _ => None,
         }
     }
@@ -184,7 +180,7 @@ impl Elab {
                 }
             };
             let f = &f;
-            let text = shown_fact(self.show_val(cx, f));
+            let text = shown_fact(&self.g, self.show_val(cx, f));
             // A fact about a name the program never wrote, or `True`, which
             // says nothing.
             if text.contains('$') || crate::core::plain(&text) == "True" {
@@ -373,7 +369,7 @@ impl Elab {
             return skel.clone();
         }
         let base = quote(&self.g, cx.lvl(), skel);
-        let base_text = crate::core::plain(&self.show_val(cx, skel));
+        let base_text = self.show_val(cx, skel);
         let preds = preds.into_iter().map(|(tm, text)| Pred { tm, text, span: Span::default(), is_post: false, alias: None, via: Default::default() }).collect();
         let t = self.anon_alias(cx, subject, &base_text, base, preds);
         self.eval(cx, &t)
@@ -439,17 +435,6 @@ impl Elab {
                     out.push(self.join_at(cx, &parts, pol.then(vs.get(k).copied().unwrap_or(Variance::Inv)), None)?);
                 }
                 Some(Val::TyCon(*t, out.into()))
-            }
-            Val::TupleTy(xs) if forced.iter().all(|f| matches!(f, Val::TupleTy(ys) if ys.len() == xs.len())) => {
-                let mut out = Vec::new();
-                for k in 0..xs.len() {
-                    let parts: Vec<Side> = forced.iter().enumerate().map(|(j, f)| match f {
-                        Val::TupleTy(ys) => with(j, &ys[k]),
-                        _ => unreachable!(),
-                    }).collect();
-                    out.push(self.join_at(cx, &parts, pol, None)?);
-                }
-                Some(Val::TupleTy(out.into()))
             }
             Val::Pi(_, m, i, ..) if forced.iter().all(|f| matches!(f, Val::Pi(_, n, j, ..) if n == m && j == i)) => {
                 let (m, i) = (*m, *i);
@@ -532,13 +517,14 @@ fn operand(text: &str, ops: &[&str]) -> String {
 
 /// A fact as Checkers source: `c` for `c == True`, `not (c)` for `c ==
 /// False` (the marks aside), as the facts in scope are shown.
-pub fn shown_fact(s: String) -> String {
+pub fn shown_fact(g: &crate::core::Globals, s: String) -> String {
     let plain = crate::core::plain(&s);
     let lhs = s.rfind(" == ").map(|i| &s[..i]);
+    let not = || crate::core::std_named(g, g.well_known.not, "not");
     match (plain.ends_with(" == True").then_some(lhs).flatten(), plain.ends_with(" == False").then_some(lhs).flatten()) {
         (Some(t), _) => t.to_string(),
-        (_, Some(f)) if f.starts_with('(') => format!("not {f}"),
-        (_, Some(f)) => format!("not ({f})"),
+        (_, Some(f)) if f.starts_with('(') => format!("{} {f}", not()),
+        (_, Some(f)) => format!("{} ({f})", not()),
         _ => s,
     }
 }

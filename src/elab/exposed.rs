@@ -437,6 +437,8 @@ impl Elab {
                     "." | "std" => named_home.to_string(),
                     p => named_home.strip_prefix(&format!("{p}.")).unwrap_or(&named_home).to_string(),
                 };
+                // As the import names it: the declaration, from its module.
+                let raw = self.mark_written(&named_home, &raw, matches!(t, Target::Ty(_)), &[]);
                 d = d.with_help(format!("re-export {named} too (`export import {path} ({raw})`), or export it"));
                 self.err(d);
                 break;

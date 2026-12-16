@@ -1256,7 +1256,7 @@ pub fn measure_code(g: &Globals, of: u32, known: &[(usize, Arc<Ir>)]) -> Option<
         ty = b;
     }
     let comps: Vec<Tm> = comps.iter().map(|c| crate::core::zonk_metas(g, binders.len(), c)).collect();
-    let body = if comps.len() == 1 { comps[0].clone() } else { Tm::Tuple(comps) };
+    let body = crate::core::tuple_tm(g, vec![Tm::Error; comps.len()], comps);
     let t = binders.iter().rev().fold(body, |b, (x, m, i)| Tm::Lam(x.clone(), *m, *i, Rc::new(b)));
     let ir = crate::native::ir::Compiler::new(g, Some(DefId(of))).compile(&t);
     let put: Vec<Option<Arc<Ir>>> =

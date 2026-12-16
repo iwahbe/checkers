@@ -1,0 +1,5 @@
+-- stdout
+1504500
+-- stderr
+checkers runtime: 72136 bytes allocated
+-- exit 0

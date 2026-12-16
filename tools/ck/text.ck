@@ -47,15 +47,6 @@ internal fn join_path dir name -> p : dir~String, name~String, p~String
 internal fn join_path_bytes dir name -> p : dir~Bytes, name~Bytes, p~Bytes
     if dir == b"." then name else dir ++ b"/" ++ name
 
-# Write `msg` and a newline to standard error, as its bytes are: a path in it
-# is written as the operating system gave it.
-internal fn eprint_bytes msg term -> r : msg~Bytes, term~Term, r~Io Unit
-    do
-        out <- terminal.stderr term
-        (_, out) <- files.write_bytes (msg ++ b"\n") out
-        files.close out
-        pure ()
-
 # `b` in a message: its text, or if it isn't UTF-8, `b"…"` with each byte
 # that isn't written as an escape, so nothing is lost.
 internal fn readable b -> s : b~Bytes, s~String

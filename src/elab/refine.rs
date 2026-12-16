@@ -286,7 +286,6 @@ impl Elab {
             }
             match self.peel(&v) {
                 Val::TyCon(_, args) => work.extend(args.iter().rev().map(|a| (a.clone(), lvl))),
-                Val::TupleTy(ts) => work.extend(ts.iter().rev().map(|a| (a.clone(), lvl))),
                 Val::Pi(_, _, _, a, c, _) => {
                     work.push((apply_closure(&self.g, &c, Val::var(lvl)), lvl + 1));
                     work.push(((*a).clone(), lvl));
@@ -372,7 +371,6 @@ impl Elab {
                         work.push((a.clone(), pol.then(vs.get(k).copied().unwrap_or(Variance::Inv))));
                     }
                 }
-                Val::TupleTy(parts) => work.extend(parts.iter().map(|p| (p.clone(), pol))),
                 v => {
                     if let Some((_, args)) = self.applied_args(&v) {
                         work.extend(args.into_iter().map(|a| (a, Variance::Inv)));
@@ -476,7 +474,6 @@ impl Elab {
         }
         match (a, b) {
             (Val::TyCon(t1, x1), Val::TyCon(t2, x2)) => t1 == t2 && x1.len() == x2.len() && x1.iter().zip(x2.iter()).all(|(x, y)| self.same_type(x, y)),
-            (Val::TupleTy(x1), Val::TupleTy(x2)) => x1.len() == x2.len() && x1.iter().zip(x2.iter()).all(|(x, y)| self.same_type(x, y)),
             (Val::Univ(u1), Val::Univ(u2)) => u1 == u2,
             (Val::Neutral(h1, s1), Val::Neutral(h2, s2)) => self.same_neutral(h1, s1, h2, s2),
             _ => false,
@@ -495,7 +492,6 @@ impl Elab {
             && s1.len() == s2.len()
             && s1.iter().zip(s2.iter()).all(|(e1, e2)| match (e1, e2) {
                 (Elim::App(x, i), Elim::App(y, j)) => i == j && self.same_type(x, y),
-                (Elim::Proj(i, a), Elim::Proj(j, b)) => i == j && a == b,
                 (Elim::Field(c, i), Elim::Field(d, j)) => c == d && i == j,
                 _ => false,
             })
@@ -512,7 +508,6 @@ impl Elab {
             }
             match self.base(&p) {
                 Val::TyCon(_, args) => work.extend(args.iter().rev().map(|a| (a.clone(), lvl, false))),
-                Val::TupleTy(xs) => work.extend(xs.iter().rev().map(|a| (a.clone(), lvl, false))),
                 Val::Pi(_, _, _, a, c, _) => {
                     work.push((apply_closure(&self.g, &c, Val::var(lvl)), lvl + 1, false));
                     work.push(((*a).clone(), lvl, false));
@@ -629,17 +624,6 @@ impl Elab {
                     work.push(pair(x, y, pol.then(v), via, in_result));
                 }
             }
-            (Val::TupleTy(x), Val::TupleTy(y)) => {
-                // Paired as unification pairs them, `(a, (b, c))` being
-                // `(a, b, c)`: each part keeps its refinement. A last part
-                // that is a refinement of a tuple stays whole.
-                let parts = |v: &Val| match self.peel(v) {
-                    Val::TupleTy(ws) => Some(ws),
-                    _ => None,
-                };
-                let (x, y) = crate::core::pair_parts(crate::core::flat_parts_by(x, parts), crate::core::flat_parts_by(y, parts), true)?;
-                work.extend(x.iter().zip(y.iter()).rev().map(|(a, b)| pair(a, b, pol, via.clone(), in_result)));
-            }
             (Val::Pi(x1, _, _, a1, c1, _), Val::Pi(x2, _, _, a2, c2, _)) => {
                 // The result is compared for arguments the caller may pass:
                 // those of the side that must be implied (#579).
@@ -693,7 +677,7 @@ impl Elab {
     /// apart from the locals of `cx`, as the term printer names a binder.
     fn show_anon(&self, cx: &Cx, d: DefId, args: &[Val]) -> String {
         let avoid: Vec<&str> = cx.locals.iter().map(|l| &*l.name).collect();
-        crate::elab::subst_text(&self.g.defs[d.0 as usize].name, &self.alias_param_names(cx, d, args), &[], &avoid)
+        crate::elab::subst_text(self.anon_text(d), &self.alias_param_names(cx, d, args), &[], &avoid)
     }
 
     /// For any value of `sub`, the predicates of `sup` (#575, #579).
@@ -846,7 +830,7 @@ impl Elab {
     pub fn elab_refine(&mut self, cx: &mut Cx, r: &ast::RefineTy) -> Tm {
         let name = |i: &Option<ast::Ident>| i.as_ref().map_or("_".to_string(), |i| i.name.clone());
         let a = self.elab_type(cx, &r.dom);
-        let a_text = self.src_text(r.dom.span);
+        let a_text = self.text_kept_as(cx, &self.src_text(r.dom.span), true);
         let av = self.eval(cx, &a);
         let x = name(&r.param);
         // A class function's own type variable (M25): an implicit, erased
@@ -880,7 +864,7 @@ impl Elab {
         let outer = self.ty_cond_defer.replace(Vec::new());
         let b = self.elab_type(cx, b_expr);
         let written = std::mem::replace(&mut self.ty_cond_defer, outer).unwrap_or_default();
-        let b_text = self.src_text(b_expr.span);
+        let b_text = self.text_kept_as(cx, &self.src_text(b_expr.span), true);
         let bv = self.eval(cx, &b);
         let y = name(res);
         cx.bind(&y, bv, Mult::Zero);
@@ -901,7 +885,7 @@ impl Elab {
                 }
                 if let Some((lt, rt)) = self.elab_teq(cx, e, a, b) {
                     let z = |t: &Tm| rename_free(&crate::core::zonk_metas(&self.g, cx.lvl(), t), 0, &|i| i - 1);
-                    let text = self.src_text(e.span);
+                    let text = self.text_kept_as(cx, &self.src_text(e.span), true);
                     // The locals it names, the parameter's included: over
                     // the same locals as its sides.
                     let n = cx.lvl() - 1;
@@ -951,6 +935,12 @@ impl Elab {
     /// The alias `subject~base, preds` (preds over the locals of `cx` and the
     /// subject), as a definition over just the locals it mentions, applied to
     /// them. No predicates: the base itself.
+    /// An anonymous refinement alias's text, as a diagnostic shows it
+    /// (`Globals::alias_text`).
+    pub fn anon_text(&self, d: DefId) -> &str {
+        self.g.alias_text.get(&d).unwrap_or(&self.g.defs[d.0 as usize].name)
+    }
+
     pub(super) fn anon_alias(&mut self, cx: &Cx, subject: &str, base_text: &str, base: Tm, preds: Vec<Pred>) -> Tm {
         self.anon_alias_eq(cx, subject, base_text, base, preds, Vec::new())
     }
@@ -981,11 +971,14 @@ impl Elab {
             let p = levels.iter().position(|x| *x == lv).expect("a captured local");
             k - 1 - p
         };
-        let text = format!(
-            "({subject}~{base_text}, {})",
-            preds.iter().map(|p| p.text.as_str()).chain(teqs.iter().map(|q| q.shown.as_str())).collect::<Vec<_>>().join(", ")
+        // Named by its text; shown by it with its names marked.
+        let marked = format!(
+            "({}~{base_text}, {})",
+            crate::core::mark(crate::core::Marked::Local, subject),
+            preds.iter().map(|p| p.text.clone()).chain(teqs.iter().map(|q| q.shown.clone())).collect::<Vec<_>>().join(", ")
         );
-        let did = self.new_def(&text);
+        let did = self.new_def(&crate::core::plain(&marked));
+        self.g.alias_text.insert(did, Rc::from(marked));
         let mut body = rename_free(&base, 0, &pos);
         let mut ty = Tm::Univ(0);
         for lv in levels.iter().rev() {
@@ -1266,8 +1259,9 @@ impl Elab {
     fn subst_pred(&self, p: &Pred, env: Vec<Val>, l: usize, cx2: &Cx, x: &Name) -> Pred {
         let v = self.inst_pred(p, env);
         let tm = quote(&self.g, l, &v);
-        let shown = show(&self.g, &Under(cx2, std::slice::from_ref(x)), &tm);
-        let text = if shown.len() <= 2 * p.text.len() + 8 { shown } else { p.text.clone() };
+        let shown = crate::core::show_marked(&self.g, &Under(cx2, std::slice::from_ref(x)), &tm);
+        let len = |t: &str| crate::core::plain(t).len();
+        let text = if len(&shown) <= 2 * len(&p.text) + 8 { shown } else { p.text.clone() };
         Pred { tm, text, ..p.clone() }
     }
 }

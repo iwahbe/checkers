@@ -105,7 +105,7 @@ impl Elab {
     /// has a `Template` instance, called outside a template. A type error
     /// at the call or at its first argument gets a help line saying so.
     pub(super) fn note_tag_call(&mut self, cx: &Cx, head: &Expr, ft: &Val, call: Span, arg: &Expr) {
-        let ExprKind::Var(n) = &head.kind else { return };
+        let ExprKind::Var(_) = &head.kind else { return };
         if self.in_tag {
             return;
         }
@@ -117,12 +117,12 @@ impl Elab {
             lvl += 1;
         }
         let Val::TyCon(id, _) = ty else { return };
-        if !self.instances.contains_key(&(class, HeadKey::Ty(id))) {
+        if !self.instances.contains_key(&(class, id)) {
             return;
         }
-        let x = unparen(self.src_text(arg.span).trim());
+        let x = unparen(self.src_marked(cx, arg.span, false).trim());
         let tag = self.src_marked(cx, head.span, false);
-        let help = format!("`{tag}` is a template's tag: write `{n}\"…{{{x}}}…\"` to put `{x}` in a template");
+        let help = format!("`{tag}` is a template's tag: write `{tag}\"…{{{x}}}…\"` to put `{x}` in a template");
         for s in [call, arg.span] {
             self.tag_calls.insert((self.cur.clone(), s.start, s.end), help.clone());
         }
@@ -249,9 +249,7 @@ impl Elab {
         let has = |k: HeadKey| self.instances.contains_key(&(class, k));
         match self.force(ty) {
             Val::Neutral(Head::Meta(_), _) => true,
-            Val::TyCon(id, _) => has(HeadKey::Ty(id)),
-            Val::TupleTy(xs) if xs.is_empty() => has(HeadKey::Unit),
-            Val::TupleTy(_) => has(HeadKey::Pair),
+            Val::TyCon(id, _) => has(id),
             t @ Val::Neutral(..) => {
                 // A type parameter: a dictionary of `Template` for it.
                 let tq = format!("{:?}", quote(&self.g, cx.lvl(), &t));
