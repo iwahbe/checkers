@@ -1246,8 +1246,9 @@ fn solve(
     // limit. Steps 1 to 5 ask the query without them (the full query where
     // there are none): `unsat` is a proof, as from any weaker query; where
     // there are some, a model may break them, so `sat` is no
-    // counterexample, and the full query decides (6b), before the query
-    // without them is asked with the full work limit (6c).
+    // counterexample: the full query decides (6b with the small work limit,
+    // 6d with the full one), and the query without them, asked with the
+    // full work limit between the two (6c), can still prove the goal.
     fn lean_of(q: &smt::Query) -> &str {
         q.lean_text()
     }
@@ -1400,11 +1401,9 @@ fn solve(
     }
     // 6. Everything, with the full work limit: the query whose
     //    counterexample is real. Where the query leaves something out,
-    //    that is the full query (6b), asked before the query without what
-    //    it leaves out (6c): a goal that needs what is left out costs the
-    //    query without it nothing more, where asking that one first would
-    //    cost the whole limit (in the repository, no goal Z3 gives up on
-    //    with the full query is proved without what it leaves out).
+    //    that is the full query: with the small work limit (6b), then the
+    //    query without what it leaves out with the full one (6c), then the
+    //    full query with the full one (6d).
     let rest: Vec<Option<&str>> = lean
         .iter()
         .enumerate()
@@ -1421,8 +1420,8 @@ fn solve(
         }
     }
     // The queries whose part without what they leave out is still open:
-    // asked again with the full limit (6c) where Z3 gives up on the full
-    // query.
+    // asked again with the full limit (6c) where the full query proves
+    // nothing with the small one.
     let lean_open: Vec<bool> = (0..obs.len()).map(|k| bodies[k] && lean[k].is_some() && !proven[k] && answers[k].is_none() && !with_bodies[k]).collect();
     for (k, open) in lean_open.iter().enumerate() {
         if *open {
@@ -1431,8 +1430,31 @@ fn solve(
     }
     // 6b. With the postconditions of calls in reflected bodies and tables'
     //     elements, where the query has some and they could matter: with
-    //     the small work limit, then the full one.
+    //     the small work limit.
+    // 6c. Then the query without what it leaves out, with the full work
+    //     limit, where it is still open: `unsat` is a proof. A goal the full
+    //     query doesn't prove within the small limit is mostly one its
+    //     axioms send Z3 searching, and proved without them (in
+    //     `smt/printed.ck`, dozens of termination goals: each full query
+    //     ran to the full limit and took Z3 940 MB, while the query without
+    //     what it leaves out proved the goal in 140k to 330k work).
+    // 6d. Then the full query with the full work limit, where neither
+    //     settled it: its counterexample is real.
     for limit in [FIRST_RLIMIT, RLIMIT] {
+        if limit == RLIMIT {
+            let lean_rest: Vec<Option<&str>> = lean
+                .iter()
+                .enumerate()
+                .map(|(k, t)| if lean_open[k] && with_bodies[k] && answers[k].is_none() { *t } else { None })
+                .collect();
+            for (k, a) in ask_all(&lean_rest).into_iter().enumerate() {
+                if matches!(a, Some(Answer::Unsat)) {
+                    proven[k] = true;
+                    answers[k] = a;
+                    with_bodies[k] = false;
+                }
+            }
+        }
         let full: Vec<Option<String>> = texts
             .iter()
             .enumerate()
@@ -1455,20 +1477,6 @@ fn solve(
                 a if limit == RLIMIT => answers[k] = a,
                 _ => {}
             }
-        }
-    }
-    // 6c. Z3 gave up on the full query: the query without what it leaves
-    //     out, with the full work limit, where it is still open. `unsat` is
-    //     a proof; anything else leaves the full query's answer.
-    let lean_rest: Vec<Option<&str>> = lean
-        .iter()
-        .enumerate()
-        .map(|(k, t)| if lean_open[k] && matches!(answers[k], Some(Answer::Unknown(_)) | None) { *t } else { None })
-        .collect();
-    for (k, a) in ask_all(&lean_rest).into_iter().enumerate() {
-        if matches!(a, Some(Answer::Unsat)) {
-            proven[k] = true;
-            answers[k] = a;
         }
     }
     // 7. Z3 gave up on everything: a counterexample without the axioms, with
