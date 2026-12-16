@@ -69,6 +69,8 @@ replaces 16:33-16:33
   any                function        export transparent fn any p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Bool  (documented)
   at_least           function        fn at_least n xs -> r : n~Nat, xs~s, r~Bool, r == (Seq.len xs >= n)  (documented)
   contains           function        transparent fn contains xs x -> r : Eq Elem, xs~s, x~Elem, r~Bool  (documented)
+  is_none            function        export transparent fn is_none o -> r : o~Option a, r~Bool  (documented)
+  is_some            function        export transparent fn is_some o -> r : o~Option a, r~Bool  (documented)
   le                 function        fn le x y -> r : x~a, y~a, r~Bool  (documented)
   not                function        export transparent fn not b -> r : b~Bool, r~Bool  (documented)
   valid_utf8         function        export fn valid_utf8 b -> r : b~Bytes, r~Bool  (documented)
