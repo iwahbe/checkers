@@ -45,6 +45,8 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0127` | `<-` outside a `do` block |
 | `E0128` | a `do` block that ends with a bind |
 | `E0129` | a declaration both `export` and `internal` |
+| `E0130` | a `test` without a result (`-> r`) |
+| `E0131` | a `test` written `export` or `internal`: no code can call a test |
 
 ## Names and types
 
@@ -144,6 +146,10 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0374` | a declaration's interface names a declaration less visible than it: an `export fn` whose signature names a private type, a precondition calling a private function, an exported record's field of an `internal` type; an `internal` declaration re-exported to every importer whose signature names another that isn't exported |
 | `E0375` | a class that holds itself through the clauses on its parameters (`class Left a : Right a` with `class Right a : Left a`, or `class Selfish a : Selfish a`) |
 | `E0376` | a class's function or lemma taking the class's parameter at another kind than its own: as a `ghost Type` when the class applies it to types (`f` in `f a`), so it isn't a `Type`, or a `Type` as `ghost (Type -> Type)` |
+| `E0377` | a test's input whose values a run can't make: an abstract type, a function, a type parameter, a `ghost` input or field, a constructor with a type equation, a type that holds itself at other arguments |
+| `E0378` | a test's precondition that can't run (`forall`) |
+| `E0379` | a test that states nothing of its result: no postcondition, and no refinement of its result's type |
+| `E0380` | a test taking `System`, `Proc` or `Net`, which can't be confined to it |
 
 ## Usage: resources and `ghost`
 

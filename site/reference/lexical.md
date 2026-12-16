@@ -46,7 +46,7 @@ fn  enum  record  type  let  class  instance
 lemma  ensures  proof  have  auto  admit  check  forall
 match  if  then  else  do  and  or  implies
 decreasing  partial  ghost  own
-when  using  par
+when  using  par  test
 ```
 
 `not` and `len` are ordinary functions of the prelude, not keywords.
