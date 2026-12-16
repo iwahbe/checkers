@@ -6,10 +6,8 @@
 # `model.refutes` accepted, and anything else is `Unknown`, with why.
 #
 # The search is conflict-driven clause learning (`smt.cdcl`, #750) over the
-# facts, the goal taken as false, the equation of each function a
-# `define-fun` defines without parameters (`Define`: the function is its
-# body), and the clauses the Boolean structure of their terms gives
-# (`cert.structure_clause`), each atom a Boolean unknown.
+# facts, the goal taken as false, and the clauses the Boolean structure of
+# their terms gives (`cert.structure_clause`), each atom a Boolean unknown.
 # An assignment it finds is checked against equality and congruence
 # (`smt.euf`, #751); one equality rules out gives the clauses that rule it
 # out, equality's axioms as `Refl`, `Symm`, `Trans` and `Cong` steps, and
@@ -31,7 +29,10 @@
 # by another term (`ModNonnegBy`, `ModBelowPos`, `ModBelowNeg`), the
 # product steps at each product of two terms (`MulNonneg`, `MulNonpos`,
 # `MulMixed`, `MulMixedRev`, `MulAtLeastRight`, `MulAtLeastLeft`) and at
-# each non-`Bool` `ite` (`IteThen`, `IteElse`, `term_steps`); where none of
+# each non-`Bool` `ite` (`IteThen`, `IteElse`, `term_steps`), and the
+# equation of each function a `define-fun` defines without parameters, with
+# its Boolean structure (`Define`: the function is its body,
+# `definition_steps`); where none of
 # those is new either, and arithmetic found the literals consistent, the
 # pairs of arguments of two applications that arithmetic makes equal are
 # probed (`Split` and the two conflicts' steps, `implied`); where none is
@@ -343,8 +344,9 @@ fn consistent p goal lim inputs table base done known shapes checked atoms sorts
                             Outcome (Unknown (Unsupported "the equality check ran out of fuel") None) (lim.work - more.left) 0 round
 
 # `consistent` where nothing else is new: the length and element steps
-# `in_classes` makes and the term steps, and again with those that are
-# new; else the equalities arithmetic implies (`probed`).
+# `in_classes` makes, the term steps and the constants' equations
+# (`definition_steps`), and again with those that are new; else the
+# equalities arithmetic implies (`probed`).
 fn complete p goal lim inputs table base done known shapes checked atoms probe left budget round prev -> r : p~Prepared c, goal~Term, lim~Limits,
                                                                                                              inputs~List Input, table~Atoms,
                                                                                                              kept c table, base~Base,
@@ -365,10 +367,11 @@ fn complete p goal lim inputs table base done known shapes checked atoms probe l
         Some why -> Outcome (Unknown why None) (lim.work - x.left) 0 round
         None     ->
             let d = term_steps c atoms x.left
-            if not d.done
+            let q = definition_steps c d.left
+            if not d.done or not q.done
                 Outcome (Unknown OutOfWork None) lim.work 0 round
             else
-                let deep = fresh_of (x.steps ++ d.steps) known [] d.left
+                let deep = fresh_of (x.steps ++ d.steps ++ q.steps) known [] q.left
                 if not deep.done
                     Outcome (Unknown OutOfWork None) lim.work 0 round
                 else if deep.steps != []
@@ -685,12 +688,12 @@ record Made
     left~Nat
     done~Bool
 
-# The facts, the goal taken as false, the equations of the constants
-# (`constants`), and the clauses of the Boolean structure of every
-# connective reachable from them, within `budget`: `expanded`'s walk of the
-# goal and the facts, which finds their sorts, then a unit for the goal
-# and one per fact (`fact_units`' walk), those whose sort is `Bool` taken
-# as units; then the constants' (`defined_units`).
+# The facts, the goal taken as false, and the clauses of the Boolean
+# structure of every connective reachable from them, within `budget`:
+# `expanded`'s walk of the goal and the facts, which finds their sorts,
+# then a unit for the goal and one per fact (`fact_units`' walk), those
+# whose sort is `Bool` taken as units. The constants' equations come later
+# (`definition_steps`).
 fn gather c goal budget -> r : c~Context, goal~Term, budget~Nat, r~Made, r.left <= budget
     let facts = term.facts c
     let sig = term.signature c
@@ -703,7 +706,7 @@ fn gather c goal budget -> r : c~Context, goal~Term, budget~Nat, r~Made, r.left 
         let s :: ss = e.sorts
         let g = if is_bool s then [Input [Lit False goal] NotGoal] else []
         let units = fact_units sig facts ss 0 (g ++ e.made.inputs) (e.made.left - 1)
-        if units.done then defined_units c units else units
+        units
 
 # The functions a `define-fun` without parameters defines, as `ckc` names
 # a `let`'s value, each with its equation `(= f body)`: `cert.Define`'s
@@ -717,21 +720,25 @@ fn constants ds -> r : ds~List (Nat, term.Def), r~List (Nat, Term)
                 Plain     -> if d.params == [] then (n, cert.eq (App (Fun n) []) d.body) :: more else more
                 Recursive -> more
 
-# `made`'s clauses, then a unit for each constant's equation (`constants`,
-# a `Define` step each) and the clauses of its Boolean structure
-# (`expand`), so that the search sees into a `Bool` constant's body as it
-# does into a fact. Charged: a unit per definition looked at and per
-# equation, and `expand`'s.
-fn defined_units c made -> r : c~Context, made~Made, r~Made, r.left <= made.left
+# A `Define` step for each constant's equation (`constants`), and the
+# `Structure` steps of each equation (`expand`'s), so that the search sees
+# into a `Bool` constant's body as it does into a fact's, within `budget`.
+# `complete` adds them only where nothing else is new: a query proved
+# without its constants' equations never walks them, round after round,
+# in the theory checks (#1444). Charged: a unit per definition looked at
+# and per equation, and `expand`'s.
+fn definition_steps c budget -> r : c~Context, budget~Nat, r~Instances, r.left <= budget
     let ds = term.defs c
     let consts = constants ds
     let cost = len ds + len consts
-    if cost > made.left
-        Made [] 0 False
+    if cost > budget
+        Instances [] 0 False
     else
-        let d = expand c (list.map (\(_, t) -> t) consts) (made.left - cost)
-        let units = list.map (\(n, t) -> Input [Lit True t] (Define n)) consts
-        Made (made.inputs ++ units ++ d.inputs) d.left d.done
+        let e = expand c (list.map (\(_, t) -> t) consts) (budget - cost)
+        if e.done
+            Instances (list.map (\(n, _) -> Define n) consts ++ list.map (\i -> i.step) e.inputs) e.left True
+        else
+            Instances [] 0 False
 
 # A unit clause for each fact whose sort (`sorts`, in order) is `Bool`,
 # the `k`-th fact first, in front of `tail`: a unit per fact.
@@ -1610,7 +1617,7 @@ fn step_inputs c goal steps budget -> r : c~Context, goal~Term, steps~List Step,
 # subject's sort (`term.sort_cost`), its constructor and the constructors. The cost is found by walking the step's terms, which is
 # no longer than the cost; so when the work left falls short, at most that
 # walk was done unpaid. `step_inputs` is given only the steps the theory
-# checks make, never `Fact`, `NotGoal`, `Resolve` or `Define`: their arms are there
+# checks make and the constants' equations, never `Fact`, `NotGoal` or `Resolve`: their arms are there
 # only so that the function is total over `Step`.
 fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
     match s
@@ -1673,9 +1680,8 @@ fn step_cost c goal s -> r : c~Context, goal~Term, s~Step, r~Nat
         # besides `xs`, `i` and `x_0`; `i` four times, `x_0` three times (once
         # among `xs`).
         NthLeft xs i        -> 9 + term.sizes xs + 4 * term.size i + 2 * first_size xs
-        # Never charged here: `gather` makes these, and `defined_units`
-        # charges them. The arm is a bound like the others: a unit, the
-        # definitions looked at to find the `n`-th, and the atom's nodes.
+        # A unit, the definitions looked at to find the `n`-th, and the
+        # atom's nodes: `=`, the constant, and its body.
         Define n            ->
             match model.constant_body c n
                 Some b -> 3 + len (term.defs c) + term.size b
