@@ -2,6 +2,8 @@
 # `!= None` can't compare it, `is_some` can.
 module option_is_some_no_eq
 
+import std.core (is_none, is_some)
+
 record Handler
     run~(Int -> Int)
 

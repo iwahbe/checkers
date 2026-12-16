@@ -30,8 +30,6 @@ replaces 7:15-7:15
   drop_until         function        export fn drop_until p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~s, size r <= size xs  (documented)
   drop_while         function        export fn drop_while p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~s, size r <= size xs  (documented)
   fmap               function        fn fmap g xs -> ys : g~(a -> b), xs~f a, ys~f b  (documented)
-  is_none            function        export transparent fn is_none o -> r : o~Option a, r~Bool  (documented)
-  is_some            function        export transparent fn is_some o -> r : o~Option a, r~Bool  (documented)
   le                 function        fn le x y -> r : x~a, y~a, r~Bool  (documented)
   len                function        transparent fn len xs -> n : xs~s, n~Nat  (documented)
   map2               function        fn map2 g fa fb -> r : g~(a -> b -> c), fa~f a, fb~f b, r~f c  (documented)

@@ -9,7 +9,7 @@ export import std.collection.list (List)
 export import std.collection.array (Bytes, Array)
 export import std.string (String)
 # Functions on them.
-export import std.core (not, is_some, is_none, size, the)
+export import std.core (not, size, the)
 export import std.string (valid_utf8)
 # Comparisons: `==`, `<=` and the order's laws.
 export import std.core (Eq, Ord, le, trans, total, antisym, refl)

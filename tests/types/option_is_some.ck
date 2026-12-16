@@ -3,6 +3,8 @@
 # what it holds.
 module option_is_some
 
+import std.core (is_none, is_some)
+
 lemma some_not_none o : o~Option a
     ensures is_some o == not (is_none o)
     proof

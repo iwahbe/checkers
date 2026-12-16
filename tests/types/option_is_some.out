@@ -1,7 +1,7 @@
 error[E0450]: cannot prove `is_some o`, required to call `get`
-  --> option_is_some.ck:25:23
+  --> option_is_some.ck:27:23
    |
-25 |     if is_none o then get o else 0
+27 |     if is_none o then get o else 0
    |                       ^^^^^ `get` requires `is_some o`
    = note: facts in scope: `(is_none o)`
    = note: counterexample: o = None
