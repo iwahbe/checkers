@@ -296,6 +296,9 @@ const RELOCS: &[Reloc] = &[
     Reloc::S390xTlsGdCall,
     Reloc::PulleyPcRel,
     Reloc::PulleyCallIndirectHost,
+    Reloc::S390xGOTRel32Dbl,
+    Reloc::Aarch64Ldst64AbsLo12Nc,
+    Reloc::Aarch64Ldst128AbsLo12Nc,
 ];
 
 /// A relocation kind's number in `RELOCS`: a match over every kind, so a
@@ -335,6 +338,9 @@ fn reloc_code(r: Reloc) -> usize {
         S390xTlsGdCall => 29,
         PulleyPcRel => 30,
         PulleyCallIndirectHost => 31,
+        S390xGOTRel32Dbl => 32,
+        Aarch64Ldst64AbsLo12Nc => 33,
+        Aarch64Ldst128AbsLo12Nc => 34,
     }
 }
 

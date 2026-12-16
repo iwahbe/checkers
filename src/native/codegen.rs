@@ -1463,7 +1463,7 @@ impl<'p, M: Module> Gen<'p, M> {
             }
         };
         let p = self.addr(b, st, d);
-        b.ins().load(I64, MemFlagsData::trusted().with_readonly().with_can_move(), p, 0)
+        b.ins().load(I64, MemFlagsData::trusted().with_readonly(true).with_can_move(true), p, 0)
     }
 
     fn message(&mut self, b: &mut FunctionBuilder, st: &mut St, m: &str) -> (Value, Value) {

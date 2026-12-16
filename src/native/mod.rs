@@ -199,7 +199,11 @@ pub fn failures(g: &Globals, roots: &[DefId]) -> Vec<fold::Failed> {
 }
 
 fn prepare(g: &Globals, main: DefId, max_parts: usize) -> lower::Program {
+    let steps = spec::steps();
     let mut p = lower::lower(g, main);
+    if std::env::var_os("CHECKERS_SPEC_STEPS").is_some() {
+        eprintln!("specialization: {} steps", spec::steps() - steps);
+    }
     crate::phase::time("once", || once::program(&mut p));
     p.max_parts = max_parts;
     rc_new(g, &mut p);
