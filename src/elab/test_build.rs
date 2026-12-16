@@ -600,8 +600,10 @@ impl Build<'_> {
             t
         };
         let make = self.std.make;
-        let case = apps(app_ty(Tm::Def(make), tuple.clone()), [string(&name), string(""), inputs_term.clone(), show.clone(), run.clone()]);
-        let built = move |key: String| apps(app_ty(Tm::Def(make), tuple.clone()), [string(&name), string(&key), inputs_term.clone(), show.clone(), run.clone()]);
+        let once = if inputs.is_empty() { self.wk().true_con } else { self.wk().false_con };
+        let once = once.map(|c| Tm::ConApp(c, Vec::new())).unwrap_or(Tm::Error);
+        let case = apps(app_ty(Tm::Def(make), tuple.clone()), [string(&name), string(""), once.clone(), inputs_term.clone(), show.clone(), run.clone()]);
+        let built = move |key: String| apps(app_ty(Tm::Def(make), tuple.clone()), [string(&name), string(&key), once.clone(), inputs_term.clone(), show.clone(), run.clone()]);
         Ok((case, Box::new(built)))
     }
 

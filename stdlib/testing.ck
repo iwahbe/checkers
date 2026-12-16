@@ -78,8 +78,8 @@ export partial fn just x size src d -> r : x~a, size~Nat, src~Source, d~Draws, r
 
 # The value `g` makes, given to `k`, which makes the generator of what follows.
 export partial fn bind g k size src d -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)),
-                                            k~(a -> Nat -> Source -> Draws -> Option (b, Draws)),
-                                            size~Nat, src~Source, d~Draws, r~Option (b, Draws)
+                                             k~(a -> Nat -> Source -> Draws -> Option (b, Draws)),
+                                             size~Nat, src~Source, d~Draws, r~Option (b, Draws)
     match g size src d
         None        -> None
         Some (x, e) -> k x size src e
@@ -90,7 +90,7 @@ export partial fn guard ok x size src d -> r : ok~Bool, x~a, size~Nat, src~Sourc
 
 # The values of `g` that meet `p`.
 export partial fn such_that p g size src d -> r : p~(a -> Bool), g~(Nat -> Source -> Draws -> Option (a, Draws)),
-                                                 size~Nat, src~Source, d~Draws, r~Option (a, Draws)
+                                                  size~Nat, src~Source, d~Draws, r~Option (a, Draws)
     match g size src d
         None        -> None
         Some (x, e) -> if p x then Some (x, e) else None
@@ -99,14 +99,14 @@ export partial fn such_that p g size src d -> r : p~(a -> Bool), g~(Nat -> Sourc
 # a constructor with `k` fields of its own type, so a value's size bounds
 # how many constructors it has.
 export partial fn smaller k g size src d -> r : k~Nat, k > 0, g~(Nat -> Source -> Draws -> Option (a, Draws)),
-                                               size~Nat, src~Source, d~Draws, r~Option (a, Draws)
+                                                size~Nat, src~Source, d~Draws, r~Option (a, Draws)
     g (if size == 0 then 0 else (size - 1) / k) src d
 
 # One of `all`; at size 0, one of `simple` (the constructors with no field of
 # their type), which `all` starts with. The first is the simplest.
 export partial fn one_of simple all size src d -> r : simple~List (Nat -> Source -> Draws -> Option (a, Draws)),
-                                                     all~List (Nat -> Source -> Draws -> Option (a, Draws)),
-                                                     size~Nat, src~Source, d~Draws, r~Option (a, Draws)
+                                                      all~List (Nat -> Source -> Draws -> Option (a, Draws)),
+                                                      size~Nat, src~Source, d~Draws, r~Option (a, Draws)
     let choices = if size == 0 then simple else all
     match choices
         []         -> None
@@ -133,7 +133,7 @@ let WORD = 18446744073709551616
 # limit of fixed-width numbers. Shrinks toward 0, or toward the bound nearer
 # it.
 export partial fn int lo hi size src d -> r : lo~Option Int, hi~Option Int, size~Nat, src~Source, d~Draws,
-                                             r~Option (Int, Draws)
+                                              r~Option (Int, Draws)
     let (kind, e) = draw 8 src d
     let (negative, f) = draw 2 src e
     let (choice, g) = if kind < 6 then draw (size + 2) src f else if kind == 6 then draw WORD src f else draw (len EDGES) src f
@@ -182,7 +182,7 @@ export partial fn char size src d -> r : size~Nat, src~Source, d~Draws, r~Option
 # before each element says whether there is one, so leaving out a choice
 # and an element's shrinks a list.
 export partial fn list g size src d -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)), size~Nat, src~Source,
-                                          d~Draws, r~Option (List a, Draws)
+                                           d~Draws, r~Option (List a, Draws)
     elements g size src d 0 []
 
 partial fn elements g size src d n acc -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)), size~Nat,
@@ -197,7 +197,7 @@ partial fn elements g size src d n acc -> r : g~(Nat -> Source -> Draws -> Optio
 
 # An array of the elements `list g` makes.
 export partial fn array g size src d -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)), size~Nat, src~Source,
-                                           d~Draws, r~Option (Array a, Draws)
+                                            d~Draws, r~Option (Array a, Draws)
     match list g size src d
         None         -> None
         Some (xs, e) -> Some (array.from xs, e)
@@ -236,19 +236,20 @@ export record Case
     tape~Array Nat
 
 # A test of the module, as `ckc build --tests` makes it: its name, what it
-# depends on (`checkers test` runs it again when that changes), and its
-# cases.
+# depends on (`checkers test` runs it again when that changes), whether it
+# has no inputs (it runs once), and its cases.
 export record Test
     name~String
     key~String
+    once~Bool
     case~(Nat -> Source -> Option Case)
 
 # A test whose inputs, of type `a`, are made by `inputs`, shown by `show`
 # and run by `run`.
-export partial fn make name key inputs show run -> t : name~String, key~String,
-                                               inputs~(Nat -> Source -> Draws -> Option (a, Draws)),
-                                               show~(a -> String), run~(a -> Caps -> Io Verdict), t~Test
-    Test name key (\size src -> case_of inputs show run size src)
+export partial fn make name key once inputs show run -> t : name~String, key~String, once~Bool,
+                                                            inputs~(Nat -> Source -> Draws -> Option (a, Draws)),
+                                                            show~(a -> String), run~(a -> Caps -> Io Verdict), t~Test
+    Test name key once (\size src -> case_of inputs show run size src)
 
 partial fn case_of inputs show run size src -> r : inputs~(Nat -> Source -> Draws -> Option (a, Draws)),
                                                    show~(a -> String), run~(a -> Caps -> Io Verdict), size~Nat,
@@ -289,11 +290,11 @@ export partial fn run tests args sys -> code : tests~List Test, args~List Bytes,
     let System { term, fs, env = e, clock, sched } = sys
     let caps = Caps term fs (empty_env e) clock sched
     match args
-        [b"--list"]                                  ->
+        [b"--list"]                                             ->
             do
                 terminal.write (string.concat (list.map (\t -> t.name ++ "\n") tests)) term
                 pure Success
-        [b"--key", name]                             ->
+        [b"--key", name]                                        ->
             match find tests name
                 Some t ->
                     do
@@ -309,9 +310,9 @@ export partial fn run tests args sys -> code : tests~List Test, args~List Bytes,
                         let r = Report report ("seed " ++ debug s ++ "\n")
                         _ <- note r "" fs
                         run_test t s n r first caps fs
-                (None, _, _, _) -> unknown name term
-                _ -> usage term
-        _                                            -> usage term
+                (None, _, _, _)                       -> unknown name term
+                _                                     -> usage term
+        _                                                       -> usage term
 
 fn usage term -> code : term~Term, code~Io ExitCode
     do
@@ -436,8 +437,14 @@ partial fn run_test t seed iterations report first caps fs -> code : t~Test, see
             None              -> pure Skipped
             Some (size, tape) -> attempt t size (Replay tape) report caps fs
         match replayed
-            Failed tape shown -> failed t (first_size first) tape shown "kept\n" report caps fs
-            _                 -> cases t seed iterations 0 0 report caps fs
+            Failed tape shown ->
+                if iterations == 0
+                    do
+                        _ <- note report ("kept\nfail " ++ shown_choices (first_size first) tape ++ "\t" ++ shown ++ "\n") fs
+                        pure (Failure 1)
+                else
+                    failed t (first_size first) tape shown "kept\n" report caps fs
+            _                 -> cases t seed (if t.once then 1 else iterations) 0 0 report caps fs
 
 fn first_size first -> n : first~Option (Nat, Array Nat), n~Nat
     match first
@@ -492,8 +499,8 @@ partial fn in_temp_dir run caps fs -> r : run~(Caps -> Io Verdict), caps~Caps, f
 
 # A failing case, shrunk, written to the report.
 partial fn failed t size tape shown before report caps fs -> code : t~Test, size~Nat, tape~Array Nat, shown~String,
-                                                                   before~String, report~Report, caps~Caps, fs~Fs,
-                                                                   code~Io ExitCode
+                                                                    before~String, report~Report, caps~Caps, fs~Fs,
+                                                                    code~Io ExitCode
     do
         small <- shrink t size tape shown report caps fs
         let (best, best_shown) = small

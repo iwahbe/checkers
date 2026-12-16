@@ -48,15 +48,15 @@ internal let USAGE = string.concat [
 
 # `checkers test ARGS`; `flags` are `ckc`'s for the package's dependencies.
 internal partial fn run args flags ckc c -> code : args~List Bytes, flags~List Bytes, ckc~Bytes, c~Caps,
-                                                    code~Io ExitCode
+                                                   code~Io ExitCode
     match options args (Options None None ITERATIONS TIMEOUT False [])
         Err msg -> usage_error msg c.term
         Ok o    ->
             do
                 found <- if len o.files == 0 then package_files c.fs else pure (Ok o.files)
                 match found
-                    Err msg   -> usage_error msg c.term
-                    Ok paths  ->
+                    Err msg  -> usage_error msg c.term
+                    Ok paths ->
                         do
                             withs <- with_tests paths c.fs
                             totals <- each_file withs o flags ckc c (Totals 0 0)
@@ -64,32 +64,32 @@ internal partial fn run args flags ckc c -> code : args~List Bytes, flags~List B
 
 partial fn options args o -> r : args~List Bytes, o~Options, r~Result String Options
     match args
-        b"--run" :: re :: rest        ->
+        b"--run" :: re :: rest       ->
             match regex.parse re
                 Ok compiled -> options rest (Options (Some compiled) o.seed o.iterations o.timeout o.verbose o.files)
                 Err e       -> Err ("`--run " ++ as_string re ++ "`: " ++ e)
-        b"--seed" :: n :: rest        ->
+        b"--seed" :: n :: rest       ->
             if is_number n
                 options rest (Options o.only (Some n) o.iterations o.timeout o.verbose o.files)
             else
                 Err "`--seed` needs a whole number"
-        b"--iterations" :: n :: rest  ->
+        b"--iterations" :: n :: rest ->
             match whole n
                 Some k if k > 0 -> options rest (Options o.only o.seed k o.timeout o.verbose o.files)
-                _               -> Err "`--iterations` needs a number, at least 1"
-        b"--timeout" :: d :: rest     ->
+                _ -> Err "`--iterations` needs a number, at least 1"
+        b"--timeout" :: d :: rest    ->
             match duration d 0 0
                 Some ms if ms > 0 -> options rest (Options o.only o.seed o.iterations ms o.verbose o.files)
-                _                 -> Err "`--timeout` needs a duration, as 90s, 5m or 1h30m"
-        b"--verbose" :: rest          -> options rest (Options o.only o.seed o.iterations o.timeout True o.files)
-        a :: rest                     ->
+                _ -> Err "`--timeout` needs a duration, as 90s, 5m or 1h30m"
+        b"--verbose" :: rest         -> options rest (Options o.only o.seed o.iterations o.timeout True o.files)
+        a :: rest                    ->
             if bytes_end_with a b".ck"
                 options rest (Options o.only o.seed o.iterations o.timeout o.verbose (o.files ++ [a]))
             else if len a > 1 and a[0] == '-'
                 Err ("`test` has no option `" ++ as_string a ++ "`")
             else
                 Err ("`" ++ as_string a ++ "` isn't a `.ck` file")
-        []                            -> Ok o
+        []                           -> Ok o
 
 # A number written with its digits, perhaps after `-`.
 fn is_number b -> r : b~Bytes, r~Bool
@@ -107,8 +107,8 @@ partial fn duration b i acc -> r : b~Bytes, i~Nat, acc~Nat, r~Option Nat
         if i == 0 then None else Some acc
     else
         match natural (bytes.slice b i (len b))
-            None              -> None
-            Some (n, rest)    ->
+            None           -> None
+            Some (n, rest) ->
                 let unit_at = if len rest <= len b then len b - len rest else len b
                 if bytes.matches_at b unit_at b"ms"
                     duration b (unit_at + 2) (acc + n)
@@ -198,8 +198,8 @@ record Totals
 partial fn each_file paths o flags ckc c totals -> r : paths~List (Bytes, Bool), o~Options, flags~List Bytes,
                                                        ckc~Bytes, c~Caps, totals~Totals, r~Io Totals
     match paths
-        []                    -> pure totals
-        (path, has) :: rest   ->
+        []                  -> pure totals
+        (path, has) :: rest ->
             do
                 t <- if has then one_file path o flags ckc c totals else pure totals
                 each_file rest o flags ckc c t
@@ -231,7 +231,7 @@ partial fn one_file path o flags ckc c totals -> r : path~Bytes, o~Options, flag
                         Ok out if out.code == 0 ->
                             let names = chosen_names o.only (lines out.stdout)
                             each_test names path dir exe o c totals
-                        _                       -> broken path "its tests' program didn't list them" c.term totals
+                        _ -> broken path "its tests' program didn't list them" c.term totals
             (Err e, _)   -> broken path ("could not create `" ++ as_string dir ++ "`: " ++ files.describe e) c.term totals
             _            -> broken path "its tests weren't built" c.term totals
 
@@ -242,7 +242,7 @@ partial fn chosen_names only names -> r : only~Option Regex, names~List Bytes, r
             let others = chosen_names only rest
             match only
                 Some re if not (regex.matches re name) -> others
-                _                                      -> name :: others
+                _ -> name :: others
 
 fn broken path why term totals -> r : path~Bytes, why~String, term~Term, totals~Totals, r~Io Totals
     do
@@ -286,7 +286,7 @@ partial fn read_kept file fs -> r : file~Bytes, fs~Fs, r~Io (Option Kept)
                 match lines b
                     [b"pass", key]             -> pure (Some (Kept True b"" b"" key))
                     [b"fail", case, seed, key] -> pure (Some (Kept False case seed key))
-                    _                     -> pure None
+                    _                          -> pure None
             Err _ -> pure None
 
 partial fn one_test name path dir exe o c -> ok : name~Bytes, path~Bytes, dir~Bytes, exe~Bytes, o~Options, c~Caps,
@@ -306,10 +306,10 @@ partial fn one_test name path dir exe o c -> ok : name~Bytes, path~Bytes, dir~By
                 do
                     terminal.print_line ("ok    " ++ label ++ " (passed before; nothing it depends on changed)") c.term
                     pure True
-            _                                               ->
+            _ ->
                 let first = match kept
                     Some k if not k.passed -> [k.case]
-                    _                      -> []
+                    _ -> []
                 let seed = match o.seed
                     Some s -> s
                     None   -> b"-"
@@ -322,25 +322,30 @@ partial fn one_test name path dir exe o c -> ok : name~Bytes, path~Bytes, dir~By
                         Ok b  -> lines b
                         Err _ -> []
                     match ran
-                        Err e   ->
+                        Err e  ->
                             do
                                 terminal.print_line ("FAIL  " ++ label ++ ": could not run its program: " ++ files.describe e) c.term
                                 pure False
-                        Ok out  -> outcome label name path out lines_written key kept kept_file o c explicit
+                        Ok out -> outcome label name path exe out lines_written key kept kept_file report o c explicit
 
 # What a run of a test came to, from its exit code and report.
-partial fn outcome label name path out report key kept kept_file o c explicit -> ok : label~String, name~Bytes,
-                                                                                         path~Bytes, out~proc.Output,
-                                                                                         report~List Bytes, key~Bytes,
-                                                                                         kept~Option Kept,
-                                                                                         kept_file~Bytes, o~Options,
-                                                                                         c~Caps, explicit~Bool,
-                                                                                         ok~Io Bool
+partial fn outcome label name path exe out written key kept kept_file report o c explicit -> ok : label~String,
+                                                                                                  name~Bytes, path~Bytes,
+                                                                                                  exe~Bytes,
+                                                                                                  out~proc.Output,
+                                                                                                  written~List Bytes,
+                                                                                                  key~Bytes,
+                                                                                                  kept~Option Kept,
+                                                                                                  kept_file~Bytes,
+                                                                                                  report~Bytes,
+                                                                                                  o~Options, c~Caps,
+                                                                                                  explicit~Bool,
+                                                                                                  ok~Io Bool
     # A failure of the case kept from the last run: its seed is that run's.
     let seed = match kept
-        Some k if list.any (\l -> l == b"kept") report and not k.passed -> k.seed
-        _                                                                -> seed_of report
-    let last = last_line report
+        Some k if list.any (\l -> l == b"kept") written and not k.passed -> k.seed
+        _ -> seed_of written
+    let last = last_line written
     let output = out.stdout ++ out.stderr
     if out.code == 0
         if last == b"none"
@@ -373,7 +378,16 @@ partial fn outcome label name path out report key kept kept_file o c explicit ->
             terminal.print_line ("      input: " ++ as_string input) c.term
             terminal.print_line ("      seed:  " ++ as_string seed) c.term
             terminal.print_line ("      again: checkers test --seed " ++ as_string seed ++ " --run '^" ++ as_string name ++ "$' " ++ as_string path) c.term
-            show_output output c.term
+            # A failure's output is the failing case's alone: it runs once
+            # more, by itself. A case that ran past its timeout or stopped
+            # the process doesn't run again; the process's output is shown.
+            alone <- if out.code == 1 and len choices > 0
+                proc.run exe [name, seed, b"0", string.bytes (debug o.timeout), report, choices] b"" c.proc
+            else
+                pure (Ok out)
+            match alone
+                Ok again -> show_output (again.stdout ++ again.stderr) c.term
+                Err _    -> show_output output c.term
             pure False
 
 fn min a b -> r : a~Nat, b~Nat, r~Nat

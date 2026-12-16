@@ -246,30 +246,30 @@ export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io E
 # paths into pages, so theirs must be text.
 partial fn command args term fs e p -> code : args~List Bytes, term~Term, fs~Fs, e~Env, p~Proc, code~Io ExitCode
     match args
-        b"fmt" :: rest  -> fmt.run rest term fs
-        b"doc" :: rest  ->
+        b"fmt" :: rest       -> fmt.run rest term fs
+        b"doc" :: rest       ->
             match traverse text rest
                 Ok text ->
                     do
                         ckc <- ckc_path e
                         doc.run text ckc term fs e p
                 Err b   -> not_text b term
-        b"site" :: rest ->
+        b"site" :: rest      ->
             match traverse text rest
                 Ok text ->
                     do
                         ckc <- ckc_path e
                         doc.site text ckc term fs p
                 Err b   -> not_text b term
-        [b"--version"]  ->
+        [b"--version"]       ->
             do
                 terminal.print_line ("checkers " ++ VERSION) term
                 pure Success
-        [b"--help"]     ->
+        [b"--help"]          ->
             do
                 terminal.print_line USAGE term
                 pure Success
-        []              ->
+        []                   ->
             do
                 terminal.print_line USAGE term
                 pure Success
@@ -277,7 +277,7 @@ partial fn command args term fs e p -> code : args~List Bytes, term~Term, fs~Fs,
             do
                 terminal.print_line tests.USAGE term
                 pure Success
-        b"test" :: rest ->
+        b"test" :: rest      ->
             do
                 ckc <- ckc_path e
                 manifest <- files.read b"checkers.json" fs
@@ -292,7 +292,7 @@ partial fn command args term fs e p -> code : args~List Bytes, term~Term, fs~Fs,
                                         terminal.eprint_line ("checkers: " ++ msg) term
                                         pure (Failure 1)
                                 Ok b    -> tests.run rest (list.map string.bytes (packages.flags b)) ckc (Caps fs e p term)
-        b"run" :: rest  ->
+        b"run" :: rest       ->
             do
                 manifest <- files.read b"checkers.json" fs
                 match manifest
@@ -308,7 +308,7 @@ partial fn command args term fs e p -> code : args~List Bytes, term~Term, fs~Fs,
                                 Ok b    ->
                                     let flags = list.map string.bytes (packages.flags b)
                                     run_program rest None False flags True (Caps fs e p term)
-        c :: rest       ->
+        c :: rest            ->
             if compiler_command c
                 do
                     manifest <- files.read b"checkers.json" fs

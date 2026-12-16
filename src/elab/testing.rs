@@ -32,6 +32,8 @@ pub enum Unmade {
     Param(usize),
     /// A field that holds a type.
     Type,
+    /// A `ghost` field: no run has its value.
+    Ghost,
     /// A constructor with a type equation (#209): which types it makes is
     /// a fact, not its fields.
     Equation(ConId),
@@ -165,12 +167,16 @@ impl Elab {
                         let mut env: Vec<Val> = args.to_vec();
                         for (k, (_, m, _, fty)) in ci.fields.iter().enumerate() {
                             let here = env.len();
-                            if *m != Mult::Zero {
-                                let ft = eval(&self.g, &crate::core::Env::from(env.clone()), fty);
-                                let mut th = through.clone();
-                                th.push((c, k));
-                                todo.push((ft, th));
+                            let ft = eval(&self.g, &crate::core::Env::from(env.clone()), fty);
+                            let mut th = through.clone();
+                            th.push((c, k));
+                            if *m == Mult::Zero {
+                                // A type a constructor holds, or a value only
+                                // proofs see: neither is made.
+                                let why = if matches!(force(&self.g, ft), Val::Univ(_)) { Unmade::Type } else { Unmade::Ghost };
+                                return Some((why, th));
                             }
+                            todo.push((ft, th));
                             env.push(Val::var(lvl + here));
                         }
                     }
@@ -250,6 +256,7 @@ impl Elab {
                     (format!("`{a}` is a type parameter: inputs are made from a type written out"), "write the type out: `xs~List Int`".to_string())
                 }
                 Unmade::Type => (format!("a field that holds a type{inside}"), "take the values the type is built from".to_string()),
+                Unmade::Ghost => (format!("a `ghost` field{inside}: no run has its value"), "take the values it is built from, and build it in the test".to_string()),
                 Unmade::Equation(c) => {
                     let con = self.named_con(c);
                     (format!("`{con}` has a type equation{inside}: which types it makes is a fact"), "take the values it is built from, and build it in the test".to_string())
@@ -276,7 +283,7 @@ impl Elab {
                 self.err(
                     Diagnostic::error("E0378", format!("test `{test}`'s precondition can't run"), p.span)
                         .with_label("`forall` ranges over every value, which no run can check")
-                        .with_help("state what the test checks of each input instead, or prove it as a lemma"),
+                        .with_help("check it with a function of the input, which runs, or prove the property as a lemma"),
                 );
             }
         }

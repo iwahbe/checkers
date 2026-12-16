@@ -12,16 +12,16 @@ import ck.text (as_string)
 # A regular expression.
 internal enum Regex
     Empty
-    Byte b : b~U8
+    Byte b               : b~U8
     Any
     Class negated ranges : negated~Bool, ranges~List (U8, U8)
     Start
     End
-    Cat a b : a~Regex, b~Regex
-    Alt a b : a~Regex, b~Regex
-    Star a : a~Regex
-    Plus a : a~Regex
-    Opt a : a~Regex
+    Cat a b              : a~Regex, b~Regex
+    Alt a b              : a~Regex, b~Regex
+    Star a               : a~Regex
+    Plus a               : a~Regex
+    Opt a                : a~Regex
 
 # `src` read as a regular expression, or what is wrong with it.
 internal partial fn parse src -> r : src~Bytes, r~Result String Regex
@@ -145,5 +145,5 @@ partial fn star a s i k -> r : a~Regex, s~Bytes, i~Nat, k~(Nat -> Bool), r~Bool
 
 partial fn in_class c rs -> r : c~U8, rs~List (U8, U8), r~Bool
     match rs
-        []              -> False
+        []               -> False
         (lo, hi) :: more -> lo <= c and c <= hi or in_class c more
