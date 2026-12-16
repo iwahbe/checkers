@@ -7,5 +7,7 @@ module stack_overflow
 fn deep n -> r : n~Nat, r~Nat
     if n == 0 then 0 else deep (n - 1) / 2
 
-check deep 100000000 == 0
-check deep 3 == 1
+lemma deep_holds
+    ensures deep 100000000 == 0
+lemma deep_2
+    ensures deep 3 == 1

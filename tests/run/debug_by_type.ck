@@ -79,4 +79,5 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         terminal.print_line (shown (bag.of ["a", "b", "a"])) t
         pure Success
 
-check shown (Box (Meters 2)) == "Box (Meters 2)" and twice "a" == "[\"a\", \"a\"]"
+lemma shown_box_meters
+    ensures shown (Box (Meters 2)) == "Box (Meters 2)" and twice "a" == "[\"a\", \"a\"]"

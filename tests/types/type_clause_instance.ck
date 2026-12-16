@@ -16,5 +16,7 @@ instance Sized (Packed s)
 fn total p -> n : p~Packed s, n~Nat
     Sized.sized p
 
-check Sized.sized (Packed [1, 2, 3]) == 3
-check total (Packed "ab") == 2
+lemma sized_packed
+    ensures Sized.sized (Packed [1, 2, 3]) == 3
+lemma total_packed
+    ensures total (Packed "ab") == 2

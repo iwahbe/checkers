@@ -10,7 +10,8 @@ fn power n x -> y : n~Nat, x~Int, y~Int
 fn cube x -> y : x~Int, y~Int
     power 3 x               # compiled as x * (x * (x * 1))
 
-check cube 2 == 8
+lemma cube_holds
+    ensures cube 2 == 8
 ```
 
 **What is known when compiling:** a literal, a constant whose value is known, and a call of functions that always end (not `partial`) on known values; an `if` or `match` on a known value is its branch, a field of a known record is known, and so is a constructor of known fields. Pure values can be known: numbers, `Bool`, `Char`, `String`, `Bytes`, enums, records, lists, arrays and tuples of these, and functions. Compile time runs no action, so it can't read files, the clock or the environment: a known value may be an action, kept to be run when the program runs. A call of `std.hint.blackbox` is never known.
@@ -67,7 +68,8 @@ fn go ps acc -> f : ps~List Piece, acc~String, f~format_type ps
 fn greet name age -> s : name~String, age~Int, s~String
     go [Str, Text " is ", Num, Text " years old"] "" name age
 
-check greet "Ada" 36 == "Ada is 36 years old"
+lemma greet_holds
+    ensures greet "Ada" 36 == "Ada is 36 years old"
 ```
 
 The type checker computes such types by evaluating the functions in them, so those functions must be visible where the type is used: in the same module, or exported `transparent` ([Modules](modules.md#sealing)). The standard library's `string.bytes` and `utf8.encode` compute on literals there.

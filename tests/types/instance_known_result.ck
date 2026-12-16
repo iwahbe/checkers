@@ -21,7 +21,8 @@ fn wrong b -> r : b~Box, r~Nat
 fn right b -> r : b~Box, r~Nat
     pos b 5
 
-check right (Box 0) == 5
+lemma right_box
+    ensures right (Box 0) == 5
 
 # A refinement inside the result: the same.
 class Wrapped a

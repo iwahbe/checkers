@@ -33,11 +33,11 @@ error[E0302]: `down` is `partial`, so `Step Int.step` cannot call it
    |         ^^^^^^^^^
    = help: a class's functions, in every instance, must terminate, so `Step Int.step` may call only functions that terminate
 
-error[E0302]: `down` is `partial`, so a `check` cannot call it
-  --> partial_across.ck:34:7
+error[E0302]: `down` is `partial`, so it cannot be used in a type or proof
+  --> partial_across.ck:35:13
    |
-34 | check loop.down 1 == 0
-   |       ^^^^^^^^^
-   = help: a `check` runs while compiling, so it may call only functions that terminate
+35 |     ensures loop.down 1 == 0
+   |             ^^^^^^^^^
+   = help: types and proofs may use only functions that terminate
 
 partial_across.ck: 6 errors, 0 warnings

@@ -32,8 +32,10 @@ instance Shape Line
 fn polygon x -> b : Shape s, x~s, b~Bool
     is_polygon x
 
-check is_polygon Square
-check not (is_polygon Line)
+lemma is_polygon_square
+    ensures is_polygon Square
+lemma is_polygon_line
+    ensures not (is_polygon Line)
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do

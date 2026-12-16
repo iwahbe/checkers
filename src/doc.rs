@@ -155,7 +155,7 @@ fn decl_line(text: &str, d: &Decl, line: usize, from: Option<&str>) -> Option<St
                 string_or_null(crate::doc_comment(text, start)),
             ));
         }
-        DeclKind::Check { .. } | DeclKind::Instance { .. } => return None,
+        DeclKind::Instance { .. } => return None,
         DeclKind::Class { name, members, .. } => {
             let items = members
                 .iter()
@@ -261,7 +261,7 @@ pub fn lines(text: &str, module: &Module, fallback_name: &str, sibling: &dyn Fn(
             | DeclKind::Record { name, .. }
             | DeclKind::Const { name, .. }
             | DeclKind::Class { name, .. } => &name.name,
-            DeclKind::Check { .. } | DeclKind::Instance { .. } => continue,
+            DeclKind::Instance { .. } => continue,
         };
         out.push(format!(r#"{{"kind":"private","name":{}}}"#, json::string(name)));
     }
@@ -313,7 +313,7 @@ fn decl_name(d: &Decl) -> Option<&str> {
         | DeclKind::Record { name: n, .. }
         | DeclKind::Const { name: n, .. }
         | DeclKind::Class { name: n, .. } => Some(&n.name),
-        DeclKind::Check { .. } | DeclKind::Instance { .. } => None,
+        DeclKind::Instance { .. } => None,
     }
 }
 

@@ -30,7 +30,8 @@ fn total xs -> n : Size a, xs~List a, n~Int
 fn small b -> n : b~Bool, n~Int, n <= 1
     size b
 
-check size [True, False, True] == 2 and small True == 1
+lemma size_small
+    ensures size [True, False, True] == 2 and small True == 1
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do

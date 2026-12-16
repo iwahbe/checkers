@@ -10,5 +10,7 @@
   (match xs
       ([] -> [])
       ((:: x rs) -> (:: (f x) (map f rs)))))
-(check (== '\"' 34))
-(check (== (++ "'" "s") "'s"))
+(lemma holds ()
+  (ensures (== '\"' 34)))
+(lemma holds_holds ()
+  (ensures (== (++ "'" "s") "'s")))

@@ -44,13 +44,17 @@ fn find name lo hi -> r : name~String, lo~Nat, hi~Nat, lo <= hi, hi <= len ENTIT
     else
         None
 
-check escape "<a href=\"x\">&</a>" == "&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;"
-check entity "amp" == Some "&" and entity "ngE" == Some "≧\u{338}" and entity "AMP" == Some "&"
-check entity "bogus" == None and entity "amp;" == None and entity "" == None
+lemma escape_holds
+    ensures escape "<a href=\"x\">&</a>" == "&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;"
+lemma entity_some
+    ensures entity "amp" == Some "&" and entity "ngE" == Some "≧\u{338}" and entity "AMP" == Some "&"
+lemma entity_none
+    ensures entity "bogus" == None and entity "amp;" == None and entity "" == None
 
 # Every name in the table is found, with its characters: the table is in
 # the order `find` searches it by.
-check all found ENTITIES
+lemma all_found_entities
+    ensures all found ENTITIES
 
 fn found e -> r : e~(String, String), r~Bool
     match e

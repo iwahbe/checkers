@@ -13,5 +13,7 @@ instance Seq Ints
             []        -> None
             x :: rest -> Some (x, Ints rest)
 
-check Seq.len (Ints [1, 1, 3]) == 3
-check Seq.len (Ints []) == 0
+lemma seq_len_ints
+    ensures Seq.len (Ints [1, 1, 3]) == 3
+lemma seq_len_ints_2
+    ensures Seq.len (Ints []) == 0

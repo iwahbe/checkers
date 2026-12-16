@@ -24,7 +24,8 @@ instance ByType Int
     fn by_type a
         0
 
-check by_type Int == 0
+lemma by_type_int
+    ensures by_type Int == 0
 
 # The instance gives the member anyway: nothing more is reported.
 instance ByParam Int

@@ -8,11 +8,16 @@ import std.io (Io)
 import std.terminal
 import std.string (debug)
 
-check Seq.len "€x" == 2
-check len "€x" == 2
-check len "€x".bytes == 4
-check Seq.len [1, 2, 3] == 3
-check Seq.len b"ab" == 2
+lemma seq_len_2
+    ensures Seq.len "€x" == 2
+lemma len_holds
+    ensures len "€x" == 2
+lemma len_bytes
+    ensures len "€x".bytes == 4
+lemma seq_len_3
+    ensures Seq.len [1, 2, 3] == 3
+lemma seq_len_4
+    ensures Seq.len b"ab" == 2
 
 fn letters s -> r : s~String, r~Nat
     Seq.len s

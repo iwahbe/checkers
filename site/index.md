@@ -11,7 +11,8 @@ fn skip_spaces src i -> j : src~Bytes, i~Nat, i <= len src, j~Nat, i <= j, j <= 
     decreasing len src - i
     if i < len src and src[i] == ' ' then skip_spaces src (i + 1) else i
 
-check skip_spaces b"  x" 0 == 2
+lemma skip_spaces_holds
+    ensures skip_spaces b"  x" 0 == 2
 ```
 
 A function's signature is a list of constraints: its types (`src~Bytes`) and what must hold of its arguments and its result (`i <= len src`, `j <= len src`). The compiler turns each index, each call and each `decreasing` measure into a proof obligation and hands it to the Z3 theorem prover; a program with an obligation it can't prove doesn't compile, and the error shows a counterexample.
@@ -22,7 +23,7 @@ A function's signature is a list of constraints: its types (`src~Bytes`) and wha
 - **Dependent types**, written as constraints: types can mention values (`Parsed Json src i`), and a function's result type can depend on its arguments.
 - **Effects as actions, through capabilities.** Every function is a mathematical function: reading a file gives an action (`Io Bytes`) that only the runtime runs, joined to others in `do` blocks. Building it takes an `Fs`; code without one can't touch the file system. Open files and child processes are linear: forgetting to close one is a compile error.
 - **Concurrency without data races or deadlocks.** Values shared between threads live in cowns; behaviours (`when`) that name a cown run one at a time, in order. Futures (`future.fork`, `future.join`) and `par` add parallelism.
-- **Native code.** Programs compile to machine code with Cranelift, with reference counting and in-place reuse; `check` declarations and compile-time code run natively too.
+- **Native code.** Programs compile to machine code with Cranelift, with reference counting and in-place reuse; lemmas with no parameters and compile-time code run natively too.
 - **Tools.** `checkers fmt`, a language server (hover, go to definition, references, highlighting, diagnostics as you type), packages from git, and this site's documentation generator.
 
 ## Start

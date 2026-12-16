@@ -15,10 +15,14 @@ fn one x -> r : x~Int, r~Int
     let g = \q -> 1
     g x
 
-check (\(a, b) -> a + b) (1, 2) == 3
-check sum (2, 3) == 5
-check first (4, 5) == 4
-check one 9 == 1
+lemma holds
+    ensures (\(a, b) -> a + b) (1, 2) == 3
+lemma sum_holds
+    ensures sum (2, 3) == 5
+lemma first_holds
+    ensures first (4, 5) == 4
+lemma one_holds
+    ensures one 9 == 1
 
 fn later x -> r : x~Int, r~Int
     let g = \z ->
@@ -27,4 +31,5 @@ fn later x -> r : x~Int, r~Int
     let x = x + 1
     g x
 
-check later 1 == 6
+lemma later_holds
+    ensures later 1 == 6

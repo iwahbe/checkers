@@ -6,7 +6,8 @@ module class_qualified_before_proved
 
 let FIVE = Make.make 5 + 0
 
-check Make.make 5 == 5
+lemma make_holds
+    ensures Make.make 5 == 5
 
 type Small = n~Int, n < Make.make 9
 

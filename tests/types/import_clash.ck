@@ -13,7 +13,11 @@ import import_clash.b (w, Round)
 fn z -> n : n~Nat
     3
 
-check x == 1
-check y == 1
-check w == 1
-check z == 3
+lemma holds
+    ensures x == 1
+lemma holds_holds
+    ensures y == 1
+lemma holds_2
+    ensures w == 1
+lemma holds_3
+    ensures z == 3

@@ -31,4 +31,5 @@ instance Step Int
 partial fn allowed n -> r : n~Int, r~Int
     loop.down n
 
-check loop.down 1 == 0
+lemma loop_down
+    ensures loop.down 1 == 0

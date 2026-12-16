@@ -75,11 +75,16 @@ fn boxed n -> r : n~Int, r~Box Int
 fn around n -> r : n~Int, r~List Int
     [n - 1, n + 1]
 
-check bind (Some 8) half == Some 4
-check bind [1, 2] around == [0, 2, 1, 3]
-check map_m half [2, 4] == Some [1, 2]
-check map_m even [2, 3] == Bad "odd"
-check map_m boxed [1, 2] == Box [10, 20]
+lemma bind_some_half
+    ensures bind (Some 8) half == Some 4
+lemma bind_around
+    ensures bind [1, 2] around == [0, 2, 1, 3]
+lemma map_m_half_some
+    ensures map_m half [2, 4] == Some [1, 2]
+lemma map_m_even_bad
+    ensures map_m even [2, 3] == Bad "odd"
+lemma map_m_boxed_box
+    ensures map_m boxed [1, 2] == Box [10, 20]
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do

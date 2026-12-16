@@ -34,11 +34,16 @@ fn by_number n -> r : n~Int, r~Int
     let f = \p -> p + p
     f n
 
-check (by_add (V 2)).x == 4
-check by_ord (V 1) (V 2)
-check not (by_ord (V 2) (V 2))
-check (by_neg (V 2)).x == -2
-check by_number 3 == 6
+lemma by_add_holds
+    ensures (by_add (V 2)).x == 4
+lemma by_ord_holds
+    ensures by_ord (V 1) (V 2)
+lemma by_ord_2
+    ensures not (by_ord (V 2) (V 2))
+lemma by_neg_holds
+    ensures (by_neg (V 2)).x == -2
+lemma by_number_holds
+    ensures by_number 3 == 6
 
 fn no_instance v -> r : v~V, r~V
     let f = \p -> p * p

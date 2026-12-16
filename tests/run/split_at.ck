@@ -22,24 +22,42 @@ instance Seq Ints
             []        -> None
             x :: rest -> Some (x, Ints rest)
 
-check split_at 2 [1, 2, 3] == ([1, 2], [3])
-check split_at 2 [1, 2] == ([1, 2], [])
-check split_at 0 [1, 2] == ([], [1, 2])
-check split_at 1 "€x" == ("€", "x")
-check split_at 2 b"abc" == (b"ab", b"c")
-check split_at 1 (View "abc" 2) == (View "abc" 1, View "bc" 1)
-check split_at 1 (Ints [7, 8]) == (View (Ints [7, 8]) 1, Ints [8])
-check take 2 "abc" == "ab"
-check drop 2 "abc" == "c"
-check at_least 2 [1, 2]
-check not (at_least 3 [1, 2])
-check at_least 1 (View "abc" 1)
-check not (at_least 2 (View "abc" 1))
-check not (at_least 3 (Ints [7, 8]))
-check split_while (\c -> c != c' ') "ab cd" == ("ab", " cd")
-check take_while (\x -> x > 0) [1, 2, 0, 3] == [1, 2]
-check drop_while (\x -> x > 0) [1, 2, 0, 3] == [0, 3]
-check take_while (\x -> x > 0) [1, 2] == [1, 2]
+lemma split_at_holds
+    ensures split_at 2 [1, 2, 3] == ([1, 2], [3])
+lemma split_at_2
+    ensures split_at 2 [1, 2] == ([1, 2], [])
+lemma split_at_3
+    ensures split_at 0 [1, 2] == ([], [1, 2])
+lemma split_at_4
+    ensures split_at 1 "€x" == ("€", "x")
+lemma split_at_5
+    ensures split_at 2 b"abc" == (b"ab", b"c")
+lemma split_at_view
+    ensures split_at 1 (View "abc" 2) == (View "abc" 1, View "bc" 1)
+lemma split_at_ints_view
+    ensures split_at 1 (Ints [7, 8]) == (View (Ints [7, 8]) 1, Ints [8])
+lemma take_holds
+    ensures take 2 "abc" == "ab"
+lemma drop_holds
+    ensures drop 2 "abc" == "c"
+lemma at_least_holds
+    ensures at_least 2 [1, 2]
+lemma at_least_2
+    ensures not (at_least 3 [1, 2])
+lemma at_least_view
+    ensures at_least 1 (View "abc" 1)
+lemma at_least_view_2
+    ensures not (at_least 2 (View "abc" 1))
+lemma at_least_ints
+    ensures not (at_least 3 (Ints [7, 8]))
+lemma split_while_holds
+    ensures split_while (\c -> c != c' ') "ab cd" == ("ab", " cd")
+lemma take_while_holds
+    ensures take_while (\x -> x > 0) [1, 2, 0, 3] == [1, 2]
+lemma drop_while_holds
+    ensures drop_while (\x -> x > 0) [1, 2, 0, 3] == [0, 3]
+lemma take_while_2
+    ensures take_while (\x -> x > 0) [1, 2] == [1, 2]
 
 # The first three, or all of them if there are fewer.
 fn first_three xs -> r : Seq s, xs~s, r~Seq.Piece s

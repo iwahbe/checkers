@@ -39,4 +39,5 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         terminal.print_line (shown [Some Small, Some (Big 4)]) t
         pure Success
 
-check shown (Some (Secret 1)) == "Some (Secret <hidden>)"
+lemma shown_some_secret
+    ensures shown (Some (Secret 1)) == "Some (Secret <hidden>)"

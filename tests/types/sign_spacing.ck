@@ -29,11 +29,19 @@ fn describe n -> s : n~Int, s~String
 fn subtract x -> y : x~Int, y~Int
     x -1
 
-check abs -3 == 3
-check sign (-5) == -1
-check [1, -2] == [1, 0 - 2]
-check 2 * -1 == -2
-check 3 - -1 == 4
-check 5 - 1 == 4
-check total 5 3 == 2
-check describe -1 == "minus one"
+lemma abs_holds
+    ensures abs -3 == 3
+lemma sign_holds
+    ensures sign (-5) == -1
+lemma holds
+    ensures [1, -2] == [1, 0 - 2]
+lemma holds_holds
+    ensures 2 * -1 == -2
+lemma holds_2
+    ensures 3 - -1 == 4
+lemma holds_3
+    ensures 5 - 1 == 4
+lemma total_holds
+    ensures total 5 3 == 2
+lemma describe_holds
+    ensures describe -1 == "minus one"

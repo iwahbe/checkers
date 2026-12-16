@@ -6,7 +6,11 @@ import std.collection.array
 import std.collection.list
 import std.string
 
-check string.join ", " ["a", "b", "c"] == "a, b, c"
-check string.join ", " (array.from ["a", "b"]) == "a, b"
-check string.join "/" (split (\c -> c == c' ') "x y") == "x/y"
-check string.join "-" (array.from (the (List String) [])) == ""
+lemma string_join
+    ensures string.join ", " ["a", "b", "c"] == "a, b, c"
+lemma string_join_array
+    ensures string.join ", " (array.from ["a", "b"]) == "a, b"
+lemma string_join_split
+    ensures string.join "/" (split (\c -> c == c' ') "x y") == "x/y"
+lemma string_join_array_from
+    ensures string.join "-" (array.from (the (List String) [])) == ""

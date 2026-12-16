@@ -5,6 +5,9 @@ module import_prelude
 import std.time (Unit)
 import import_prelude.a (size, not)
 
-check the Unit Seconds == Seconds
-check size == 7
-check not 2 == 3
+lemma the_unit_seconds
+    ensures the Unit Seconds == Seconds
+lemma size_holds
+    ensures size == 7
+lemma holds
+    ensures not 2 == 3

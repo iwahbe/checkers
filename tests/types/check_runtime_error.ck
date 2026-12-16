@@ -8,6 +8,9 @@ module check_runtime_error
 fn steps n -> r : n~Nat, r~Nat
     n - 3
 
-check steps 2 == 0
-check steps 5 == 2
-check steps 7 == 5
+lemma steps_holds
+    ensures steps 2 == 0
+lemma steps_2
+    ensures steps 5 == 2
+lemma steps_3
+    ensures steps 7 == 5

@@ -12,4 +12,5 @@ fn unproven x -> r : x~Nat, r~Nat, r > 5
 fn proven x -> r : x~Nat, r~Nat
     x
 
-check proven 1 == 2
+lemma proven_holds
+    ensures proven 1 == 2

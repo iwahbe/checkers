@@ -13,12 +13,18 @@ import reexport.circle (area)
 import reexport.all (Circle)
 import reexport.everything
 
-check area (Circle 2) == 12
-check shapes.area (shapes.Circle 1) == 3
-check twice 2 == shapes.twice 2
-check side Unit + side (Side 4) == 5
-check Shape.sides (Circle 1) == 0
-check everything.side (everything.Side 2) == (everything.Corner 2).at
+lemma area_circle
+    ensures area (Circle 2) == 12
+lemma shapes_area_circle
+    ensures shapes.area (shapes.Circle 1) == 3
+lemma twice_shapes
+    ensures twice 2 == shapes.twice 2
+lemma side_unit
+    ensures side Unit + side (Side 4) == 5
+lemma shape_sides_circle
+    ensures Shape.sides (Circle 1) == 0
+lemma everything_side_corner
+    ensures everything.side (everything.Side 2) == (everything.Corner 2).at
 
 lemma sealed_post c : c~Circle
     ensures area c == 3 * c.r * c.r

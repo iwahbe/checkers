@@ -76,4 +76,5 @@ fn hidden x -> y : x~Int, y~Int
 internal fn shared x -> y : x~Int, y~Int
     x
 
-check down 3 == 0
+lemma down_holds
+    ensures down 3 == 0

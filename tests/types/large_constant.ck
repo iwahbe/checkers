@@ -15,12 +15,15 @@ fn find k lo hi -> r : k~Nat, lo~Nat, hi~Nat, lo <= hi, hi <= len PAIRS, r~Optio
     else
         None
 
-check find 7 0 (len PAIRS) == Some 14
-check find 9999 0 (len PAIRS) == None
+lemma find_len_pairs
+    ensures find 7 0 (len PAIRS) == Some 14
+lemma find_len_pairs_none
+    ensures find 9999 0 (len PAIRS) == None
 
 # Its length and its elements are known.
-lemma size
+# (Its parameter makes the prover decide it: a lemma without one is run.)
+lemma size n : n~Nat
     ensures len PAIRS == 600
 
-lemma tenth
+lemma tenth n : n~Nat
     ensures PAIRS[10] == (10, 20)

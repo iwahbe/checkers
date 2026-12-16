@@ -10,4 +10,5 @@ type small = n~Nat, n < 10
 fn bigger x -> r : x~Nat, r~Nat, r > 5
     x + helper.one
 
-check bigger 1 == 2
+lemma bigger_holds
+    ensures bigger 1 == 2

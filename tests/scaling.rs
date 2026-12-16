@@ -6,10 +6,11 @@
 use std::path::Path;
 use std::process::Command;
 
-/// The types and checks phases' time, in milliseconds, for `check <expr> == n`.
+/// The types and checks phases' time, in milliseconds, for a closed lemma
+/// `ensures <expr> == n`.
 fn check_time(dir: &Path, name: &str, term: &str, op: &str, n: usize, wrap: fn(String) -> String) -> f64 {
     let chain = vec![term; n].join(&format!(" {op} "));
-    source_time(dir, name, &format!("module {name}\n\ncheck {} == {n}\n", wrap(chain)))
+    source_time(dir, name, &format!("module {name}\n\nlemma chain_sums\n    ensures {} == {n}\n", wrap(chain)))
 }
 
 /// The types and checks phases' time, in milliseconds, for module `name`.
@@ -117,7 +118,7 @@ fn reading_a_field_of_a_call_does_not_run_it() {
 #[cfg(target_os = "linux")]
 fn check_peak_heap(dir: &Path, name: &str, n: usize) -> u64 {
     let chain = vec!["x"; n].join(" + ");
-    source_usage(dir, name, &format!("module {name}\n\nfn f x -> r : x~Int, r~Int\n    {chain}\n\ncheck f 1 == {n}\n")).1
+    source_usage(dir, name, &format!("module {name}\n\nfn f x -> r : x~Int, r~Int\n    {chain}\n\nlemma chain_sums\n    ensures f 1 == {n}\n")).1
 }
 
 /// The types and checks phases' time, in milliseconds, and the peak heap,

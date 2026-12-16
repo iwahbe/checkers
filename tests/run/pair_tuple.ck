@@ -40,9 +40,15 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         terminal.print_line (debug (list.map (Pair n) [True, False])) t
         pure Success
 
-check Pair 1 (Pair 2 3) == (1, 2, 3)
-check (1, (2, 3)) == (1, 2, 3)
-check rest (1, True, "a") == (True, "a")
-check over (\x -> x * 2) (Pair "k" 4) == ("k", 8)
-check by_fields (1, 2, 3) == by_pattern (1, 2, 3)
-check debug (Pair 1 (Pair 2 3)) == "(1, 2, 3)"
+lemma pair
+    ensures Pair 1 (Pair 2 3) == (1, 2, 3)
+lemma holds
+    ensures (1, (2, 3)) == (1, 2, 3)
+lemma rest_holds
+    ensures rest (1, True, "a") == (True, "a")
+lemma over_pair
+    ensures over (\x -> x * 2) (Pair "k" 4) == ("k", 8)
+lemma by_fields_by_pattern
+    ensures by_fields (1, 2, 3) == by_pattern (1, 2, 3)
+lemma debug_pair
+    ensures debug (Pair 1 (Pair 2 3)) == "(1, 2, 3)"

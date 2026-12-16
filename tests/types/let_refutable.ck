@@ -22,5 +22,7 @@ fn careless l -> x : l~List Int, x~Int
     let x :: _ = l
     x
 
-check first [1, 2] == 1
-check second (Some (1, 2)) == 2
+lemma first_holds
+    ensures first [1, 2] == 1
+lemma second_some
+    ensures second (Some (1, 2)) == 2

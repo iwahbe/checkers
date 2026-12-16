@@ -19,5 +19,7 @@ fn pieces xs -> r : Seq s, xs~s, at_least 3 xs, r~Bool, r
     let (piece, rest) = split_at 2 xs
     Seq.len piece == 2 and Seq.len rest + 2 == Seq.len xs
 
-check two_of_list [1, 2, 3] == [1, 2]
-check two_of_string "a€b" == "a€"
+lemma two_of_list_holds
+    ensures two_of_list [1, 2, 3] == [1, 2]
+lemma two_of_string_holds
+    ensures two_of_string "a€b" == "a€"

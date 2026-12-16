@@ -1,8 +1,8 @@
-error[E0260]: this `check` is false
-  --> check_false_debug_clauses.ck:19:7
+error[E0260]: lemma `shown_box` is false
+  --> check_false_debug_clauses.ck:20:13
    |
-19 | check shown [Box 3] == "[<4>]"
-   |       ^^^^^^^^^^^^^^^^^^^^^^^^ evaluates to `False`
+20 |     ensures shown [Box 3] == "[<4>]"
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^ evaluates to `False`
    = note: left side:  `"[<3>]"`
    = note: right side: `"[<4>]"`
 

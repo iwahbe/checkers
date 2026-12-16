@@ -54,7 +54,8 @@ instance Packed (List a)
 fn boxed x -> s : x~a, s~String
     describe (Box x)
 
-check size [[True], [False, True]] == 2 and describe (Box 3) == "Box 3"
+lemma size_describe_box
+    ensures size [[True], [False, True]] == 2 and describe (Box 3) == "Box 3"
 
 fn bools xs -> n : xs~List (List Bool), n~Int
     size xs

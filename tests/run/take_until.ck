@@ -8,10 +8,17 @@ import std.io (Io)
 import std.terminal
 import std.string (debug)
 
-check take_until (\x -> x == 0) [1, 2, 0, 3] == [1, 2]
-check take_until (\x -> x == 0) [1, 2] == [1, 2]
-check take_until (\x -> x == 0) [0, 1] == []
-check take_until (\c -> c == c' ') "ab cd" == "ab"
+fn is_zero x -> r : x~Int, r~Bool
+    x == 0
+
+lemma take_until_holds
+    ensures take_until is_zero [1, 2, 0, 3] == [1, 2]
+lemma take_until_2
+    ensures take_until is_zero [1, 2] == [1, 2]
+lemma take_until_3
+    ensures take_until is_zero [0, 1] == []
+lemma take_until_4
+    ensures take_until (\c -> c == c' ') "ab cd" == "ab"
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do

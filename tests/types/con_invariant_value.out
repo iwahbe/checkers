@@ -41,4 +41,17 @@ error[E0450]: cannot prove that `Mk 5` can be called here
    = note: counterexample: xs = [0], hi = 0
    = help: pass a function that accepts every `(x~Int, contains xs x)`
 
-con_invariant_value.ck: 5 errors, 0 warnings
+error[E0260]: lemma `absurd` is false
+  --> con_invariant_value.ck:45:13
+   |
+45 |     ensures False
+   |             ^^^^^ evaluates to `False`
+
+warning[W026]: this proof is never used: lemma `absurd` is decided by running it
+  --> con_invariant_value.ck:47:9
+   |
+47 |         have ordered by_let
+   |         ^^^^^^^^^^^^^^^^^^^ never used
+   = help: remove the proof
+
+con_invariant_value.ck: 6 errors, 1 warning

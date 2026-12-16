@@ -11,4 +11,5 @@ fn first p -> r : p~Packed s, r~Option U8
         []     -> None
         x :: _ -> Some x
 
-check first (Packed [1, 2]) == Some 1
+lemma first_packed_some
+    ensures first (Packed [1, 2]) == Some 1

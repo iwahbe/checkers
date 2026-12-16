@@ -25,6 +25,9 @@ fn by_let b -> r : b~Box, r~Int
     let n = pos b (-5)
     n + 1
 
-check direct (Box 0) == -5
-check by_value (Box 0) == -5
-check by_let (Box 0) == -4
+lemma direct_box
+    ensures direct (Box 0) == -5
+lemma by_value_box
+    ensures by_value (Box 0) == -5
+lemma by_let_box
+    ensures by_let (Box 0) == -4

@@ -1,3 +1,10 @@
+warning[W026]: this proof is never used: lemma `half_eight` is decided by running it
+  --> reflect_domain.ck:15:9
+   |
+15 |         auto
+   |         ^^^^ never used
+   = help: remove the proof
+
 error[E0450]: cannot prove `r > 0`, the postcondition of `bad`
   --> reflect_domain.ck:19:31
    |
@@ -17,4 +24,4 @@ error[E0450]: cannot prove `x >= 1`, required to call `half`
    = note: counterexample: n = 0
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
-reflect_domain.ck: 2 errors, 0 warnings
+reflect_domain.ck: 2 errors, 1 warning

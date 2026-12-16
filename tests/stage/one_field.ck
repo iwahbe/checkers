@@ -24,4 +24,5 @@ fn reached x -> d : x~Int, d~Meters
 fn origin x -> d : x~Int, d~(Meters, Int)
     (far 0, x)
 
-check doubled 2 == 12 and reached 1 == Meters 11 and origin 4 == (Meters 1, 4)
+lemma doubled_reached_meters
+    ensures doubled 2 == 12 and reached 1 == Meters 11 and origin 4 == (Meters 1, 4)

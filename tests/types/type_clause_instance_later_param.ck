@@ -51,8 +51,13 @@ instance Measure Bool
     fn measure k x b
         if x then k + 1 else k
 
-check Count.twice 2 (Box [1, 2, 3]) == 6
-check Seq.at_least 0 (Box [1])
-check Weigh.scaled 2 3 (Pair 1 2) == 6
-check Weigh.written 2 3 (Pair 1 2) == 5
-check Measure.measure 1 True (Box [True]) == 2
+lemma count_twice_box
+    ensures Count.twice 2 (Box [1, 2, 3]) == 6
+lemma seq_at_least_box
+    ensures Seq.at_least 0 (Box [1])
+lemma weigh_scaled_pair
+    ensures Weigh.scaled 2 3 (Pair 1 2) == 6
+lemma weigh_written_pair
+    ensures Weigh.written 2 3 (Pair 1 2) == 5
+lemma measure_box
+    ensures Measure.measure 1 True (Box [True]) == 2

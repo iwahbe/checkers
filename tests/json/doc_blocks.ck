@@ -2,7 +2,8 @@
 #
 # ```
 # #! import std.collection.list
-# check len [1] == 1
+# lemma len_holds
+#     ensures len [1] == 1
 # ```
 module doc_blocks
 

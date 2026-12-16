@@ -13,6 +13,9 @@ instance Size (a, b) : Size b
         let (_, rest) = p
         1 + Size.size rest
 
-check size (1, (2, 3)) == 3
-check size (1, 2, 3) == 3
-check size (1, 2, 3, 4) == 4
+lemma size_holds
+    ensures size (1, (2, 3)) == 3
+lemma size_2
+    ensures size (1, 2, 3) == 3
+lemma size_3
+    ensures size (1, 2, 3, 4) == 4

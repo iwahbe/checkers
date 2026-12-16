@@ -5,5 +5,6 @@ dependency's modules, and its own modules that do.
 
 ```
 #! import main
-check main.four == 4
+lemma four_is_four
+    ensures main.four == 4
 ```

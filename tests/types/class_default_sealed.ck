@@ -19,4 +19,5 @@ lemma by_sealed x : x~Len
 lemma by_transparent x : x~Len
     ensures triple x == 3 * x.n
 
-check double (Len 4) == 8
+lemma double_len
+    ensures double (Len 4) == 8

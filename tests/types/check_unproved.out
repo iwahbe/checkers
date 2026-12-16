@@ -8,33 +8,33 @@ error[E0450]: cannot prove that `by_measure` terminates: `n + 1 - 1` may not get
   = help: make sure the recursive call's arguments make the measure smaller, e.g. by checking a bound first
 
 error[E0301]: cannot show that `by_guess` terminates: no measure found that every recursive call makes smaller
-  --> check_unproved.ck:12:28
+  --> check_unproved.ck:13:28
    |
-12 |     if x > 100 then 0 else by_guess (x - 1) + 1
+13 |     if x > 100 then 0 else by_guess (x - 1) + 1
    |                            ^^^^^^^^^^^^^^^^ recursive call
    = note: measures tried, none shown smaller here: `x`, `(100 - x) + 1`, `(x, (100 - x) + 1)`, `((100 - x) + 1, x)`
    = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
 
 error[E0240]: this `match` does not cover `[]`
-  --> check_unproved.ck:24:5
+  --> check_unproved.ck:27:5
    |
-24 |     match xs
+27 |     match xs
    |     ^^^^^^^^ not exhaustive
    = note: counterexample: xs = []
    = help: add an arm `[] -> …`, or a catch-all `_ -> …`
 
 error[E0450]: cannot prove `xs != []`, required to call `head`
-  --> check_unproved.ck:34:7
+  --> check_unproved.ck:39:13
    |
-34 | check head [] == 0
-   |       ^^^^^^^ `head` requires `xs != []`
+39 |     ensures head [] == 0
+   |             ^^^^^^^ `head` requires `xs != []`
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
-error[E0260]: this `check` is false
-  --> check_unproved.ck:41:7
+error[E0260]: lemma `ends_holds` is false
+  --> check_unproved.ck:47:13
    |
-41 | check ends 3 == 1
-   |       ^^^^^^^^^^^ evaluates to `False`
+47 |     ensures ends 3 == 1
+   |             ^^^^^^^^^^^ evaluates to `False`
    = note: left side:  `0`
    = note: right side: `1`
 

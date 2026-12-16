@@ -227,7 +227,7 @@ fn modules_dir_for(std: bool) -> Option<std::path::PathBuf> {
 const MODULE_HEADER: &str = "checkers module 6";
 
 /// A module's key (`module_keys`), in two forms, each standing for
-/// exactly what the module's proofs and `check`s can depend on.
+/// exactly what the module's proofs and closed lemmas can depend on.
 #[derive(Clone, Debug)]
 pub struct ModuleKey {
     /// In this process: each text it covers by its number (`text_number`).

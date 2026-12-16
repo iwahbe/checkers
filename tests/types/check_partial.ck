@@ -6,6 +6,8 @@ import std.collection.list
 partial fn spin n -> r : n~Int, r~Int
     spin n
 
-check spin 0 == 0
+lemma spin_holds
+    ensures spin 0 == 0
 
-check list.map spin [1] == [0]
+lemma list_map_spin
+    ensures list.map spin [1] == [0]

@@ -56,8 +56,13 @@ fn by_get w -> r : Get a, w~a, r~Int
         Some n -> n
         None   -> 0
 
-check by_get (Box 0) == 1
-check first (Box 0) [7] == 7
-check call (Box 0) (\x -> x) == 1
-check gives (Box 0) (\x -> 0) == 0
-check pairs (Box 0) == (0, 3)
+lemma by_get_box
+    ensures by_get (Box 0) == 1
+lemma first_box
+    ensures first (Box 0) [7] == 7
+lemma call_box
+    ensures call (Box 0) (\x -> x) == 1
+lemma gives_box
+    ensures gives (Box 0) (\x -> 0) == 0
+lemma pairs_box
+    ensures pairs (Box 0) == (0, 3)

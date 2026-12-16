@@ -22,7 +22,8 @@ partial fn pong n -> r : n~Nat, r~Nat
 fn tested n -> r : n~Int, r~Int
     n + 1
 
-check tested 1 == 2
+lemma tested_holds
+    ensures tested 1 == 2
 
 # Used only in a postcondition: used.
 fn small n : n~Int

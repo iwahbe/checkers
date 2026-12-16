@@ -64,7 +64,11 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
                             terminal.eprint_line (describe src e) term
                             pure (Failure 1)
 
-check line_col b"[1,\n 2,]" 7 == (2, 4)
-check explain (DuplicateKey "a") == "the key \"a\" twice"
-check shown ']' == "']'"
-check shown 0x0A == "byte 10"
+lemma line_col_holds
+    ensures line_col b"[1,\n 2,]" 7 == (2, 4)
+lemma explain_duplicate_key
+    ensures explain (DuplicateKey "a") == "the key \"a\" twice"
+lemma shown_holds
+    ensures shown ']' == "']'"
+lemma shown_x0_a
+    ensures shown 0x0A == "byte 10"

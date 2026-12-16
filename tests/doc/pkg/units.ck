@@ -5,11 +5,13 @@ module pkg.units
 # `#!` lines are left out of the page, the Markdown one too:
 #
 #     #! import pkg.units (UNIT)
-#     check UNIT == 1
+#     lemma unit
+#         ensures UNIT == 1
 #
 # It needn't: a module's blocks import it (#650).
 #
-#     check UNIT + UNIT == 2
+#     lemma unit_holds
+#         ensures UNIT + UNIT == 2
 #
 # ```
 # #! import pkg.units (UNIT)

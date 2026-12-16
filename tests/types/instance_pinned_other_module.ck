@@ -13,7 +13,8 @@ instance Make Flag
     fn make n a
         Flag (n > 0)
 
-check (Make.make 3 Flag).on
+lemma make_flag_on
+    ensures (Make.make 3 Flag).on
 
 # Several parameters, a type and a clause.
 instance Parsable Flag s
@@ -24,5 +25,7 @@ instance Parsable Flag s
             []        -> Err ()
 
 # An instance declared in a third module.
-check (Make.make 3 Mark).on
-check not (Make.make 0 Mark).on
+lemma make_mark_on
+    ensures (Make.make 3 Mark).on
+lemma make_mark_on_2
+    ensures not (Make.make 0 Mark).on

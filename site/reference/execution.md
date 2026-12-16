@@ -25,10 +25,14 @@ Before a program runs, what is known when compiling is computed ([Staging](stagi
 ```checkers
 import std.string (format, display, debug, Hex, Digits, Quoted)
 
-check format"{1 + 2} is {"three"}" == "3 is three"
-check format"{255 | Hex, Digits 4}" == "0x00ff"
-check display "hi" [Quoted] == "\"hi\""
-check debug (Some "hi") == "Some \"hi\""
+lemma format_three
+    ensures format"{1 + 2} is {"three"}" == "3 is three"
+lemma format_holds
+    ensures format"{255 | Hex, Digits 4}" == "0x00ff"
+lemma display_quoted
+    ensures display "hi" [Quoted] == "\"hi\""
+lemma debug_some
+    ensures debug (Some "hi") == "Some \"hi\""
 ```
 
 `format` is a template's tag, not a function of a value: `format x` is a type error, whose help says to write `format"…{x}…"`. The standard library's instances of `Display`:
@@ -57,13 +61,17 @@ Where two options conflict, the later one wins. Containers (`List`, `Option`, tu
 ```checkers
 import std.string (debug)
 
-check debug (Some (Ok 1)) == "Some (Ok 1)"
-check debug (1, "a") == "(1, \"a\")"
-check debug "hi" == "\"hi\""
-check debug b"hi" == "b\"hi\""
+lemma debug_some_ok
+    ensures debug (Some (Ok 1)) == "Some (Ok 1)"
+lemma debug_holds
+    ensures debug (1, "a") == "(1, \"a\")"
+lemma debug_2
+    ensures debug "hi" == "\"hi\""
+lemma debug_3
+    ensures debug b"hi" == "b\"hi\""
 ```
 
-A failed `check` shows its values in this derived form, whatever a type's own `Debug` says, so that two different values never look the same there.
+A false lemma with no parameters shows its values in this derived form, whatever a type's own `Debug` says, so that two different values never look the same there.
 
 Values are shown as their type says at every level: in generic code, through a class's types, and in fields whose types are computed from other fields. A function that shows values of its type parameter, with `debug` or through a function that does, is given what it needs to know about that type when it is called. So the type must be known when the program is compiled: a type that depends on a value known only when the program runs, such as `x~(if b then U8 else Int)`, can't be given to it (E0293). `String`'s `debug` is written in Checkers, in `std.string`.
 

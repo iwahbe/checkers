@@ -28,12 +28,18 @@ fn name n -> s : n~Int, s~String
         1606938044258990275541962092341162602522202993782792835301376 -> "2^200"
         _                                                             -> "other"
 
-check value == pow 2 127
-check 0x8000_0000_0000_0000_0000_0000_0000_0000 == value
-check 1606938044258990275541962092341162602522202993782792835301376 == pow 2 200
-check 170141183460469231731687303715884105727 + 1 == value
-check -170141183460469231731687303715884105728 - 1 == -value - 1
-check value * value / value == value
+lemma value_pow
+    ensures value == pow 2 127
+lemma x8000_0000_0000_0000_0000_0000_0000_0000_value
+    ensures 0x8000_0000_0000_0000_0000_0000_0000_0000 == value
+lemma pow_holds
+    ensures 1606938044258990275541962092341162602522202993782792835301376 == pow 2 200
+lemma value_holds
+    ensures 170141183460469231731687303715884105727 + 1 == value
+lemma value_2
+    ensures -170141183460469231731687303715884105728 - 1 == -value - 1
+lemma value_3
+    ensures value * value / value == value
 
 fn line s term : s~String, term~Term
     terminal.print_line s term

@@ -15,15 +15,18 @@ instance Debug Meters
 let SHOWN = debug [Meters 1]
 let WIDTH = len SHOWN
 
-check SHOWN == "[m]"
-check WIDTH == 3
+lemma shown_holds
+    ensures SHOWN == "[m]"
+lemma width
+    ensures WIDTH == 3
 
-lemma shown_own
+# (Its parameter makes the prover decide it: a lemma without one is run.)
+lemma shown_own n : n~Nat
     ensures WIDTH == 3
     proof
         auto
 
-lemma shown_derived
+lemma shown_derived n : n~Nat
     ensures WIDTH == 10
     proof
         auto

@@ -52,8 +52,13 @@ fn pair -> e : e~(String, Int)
 fn twice x -> r : Wrapped a, x~a, r~(Wrapped.Items a, Wrapped.Items a)
     (wrap x, wrap x)
 
-check ints == [3, 3]
-check boxes == [Box "b"]
-check first == Some True
-check pair == ("a", 1)
-check twice 1 == ([1, 1], [1, 1])
+lemma ints_holds
+    ensures ints == [3, 3]
+lemma boxes_box
+    ensures boxes == [Box "b"]
+lemma first_some
+    ensures first == Some True
+lemma pair_holds
+    ensures pair == ("a", 1)
+lemma twice_holds
+    ensures twice 1 == ([1, 1], [1, 1])

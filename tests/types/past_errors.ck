@@ -25,9 +25,13 @@ fn unproven x -> r : x~Nat, r~Nat, r > 5
 fn uses_broken x -> r : x~Nat, r~Nat, r > 100
     broken x + mistyped x
 
-check broken 1 == 1
-check mistyped 1 == 1
+lemma broken_holds
+    ensures broken 1 == 1
+lemma mistyped_holds
+    ensures mistyped 1 == 1
 
 # Run as usual.
-check good 1 == 3
-check unproven 7 == 7
+lemma good_holds
+    ensures good 1 == 3
+lemma unproven_holds
+    ensures unproven 7 == 7

@@ -3,7 +3,7 @@
 A module's body is a sequence of declarations:
 
 ```text
-decl      ::= [ 'export' [ 'abstract' | 'transparent' ] ] decl_body | check | instance
+decl      ::= [ 'export' [ 'abstract' | 'transparent' ] ] decl_body | instance
 decl_body ::= fn | enum | record | alias | const | lemma | class
 ```
 
@@ -39,7 +39,8 @@ fn isqrt n -> r : n~Nat, r~Nat, r * r <= n, n < (r + 1) * (r + 1)
         let s = isqrt (n / 4) * 2
         if (s + 1) * (s + 1) <= n then s + 1 else s
 
-check isqrt 17 == 4
+lemma isqrt_holds
+    ensures isqrt 17 == 4
 ```
 
 Inside the body the preconditions are facts, and the body must make every postcondition true: each is an obligation ([Proofs](proofs.md)). At each call, the preconditions are obligations about the arguments, and the postconditions become facts about the result.
@@ -53,8 +54,10 @@ fn is_space b : b~U8
 fn add x y : x~Int, y~Int
     x + y
 
-check is_space ' '
-check add 1 2 == 3
+lemma is_space_holds
+    ensures is_space ' '
+lemma add_holds
+    ensures add 1 2 == 3
 ```
 
 A result type that isn't written is one type for every call: it may be a type parameter, but it can't depend on the arguments' values. A result type that does is written.
@@ -88,7 +91,8 @@ fn area s -> a : s~Shape, a~Nat
         Rect w h -> w * h
         Empty    -> 0
 
-check area (Rect 2 3) == 6
+lemma area_rect
+    ensures area (Rect 2 3) == 6
 ```
 
 A constructor's fields are named and given types in its constraint list; every field needs a type (E0352). A constructor is applied to its fields in order, like a function (`Rect 2 3`), and is a function value when partly applied. Values are taken apart with `match` ([Patterns](patterns.md)).
@@ -105,7 +109,8 @@ fn size t -> n : t~Tree a, n~Nat
         Leaf         -> 0
         Node l _ r   -> size l + 1 + size r
 
-check size (Node Leaf 'x' (Node Leaf 'y' Leaf)) == 2
+lemma size_node_leaf
+    ensures size (Node Leaf 'x' (Node Leaf 'y' Leaf)) == 2
 ```
 
 **Invariants.** A predicate in a constructor's constraint list is part of the type: building the value is an obligation that it holds, and matching on the value gives it as a fact.
@@ -150,7 +155,8 @@ record Interval
 fn length i -> n : i~Interval, n~Nat
     i.hi - i.lo
 
-check length (Interval 2 5) == 3
+lemma length_interval
+    ensures length (Interval 2 5) == 3
 ```
 
 A record is built by applying its name to the fields in order (`Interval 2 5`). A field is read with a glued `.` (`i.hi`) and the fields are taken apart with a record pattern ([Patterns](patterns.md#record-patterns)). Each field's line may add predicates after its type, which are invariants as for an enum's constructor; a predicate may mention the fields before it. A field declared `ghost` exists only for specifications: it is erased when the program runs ([Types](types.md#ghost)).
@@ -200,22 +206,18 @@ A top-level `let` names a value computed once. Its name is a `Uname`, convention
 let ORIGIN = (0, 0)
 let PRIMES = [2, 3, 5, 7, 11]
 
-check PRIMES != []
+lemma primes
+    ensures PRIMES != []
 ```
 
-## `check`
+## Facts checked by running them
 
-```text
-check ::= 'check' expr NL
-```
+A lemma with no parameters is a fact about values the compiler knows, so it is decided by running it when the module is compiled, not by the prover ([Proofs](proofs.md#lemmas-with-no-parameters)):
 
-A `check` is a test that runs when the module is compiled: the expression, a `Bool`, is evaluated, and the program doesn't compile if it is `False` (E0260) or stops with a run-time error (E0261). A `check` gets no capabilities and runs no action, so it can't have effects.
-
-```checkers,compile_fail,E0260
+```checkers
 fn double x -> y : x~Int, y~Int
     x + x
 
-check double 2 == 5
+lemma doubles_two
+    ensures double 2 == 4
 ```
-
-When a `check` fails, the error shows the two sides of a comparison.

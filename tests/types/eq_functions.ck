@@ -30,7 +30,9 @@ fn in_tuple f : f~(Nat -> Nat)
 fn in_record h : h~Handler
     h == Handler "inc" inc
 
-check inc == inc
+# A lemma's statement may: the prover compares functions.
+lemma inc_is_inc
+    ensures inc == inc
 
 # Allowed: values that contain no function, and specifications, which are
 # never compiled.

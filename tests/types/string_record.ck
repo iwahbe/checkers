@@ -20,4 +20,5 @@ fn checked b -> r : b~Bytes, r~Option String
 fn unchecked b -> r : b~Bytes, r~String
     String b                                    # error E0450
 
-check checked b"\xFF" == None and checked b"ok" == Some "ok" and rebuilt "é" == "é"
+lemma checked_none_some
+    ensures checked b"\xFF" == None and checked b"ok" == Some "ok" and rebuilt "é" == "é"

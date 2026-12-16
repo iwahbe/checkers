@@ -204,8 +204,10 @@ lemma array_count_rest xs x i : Eq a, xs~Array a, x~a, i~Nat, i < builtin_len xs
 internal fn array_slice xs i j -> r : xs~Array a, i~Nat, j~Nat, i <= j, j <= builtin_len xs, r~Array a, builtin_len r == j - i
     __builtin
 
-check array_rest b"abc" == b"bc"
-check array_slice b"abc" 1 2 == b"b"
+lemma array_rest_holds
+    ensures array_rest b"abc" == b"bc"
+lemma array_slice_holds
+    ensures array_slice b"abc" 1 2 == b"b"
 
 # The elements of any sequence (a list, an array, a string, a set), in
 # order, as an array: `from [1, 2]`, `from "ab"`. Each is written in place
@@ -565,27 +567,51 @@ export fn sort_by le xs -> r : le~(a -> a -> Bool), xs~Array a,
     have list_from_from s
     from s
 
-check list.from (from [3, 1, 2]) == [3, 1, 2]
-check list.from (sort (from [3, 1, 2])) == [1, 2, 3]
-check list.from (sort_by (\x y -> x >= y) (from [1, 3, 2])) == [3, 2, 1]
-check len (repeat 4 7) == 4
-check list.from (set (from [1, 2, 3]) 1 9) == [1, 9, 3]
-check list.from (slice (from [1, 2, 3, 4]) 1 3) == [2, 3]
-check list.from (concat [from [1, 2], from [], from [3]]) == [1, 2, 3]
-check list.from (reverse (from [1, 2, 3])) == [3, 2, 1]
-check list.from (map (\x -> x * 2) (from [1, 2, 3])) == [2, 4, 6]
-check list.from (init 4 (\i -> i * i)) == [0, 1, 4, 9]
-check len (init 0 (\i -> i)) == 0
-check all (\x -> x > 0) (from [1, 2, 3]) and not (all (\x -> x > 1) (from [1, 2, 3]))
-check contains (from [1, 2, 3]) 2 and not (contains (from [1, 2, 3]) 5)
-check count (from [1, 2, 1]) 1 == 2
-check from [104, 105] == b"hi"
-check list.from (slice (from [1, 2, 3] ++ from [4, 5] ++ from [6]) 3 5) == [4, 5]
-check (slice (from [1, 2, 3, 4]) 1 3)[1] == (from [1, 2, 3, 4])[2]
-check list.from (concat [from [1, 2], from [3]]) == list.from (from [1, 2] ++ concat [from [3]])
-check list.from (from [1, 2] ++ concat []) == [1, 2]
-check (repeat 3 7)[0] == 7 and (repeat 3 7)[2] == 7
-check (init 4 (\i -> i * i))[0] == 0 and (init 4 (\i -> i * i))[3] == 9
-check (reverse (from [1, 2, 3]))[0] == 3 and (reverse (from [1, 2, 3]))[2] == 1
-check (from [7, 8, 9])[0] == 7 and (from [7, 8, 9])[2] == (from [8, 9])[1]
-check (from [300, 70000])[1] == (from [70000])[0] and (from [-1, 2])[0] == -1
+lemma list_from
+    ensures list.from (from [3, 1, 2]) == [3, 1, 2]
+lemma list_from_sort
+    ensures list.from (sort (from [3, 1, 2])) == [1, 2, 3]
+lemma list_from_sort_by
+    ensures list.from (sort_by (\x y -> x >= y) (from [1, 3, 2])) == [3, 2, 1]
+lemma len_repeat
+    ensures len (repeat 4 7) == 4
+lemma list_from_set
+    ensures list.from (set (from [1, 2, 3]) 1 9) == [1, 9, 3]
+lemma list_from_slice
+    ensures list.from (slice (from [1, 2, 3, 4]) 1 3) == [2, 3]
+lemma list_from_concat
+    ensures list.from (concat [from [1, 2], from [], from [3]]) == [1, 2, 3]
+lemma list_from_reverse
+    ensures list.from (reverse (from [1, 2, 3])) == [3, 2, 1]
+lemma list_from_map_2
+    ensures list.from (map (\x -> x * 2) (from [1, 2, 3])) == [2, 4, 6]
+lemma list_from_init
+    ensures list.from (init 4 (\i -> i * i)) == [0, 1, 4, 9]
+lemma len_init
+    ensures len (init 0 (\i -> i)) == 0
+lemma all_from
+    ensures all (\x -> x > 0) (from [1, 2, 3]) and not (all (\x -> x > 1) (from [1, 2, 3]))
+lemma contains_from
+    ensures contains (from [1, 2, 3]) 2 and not (contains (from [1, 2, 3]) 5)
+lemma count_from
+    ensures count (from [1, 2, 1]) 1 == 2
+lemma from_holds
+    ensures from [104, 105] == b"hi"
+lemma list_from_slice_2
+    ensures list.from (slice (from [1, 2, 3] ++ from [4, 5] ++ from [6]) 3 5) == [4, 5]
+lemma slice_from
+    ensures (slice (from [1, 2, 3, 4]) 1 3)[1] == (from [1, 2, 3, 4])[2]
+lemma list_from_concat_2
+    ensures list.from (concat [from [1, 2], from [3]]) == list.from (from [1, 2] ++ concat [from [3]])
+lemma list_from_concat_3
+    ensures list.from (from [1, 2] ++ concat []) == [1, 2]
+lemma repeat_holds
+    ensures (repeat 3 7)[0] == 7 and (repeat 3 7)[2] == 7
+lemma init_holds
+    ensures (init 4 (\i -> i * i))[0] == 0 and (init 4 (\i -> i * i))[3] == 9
+lemma reverse_from
+    ensures (reverse (from [1, 2, 3]))[0] == 3 and (reverse (from [1, 2, 3]))[2] == 1
+lemma from_2
+    ensures (from [7, 8, 9])[0] == 7 and (from [7, 8, 9])[2] == (from [8, 9])[1]
+lemma from_3
+    ensures (from [300, 70000])[1] == (from [70000])[0] and (from [-1, 2])[0] == -1

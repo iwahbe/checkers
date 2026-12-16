@@ -54,4 +54,5 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         terminal.print_line SHOWN t
         pure Success
 
-check shown (Some (Two 5 "e")) == "Some (5 & \"e\")"
+lemma shown_some_two
+    ensures shown (Some (Two 5 "e")) == "Some (5 & \"e\")"

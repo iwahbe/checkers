@@ -9,5 +9,7 @@ record Box b
 fn zero t -> n : t~ghost Type, n~Nat
     0
 
-check zero (Box Int) == 0
-check zero (List (Box Int)) == 0
+lemma zero_box_int
+    ensures zero (Box Int) == 0
+lemma zero_list_box
+    ensures zero (List (Box Int)) == 0

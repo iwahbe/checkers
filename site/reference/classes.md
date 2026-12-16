@@ -44,7 +44,8 @@ instance Ord Version
     fn le v w
         v.major < w.major or (v.major == w.major and v.minor <= w.minor)
 
-check le (Version 1 2) (Version 1 10)
+lemma le_version
+    ensures le (Version 1 2) (Version 1 10)
 ```
 
 Inside an instance, a member's name is the instance's own: a function recursing on the instance's type calls itself, checked for termination like any recursion. The class's function at another type is written `C.f`.
@@ -64,8 +65,10 @@ instance Size (List a) : Size a
             []        -> 0
             x :: rest -> Size.size x + size rest
 
-check size [True, False] == 2
-check size [[True], [], [False, True]] == 3
+lemma size_holds
+    ensures size [True, False] == 2
+lemma size_2
+    ensures size [[True], [], [False, True]] == 3
 ```
 
 ### Defaults
@@ -96,8 +99,10 @@ instance Shape Line
     fn is_polygon x
         False
 
-check is_polygon Square
-check not (is_polygon Line)
+lemma is_polygon_square
+    ensures is_polygon Square
+lemma is_polygon_line
+    ensures not (is_polygon Line)
 ```
 
 A default is checked once, in the class, as generic code with the class as a constraint: it may call the class's functions, which at each instance are that instance's, written there or defaults. Its postconditions are proved there from the class's signatures alone, so they hold at every instance and aren't proved again at one.
@@ -171,8 +176,10 @@ fn larger x y -> r : Ord a, x~a, y~a, r~a, le x r and le y r
     have refl y
     if le x y then y else x
 
-check larger "fig" "apple" == "fig"
-check larger 3 7 == 7
+lemma larger_holds
+    ensures larger "fig" "apple" == "fig"
+lemma larger_2
+    ensures larger 3 7 == 7
 ```
 
 At each call, once the types are known, the instance is found: a constraint of the calling function for that type, or the instance for the type's constructor, whose own constraints are found the same way. E0284 if there is none; E0285 if the type isn't known there.
@@ -206,7 +213,8 @@ instance Add Money
     fn add a b
         Money (a.cents + b.cents)
 
-check (Money 150 + Money 75).cents == 225
+lemma money_cents
+    ensures (Money 150 + Money 75).cents == 225
 ```
 
 ## Classes over type constructors
@@ -217,8 +225,10 @@ A class's parameter is a type constructor when its members apply it: in `Functor
 fn doubled xs -> ys : Functor f, xs~f Int, ys~f Int
     fmap (\x -> x * 2) xs
 
-check doubled [1, 2] == [2, 4]
-check doubled (Some 5) == Some 10
+lemma doubled_holds
+    ensures doubled [1, 2] == [2, 4]
+lemma doubled_some
+    ensures doubled (Some 5) == Some 10
 ```
 
 `f a` is matched against a type such as `List Int` with `f` as `List` and `a` as `Int`. A recursive type can't be passed as the argument of a type constructor parameter (E0354): nothing says how `f` uses its argument, so it could use it negatively.
@@ -249,7 +259,8 @@ instance Chain Option
 fn pairs mx my -> r : Chain m, mx~m a, my~m b, r~m (a, b)
     chain mx (\x -> chain my (\y -> point (x, y)))
 
-check pairs (Some 1) (Some 2) == Some (1, 2)
+lemma pairs_some
+    ensures pairs (Some 1) (Some 2) == Some (1, 2)
 ```
 
 - `pairs` has only `Chain m`, yet uses `point`: `Chain m` brings `Point m`. Writing `Point m` as well is the same clause. The classes a clause names may have clauses of their own, at any depth.
@@ -295,8 +306,10 @@ instance Display Int
     fn display x os
         debug x
 
-check display (Money 1250) [Cents] == "1250¢"
-check display 7 [] == "7"
+lemma display_money_cents
+    ensures display (Money 1250) [Cents] == "1250¢"
+lemma display_holds
+    ensures display 7 [] == "7"
 ```
 
 An instance gives the type with `type Name = T`, or leaves it out to take the default (E0364 if there is none). In the instance's signatures, `Name` is that type.
@@ -423,9 +436,12 @@ instance Hole Plain Int
 fn fill t x -> r : Hole s h, t~s, x~h, r~String
     hole t x
 
-check hole (Format "#") 3 == "#3"
-check hole (Page "p: ") "x" == "p: x"
-check fill (Plain ";") 4 == "4;"
+lemma hole_format
+    ensures hole (Format "#") 3 == "#3"
+lemma hole_page
+    ensures hole (Page "p: ") "x" == "p: x"
+lemma fill_plain
+    ensures fill (Plain ";") 4 == "4;"
 ```
 
 Each function and lemma of the class mentions every one of its parameters in its parameters' types (E0368): a use finds the instance from the types of its arguments. A parameter that no argument's type can mention, such as the type a conversion gives, is taken explicitly instead: a parameter of type `ghost Type` named like the class's parameter is that parameter, and a use passes the type. A parameter the class applies to types (`f` in `f a`) is a type constructor, taken at its kind: `f~ghost (Type -> Type)` (taking it as `f~ghost Type` is E0376), and a use passes the type constructor, `Option`. The member's own calls of the class's functions still need their types, which the prelude's `the` gives: `the (f a) (point x)` is `point x` as an `f a`.
@@ -438,12 +454,14 @@ instance TryFrom String Bool
     fn try_from x t
         if x == "yes" then Some True else if x == "no" then Some False else None
 
-check try_from "yes" Bool == Some True
+lemma try_from_bool_some
+    ensures try_from "yes" Bool == Some True
 
 fn convert x t -> r : x~String, t~ghost Type, TryFrom String t, r~Option t
     try_from x t
 
-check convert "no" Bool == Some False
+lemma convert_bool_some
+    ensures convert "no" Bool == Some False
 ```
 
 The type passed is erased, and it isn't part of the instance's record of functions. As with any function taking a type, a partial application can leave it for later: `let f = try_from "yes"` has type `(t~ghost Type) -> {TryFrom String t} -> Option t`, and `f Bool` finds the instance. An instance writes the parameter like any other, and there it is the instance's type (`Bool` above). A clause can name a type passed explicitly, in any signature, so a function can pass the type on, as `convert` does above.

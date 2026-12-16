@@ -13,4 +13,5 @@ fn first i -> r : i~Inner, r~Int
         A -> 0
         B -> 1
 
-check first B == 1
+lemma first_holds
+    ensures first B == 1

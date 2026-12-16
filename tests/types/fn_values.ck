@@ -54,5 +54,7 @@ fn make k -> s : k~Int, s~Step, s.run 0 == k
 fn guess f xs -> r : f~(Int -> Int), xs~List Int, r~Bool, r
     first_or (map f [1]) 0 == 1
 
-check shifted 3 == [4, 5]
-check step_twice (make 2) 1 == 5
+lemma shifted_holds
+    ensures shifted 3 == [4, 5]
+lemma step_twice_make
+    ensures step_twice (make 2) 1 == 5

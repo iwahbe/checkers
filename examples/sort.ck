@@ -46,6 +46,9 @@ export lemma sort_of_sorted xs : Ord a, xs~List a, sorted xs
             []        -> auto
             x :: rest -> have sort_of_sorted rest
 
-check sort [3, 1, 2] == [1, 2, 3]
-check sort [5, 5, -1, 0] == [-1, 0, 5, 5]
-check sort ["pear", "apple", "fig"] == ["apple", "fig", "pear"]
+lemma sort_holds
+    ensures sort [3, 1, 2] == [1, 2, 3]
+lemma sort_2
+    ensures sort [5, 5, -1, 0] == [-1, 0, 5, 5]
+lemma sort_3
+    ensures sort ["pear", "apple", "fig"] == ["apple", "fig", "pear"]

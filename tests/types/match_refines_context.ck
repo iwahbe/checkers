@@ -36,9 +36,12 @@ fn sum s x f -> n : s~Shape, x~values s Int, f~(values s Int -> Int), n~Int
         One  -> y + f y
         Many -> len y + f y
 
-check count Many [1, 2, 3] == 3
-check first One 5 == 6
-check first Many [7, 8] == 7
+lemma count_many
+    ensures count Many [1, 2, 3] == 3
+lemma first_one
+    ensures first One 5 == 6
+lemma first_many
+    ensures first Many [7, 8] == 7
 
 fn same s -> t : s~Shape, t~Shape
     s

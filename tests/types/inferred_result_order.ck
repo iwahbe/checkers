@@ -24,5 +24,7 @@ fn odd n : n~Nat
     decreasing n
     if n == 0 then False else even (n - 1)
 
-check even 4
-check not (odd 4)
+lemma even_holds
+    ensures even 4
+lemma odd_holds
+    ensures not (odd 4)

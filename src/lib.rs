@@ -2,7 +2,7 @@
 //!
 //! Pipeline: lex (with layout) → parse → naming lints → elaborate and
 //! type-check (with the embedded standard library) → termination and usage →
-//! run `check`s (#532). `build` then erases the program and compiles it to
+//! run closed lemmas (#532, §7.2). `build` then erases the program and compiles it to
 //! native code (§13, §14).
 
 pub mod build_cache;
@@ -110,13 +110,13 @@ pub fn dir_of(name: &str) -> std::path::PathBuf {
     std::path::Path::new(name).parent().map(|p| p.to_path_buf()).unwrap_or_default()
 }
 
-/// Run every implemented phase over one source file, including its `check`s
+/// Run every implemented phase over one source file, including its closed lemmas
 /// and proofs, and those of every module it imports.
 pub fn check(name: &str, text: &str) -> Checked {
     check_in(name, text, &dir_of(name))
 }
 
-/// `check`, with imported modules looked up in `dir`.
+/// closed lemma, with imported modules looked up in `dir`.
 pub fn check_in(name: &str, text: &str, dir: &std::path::Path) -> Checked {
     let t = std::time::Instant::now();
     let (mut c, e) = elaborate(name, text, dir);
@@ -171,7 +171,7 @@ fn phase_time(name: &str, phase: &str, t: std::time::Instant) {
 }
 
 /// `ckc check --json` (§15.5, #601): check `name` like `check_in`, writing
-/// JSON lines to `out` as each phase ends: syntax, names and types; `check`s;
+/// JSON lines to `out` as each phase ends: syntax, names and types; closed lemmas;
 /// proofs. Every phase ends with a `done` line, also when an earlier phase's
 /// errors mean it does nothing. Returns whether there were errors.
 pub fn check_json(name: &str, text: &str, dir: &std::path::Path, out: &mut dyn FnMut(String)) -> bool {
@@ -540,10 +540,13 @@ fn diagnostic_json(
 /// definition it names marked, as `module` refers to it (§6 rule 8): the
 /// runtime gives its name alone.
 fn runtime_error_named(e: &elab::Elab, module: &str, why: String) -> String {
-    match why.split_once("runtime error in `").and_then(|(a, b)| Some((a, b.split_once('`')?))) {
-        Some((before, (name, after))) => format!("{before}runtime error in `{}`{after}", e.mark_written(module, name, false, &[])),
-        None => why,
-    }
+    // Each name it quotes (the function it is in, a type: `-` on `Nat`) as
+    // the module refers to it.
+    why.split('`')
+        .enumerate()
+        .map(|(i, seg)| if i % 2 == 1 { e.mark_written(module, seg, seg.starts_with(char::is_uppercase), &[]) } else { seg.to_string() })
+        .collect::<Vec<_>>()
+        .join("`")
 }
 
 /// Check and prove the standard library itself (its lemmas and postconditions).
@@ -823,57 +826,81 @@ fn doc_comments(c: &mut Checked, e: &elab::Elab, user: &str, dir: &std::path::Pa
     }
 }
 
-/// Evaluate the module's `check` declarations (#532).
+/// Run the program's closed lemmas (§7.2): each holds where its statement
+/// computes to `True`.
 fn run_checks(c: &mut Checked, e: &elab::Elab, user: &str) {
     // From here on native code runs the program's code: its runtime errors
     // never name another package's private functions (§6 rule 9).
     e.hide_private(user);
-    // A module verified before has passed its `check`s (#628).
+    // A module verified before has passed its closed lemmas (#628).
     let known: std::collections::HashSet<String> = remembered(c, e, user).keys().cloned().collect();
     let mods: Vec<String> = program_modules(e, user).into_iter().filter(|m| !known.contains(m)).collect();
-    if !e.checks.iter().any(|(m, _, _)| mods.contains(m)) {
+    if !e.closed_lemmas.iter().any(|l| mods.contains(&l.module)) {
         return;
     }
-    // Native code (#555): one in-memory module for all of this program's checks.
+    // Native code (#555): one in-memory module for all of this program's lemmas.
     let mut ev = native::eval::Evaluator::new(&e.g);
     let mut runs = elab::settle::Runs::default();
-    for (m, span, t) in &e.checks {
+    let zonk = |t: &core::Tm| core::zonk_metas(&e.g, 0, t);
+    for l in &e.closed_lemmas {
+        let m = &l.module;
         if !mods.contains(m) {
             continue;
         }
-        // A `check` runs only proved code (§13): one reaching an obligation
-        // not proved, a measure's too, is set aside, and the proofs phase
-        // reports it; one calling `partial` code is an error (E0302).
-        if !e.may_run(m, *span, t, &mut runs) {
+        let pres: Vec<core::Tm> = l.pres.iter().map(zonk).collect();
+        let tm = zonk(&l.tm);
+        // A closed lemma runs only proved code (§13): one reaching an
+        // obligation not proved, a measure's too, is set aside, and the
+        // proofs phase reports it.
+        if !pres.iter().chain([&tm]).all(|t| e.may_run(m, l.span, l.def, t, &mut runs)) {
             continue;
         }
-        match ev.eval(t) {
+        let name = e.named_def(l.def);
+        let failed = |err| {
+            diag::Diagnostic::error("E0261", format!("lemma `{name}` stopped with a runtime error"), l.span)
+                .with_label("evaluating this failed")
+                .with_note(runtime_error_named(e, m, err))
+        };
+        // Its preconditions first: where one is `False`, it holds.
+        let mut holds = false;
+        for t in &pres {
+            match ev.eval(t) {
+                Ok(v) => {
+                    holds |= ev.is_false(v);
+                    ev.release(v);
+                }
+                Err(err) => {
+                    route(c, e, user, m, failed(err));
+                    holds = true;
+                }
+            }
+            if holds {
+                break;
+            }
+        }
+        if holds {
+            continue;
+        }
+        match ev.eval(&tm) {
             Ok(v) if ev.is_false(v) => {
-                let mut d = diag::Diagnostic::error("E0260", "this `check` is false", *span).with_label(format!("evaluates to `{}`", e.g.well_known.false_con.map_or("False".to_string(), |c| e.named_con(c))));
-                if let core::Tm::PrimApp(core::Prim::Eq, sides, _) = t {
-                    if let [l, r] = sides.as_slice() {
-                        if let (Ok(lv), Ok(rv)) = (ev.eval(l), ev.eval(r)) {
-                            let ty = e.check_eq_tys.get(span);
-                            d = d
-                                .with_note(format!("left side:  `{}`", ev.show_as(lv, ty)))
-                                .with_note(format!("right side: `{}`", ev.show_as(rv, ty)));
+                let mut d = diag::Diagnostic::error("E0260", format!("lemma `{name}` is false"), l.span)
+                    .with_label(format!("evaluates to `{}`", e.g.well_known.false_con.map_or("False".to_string(), |c| e.named_con(c))));
+                if let Some((lt, rt, ty)) = &l.sides {
+                    match (ev.eval(&zonk(lt)), ev.eval(&zonk(rt))) {
+                        (Ok(lv), Ok(rv)) => {
+                            let ty = zonk(ty);
+                            d = d.with_note(format!("left side:  `{}`", ev.show_as(lv, Some(&ty)))).with_note(format!("right side: `{}`", ev.show_as(rv, Some(&ty))));
                             ev.release(lv);
                             ev.release(rv);
                         }
+                        (Ok(v), Err(_)) | (Err(_), Ok(v)) => ev.release(v),
+                        (Err(_), Err(_)) => {}
                     }
                 }
                 route(c, e, user, m, d);
             }
             Ok(v) => ev.release(v),
-            Err(err) => route(
-                c,
-                e,
-                user,
-                m,
-                diag::Diagnostic::error("E0261", "this `check` stopped with a runtime error", *span)
-                    .with_label("evaluating this failed")
-                    .with_note(runtime_error_named(e, m, err)),
-            ),
+            Err(err) => route(c, e, user, m, failed(err)),
         }
     }
 }

@@ -35,5 +35,7 @@ export lemma decode_from_char c pre post : c~Char, pre~Bytes, post~Bytes
 fn decoded src k -> r : src~Bytes, k~Nat, k <= len src, r~Option (Char, Nat)
     decode_at src k
 
-check decoded (b"x" ++ string.bytes (string.from_char c'€') ++ b"\x80") 1 == Some (c'€', 4)
-check decoded (string.bytes (string.from_char c'😀')) 0 == Some (c'😀', 4)
+lemma decoded_string_bytes
+    ensures decoded (b"x" ++ string.bytes (string.from_char c'€') ++ b"\x80") 1 == Some (c'€', 4)
+lemma decoded_string_bytes_from_char
+    ensures decoded (string.bytes (string.from_char c'😀')) 0 == Some (c'😀', 4)

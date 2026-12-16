@@ -6,4 +6,5 @@ import import_same.r (x)
 import import_same.a (x)
 export import import_same.r (x)
 
-check x == 1
+lemma holds
+    ensures x == 1

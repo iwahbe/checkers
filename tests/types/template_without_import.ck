@@ -8,4 +8,5 @@ import formatters.page (page)
 fn by_tag name -> s : name~String, s~String
     page"<p>{name}</p>"
 
-check by_tag "a" == "<p>a</p>"
+lemma by_tag_holds
+    ensures by_tag "a" == "<p>a</p>"

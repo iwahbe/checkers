@@ -8,4 +8,5 @@ fn helper x -> r : x~Int, r~Int
 export transparent fn twice x -> r : x~Int, r~Int
     helper (helper x) - 1
 
-check twice 2 == 3
+lemma twice_holds
+    ensures twice 2 == 3

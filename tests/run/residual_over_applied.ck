@@ -3,7 +3,8 @@ module residual_over_applied
 # The check that every operation on values known when compiling is computed
 # then: with folding turned off (`CHECKERS_NO_FOLD=1`, which exists to test
 # the check), `adder 3 x` is left to run, though `adder 3` is known, and the
-# check reports it as a compiler bug. The program doesn't run. `adder` is
+# lemma reports_it_compiler
+#     ensures reports it as a compiler bug. The program doesn't run. `adder` is
 # recursive, so it isn't inlined.
 
 import std.system (System, ExitCode)

@@ -38,8 +38,8 @@ A fenced code block (```` ``` ```` or `~~~`) whose info string is empty or start
 ```checkers
 # The integer square root of `n`:
 #
-#     check isqrt 17 == 4
-#     check isqrt 0 == 0
+#     lemma isqrt_rounds_down
+#         ensures isqrt 17 == 4 and isqrt 0 == 0
 module roots
 
 export fn isqrt n -> r : n~Nat, r~Nat, r * r <= n, n < (r + 1) * (r + 1)
@@ -57,7 +57,8 @@ Each block is a module of its own, in the same program as the module it document
 
 ```text
 #     #! import std.collection.list
-#     check len [1, 2] == 2
+#     lemma len_two
+#         ensures len [1, 2] == 2
 ```
 
 **Attributes**, after `checkers` and separated by commas, change how a fenced block is treated:

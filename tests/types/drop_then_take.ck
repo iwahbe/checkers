@@ -13,5 +13,7 @@ fn second_piece xs -> r : Seq s, xs~s, r~Seq.Piece s
     else
         take 0 xs
 
-check third [5, 6, 7] == [7]
-check third [5, 6] == []
+lemma third_holds
+    ensures third [5, 6, 7] == [7]
+lemma third_2
+    ensures third [5, 6] == []

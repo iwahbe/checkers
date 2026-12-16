@@ -46,26 +46,30 @@ instance Hole Plain Int
 fn each_used -> r : r~List String
     [hole (Format "f:") 3, hole (Page "p:") "x", hole (Plain ";") "s", hole (Plain ";") 4]
 
-check each_used == ["f:3", "p:x", "s", "4;"]
+lemma each_used_holds
+    ensures each_used == ["f:3", "p:x", "s", "4;"]
 
 # A dictionary in scope, from a clause.
 fn by_clause t x -> r : Hole s h, t~s, x~h, r~String
     hole t x
 
-check by_clause (Plain ",") 5 == "5,"
+lemma by_clause_plain
+    ensures by_clause (Plain ",") 5 == "5,"
 
 # The hole's type isn't known at the use: `Plain` has two instances, so
 # the use waits until it is, from the argument.
 fn waits -> r : r~String
     (\v -> hole (Plain ";") v) 4
 
-check waits == "4;"
+lemma waits_holds
+    ensures waits == "4;"
 
 # `Format`'s instance is chosen at once; its `Display a` waits for `a`.
 fn context_waits -> r : r~String
     (\v -> hole (Format "f:") v) 2
 
-check context_waits == "f:2"
+lemma context_waits_holds
+    ensures context_waits == "f:2"
 
 # A class's type, given by each instance, named with both types.
 class Fill s h
@@ -86,7 +90,8 @@ instance Fill Format Int
 fn padded -> r : r~String
     fill (Format "") 7 [Left]
 
-check padded == " 7"
+lemma padded_holds
+    ensures padded == " 7"
 
 fn options_of xs -> ys : xs~List (Fill.Options Format Int), ys~List Pad
     xs

@@ -58,8 +58,13 @@ fn at_least x -> r : Ord a, x~a, r~Bool, r
     have refl x
     Ord.le x x
 
-check total [True, False, True] == 2
-check size (Pair True (Pair False True)) == 2
-check size (Node Leaf True (Node Leaf True Leaf)) == 2
-check both True == 1
-check at_least "x"
+lemma total_holds
+    ensures total [True, False, True] == 2
+lemma size_pair
+    ensures size (Pair True (Pair False True)) == 2
+lemma size_node_leaf
+    ensures size (Node Leaf True (Node Leaf True Leaf)) == 2
+lemma both_holds
+    ensures both True == 1
+lemma at_least_holds
+    ensures at_least "x"

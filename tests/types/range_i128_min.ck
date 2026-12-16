@@ -7,6 +7,9 @@ import std.string (debug)
 export fn low -> r : r~Int
     -170141183460469231731687303715884105727 - 1
 
-check low < 0
-check low + 1 == -170141183460469231731687303715884105727
-check debug low == "-170141183460469231731687303715884105728"
+lemma low_holds
+    ensures low < 0
+lemma low_2
+    ensures low + 1 == -170141183460469231731687303715884105727
+lemma debug_low
+    ensures debug low == "-170141183460469231731687303715884105728"

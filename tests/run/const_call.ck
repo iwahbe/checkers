@@ -17,7 +17,8 @@ fn double n -> m : n~Nat, m~Nat
 fn shout s -> t : s~String, t~String
     s ++ "!"
 
-check ANSWER == 42
+lemma answer
+    ensures ANSWER == 42
 
 export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do

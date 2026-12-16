@@ -20,8 +20,10 @@ export record String
 export fn valid_utf8 b -> r : b~Bytes, r~Bool
     __builtin
 
-check valid_utf8 b"h\xE2\x82\xAC" and valid_utf8 b""
-check not (valid_utf8 b"\xC0\x80") and not (valid_utf8 b"\xED\xA0\x80") and not (valid_utf8 b"\x80")
+lemma valid_utf8_holds
+    ensures valid_utf8 b"h\xE2\x82\xAC" and valid_utf8 b""
+lemma valid_utf8_2
+    ensures not (valid_utf8 b"\xC0\x80") and not (valid_utf8 b"\xED\xA0\x80") and not (valid_utf8 b"\x80")
 
 # Strings by their characters' scalar values, which is the order of their
 # UTF-8 bytes.
@@ -95,16 +97,26 @@ fn string_rest s -> r : s~String, len s.bytes > 0, r~String,
                         r.bytes == array_slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
     __builtin
 
-check list.from "ab" == [c'a', c'b']
-check list.sort ["pear", "apple", "fig"] == ["apple", "fig", "pear"]
-check (array.from ["a", "b", "c"])[0] == "a" and (array.from ["a", "b", "c"])[1] == (array.from ["b", "c"])[0]
-check string_first "€x" == c'€'
-check string_rest "€x" == "x"
-check string_first "a" == c'a'
-check string_rest "a" == ""
-check uncons "" == None
-check uncons "€x" == Some (c'€', "x")
-check string_prefix "€x" 3 == "€"
+lemma list_from
+    ensures list.from "ab" == [c'a', c'b']
+lemma list_sort
+    ensures list.sort ["pear", "apple", "fig"] == ["apple", "fig", "pear"]
+lemma array_from
+    ensures (array.from ["a", "b", "c"])[0] == "a" and (array.from ["a", "b", "c"])[1] == (array.from ["b", "c"])[0]
+lemma string_first_holds
+    ensures string_first "€x" == c'€'
+lemma string_rest_holds
+    ensures string_rest "€x" == "x"
+lemma string_first_2
+    ensures string_first "a" == c'a'
+lemma string_rest_2
+    ensures string_rest "a" == ""
+lemma uncons_none
+    ensures uncons "" == None
+lemma uncons_some
+    ensures uncons "€x" == Some (c'€', "x")
+lemma string_prefix_holds
+    ensures string_prefix "€x" 3 == "€"
 
 # Whether `x` comes before `y` by their bytes (`Ord String`).
 fn string_le x y -> r : x~String, y~String, r~Bool
@@ -150,8 +162,6 @@ export fn from_utf8 b -> r : b~Bytes, r~Option String
 # No characters make the empty string.
 export lemma from_chars_nil
     ensures from_chars [] == ""
-    proof
-        __builtin
 
 # A string of characters is its first character, then the rest.
 export lemma from_chars_cons c cs : c~Char, cs~List Char
@@ -202,16 +212,23 @@ export lemma from_char_bytes c : c~Char
         __builtin
 
 # The axioms on a few strings, against the builtins themselves.
-check from_char c'a' ++ "é€😀" == "aé€😀" and from_char c'😀' ++ "" == "😀"
-check from_chars (list.from "aé€😀") == "aé€😀"
-check from_chars [] == "" and from_chars [c'é', c'x'] == from_char c'é' ++ from_chars [c'x']
+lemma from_char_holds
+    ensures from_char c'a' ++ "é€😀" == "aé€😀" and from_char c'😀' ++ "" == "😀"
+lemma from_chars_list_from
+    ensures from_chars (list.from "aé€😀") == "aé€😀"
+lemma from_chars_from_char
+    ensures from_chars [] == "" and from_chars [c'é', c'x'] == from_char c'é' ++ from_chars [c'x']
 fn dotted c -> s : c~Char, s~String
     from_char c ++ "."
 
-check concat_map dotted "aé" == join "" (list.map dotted (list.from "aé"))
-check concat ["ab", "", "c"] == join "" ["ab", "", "c"] and concat [] == join "" []
-check bytes (from_char c'A') == b"A" and bytes (from_char c'\u{80}') == b"\xC2\x80"
-check bytes (from_char c'😀') == b"\xF0\x9F\x98\x80"
+lemma concat_map_dotted_join
+    ensures concat_map dotted "aé" == join "" (list.map dotted (list.from "aé"))
+lemma concat_join_2
+    ensures concat ["ab", "", "c"] == join "" ["ab", "", "c"] and concat [] == join "" []
+lemma bytes_from_char
+    ensures bytes (from_char c'A') == b"A" and bytes (from_char c'\u{80}') == b"\xC2\x80"
+lemma bytes_from_char_2
+    ensures bytes (from_char c'😀') == b"\xF0\x9F\x98\x80"
 
 # ── Case folding ─────────────────────────────────────────────────────────────
 
@@ -241,8 +258,10 @@ fn find_fold c lo hi -> r : c~Nat, lo~Nat, hi~Nat, lo <= hi, hi <= len FOLDS, r~
     else
         None
 
-check fold_case "Straße" == "strasse" and fold_case "STRASSE" == "strasse"
-check fold_case "ΑΒΓ ẞ ﬃ" == "αβγ ss ffi"
+lemma fold_case_holds
+    ensures fold_case "Straße" == "strasse" and fold_case "STRASSE" == "strasse"
+lemma fold_case_2
+    ensures fold_case "ΑΒΓ ẞ ﬃ" == "αβγ ss ffi"
 
 # ── Templates ────────────────────────────────────────────────────────────────
 # `tag"a{x}b{y | o}c"` is a template: `tag` makes a formatter, which is given
@@ -398,8 +417,10 @@ fn escaped c -> s : c~Char, s~String
     else
         from_char c
 
-check debug "a\"b\\c\n\u{7}é" == "\"a\\\"b\\\\c\\n\\u{7}é\""
-check debug "plain é" == "\"plain é\"" and debug "\u{85}" == "\"\\u{85}\""
+lemma debug_holds
+    ensures debug "a\"b\\c\n\u{7}é" == "\"a\\\"b\\\\c\\n\\u{7}é\""
+lemma debug_2
+    ensures debug "plain é" == "\"plain é\"" and debug "\u{85}" == "\"\\u{85}\""
 
 # The string itself, or as the options say.
 instance Display String
@@ -426,8 +447,10 @@ instance Display Bool
     fn display b os
         if b then "True" else "False"
 
-check display 255 [Hex, Digits 4] == "0x00ff" and display (-5) [Plus, Digits 3] == "-005"
-check display "héllo" [Take 2, Quoted] == "\"hé\"" and display True [] == "True"
+lemma display_hex_digits
+    ensures display 255 [Hex, Digits 4] == "0x00ff" and display (-5) [Plus, Digits 3] == "-005"
+lemma display_take_quoted
+    ensures display "héllo" [Take 2, Quoted] == "\"hé\"" and display True [] == "True"
 
 # ── Whole numbers ────────────────────────────────────────────────────────────
 #
@@ -511,9 +534,12 @@ lemma all_digits_at b i j k : b~Bytes, i~Nat, j~Nat, all_digits b i j, k~Nat, i 
         else
             auto
 
-check digits 0 10 == "0" and digits 7 10 == "7" and digits 1234567890 10 == "1234567890"
-check digits 170141183460469231731687303715884105728 10 == "170141183460469231731687303715884105728"
-check digits 255 16 == "ff" and digits 5 2 == "101" and digits 35 36 == "z" and digits 0 16 == "0"
+lemma digits_holds
+    ensures digits 0 10 == "0" and digits 7 10 == "7" and digits 1234567890 10 == "1234567890"
+lemma digits_2
+    ensures digits 170141183460469231731687303715884105728 10 == "170141183460469231731687303715884105728"
+lemma digits_3
+    ensures digits 255 16 == "ff" and digits 5 2 == "101" and digits 35 36 == "z" and digits 0 16 == "0"
 
 # Why no number could be read.
 export enum NumberError
@@ -725,10 +751,14 @@ lemma digits_end_at b i j k : b~Bytes, i~Nat, j~Nat, k~Nat, i <= j, j <= k, k <=
         else
             auto
 
-check Parsable.parse b"-42," Int Int == Ok (-42, b",") and Parsable.parse b"-0" Int Int == Ok (0, b"")
-check Parsable.parse b"007x" Int Int == Ok (7, b"x") and Parsable.parse b"x" Int Int == Err NotFound
-check Parsable.parse b"-" Int Int == Err NotFound and Parsable.parse b"+1" Int Int == Err NotFound
-check Parsable.parse "12 34" Int Int == Ok (12, " 34") and Parsable.parse "" Int Int == Err NotFound
+lemma parsable_parse_int
+    ensures Parsable.parse b"-42," Int Int == Ok (-42, b",") and Parsable.parse b"-0" Int Int == Ok (0, b"")
+lemma parsable_parse_int_ok
+    ensures Parsable.parse b"007x" Int Int == Ok (7, b"x") and Parsable.parse b"x" Int Int == Err NotFound
+lemma parsable_parse_int_err
+    ensures Parsable.parse b"-" Int Int == Err NotFound and Parsable.parse b"+1" Int Int == Err NotFound
+lemma parsable_parse_int_ok_err
+    ensures Parsable.parse "12 34" Int Int == Ok (12, " 34") and Parsable.parse "" Int Int == Err NotFound
 
 # ── format ───────────────────────────────────────────────────────────────────
 

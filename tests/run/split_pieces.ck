@@ -12,14 +12,22 @@ import std.string (debug)
 import std.collection.array
 import std.collection.list
 
-check list.from (split (\c -> c == c'\n') "ab\ncd") == ["ab", "cd"]
-check list.from (split (\c -> c == c'\n') "€\n") == ["€", ""]
-check list.from (split (\x -> x == 10) b"a\nb") == [b"a", b"b"]
-check list.from (split (\x -> x == 0) (array.from [1, 0, 2])) == [array.from [1], array.from [2]]
-check list.from (split (\x -> x == 0) [1, 0, 2, 3]) == [[1], [2, 3]]
-check list.from (split (\c -> c == c',') "") == [""]
-check list.from (split (\c -> c == c',') ",a,") == ["", "a", ""]
-check len (split (\c -> c == c',') ",a,") == 3
+lemma list_from_split
+    ensures list.from (split (\c -> c == c'\n') "ab\ncd") == ["ab", "cd"]
+lemma list_from_split_2
+    ensures list.from (split (\c -> c == c'\n') "€\n") == ["€", ""]
+lemma list_from_split_3
+    ensures list.from (split (\x -> x == 10) b"a\nb") == [b"a", b"b"]
+lemma list_from_split_array
+    ensures list.from (split (\x -> x == 0) (array.from [1, 0, 2])) == [array.from [1], array.from [2]]
+lemma list_from_split_4
+    ensures list.from (split (\x -> x == 0) [1, 0, 2, 3]) == [[1], [2, 3]]
+lemma list_from_split_5
+    ensures list.from (split (\c -> c == c',') "") == [""]
+lemma list_from_split_6
+    ensures list.from (split (\c -> c == c',') ",a,") == ["", "a", ""]
+lemma len_split
+    ensures len (split (\c -> c == c',') ",a,") == 3
 
 # The fields of a line, as a sequence of strings.
 fn fields line -> r : line~String, r~Split String
@@ -31,7 +39,8 @@ fn first_field line -> r : line~String, r~String
         field :: _ -> field
         []         -> line
 
-check first_field "a,b,c" == "a" and first_field "" == ""
+lemma first_field_holds
+    ensures first_field "a,b,c" == "a" and first_field "" == ""
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do

@@ -106,9 +106,12 @@ fn depth t -> n : t~Tree, n~Nat
         Leaf       -> 0
         Node l _ r -> 1 + depth l + depth r
 
-check size [5] < size [0, 0]
-check size "é" == size "a"
-check size (Node Leaf 100 Leaf) < size (Node Leaf 0 (Node Leaf 0 Leaf))
+lemma size_holds
+    ensures size [5] < size [0, 0]
+lemma size_2
+    ensures size "é" == size "a"
+lemma size_node_leaf
+    ensures size (Node Leaf 100 Leaf) < size (Node Leaf 0 (Node Leaf 0 Leaf))
 ```
 
 Code can call `size` too: it counts at run time, by the type of what it measures.

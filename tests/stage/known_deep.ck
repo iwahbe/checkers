@@ -34,4 +34,5 @@ fn length c acc -> n : c~Chain, acc~Nat, n~Nat
 fn run_on x -> n : x~Nat, n~Nat
     length (rest (grow End 1000000)) 0 + x
 
-check by_match 1 == 2 and run_on 1 == 1000000
+lemma by_match_run_on
+    ensures by_match 1 == 2 and run_on 1 == 1000000

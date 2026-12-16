@@ -56,7 +56,7 @@ fn append(path: &Path, more: &str) {
 fn edits_take_effect_without_rebuilding() {
     let (std_dir, prog) = scratch("edit");
     append(&std_dir.join("collection").join("list.ck"), "\nexport fn second xs -> n : xs~List Nat, n~Nat\n    match xs\n        _ :: y :: _ -> y\n        _           -> 0\n");
-    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.collection.list\n\ncheck list.second [1, 2, 3] == 2\n").unwrap();
+    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.collection.list\n\nlemma second_of_three\n    ensures list.second [1, 2, 3] == 2\n").unwrap();
     let out = ckc(&std_dir, &prog, &["check", "p.ck"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(text(&out.stderr), "p.ck: 0 errors, 0 warnings\n");
@@ -139,11 +139,11 @@ fn checking_a_standard_library_file() {
     assert!(text(&out.stderr).contains("E0356"), "{}", text(&out.stderr));
 }
 
-/// Its proofs and `check`s run once (#629).
+/// Its proofs and closed lemmas run once (#629).
 #[test]
 fn a_standard_library_file_reports_once() {
     let (std_dir, prog) = scratch("once");
-    append(&std_dir.join("collection").join("list.ck"), "\ncheck sort [2, 1] == [2, 1]\n\nfn bigger n -> m : n~Nat, m~Nat, m > n\n    n\n");
+    append(&std_dir.join("collection").join("list.ck"), "\nlemma sort_keeps\n    ensures sort [2, 1] == [2, 1]\n\nfn bigger n -> m : n~Nat, m~Nat, m > n\n    n\n");
     let out = ckc(&std_dir, &prog, &["check", std_dir.join("collection").join("list.ck").to_str().unwrap()]);
     let err = text(&out.stderr);
     assert_eq!(err.matches("error[E0260]").count(), 1, "{err}");
@@ -153,12 +153,12 @@ fn a_standard_library_file_reports_once() {
 /// A literal's type is in scope only where its module is imported, directly
 /// or through other imports (SPEC §6 rule 13): `std.char`, which `std.string`
 /// imports, can't have a string literal. It is a type error at the literal,
-/// so the `check` holding it is not run.
+/// so the lemma holding it is not run.
 #[test]
 fn a_literal_whose_module_imports_this_one() {
     let (std_dir, prog) = scratch("literal-cycle");
     let char_ck = std_dir.join("char.ck");
-    append(&char_ck, "\ncheck \"a\" == \"b\"\n");
+    append(&char_ck, "\nlemma strings_differ\n    ensures \"a\" == \"b\"\n");
     let line = std::fs::read_to_string(&char_ck).unwrap().lines().count();
     std::fs::write(prog.join("p.ck"), "module p\n").unwrap();
     let out = ckc(&std_dir, &prog, &["check", "p.ck"]);
@@ -166,27 +166,27 @@ fn a_literal_whose_module_imports_this_one() {
     let gutter = " ".repeat(line.to_string().len());
     let at = |col: usize, under: &str| {
         format!(
-            "error[E0208]: `String`, the type of a string literal, is declared in module `std.string`, which this module doesn't import\n{gutter}--> <std>/char.ck:{line}:{col}\n{gutter} |\n{line} | check \"a\" == \"b\"\n{gutter} | {under} a `String`\n{gutter} = note: module `std.string` imports this module, so this module can't import it\n"
+            "error[E0208]: `String`, the type of a string literal, is declared in module `std.string`, which this module doesn't import\n{gutter}--> <std>/char.ck:{line}:{col}\n{gutter} |\n{line} |     ensures \"a\" == \"b\"\n{gutter} | {under} a `String`\n{gutter} = note: module `std.string` imports this module, so this module can't import it\n"
         )
     };
-    assert_eq!(text(&out.stderr), format!("{}\n{}\np.ck: 2 errors, 0 warnings\n", at(7, "      ^^^"), at(14, "             ^^^")));
+    assert_eq!(text(&out.stderr), format!("{}\n{}\np.ck: 2 errors, 0 warnings\n", at(13, "            ^^^"), at(20, "                   ^^^")));
 }
 
 /// Where the module can import it, the `help:` says how.
 #[test]
 fn a_literal_whose_module_is_not_imported() {
     let (std_dir, prog) = scratch("literal-import");
-    std::fs::write(std_dir.join("lit.ck"), "module std.lit\n\ncheck [1] == [2]\n").unwrap();
+    std::fs::write(std_dir.join("lit.ck"), "module std.lit\n\nlemma lists_differ\n    ensures [1] == [2]\n").unwrap();
     let out = ckc(&std_dir, &prog, &["check", std_dir.join("lit.ck").to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1));
     let err = text(&out.stderr);
     let at = |col: usize, under: &str| {
         format!(
-            "error[E0208]: `std.collection.list.List`, the type of a list literal, is declared in module `std.collection.list`, which this module doesn't import\n --> {}:3:{col}\n  |\n3 | check [1] == [2]\n  | {under} a `std.collection.list.List`\n  = help: add `import std.collection.list (List)`\n",
+            "error[E0208]: `std.collection.list.List`, the type of a list literal, is declared in module `std.collection.list`, which this module doesn't import\n --> {}:4:{col}\n  |\n4 |     ensures [1] == [2]\n  | {under} a `std.collection.list.List`\n  = help: add `import std.collection.list (List)`\n",
             std_dir.join("lit.ck").display()
         )
     };
-    assert_eq!(err, format!("{}\n{}\n{}: 2 errors, 0 warnings\n", at(7, "      ^^^"), at(14, "             ^^^"), std_dir.join("lit.ck").display()));
+    assert_eq!(err, format!("{}\n{}\n{}: 2 errors, 0 warnings\n", at(13, "            ^^^"), at(20, "                   ^^^"), std_dir.join("lit.ck").display()));
 }
 
 /// A total function may not call a `partial` function of the standard
@@ -361,7 +361,7 @@ fn an_internal_module_is_not_listed_outside_std() {
         "module std.shows\n\nimport std.core (Nat)\nimport std.hidden\n\nexport fn one -> n : n~Nat\n    hidden.shared\n",
     )
     .unwrap();
-    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.hidden\nimport std.shows\nimport std.nothing\n\ncheck shows.one == 1\n").unwrap();
+    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.hidden\nimport std.shows\nimport std.nothing\n\nlemma shows_one\n    ensures shows.one == 1\n").unwrap();
     let out = ckc(&std_dir, &prog, &["check", "p.ck"]);
     let err = text(&out.stderr);
     assert!(

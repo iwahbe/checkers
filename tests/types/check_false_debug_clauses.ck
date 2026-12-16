@@ -16,4 +16,5 @@ instance Debug (Box a)
 fn shown x -> s : x~a, s~String
     debug x
 
-check shown [Box 3] == "[<4>]"
+lemma shown_box
+    ensures shown [Box 3] == "[<4>]"

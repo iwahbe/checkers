@@ -9,15 +9,18 @@ fn count s -> n : s~String, n~Nat
         []        -> 0
         _ :: rest -> 1 + count rest
 
-check count "h€llo" == 5
-check count "" == 0
+lemma count_holds
+    ensures count "h€llo" == 5
+lemma count_2
+    ensures count "" == 0
 
 # A non-empty string has no `[]` case.
 fn first s -> c : s~String, len s.bytes > 0, c~Char
     match s
         c :: _ -> c
 
-check first "€x" == c'€'
+lemma first_holds
+    ensures first "€x" == c'€'
 
 # The rest has fewer bytes.
 fn rest_shorter s -> r : s~String, r~Bool, r
@@ -31,5 +34,7 @@ fn uncons_empty s -> r : s~String, r~Bool, r
         None           -> len s.bytes == 0
         Some (_, rest) -> size rest < size s
 
-check Seq.uncons "a" == Some (c'a', "")
-check Seq.uncons "" == None
+lemma seq_uncons_some
+    ensures Seq.uncons "a" == Some (c'a', "")
+lemma seq_uncons_none
+    ensures Seq.uncons "" == None

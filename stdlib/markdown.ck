@@ -1976,7 +1976,8 @@ fn items_of defs resolve raws acc -> r : defs~List (Def, Span), resolve~(String 
 #
 # ```
 # #! import std.markdown
-# check markdown.to_html (markdown.parse "*hi*") == "<p><em>hi</em></p>\n"
+# lemma markdown_to_html_parse
+#     ensures markdown.to_html (markdown.parse "*hi*") == "<p><em>hi</em></p>\n"
 # ```
 export fn parse text -> d : text~String, d~Document
     parse_with (\_ -> None) text

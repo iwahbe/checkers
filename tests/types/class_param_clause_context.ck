@@ -29,4 +29,5 @@ instance Num Int
     fn plus x y
         x + y
 
-check plus (Pair 1 2) zero == Pair 1 2
+lemma plus_pair_zero
+    ensures plus (Pair 1 2) zero == Pair 1 2

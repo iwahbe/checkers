@@ -24,5 +24,7 @@ fn sum xs -> n : xs~List Nat, n~Nat
 
     [] -> 0
     x::rest -> x+sum rest
-check area (Rect 2 3)==6
-check total [Circle 1,Empty]  ==  3
+lemma area_rect
+    ensures area (Rect 2 3)==6
+lemma total_circle_empty
+    ensures total [Circle 1,Empty]  ==  3

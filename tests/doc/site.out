@@ -93,7 +93,8 @@ Every page of this site is also Markdown: replace `.html` with `.md`.
 <span class="kw">fn</span> f x -&gt; y : x~<span class="ty">Int</span>, y~<span class="ty">Int</span>
     <span class="kw">if</span> x &gt; <span class="nu">0</span> <span class="kw">then</span> x <span class="kw">else</span> <span class="nu">0</span> - x
 
-<span class="kw">check</span> f (<span class="nu">0</span> - <span class="nu">2</span>) == <span class="nu">2</span> <span class="kw">and</span> <span class="st">&quot;s&quot;</span> ++ <span class="st">&quot;t&quot;</span> == <span class="st">&quot;st&quot;</span>
+<span class="kw">lemma</span> holds
+    <span class="kw">ensures</span> f (<span class="nu">0</span> - <span class="nu">2</span>) == <span class="nu">2</span> <span class="kw">and</span> <span class="st">&quot;s&quot;</span> ++ <span class="st">&quot;t&quot;</span> == <span class="st">&quot;st&quot;</span>
 </code></pre>
 <pre><code class="language-text">plain &lt;code&gt; &amp; text
 </code></pre>
@@ -120,7 +121,8 @@ module m
 fn f x -> y : x~Int, y~Int
     if x > 0 then x else 0 - x
 
-check f (0 - 2) == 2 and "s" ++ "t" == "st"
+lemma holds
+    ensures f (0 - 2) == 2 and "s" ++ "t" == "st"
 ```
 
 ```text

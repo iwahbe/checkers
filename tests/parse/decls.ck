@@ -46,4 +46,5 @@ lemma trivial
     proof
         admit
 
-check len2 [1, 2, 3] == 3
+lemma len2_holds
+    ensures len2 [1, 2, 3] == 3

@@ -19,8 +19,10 @@ fn sum2 a b -> r : a~Int, b~Int, r~Result String Int,
         let z = x + y
         pure z
 
-check sum2 1 2 == Ok 3
-check sum2 1 12 == Err "big"
+lemma sum2_ok
+    ensures sum2 1 2 == Ok 3
+lemma sum2_err
+    ensures sum2 1 12 == Err "big"
 
 fn half n -> r : n~Int, r~Option Int
     if n % 2 == 0 then Some (n / 2) else None
@@ -30,8 +32,10 @@ fn quarter n -> r : n~Int, r~Option Int
         h <- half n
         half h
 
-check quarter 8 == Some 2
-check quarter 6 == None
+lemma quarter_some
+    ensures quarter 8 == Some 2
+lemma quarter_none
+    ensures quarter 6 == None
 
 fn pairs -> r : r~List (Int, Int)
     do
@@ -39,7 +43,8 @@ fn pairs -> r : r~List (Int, Int)
         y <- [10, 20]
         pure (x, y)
 
-check pairs == [(1, 10), (1, 20), (2, 10), (2, 20)]
+lemma pairs_holds
+    ensures pairs == [(1, 10), (1, 20), (2, 10), (2, 20)]
 
 # Any monad.
 fn twice mx -> r : Monad m, mx~m Int, r~m Int
@@ -48,8 +53,10 @@ fn twice mx -> r : Monad m, mx~m Int, r~m Int
         y <- mx
         pure (x + y)
 
-check twice (Some 2) == Some 4
-check twice [1, 2] == [2, 3, 3, 4]
+lemma twice_some
+    ensures twice (Some 2) == Some 4
+lemma twice_holds
+    ensures twice [1, 2] == [2, 3, 3, 4]
 
 fn split n -> r : n~Int, r~Option (Int, Int)
     if n > 0 then Some (n, n + 1) else None
@@ -66,8 +73,10 @@ fn by_pattern n -> r : n~Int, r~Option (Option Int)
             (_, e) <- split c
             pure e
 
-check by_pattern 2 == Some (Some 8)
-check by_pattern 3 == None
+lemma by_pattern_some
+    ensures by_pattern 2 == Some (Some 8)
+lemma by_pattern_none
+    ensures by_pattern 3 == None
 
 fn in_lambda xs -> r : xs~List Int, r~List (Option Int)
     let f = \n -> do
@@ -75,7 +84,8 @@ fn in_lambda xs -> r : xs~List Int, r~List (Option Int)
         pure a
     list.map f xs
 
-check in_lambda [1, 0] == [Some 1, None]
+lemma in_lambda_some_none
+    ensures in_lambda [1, 0] == [Some 1, None]
 
 # A line that stops the block decides the result.
 fn walk xs -> r : xs~List Int, r~Result Int Unit
@@ -95,5 +105,7 @@ lemma walked xs : xs~List Int, by_do xs == Ok ()
 fn bumped r -> s : r~Result String Int, s~Result String Int
     fmap (\x -> x + 1) r
 
-check bumped (Ok 1) == Ok 2
-check bumped (Err "no") == Err "no"
+lemma bumped_ok
+    ensures bumped (Ok 1) == Ok 2
+lemma bumped_err
+    ensures bumped (Err "no") == Err "no"
