@@ -456,7 +456,7 @@ impl Build<'_> {
             Tm::Pi(_, _, _, _, rest, _) => crate::core::rename_free(&rest, 0, &|v| v.saturating_sub(1)),
             _ => Tm::Error,
         };
-        let main = self.e.new_def("main");
+        let main = self.e.new_def("$tests");
         let info = &mut self.e.g.defs[main.0 as usize];
         info.body = Some(body);
         info.ty = ty;
@@ -673,25 +673,51 @@ impl Build<'_> {
         it.fold(last, |rest, c| self.ite(c, rest, fals.clone()))
     }
 
-    /// What a test's code depends on: each definition its case reaches, by
-    /// name, with its body.
+    /// What a test's code depends on: the compiler, and each definition
+    /// and type its case reaches, by number and name, with its code and
+    /// its constructors' fields. Two programs whose keys are the same run
+    /// the test the same way.
     fn key(&self, t: &Tm) -> String {
-        let mut seen: HashSet<DefId> = HashSet::new();
-        let mut todo = Vec::new();
-        crate::core::defs_in(t, &mut todo);
-        let mut out: Vec<String> = Vec::new();
-        while let Some(d) = todo.pop() {
-            if !seen.insert(d) {
-                continue;
+        let g = &self.e.g;
+        let mut defs: std::collections::BTreeSet<DefId> = std::collections::BTreeSet::new();
+        let mut tys: std::collections::BTreeSet<TyId> = std::collections::BTreeSet::new();
+        let mut todo: Vec<Tm> = vec![t.clone()];
+        while let Some(t) = todo.pop() {
+            let mut ds = Vec::new();
+            crate::core::defs_in(&t, &mut ds);
+            for d in ds {
+                if defs.insert(d) {
+                    if let Some(b) = &g.defs[d.0 as usize].body {
+                        todo.push(b.clone());
+                    }
+                }
             }
-            let info = &self.e.g.defs[d.0 as usize];
-            out.push(format!("{}.{} {:?}", info.module, info.name, info.body));
-            if let Some(b) = &info.body {
-                crate::core::defs_in(b, &mut todo);
+            for ty in types_in(g, &t) {
+                if tys.insert(ty) {
+                    for c in &g.tys[ty.0 as usize].ctors {
+                        for f in &g.cons[c.0 as usize].fields {
+                            todo.push(f.3.clone());
+                        }
+                    }
+                }
             }
         }
-        out.sort();
-        out.join("\n")
+        let mut out = crate::verify::tool_identity();
+        for d in defs {
+            let info = &g.defs[d.0 as usize];
+            let body = info.body.as_ref().map(|b| format!("{:?}", shown_known(g, b))).unwrap_or_else(|| "builtin".into());
+            out += &format!("\ndef {} {}.{} {body}", d.0, info.module, info.name);
+        }
+        for t in tys {
+            let info = &g.tys[t.0 as usize];
+            out += &format!("\ntype {} {}.{}", t.0, info.module, info.name);
+            for c in &info.ctors {
+                let ci = &g.cons[c.0 as usize];
+                out += &format!(" | {} {} {:?}", c.0, ci.name, ci.fields.iter().map(|f| (f.0.to_string(), f.1, shown_known(g, &f.3))).collect::<Vec<_>>());
+            }
+        }
+        // One line: the key is written on one.
+        out.replace('\n', "\u{1}")
     }
 }
 
@@ -706,4 +732,28 @@ fn mentions_error(t: &Tm) -> bool {
         t.each_sub(|s, _| todo.push(s.clone()));
     }
     false
+}
+
+/// The types and constructors' types `t` names.
+fn types_in(g: &Globals, t: &Tm) -> Vec<TyId> {
+    let mut out = Vec::new();
+    let mut todo = vec![t.clone()];
+    while let Some(t) = todo.pop() {
+        match &t {
+            Tm::TyCon(id) | Tm::TyConApp(id, _) => out.push(*id),
+            Tm::Con(c) | Tm::ConApp(c, _) | Tm::Field(_, c, _, _) => out.push(g.cons[c.0 as usize].ty),
+            Tm::Case(_, ct) => out.extend(ct.branches.iter().map(|(c, _, _)| g.cons[c.0 as usize].ty)),
+            _ => {}
+        }
+        t.each_sub(|s, _| todo.push(s.clone()));
+    }
+    out
+}
+
+/// `t` with each value known at compile time written out.
+fn shown_known(g: &Globals, t: &Tm) -> Tm {
+    match t {
+        Tm::Known(v) => Tm::Lit(Lit::Str(Rc::from(v.show(g, 0)))),
+        _ => t.map_sub(|x, _| shown_known(g, x)),
+    }
 }

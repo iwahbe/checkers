@@ -252,7 +252,8 @@ pub fn lines(text: &str, module: &Module, fallback_name: &str, sibling: &dyn Fn(
     }
     // The names not exported (`internal` ones too): a link to one is W031,
     // not W030 (#642 c).
-    for d in module.decls.iter().filter(|d| d.export == Export::No || d.internal) {
+    // A test is named apart from everything else (§17): no link names one.
+    for d in module.decls.iter().filter(|d| (d.export == Export::No || d.internal) && !matches!(d.kind, DeclKind::Fn { test: true, .. })) {
         let name = match &d.kind {
             DeclKind::Fn { name, .. }
             | DeclKind::Lemma { name, .. }
@@ -306,6 +307,8 @@ fn member_line(text: &str, class: &str, member: &ClassMember, line: usize, from:
 /// The name a declaration declares.
 fn decl_name(d: &Decl) -> Option<&str> {
     match &d.kind {
+        // A test has no name in scope (§17).
+        DeclKind::Fn { test: true, .. } => None,
         DeclKind::Fn { name: n, .. }
         | DeclKind::Lemma { name: n, .. }
         | DeclKind::Alias { name: n, .. }

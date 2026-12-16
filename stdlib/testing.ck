@@ -275,8 +275,11 @@ export fn skip -> r : r~Io Verdict
 
 # A program of tests, run by `checkers test` (SPEC §17). With the argument
 # `--list` it writes the tests' names, one to a line; with `--key NAME`, what
-# test `NAME` depends on; with `NAME SEED ITERATIONS REPORT [CHOICES]`, it
-# runs test `NAME`. A run writes to the file REPORT, before each case, `case CHOICES\tINPUT`,
+# test `NAME` depends on; with `NAME SEED ITERATIONS TIMEOUT REPORT`, and
+# perhaps `CHOICES`, it runs test `NAME`: SEED is a number, or `-` for one of its
+# own; TIMEOUT, in milliseconds (0: none), ends the process with exit code
+# 124 if the run takes longer. A run writes `seed N` to the file REPORT,
+# then, before each case, `case CHOICES\tINPUT`,
 # so that if the case ends the process, the parent knows which; then at the
 # end `pass N` (N cases passed), or `fail CHOICES\tINPUT` with the failing
 # case shrunk, or `none`: no inputs met the preconditions. With CHOICES (a
@@ -297,16 +300,22 @@ export partial fn run tests args sys -> code : tests~List Test, args~List Bytes,
                         terminal.write (t.key ++ "\n") term
                         pure Success
                 None   -> unknown name term
-        name :: seed :: iterations :: report :: rest ->
-            match (find tests name, number seed, natural iterations, choices rest)
-                (Some t, Some s, Some n, Some first) -> run_test t s n report first caps fs
+        name :: seed :: iterations :: timeout :: report :: rest ->
+            match (find tests name, natural iterations, natural timeout, choices rest)
+                (Some t, Some n, Some ms, Some first) ->
+                    do
+                        s <- if seed == b"-" then fresh_seed clock else pure (number_or seed)
+                        _ <- if ms > 0 then deadline ms else pure ()
+                        let r = Report report ("seed " ++ debug s ++ "\n")
+                        _ <- note r "" fs
+                        run_test t s n r first caps fs
                 (None, _, _, _) -> unknown name term
                 _ -> usage term
         _                                            -> usage term
 
 fn usage term -> code : term~Term, code~Io ExitCode
     do
-        terminal.eprint_line "usage: PROGRAM --list | --key NAME | NAME SEED ITERATIONS REPORT [CHOICES]" term
+        terminal.eprint_line "usage: PROGRAM --list | --key NAME | NAME SEED ITERATIONS TIMEOUT REPORT [CHOICES]" term
         pure (Failure 2)
 
 fn unknown name term -> code : name~Bytes, term~Term, code~Io ExitCode
@@ -318,6 +327,11 @@ partial fn find tests name -> r : tests~List Test, name~Bytes, r~Option Test
     match tests
         []        -> None
         t :: rest -> if string.bytes t.name == name then Some t else find rest name
+
+partial fn number_or b -> r : b~Bytes, r~Int
+    match number b
+        Some n -> n
+        None   -> 0
 
 # A decimal number, with a `-` before it if it is negative.
 partial fn number b -> r : b~Bytes, r~Option Int
@@ -385,9 +399,27 @@ fn empty_env e -> r : e~Env, r~Env
 fn temp_dir fs -> r : fs~Fs, r~Io (Result files.IoError Bytes)
     __builtin
 
+# A seed for a run given none: from the time and the process.
+fn fresh_seed c -> r : c~Clock, r~Io Nat
+    __builtin
+
+# The process ending after `ms` milliseconds, whatever is running then: a
+# test's timeout. Its exit code is then 124.
+fn deadline ms -> r : ms~Nat, r~Io ()
+    __builtin
+
 # The directory `path` removed, with everything in it.
 fn remove_dir path fs -> r : path~Bytes, fs~Fs, r~Io (Result files.IoError ())
     __builtin
+
+# Where a run's report goes, and its first line.
+record Report
+    path~Bytes
+    seed~String
+
+# The report, with `line` after its first.
+fn note r line fs -> u : r~Report, line~String, fs~Fs, u~Io (Result files.IoError ())
+    files.write r.path (string.bytes (r.seed ++ line)) fs
 
 # How a case came out: passed, skipped (its inputs didn't meet the test's
 # preconditions), or failed, with its choices and its inputs shown.
@@ -396,7 +428,7 @@ enum Outcome
     Skipped
     Failed tape shown : tape~Array Nat, shown~String
 
-partial fn run_test t seed iterations report first caps fs -> code : t~Test, seed~Int, iterations~Nat, report~Bytes,
+partial fn run_test t seed iterations report first caps fs -> code : t~Test, seed~Int, iterations~Nat, report~Report,
                                                                      first~Option (Nat, Array Nat), caps~Caps, fs~Fs,
                                                                      code~Io ExitCode
     do
@@ -404,7 +436,7 @@ partial fn run_test t seed iterations report first caps fs -> code : t~Test, see
             None              -> pure Skipped
             Some (size, tape) -> attempt t size (Replay tape) report caps fs
         match replayed
-            Failed tape shown -> failed t (first_size first) tape shown report caps fs
+            Failed tape shown -> failed t (first_size first) tape shown "kept\n" report caps fs
             _                 -> cases t seed iterations 0 0 report caps fs
 
 fn first_size first -> n : first~Option (Nat, Array Nat), n~Nat
@@ -417,29 +449,29 @@ fn first_size first -> n : first~Option (Nat, Array Nat), n~Nat
 # the preconditions are tried ten times as often as cases are wanted, at
 # most.
 partial fn cases t seed iterations i passed report caps fs -> code : t~Test, seed~Int, iterations~Nat, i~Nat,
-                                                                     passed~Nat, report~Bytes, caps~Caps, fs~Fs,
+                                                                     passed~Nat, report~Report, caps~Caps, fs~Fs,
                                                                      code~Io ExitCode
     if passed >= iterations or i >= 10 * iterations
         do
             let line = if passed == 0 and iterations > 0 then "none\n" else "pass " ++ debug passed ++ "\n"
-            _ <- files.write report (string.bytes line) fs
+            _ <- note report line fs
             pure Success
     else
         do
             r <- attempt t i (Random (seed * 1000003 + i)) report caps fs
             match r
-                Failed tape shown -> failed t i tape shown report caps fs
+                Failed tape shown -> failed t i tape shown "" report caps fs
                 Passed            -> cases t seed iterations (i + 1) (passed + 1) report caps fs
                 Skipped           -> cases t seed iterations (i + 1) passed report caps fs
 
 # A case of the test at a size, from `src`.
-partial fn attempt t size src report caps fs -> r : t~Test, size~Nat, src~Source, report~Bytes, caps~Caps, fs~Fs,
+partial fn attempt t size src report caps fs -> r : t~Test, size~Nat, src~Source, report~Report, caps~Caps, fs~Fs,
                                                     r~Io Outcome
     match t.case size src
         None   -> pure Skipped
         Some c ->
             do
-                _ <- files.write report (string.bytes ("case " ++ shown_choices size c.tape ++ "\t" ++ c.shown ++ "\n")) fs
+                _ <- note report ("case " ++ shown_choices size c.tape ++ "\t" ++ c.shown ++ "\n") fs
                 v <- in_temp_dir c.run caps fs
                 match v
                     Fail -> pure (Failed c.tape c.shown)
@@ -459,19 +491,20 @@ partial fn in_temp_dir run caps fs -> r : run~(Caps -> Io Verdict), caps~Caps, f
                     pure v
 
 # A failing case, shrunk, written to the report.
-partial fn failed t size tape shown report caps fs -> code : t~Test, size~Nat, tape~Array Nat, shown~String,
-                                                            report~Bytes, caps~Caps, fs~Fs, code~Io ExitCode
+partial fn failed t size tape shown before report caps fs -> code : t~Test, size~Nat, tape~Array Nat, shown~String,
+                                                                   before~String, report~Report, caps~Caps, fs~Fs,
+                                                                   code~Io ExitCode
     do
         small <- shrink t size tape shown report caps fs
         let (best, best_shown) = small
-        _ <- files.write report (string.bytes ("fail " ++ shown_choices size best ++ "\t" ++ best_shown ++ "\n")) fs
+        _ <- note report (before ++ "fail " ++ shown_choices size best ++ "\t" ++ best_shown ++ "\n") fs
         pure (Failure 1)
 
 # A failing case's choices made smaller until no smaller one fails: pieces
 # left out, then each choice made 0, halved, less by one. A case's choices
 # as it uses them are no larger than those it was made from, so each step
 # makes them fewer, or earlier ones smaller, and shrinking ends.
-partial fn shrink t size tape shown report caps fs -> r : t~Test, size~Nat, tape~Array Nat, shown~String, report~Bytes,
+partial fn shrink t size tape shown report caps fs -> r : t~Test, size~Nat, tape~Array Nat, shown~String, report~Report,
                                                           caps~Caps, fs~Fs, r~Io (Array Nat, String)
     do
         found <- first_failing t size (candidates tape) report caps fs
@@ -479,7 +512,7 @@ partial fn shrink t size tape shown report caps fs -> r : t~Test, size~Nat, tape
             Some (smaller, s) -> shrink t size smaller s report caps fs
             None              -> pure (tape, shown)
 
-partial fn first_failing t size tapes report caps fs -> r : t~Test, size~Nat, tapes~List (Array Nat), report~Bytes,
+partial fn first_failing t size tapes report caps fs -> r : t~Test, size~Nat, tapes~List (Array Nat), report~Report,
                                                             caps~Caps, fs~Fs, r~Io (Option (Array Nat, String))
     match tapes
         []           -> pure None

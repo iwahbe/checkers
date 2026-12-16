@@ -11,7 +11,12 @@ pub const TABLE: &[Builtin] = &[
     ("std.testing.empty_env", "ckb_testing_empty_env", ckb_testing_empty_env),
     ("std.testing.temp_dir", "ckb_testing_temp_dir", ckb_testing_temp_dir),
     ("std.testing.remove_dir", "ckb_testing_remove_dir", ckb_testing_remove_dir),
+    ("std.testing.fresh_seed", "ckb_testing_fresh_seed", ckb_testing_fresh_seed),
+    ("std.testing.deadline", "ckb_testing_deadline", ckb_testing_deadline),
 ];
+
+/// The exit code of a test's process that ran past its timeout.
+pub const TIMED_OUT: i32 = 124;
 
 /// SplitMix64's step (Steele, Lea and Flood 2014): each output of a
 /// counter, well mixed.
@@ -58,4 +63,24 @@ builtin!(ckb_testing_remove_dir, |a| match path(a[1], &b(a[0])) {
         Err(e) => err(describe_io(&e)),
     }),
     Ok(_) => err(io_err("only the whole file system removes a test's directory")),
+});
+
+// A seed no other run is likely to have: the time and the process.
+builtin!(ckb_testing_fresh_seed, |_a| {
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
+    let v = mix(t ^ mix(std::process::id() as u64)) >> 1;
+    of_num(crate::num::Num::S(v as i128))
+});
+
+// After `ms` milliseconds, the process ends, however its behaviours are
+// running: a thread of its own waits.
+builtin!(ckb_testing_deadline, |a| {
+    let ms = u64::try_from(num_of(a[0]).big()).unwrap_or(u64::MAX);
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        let _ = std::io::stdout().flush();
+        eprintln!("checkers runtime: the test ran past its timeout");
+        std::process::exit(TIMED_OUT);
+    });
+    UNIT
 });

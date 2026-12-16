@@ -19,6 +19,7 @@ import std.collection.list
 import fmt
 import lsp
 import doc
+import tests
 import ck.packages (Caps)
 import ck.text (bytes_end_with, natural)
 
@@ -31,6 +32,8 @@ let USAGE = string.concat [
     "    checkers run [--threads N] [--release] FILE.ck [ARG]...\n",
     "                                                     build the program (kept in .checkers/),\n",
     "                                                     then run it with ARGs on N threads\n",
+    "    checkers test [--run REGEX] [--seed N] [--iterations N] [--timeout D] [--verbose] [FILE.ck]...\n",
+    "                                                     run the package's tests (see `checkers test --help`)\n",
     "    checkers fmt [--check] [PATH]...                 format .ck files (see `checkers fmt --help`)\n",
     "    checkers fmt -                                   format standard input\n",
     "    checkers lsp                                     the language server, on standard input and output\n",
@@ -270,6 +273,25 @@ partial fn command args term fs e p -> code : args~List Bytes, term~Term, fs~Fs,
             do
                 terminal.print_line USAGE term
                 pure Success
+        [b"test", b"--help"] ->
+            do
+                terminal.print_line tests.USAGE term
+                pure Success
+        b"test" :: rest ->
+            do
+                ckc <- ckc_path e
+                manifest <- files.read b"checkers.json" fs
+                match manifest
+                    Err _ -> tests.run rest [] ckc (Caps fs e p term)
+                    Ok _  ->
+                        do
+                            resolved <- packages.resolve (Caps fs e p term)
+                            match resolved
+                                Err msg ->
+                                    do
+                                        terminal.eprint_line ("checkers: " ++ msg) term
+                                        pure (Failure 1)
+                                Ok b    -> tests.run rest (list.map string.bytes (packages.flags b)) ckc (Caps fs e p term)
         b"run" :: rest  ->
             do
                 manifest <- files.read b"checkers.json" fs
