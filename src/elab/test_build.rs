@@ -533,16 +533,12 @@ impl Build<'_> {
         let run = {
             let mut depth = 2; // inputs, caps
             let mut lets: Vec<Tm> = Vec::new();
-            for k in 0..n {
-                let value = match caps[k] {
+            for (k, cap) in caps.iter().enumerate() {
+                let value = match cap {
                     Some(cap) => {
-                        let field = match cap {
-                            "Term" => 0,
-                            "Fs" => 1,
-                            "Env" => 2,
-                            "Clock" => 3,
-                            _ => 4,
-                        };
+                        // `Caps`'s field of the capability's type: `fs` for `Fs`.
+                        let fields = &self.e.g.cons[self.std.caps.0 as usize].fields;
+                        let field = fields.iter().position(|f| f.0.eq_ignore_ascii_case(cap)).ok_or_else(|| format!("`std.testing.Caps` has no `{cap}`"))?;
                         Tm::Field(Rc::new(var(depth, 1)), self.std.caps, field, Pos::NONE)
                     }
                     None => {

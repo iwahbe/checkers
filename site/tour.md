@@ -175,6 +175,25 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
 
 Every function is a mathematical function: the same arguments give the same result. So a call does nothing: `terminal.print_line "hello" term` is an action, an `Io Unit`, and only the runtime runs one. A `do` block joins actions into one that runs them in order; `line <- terminal.read_line term` runs an action and names what it gives. Building an action needs a capability passed as an argument: `Term` for the terminal, `Fs` for files, `Proc` for other programs, `Env` for the environment. An open `File` or a child process is a resource: it must be used exactly once, so a file that is never closed is a compile error.
 
+## Tests
+
+```checkers
+module tested
+
+fn reverse xs -> r : xs~List Int, r~List Int
+    match xs
+        []        -> []
+        x :: rest -> reverse rest ++ [x]
+
+# Reversing twice gives the list back. A test's parameters are its
+# inputs: `checkers test` makes lists from their type, runs the test on
+# each, and if one fails, shrinks it to a smallest failing list.
+test twice xs -> ok : xs~List Int, ok~Bool, ok
+    reverse (reverse xs) == xs
+```
+
+What isn't proved can be tested. A test is checked like a function, but its postcondition is checked by running it, never proved; it may call `partial` code. A test may take capabilities, given to it confined: `Fs` to a directory of its own, `Term` whose output is kept and shown if it fails. `checkers test` runs every test of a package, each in a process of its own; one that passed isn't run again until something it depends on changes.
+
 ## Concurrency: cowns and behaviours
 
 ```checkers
@@ -214,6 +233,7 @@ A file is a module (`module name`); `import std.collection.list (sorted)` brings
 ## Tools
 
 - `checkers check|run|build FILE.ck`: the compiler.
+- `checkers test`: the package's tests.
 - `checkers fmt`: one format for every file.
 - `checkers lsp`: the language server: diagnostics as you type (types first, then proofs), hover with signatures and descriptions, go to definition, references, highlighting.
 - `checkers doc DIR -o OUT`: a package's documentation, as on this site.
