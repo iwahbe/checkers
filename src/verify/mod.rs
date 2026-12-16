@@ -3462,6 +3462,17 @@ mod tests {
         }
     }
 
+    /// A module whose proofs ask texts without lemmas for a model
+    /// (`Query::without_lemmas`), at two instances of one parametric
+    /// datatype: Z3 rejects none of them, each instance's sort declared once.
+    #[test]
+    fn texts_without_lemmas_make_no_query_z3_rejects() {
+        let before = super::rejected();
+        let c = crate::with_big_stack(|| crate::check("main.ck", "module main\n\nimport std.collection.set\n"));
+        assert_eq!(c.errors(), 0, "{}", c.report());
+        assert_eq!(super::rejected() - before, 0, "Z3 rejected a query checking std.collection.set");
+    }
+
     /// A query with a pattern Z3 drops (an `ite` in it), solved on several
     /// threads at once: each answer is Z3's, whatever it warns of, and
     /// nothing crashes.
