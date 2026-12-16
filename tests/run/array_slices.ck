@@ -22,5 +22,5 @@ export fn main args sys -> code
         let b = b"hello, world"
         let w = bytes.slice b 7 12
         terminal.print_line (debug (w, w[0], len w, w == b"world")) term
-        terminal.print_line (debug (array.slice xs 2 2, array.drop 3 xs, array.take 2 mid)) term
+        terminal.print_line (debug (array.slice xs 2 2, drop 3 xs, take 2 mid)) term
         pure Success

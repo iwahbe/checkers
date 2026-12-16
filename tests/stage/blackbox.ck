@@ -1,12 +1,12 @@
 module blackbox
 
-# `blackbox`'s result is never known when compiling (SPEC §8.9): staging
-# keeps its call, a call that takes its result, and a call of a function
-# that calls it, for run time.
+# `blackbox`'s result is never known when compiling (SPEC §8.9): its call,
+# a call that takes its result, and a call of a function that calls it are
+# kept for run time.
 
 import std.hint (blackbox)
 
-fn scale n x -> y : n~comptime Nat, x~Int, y~Int
+fn scale n x -> y : n~Nat, x~Int, y~Int
     x * n
 
 fn twice n -> r : n~Int, r~Int

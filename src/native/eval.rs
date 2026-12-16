@@ -18,8 +18,6 @@ use std::sync::Arc;
 
 pub struct Evaluator<'g> {
     g: &'g Globals,
-    /// The staged definitions it may run (`for_folding`).
-    staged: Option<&'g crate::stage::Staged>,
     gen: Gen<'g, JITModule>,
     /// This program's descriptor and `Debug` instances: its own, as other
     /// programs are evaluated at the same time on other threads. Each call
@@ -36,27 +34,27 @@ impl<'g> Evaluator<'g> {
     /// type checker knows at compile time (§8.9).
     pub fn new(g: &'g Globals) -> Evaluator<'g> {
         let module = super::jit_module();
-        let mut gen = Gen::importing_invoke(module, Program::new(g, None), g);
+        let mut gen = Gen::importing_invoke(module, Program::new(g), g);
         gen.probe = true;
         gen.p.keep_lambdas = true;
         let invoke = super::shared_invoke();
         let prog = checkers_rt::prog::make(&super::descriptor(g, &gen.p), invoke);
-        Evaluator { g, staged: None, gen, prog, lam_codes: Default::default(), shows: false }
+        Evaluator { g, gen, prog, lam_codes: Default::default(), shows: false }
     }
 
     /// An evaluator for a program's own code as native code compiles it
     /// (`fold`, §8.9): its staged definitions, and the copies the program
     /// makes (`mirror`), with the same numbers; it makes none of its own.
-    pub fn for_folding(g: &'g Globals, staged: Option<&'g crate::stage::Staged>) -> Evaluator<'g> {
+    pub fn for_folding(g: &'g Globals) -> Evaluator<'g> {
         let module = super::jit_module();
-        let mut gen = Gen::importing_invoke(module, Program::new(g, staged), g);
+        let mut gen = Gen::importing_invoke(module, Program::new(g), g);
         gen.probe = true;
         // A folded operation's value may be a lambda's closure.
         gen.p.keep_lambdas = true;
         let invoke = super::shared_invoke();
         let prog = checkers_rt::prog::make(&super::descriptor(g, &gen.p), invoke);
         gen.p.specs.borrow_mut().frozen = true;
-        Evaluator { g, staged, gen, prog, lam_codes: Default::default(), shows: false }
+        Evaluator { g, gen, prog, lam_codes: Default::default(), shows: false }
     }
 
     /// Give the runtime the program's own `Debug` instances and the
@@ -105,7 +103,7 @@ impl<'g> Evaluator<'g> {
     /// `eval`, stopping with a runtime error after `work` function entries
     /// and loop iterations (`checkers_rt::prog::eval_limited`).
     pub fn eval_limited(&mut self, t: &Tm, work: u64) -> Result<W, String> {
-        let spec = super::spec::SpecCx { table: &self.gen.p.specs, staged: None, depth: 0 };
+        let spec = super::spec::SpecCx { table: &self.gen.p.specs, here: None };
         let ir = super::ir::Compiler::specializing(self.g, None, spec).compile(t);
         self.run(&ir, work)
     }
@@ -116,7 +114,7 @@ impl<'g> Evaluator<'g> {
     }
 
     fn run(&mut self, ir: &super::ir::Ir, work: u64) -> Result<W, String> {
-        let f = Lowerer::new(self.g, self.staged, &mut self.gen.p).add_closed_ir(ir);
+        let f = Lowerer::new(self.g, &mut self.gen.p).add_closed_ir(ir);
         // The printer may run: it calls the program's own instances.
         if self.g.well_known.debug.is_some_and(|d| self.gen.p.defs.contains_key(&d.0)) {
             self.shows_values();

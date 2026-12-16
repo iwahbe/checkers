@@ -45,7 +45,7 @@ module  import  as  export  abstract  transparent
 fn  enum  record  type  let  class  instance
 lemma  ensures  proof  have  auto  admit  check  forall
 match  if  then  else  do  and  or  implies
-decreasing  partial  ghost  own  comptime
+decreasing  partial  ghost  own
 when  using  par
 ```
 

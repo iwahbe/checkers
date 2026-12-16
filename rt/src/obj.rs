@@ -134,6 +134,9 @@ pub enum Obj {
     IoErr(String),
     /// A file system capability confined to a directory (`files.within`).
     Fs(Arc<crate::confine::Root>),
+    /// A process capability setting environment variables for the programs
+    /// it starts (`proc.with_env`): each name and value, in order.
+    Proc(Arc<Vec<(Vec<u8>, Vec<u8>)>>),
     Cown(Arc<Cell>),
     /// `UNSET` until filled.
     Future(Arc<Cell>),

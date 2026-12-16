@@ -12,4 +12,4 @@ it unchanged, under the same license.
 HTML with the spec's, byte for byte (#640 f): the golden tests run it
 (`tests/run/commonmark.args`), and every example must pass.
 
-    ckc run tests/commonmark/run.ck tests/commonmark/spec.json [N]
+    checkers run tests/commonmark/run.ck tests/commonmark/spec.json [N]

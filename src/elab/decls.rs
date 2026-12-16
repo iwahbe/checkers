@@ -26,8 +26,6 @@ pub struct Sig {
     /// Header predicates, over the binders then the result (§7.1).
     pub preds: Vec<Pred>,
     pub result_name: String,
-    /// Binder positions marked `comptime` (#541).
-    pub comptime: Vec<usize>,
     /// Named preconditions (#632): name and index in `preds`.
     pub hyps: Vec<(String, usize)>,
     /// Parameters whose refinements mention later parameters (#102): the
@@ -55,6 +53,7 @@ impl Elab {
             return;
         }
         self.loading.push(name.to_string());
+        super::kept::elaborating();
         self.deps_changes += 1;
         self.cur = name.to_string();
         self.stdlib_mode = is_stdlib;
@@ -286,15 +285,10 @@ impl Elab {
         for imp in &m.imports {
             let path = imp.path.dotted();
             self.cur = name.to_string();
-            // The first component says where a module comes from (#613): `std`,
-            // a dependency (#608), or else this package's own files.
             let from_std = path.starts_with("std.");
             let here = self.package_of(name);
-            let first = path.split('.').next().unwrap_or("").to_string();
-            let pkgs = super::stdlib::packages();
-            let dep = (!from_std && path.contains('.') && pkgs.dirs.contains_key(&first)).then(|| first.clone());
+            let (dep, allowed, key) = self.import_source(name, &path);
             if let Some(d) = &dep {
-                let allowed = here != "std" && pkgs.uses.get(&here).is_some_and(|u| u.contains(d));
                 if !allowed {
                     let who = if here == "." { "this program".to_string() } else { format!("package `{here}`") };
                     let mut diag = Diagnostic::error("E0227", format!("`{d}` is not a dependency of {who}"), imp.path.span)
@@ -310,24 +304,7 @@ impl Elab {
                     continue;
                 }
             }
-            // The module's name in this build.
-            let key = match (&dep, here.as_str()) {
-                (Some(_), _) => path.clone(),
-                (None, _) if from_std => path.clone(),
-                (None, ".") | (None, "std") => path.clone(),
-                (None, p) => format!("{p}.{path}"),
-            };
-            let found = self.modules.contains_key(&key)
-                || match (&dep, here.as_str()) {
-                    _ if from_std => self.load_stdlib(&path),
-                    (Some(d), _) => self.load_package(d, &path[d.len() + 1..]),
-                    (None, ".") => self.load_user(&path, imp.path.span),
-                    (None, "std") => false,
-                    (None, p) => {
-                        let p = p.to_string();
-                        self.load_package(&p, &path)
-                    }
-                };
+            let found = self.load_import(name, &path, &key, dep.as_deref());
             self.cur = name.to_string();
             let path = key;
             if found {
@@ -561,6 +538,91 @@ impl Elab {
     }
 
     /// Remember that `imp` failed, so its qualifier's uses aren't reported again.
+    /// Where module `name`'s import of `path` comes from (#613): the first
+    /// component says whether `std`, a dependency (#608), or else this
+    /// package's own files. The dependency, if one; whether `name` may
+    /// import from it; and the module's name in this build.
+    fn import_source(&self, name: &str, path: &str) -> (Option<String>, bool, String) {
+        let from_std = path.starts_with("std.");
+        let here = self.package_of(name);
+        let first = path.split('.').next().unwrap_or("").to_string();
+        let pkgs = super::stdlib::packages();
+        let dep = (!from_std && path.contains('.') && pkgs.dirs.contains_key(&first)).then(|| first.clone());
+        let allowed = dep.as_ref().is_none_or(|d| here != "std" && pkgs.uses.get(&here).is_some_and(|u| u.contains(d)));
+        let key = match (&dep, here.as_str()) {
+            (Some(_), _) => path.to_string(),
+            (None, _) if from_std => path.to_string(),
+            (None, ".") | (None, "std") => path.to_string(),
+            (None, p) => format!("{p}.{path}"),
+        };
+        (dep, allowed, key)
+    }
+
+    /// Load the module `name` imports as `path`, known as `key` in this
+    /// build (`import_source`): whether it is found.
+    fn load_import(&mut self, name: &str, path: &str, key: &str, dep: Option<&str>) -> bool {
+        let here = self.package_of(name);
+        self.modules.contains_key(key)
+            || match (dep, here.as_str()) {
+                _ if path.starts_with("std.") => self.load_stdlib(path),
+                (Some(d), _) => self.load_package(d, &path[d.len() + 1..]),
+                (None, ".") => self.load_user(path, crate::source::Span::default()),
+                (None, "std") => false,
+                (None, p) => {
+                    let p = p.to_string();
+                    self.load_package(&p, path)
+                }
+            }
+    }
+
+    /// Load, in the order its checking would (`imports`), every module the
+    /// module `m`, named `name`, imports, and everything they import: the
+    /// state its checking starts from once its imports are loaded, which the
+    /// next build can reuse (`kept`). In steps: the prelude (and
+    /// `std.string`, for a module with templates), then each import in turn;
+    /// those before step `from` are taken already. `at` is given the state
+    /// and the number of steps taken where a later build may start from it:
+    /// before a step that may load a module that isn't the standard
+    /// library's (one that can change while the standard library doesn't),
+    /// and after the last; each time some module was loaded since, every one
+    /// so far found. Whether every one was found, and loaded without the
+    /// module itself (a cycle through it loads it as one of its imports'
+    /// imports: `None`, and the state is not that of its checking).
+    pub fn preload(&mut self, name: &str, m: &ast::Module, from: usize, at: &mut dyn FnMut(&Elab, usize)) -> Option<bool> {
+        let mut found = true;
+        let mut given = self.modules.len();
+        for step in from..=m.imports.len() {
+            self.loading.push(name.to_string());
+            let saved = std::mem::take(&mut self.cur);
+            if step == 0 {
+                if self.package_of(name) != "std" {
+                    found &= self.load_stdlib(PRELUDE);
+                }
+                if m.templates && name != "std.string" {
+                    self.load_stdlib("std.string");
+                }
+            } else {
+                let path = m.imports[step - 1].path.dotted();
+                let (dep, allowed, key) = self.import_source(name, &path);
+                found &= allowed && self.load_import(name, &path, &key, dep.as_deref());
+            }
+            self.cur = saved;
+            self.loading.pop();
+            let touched = self.sources.contains_key(name) || self.modules.contains_key(name) || self.module_deps.values().any(|ds| ds.iter().any(|d| d == name));
+            if touched {
+                return None;
+            }
+            // A state after a module not found isn't kept: the file may
+            // be made.
+            let before_own = m.imports.get(step).is_none_or(|next| !next.path.dotted().starts_with("std."));
+            if found && before_own && self.modules.len() > given {
+                given = self.modules.len();
+                at(self, step + 1);
+            }
+        }
+        Some(found)
+    }
+
     fn import_failed(&mut self, module: &str, imp: &ast::Import) {
         let written = imp.path.dotted();
         let qual = imp.alias.as_ref().map(|a| a.name.clone()).unwrap_or_else(|| written.rsplit('.').next().unwrap_or("").to_string());
@@ -851,7 +913,7 @@ impl Elab {
             opaque: false,
             sealed: false,
             free: false,
-            comptime: Vec::new(),
+            measure: None,
         });
         DefId(self.g.defs.len() as u32 - 1)
     }
@@ -1250,9 +1312,36 @@ impl Elab {
 
     fn typed_constraint<'a>(cs: &'a [Constraint], name: &str) -> Option<(&'a Expr, ast::Mult)> {
         cs.iter().find_map(|c| match c {
-            Constraint::Typed { name: n, mult, ty } if n.name == name => Some((ty, *mult)),
+            Constraint::Typed { name: n, mult, ty, .. } if n.name == name => Some((ty, *mult)),
             _ => None,
         })
+    }
+
+    /// `typed_constraint`, with where its multiplicity's keyword is.
+    fn typed_constraint_kw<'a>(cs: &'a [Constraint], name: &str) -> Option<(&'a Expr, ast::Mult, Span)> {
+        cs.iter().find_map(|c| match c {
+            Constraint::Typed { name: n, mult, kw, ty } if n.name == name => Some((ty, *mult, *kw)),
+            _ => None,
+        })
+    }
+
+    /// `own` on a parameter of type `ty`: a lemma's does something only
+    /// on a function or an action (E0410 otherwise).
+    fn own_param(&mut self, cx: &Cx, ty: Tm, span: Span, kw: Span) -> Tm {
+        if self.sig_lemma {
+            self.own_type_at(cx, ty, span, Some((kw, "a lemma's parameter")))
+        } else {
+            self.own_type(cx, ty, span)
+        }
+    }
+
+    /// `ghost` on a lemma's parameter `x~ghost T` does nothing (E0410):
+    /// a lemma exists only for proofs. On a type parameter (`t~ghost Type`)
+    /// it says the lemma takes a type, as a function's does (§9.8).
+    fn ghost_param(&mut self, m: ast::Mult, kw: Span, ty: &Expr) {
+        if self.sig_lemma && m == ast::Mult::Ghost && !is_kind(ty) {
+            self.no_effect(m, kw, "a lemma's parameter", "a lemma's parameters exist only for proofs", None);
+        }
     }
 
     pub fn mult_of(m: ast::Mult) -> Mult {
@@ -1260,7 +1349,6 @@ impl Elab {
             ast::Mult::Many => Mult::Many,
             ast::Mult::Ghost => Mult::Zero,
             ast::Mult::Own => Mult::One,
-            ast::Mult::Comptime => Mult::Many,
         }
     }
 
@@ -1341,6 +1429,13 @@ impl Elab {
                 let v = self.eval(&cx, &ty);
                 cx.bind(&p.name.name, v, Mult::Zero);
                 out.push((Rc::from(p.name.name.as_str()), ty));
+            }
+            // A type's parameters are erased (§2): `ghost` and `own` do
+            // nothing there.
+            for c in cs {
+                if let Constraint::Typed { mult, kw, .. } = c {
+                    self.no_effect(*mult, *kw, "a type's parameter", "a type's parameters exist only in types", None);
+                }
             }
             let declared = |n: &str| params.iter().any(|p| p.name.name == n);
             let shown = self.mark_written(&self.cur.clone(), &tname.name, true, &[]);
@@ -1505,9 +1600,14 @@ impl Elab {
                 cx.bind(&p.name, mv, Mult::Zero);
                 ptys.push(mt);
             }
-            let Some(Constraint::Typed { name, ty, .. }) = constraints.first() else {
+            let Some(Constraint::Typed { name, ty, mult, kw }) = constraints.first() else {
                 continue; // reported by the parser
             };
+            // `x~own (A -> B)` means the type `A -> B`; `own (A -> B)` is
+            // written in it.
+            let help = (*mult == ast::Mult::Own && matches!(ty.kind, ExprKind::Arrow(..)))
+                .then_some("remove `own`; an alias of a function to call exactly once writes it in the type, in parentheses: `(own (…))`");
+            self.no_effect(*mult, *kw, "a type alias's binder", "its binder names the alias's values in its predicates", help);
             self.iface = self.iface_of(k, d, *id, super::exposed::Part::Definition);
             let t = self.elab_type(&mut cx, ty);
             let tv = self.eval(&cx, &t);
@@ -1589,6 +1689,7 @@ impl Elab {
                         .map(|f| Constraint::Typed {
                             name: f.name.clone(),
                             mult: f.mult,
+                            kw: Span::empty_at(f.ty.span.start),
                             ty: f.ty.clone(),
                         })
                         .collect();
@@ -2474,23 +2575,26 @@ impl Elab {
                     group.dedup();
                     let Some(&me) = group.iter().find(|me| !self.ty_positive(t, **me)) else { continue };
                     let name = self.named_ty(me);
+                    // Where the field's type is written, and in it what
+                    // puts `me` where it isn't strictly positive.
+                    let at = field_ty_ast(d, ci, fname).map_or(d.span, |e| self.positivity_blame(e, me, &decl_locals(d)));
                     let field = if me == *tid { format!("field `{fname}`") } else { format!("field `{fname}` of `{holder}`") };
                     let diag = if let Some(a) = self.assoc_holder(t, me) {
-                        Diagnostic::error("E0354", format!("`{name}` occurs in {field} as the argument of `{a}`, a type each instance gives, which may use it in a negative position"), d.span)
+                        Diagnostic::error("E0354", format!("`{name}` occurs in {field} as the argument of `{a}`, a type each instance gives, which may use it in a negative position"), at)
                             .with_help(format!("a recursive type can't hold a class's type at itself: the instance's type isn't known while `{name}` is checked; write that type in the field"))
                     } else if let Some(f) = self.param_holder(t, me, &self.g.tys[tid.0 as usize].params.clone(), n) {
-                        Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{f}`, a parameter, which may use it in a negative position"), d.span)
+                        Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{f}`, a parameter, which may use it in a negative position"), at)
                             .with_help(format!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `{}`; `{f}` could be any type constructor, so nothing is known of how it uses its argument", self.prelude_named("List")))
                     } else if let Some(f) = self.def_holder(t, me) {
                         let f = self.named_def(f);
-                        Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{f}`, which may use it in a negative position"), d.span)
+                        Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{f}`, which may use it in a negative position"), at)
                             .with_help(format!("a recursive type may appear only where it is strictly positive; `{f}` uses that parameter to the left of an `->`"))
                     } else { match self.unmarked_holder(t, me) {
                         // Inside a type constructor that doesn't promise positivity.
                         Some(h) => {
                             let hi = &self.g.tys[h.0 as usize];
                             let hname = self.named_ty(h);
-                            let diag = Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{hname}`, which may use it in a negative position"), d.span);
+                            let diag = Diagnostic::error("E0354", format!("`{name}` occurs in {field} as an argument of `{hname}`, which may use it in a negative position"), at);
                             if !hi.is_abstract {
                                 diag.with_help(format!("a recursive type may appear only where it is strictly positive; `{hname}` uses that parameter to the left of an `->`"))
                             } else {
@@ -2502,9 +2606,9 @@ impl Elab {
                                 }
                             }
                         }
-                        None if me == *tid => Diagnostic::error("E0354", format!("`{name}` occurs in a negative position in {field}"), d.span)
+                        None if me == *tid => Diagnostic::error("E0354", format!("`{name}` occurs in a negative position in {field}"), at)
                             .with_help("a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent"),
-                        None => Diagnostic::error("E0354", format!("`{name}` occurs in a negative position in {field}"), d.span)
+                        None => Diagnostic::error("E0354", format!("`{name}` occurs in a negative position in {field}"), at)
                             .with_help(format!("`{name}` holds `{holder}`, so it may not appear to the left of `->` in `{holder}`'s constructors, as in its own; this would make the logic inconsistent")),
                     }};
                     // The field's type as written, its definitions
@@ -2672,6 +2776,109 @@ impl Elab {
             }
             Tm::Pi(_, _, _, a, b, _) if !occurs_ty(a, me) => self.unmarked_holder(b, me),
             Tm::TupleTy(ts) => ts.iter().find_map(|a| self.unmarked_holder(a, me)),
+            _ => None,
+        }
+    }
+
+    /// The span to blame in `e`, a field's type as written, for `me` not
+    /// being strictly positive in it (E0354): the occurrence of `me` to the
+    /// left of an `->`, or in the argument of a type or function that may
+    /// use it negatively, following the rules of `ty_positive`. `locals`
+    /// are the declaration's parameters and fields, which may stand for
+    /// any type. Where the text doesn't show it (an alias unfolded, an
+    /// equation), the whole type.
+    fn positivity_blame(&self, e: &Expr, me: TyId, locals: &[&str]) -> Span {
+        let blamed = self.positivity_culprit(e, me, locals).unwrap_or(e);
+        self.first_mention(blamed, me).map_or(blamed.span, |x| x.span)
+    }
+
+    /// Does `e`, a type as written, name the type constructor `me`?
+    fn names_ty(&self, e: &Expr, me: TyId) -> bool {
+        match &e.kind {
+            ExprKind::Con(n) => self.resolve(n, true) == Some(Sym::Ty(me)),
+            ExprKind::Field(q, n) => match &q.kind {
+                ExprKind::Var(q) => self.qualifier(q).and_then(|m| self.resolve_qualified(&m, &n.name, true)) == Some(Sym::Ty(me)),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// The first place `e` names `me`, in the order of the text.
+    fn first_mention<'e>(&self, e: &'e Expr, me: TyId) -> Option<&'e Expr> {
+        if self.names_ty(e, me) {
+            return Some(e);
+        }
+        // The parts that are types: not an `if`'s condition, a `match`'s
+        // scrutinee or a refinement's predicates.
+        let parts: Vec<&Expr> = match &e.kind {
+            ExprKind::Arrow(a, b) | ExprKind::App(a, b) => vec![a, b],
+            ExprKind::Refine(r) => r.types(),
+            ExprKind::Own(x) => vec![x],
+            ExprKind::Tuple(ts) | ExprKind::List(ts) => ts.iter().collect(),
+            ExprKind::If(_, a, b) => vec![a, b],
+            ExprKind::Match(_, arms) => arms.iter().map(|arm| &arm.body).collect(),
+            _ => Vec::new(),
+        };
+        parts.into_iter().find_map(|x| self.first_mention(x, me))
+    }
+
+    /// The part of `e` that puts `me` where it isn't strictly positive, if
+    /// the text shows one.
+    fn positivity_culprit<'e>(&self, e: &'e Expr, me: TyId, locals: &[&str]) -> Option<&'e Expr> {
+        self.first_mention(e, me)?;
+        match &e.kind {
+            ExprKind::Arrow(a, b) => if self.first_mention(a, me).is_some() { Some(a) } else { self.positivity_culprit(b, me, locals) },
+            ExprKind::Refine(r) => match &r.arrow {
+                Some((_, b)) if self.first_mention(&r.dom, me).is_none() => self.positivity_culprit(b, me, locals),
+                Some(_) => Some(&r.dom),
+                None => self.positivity_culprit(&r.dom, me, locals),
+            },
+            ExprKind::Own(x) => self.positivity_culprit(x, me, locals),
+            ExprKind::Tuple(ts) => ts.iter().find_map(|t| self.positivity_culprit(t, me, locals)),
+            ExprKind::If(_, a, b) => self.positivity_culprit(a, me, locals).or_else(|| self.positivity_culprit(b, me, locals)),
+            ExprKind::Match(_, arms) => arms.iter().find_map(|arm| self.positivity_culprit(&arm.body, me, locals)),
+            ExprKind::App(..) => {
+                let mut args = Vec::new();
+                let mut h = e;
+                while let ExprKind::App(f, a) = &h.kind {
+                    args.push(&**a);
+                    h = f;
+                }
+                args.reverse();
+                // Whether the head holds each argument strictly positively.
+                let positive: Vec<bool> = match &h.kind {
+                    _ if self.names_ty(h, me) => Vec::new(),
+                    ExprKind::Var(n) if locals.contains(&n.as_str()) => Vec::new(),
+                    ExprKind::Con(n) | ExprKind::Var(n) => match self.resolve(n, true) {
+                        Some(Sym::Ty(t)) => self.g.tys[t.0 as usize].positive.clone(),
+                        Some(Sym::Def(d)) => {
+                            // The explicit parameters', as the text gives them.
+                            let (pos, _) = self.def_polarity(d);
+                            let mut ty = &self.g.defs[d.0 as usize].ty;
+                            let mut out = Vec::new();
+                            let mut k = 0;
+                            while let Tm::Pi(_, _, i, _, b, _) = ty {
+                                if *i == Icit::Expl {
+                                    out.push(pos.get(k).copied().unwrap_or(false));
+                                }
+                                ty = b;
+                                k += 1;
+                            }
+                            out
+                        }
+                        _ => Vec::new(),
+                    },
+                    _ => Vec::new(),
+                };
+                args.into_iter().enumerate().find_map(|(k, a)| {
+                    if positive.get(k).copied().unwrap_or(false) {
+                        self.positivity_culprit(a, me, locals)
+                    } else {
+                        self.first_mention(a, me).map(|_| a)
+                    }
+                })
+            }
             _ => None,
         }
     }
@@ -2935,7 +3142,6 @@ impl Elab {
         }
         let n_implicit = binders.len();
         let mut inner = Vec::new();
-        let mut comptime = Vec::new();
         // A refinement may mention a later parameter (#102): the parameter's
         // type is elaborated without its refinements here, and with them once
         // every parameter is in scope.
@@ -2944,33 +3150,31 @@ impl Elab {
             if let Some((e, _)) = Self::typed_constraint(cs, &p.name) {
                 self.bind_implied(&mut cx, &mut binders, &mut inner, e);
             }
-            let (ty, mult, ct) = match Self::typed_constraint(cs, &p.name) {
-                Some((e, m)) if params[k + 1..].iter().any(|q| q.name != p.name && mentions_free(e, &q.name)) => {
+            let (ty, mult) = match Self::typed_constraint_kw(cs, &p.name) {
+                Some((e, m, kw)) if params[k + 1..].iter().any(|q| q.name != p.name && mentions_free(e, &q.name)) => {
                     late_exprs.push((binders.len(), e));
                     // Its names are indexed when it is elaborated in full.
                     let saved = (self.index_of.take(), self.index_all.take());
                     let ty = self.elab_type(&mut cx, &strip_refinements(e));
                     (self.index_of, self.index_all) = saved;
                     let mult = Self::mult_of(m);
-                    let ty = if mult == Mult::One { self.own_type(&cx, ty, e.span) } else { ty };
-                    (ty, mult, m == ast::Mult::Comptime)
+                    let ty = if mult == Mult::One { self.own_param(&cx, ty, e.span, kw) } else { ty };
+                    self.ghost_param(m, kw, e);
+                    (ty, mult)
                 }
-                Some((e, m)) => {
+                Some((e, m, kw)) => {
                     let ty = self.elab_type(&mut cx, e);
                     let mult = Self::mult_of(m);
-                    let ty = if mult == Mult::One { self.own_type(&cx, ty, e.span) } else { ty };
-                    (ty, mult, m == ast::Mult::Comptime)
+                    let ty = if mult == Mult::One { self.own_param(&cx, ty, e.span, kw) } else { ty };
+                    self.ghost_param(m, kw, e);
+                    (ty, mult)
                 }
-                None => (self.fresh_meta(&cx), Mult::Many, false),
+                None => (self.fresh_meta(&cx), Mult::Many),
             };
             let v = self.eval(&cx, &ty);
             let l = cx.bind(&p.name, v, mult);
             cx.locals[l].param = Some(k);
             self.bound_at(&mut cx, l, p.span);
-            if ct {
-                cx.locals[l].comptime = true;
-                comptime.push(binders.len());
-            }
             binders.push((Rc::from(p.name.as_str()), mult, Icit::Expl, ty));
             for (j, e) in class_clauses.iter().enumerate() {
                 if after[j] == Some(k) {
@@ -2998,12 +3202,16 @@ impl Elab {
         if let Some((e, _)) = result.and_then(|r| Self::typed_constraint(cs, &r.name)) {
             self.bind_implied(&mut cx, &mut binders, &mut inner, e);
         }
-        let result_ty = match result.and_then(|r| Self::typed_constraint(cs, &r.name)) {
-            Some((e, m)) => {
+        let result_ty = match result.and_then(|r| Self::typed_constraint_kw(cs, &r.name)) {
+            Some((e, m, kw)) => {
                 let ty = self.elab_type(&mut cx, e);
+                // A result is never erased.
+                if m == ast::Mult::Ghost {
+                    self.no_effect(m, kw, "a function's result", "a call's result is its value, never erased", None);
+                }
                 // A result declared `own`: a function the caller uses
-                // exactly once (§8.4).
-                if Self::mult_of(m) == Mult::One { self.own_type(&cx, ty, e.span) } else { ty }
+                // exactly once (§8.4); on another type it does nothing.
+                if Self::mult_of(m) == Mult::One { self.own_type_at(&cx, ty, e.span, Some((kw, "a function's result"))) } else { ty }
             }
             // Not written: the same type at every call, so it may mention the
             // type parameters but not the values (`fib (x - 1) + fib (x - 2)`).
@@ -3190,7 +3398,7 @@ impl Elab {
             self.want_type_teq(&cx, tid, &args, &q, at);
         }
         self.givens = saved_givens;
-        Sig { cx, binders, result: result_ty, n_implicit, preds, result_name: rname, comptime, hyps, late, inner, teqs, ty_teqs }
+        Sig { cx, binders, result: result_ty, n_implicit, preds, result_name: rname, hyps, late, inner, teqs, ty_teqs }
     }
 
     /// The preconditions of a signature's function parameters that relate
@@ -3428,7 +3636,9 @@ impl Elab {
                         self.sig_vacuity = Some((VacuityKind::Pre { params: explicit, lemma: true }, name.name.clone(), name.span));
                     }
                     self.iface = self.iface_of(k, d, *id, super::exposed::Part::Statement);
+                    self.sig_lemma = true;
                     let sig = self.signature(params, None, constraints);
+                    self.sig_lemma = false;
                     self.iface = None;
                     self.fn_meta.insert(
                         *did,
@@ -3465,27 +3675,6 @@ impl Elab {
             }
             let ty = class_ty.take().unwrap_or_else(|| Self::pi_of(&sig.binders, sig.result.clone()));
             self.g.defs[did.0 as usize].ty = ty;
-            if !sig.comptime.is_empty() {
-                let (what, bad) = match &d.kind {
-                    DeclKind::Fn { partial: true, .. } => ("a `partial` function", true),
-                    DeclKind::Lemma { .. } => ("a lemma", true),
-                    _ => ("", false),
-                };
-                if bad {
-                    let span = match &d.kind {
-                        DeclKind::Fn { name, .. } | DeclKind::Lemma { name, .. } => name.span,
-                        _ => d.span,
-                    };
-                    let help = if what == "a lemma" {
-                        "a lemma is never run, so its parameters need no stage; remove `comptime`"
-                    } else {
-                        "compile-time code must end: only total functions take `comptime` parameters"
-                    };
-                    self.err(Diagnostic::error("E0272", format!("{what} can't have `comptime` parameters"), span).with_help(help));
-                } else {
-                    self.g.defs[did.0 as usize].comptime = sig.comptime.clone();
-                }
-            }
             if let DeclKind::Fn { partial: true, .. } = &d.kind {
                 self.g.defs[did.0 as usize].opaque = true;
             }
@@ -3556,7 +3745,7 @@ impl Elab {
                     // A class's function: each instance proves its postconditions (#615).
                     let checked = !posts.is_empty() && !self.class_methods.contains(did);
                     self.post_target =
-                        checked.then(|| PostTarget { posts, func: fname, binders: sig.cx.env.to_vec(), invariants: Vec::new() });
+                        checked.then(|| PostTarget { posts, func: fname, binders: sig.cx.env.to_vec(), result: sig.result_name.clone(), invariants: Vec::new() });
                     let _ = decreasing;
                     self.own_tyvars = self.own_tyvars(&sig);
                     self.fn_result = true;
@@ -3624,7 +3813,8 @@ impl Elab {
                                 }
                                 None => ObKind::Lemma { name: self.named_def(*did) },
                             };
-                            self.oblige(&sig.cx, ensures.span, kind, ens.text.clone(), goal, None);
+                            let text = self.text_marked(&sig.cx, sig.cx.lvl(), &ens.text, false, &[]);
+                            self.oblige(&sig.cx, ensures.span, kind, text, goal, None);
                         }
                         Some(block) => {
                             // Concluding a `forall` (#635): its variables are
@@ -3649,7 +3839,7 @@ impl Elab {
                     let t = self.check(&mut cx, expr, &b, false);
                     self.in_check = false;
                     self.solve_deferred();
-                    if let (Tm::PrimApp(Prim::Eq, _), Some(ty)) = (&t, self.last_eq_ty.take()) {
+                    if let (Tm::PrimApp(Prim::Eq, _, _), Some(ty)) = (&t, self.last_eq_ty.take()) {
                         let ty = quote(&self.g, 0, &ty);
                         self.check_eq_tys.insert(expr.span, ty);
                     }
@@ -3831,7 +4021,6 @@ impl Elab {
                 n_implicit: sig.n_implicit,
                 preds: sig.preds.clone(),
                 result_name: sig.result_name.clone(),
-                comptime: sig.comptime.clone(),
                 hyps: sig.hyps.clone(),
                 late: sig.late.clone(),
                 inner: sig.inner.clone(),
@@ -3843,6 +4032,10 @@ impl Elab {
             let comps = self.check_measure(&mut sig.cx, e);
             self.solve_deferred();
             let text = self.src_text(e.span);
+            // Over the binders alone, for native code (§8.9).
+            if sig.cx.lvl() == sig.binders.len() {
+                self.g.defs[did.0 as usize].measure = Some(comps.clone());
+            }
             if let Some(spec) = self.specs.get_mut(did) {
                 spec.measure = Some((comps, text, e.span));
             }
@@ -4035,6 +4228,29 @@ struct TypeGroups {
     recursive: HashSet<TyId>,
 }
 
+/// The type written for field `fname` of constructor `ci` of the type
+/// `d` declares.
+fn field_ty_ast<'d>(d: &'d ast::Decl, ci: usize, fname: &str) -> Option<&'d Expr> {
+    match &d.kind {
+        DeclKind::Enum { ctors, .. } => ctors.get(ci)?.constraints.iter().find_map(|c| match c {
+            Constraint::Typed { name, ty, .. } if name.name == fname => Some(ty),
+            _ => None,
+        }),
+        DeclKind::Record { fields, .. } => fields.iter().find(|f| f.name.name == fname).map(|f| &f.ty),
+        _ => None,
+    }
+}
+
+/// The names a type declaration binds: its parameters, its constructors'
+/// parameters and its fields.
+fn decl_locals(d: &ast::Decl) -> Vec<&str> {
+    match &d.kind {
+        DeclKind::Enum { params, ctors, .. } => params.iter().map(|p| p.name.name.as_str()).chain(ctors.iter().flat_map(|c| c.params.iter().map(|p| p.name.as_str()))).collect(),
+        DeclKind::Record { params, fields, .. } => params.iter().map(|p| p.name.name.as_str()).chain(fields.iter().map(|f| f.name.name.as_str())).collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// The type constructors `t` mentions (each where `occurs_ty` finds it),
 /// added to `out`.
 fn tys_in(t: &Tm, out: &mut Vec<TyId>) {
@@ -4122,7 +4338,7 @@ fn is_type_con(e: &Expr) -> bool {
 /// one (#161): `Type`, `Type -> Type`, and so on.
 pub(crate) fn ghost_kind<'c>(cs: &'c [Constraint], name: &str) -> Option<&'c Expr> {
     cs.iter().find_map(|c| match c {
-        Constraint::Typed { name: n, mult: ast::Mult::Ghost, ty } if n.name == name && is_kind(ty) => Some(ty),
+        Constraint::Typed { name: n, mult: ast::Mult::Ghost, ty, .. } if n.name == name && is_kind(ty) => Some(ty),
         _ => None,
     })
 }

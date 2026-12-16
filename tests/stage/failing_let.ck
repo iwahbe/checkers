@@ -1,8 +1,7 @@
 module failing_let
 
-# A `let` whose value is a call that fails when compiling stays a `let`,
-# computed where it is written: not put in at its uses, and kept when it has
-# none.
+# A `let` whose value is a call that fails when compiling, used or not: an
+# error at the operation that fails (SPEC §8.9), reported once.
 
 lemma positive n : n~Int
     ensures 1 <= n
@@ -12,7 +11,7 @@ lemma positive n : n~Int
 fn quot a b -> r : a~Int, b~Int, 1 <= b, r~Int
     a / b
 
-fn scale n x -> y : n~comptime Nat, x~Int, y~Int
+fn scale n x -> y : n~Nat, x~Int, y~Int
     x * n
 
 fn used x -> r : x~Int, r~(Unit -> Int)

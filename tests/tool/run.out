@@ -1,0 +1,141 @@
+$ checkers run tests/tool/run.ck
+-- stdout
+[] Some b"1"
+-- stderr
+-- exit 0
+$ checkers run tests/tool/run.ck a --threads 2 b.ck
+-- stdout
+[b"a", b"--threads", b"2", b"b.ck"] Some b"1"
+-- stderr
+-- exit 3
+$ checkers run --threads 2 tests/tool/run.ck
+-- stdout
+[] Some b"2"
+-- stderr
+-- exit 0
+$ checkers run --threads 0 tests/tool/run.ck
+-- stdout
+-- stderr
+checkers: `--threads` needs a number of threads, at least 1
+
+checkers — the Checkers build tool
+
+USAGE:
+    checkers check|build|stage|parse ...             run the compiler, `ckc` (see `ckc --help`)
+    checkers run [--threads N] [--release] FILE.ck [ARG]...
+                                                     build the program (kept in .checkers/),
+                                                     then run it with ARGs on N threads
+    checkers fmt [--check] [PATH]...                 format .ck files (see `checkers fmt --help`)
+    checkers fmt -                                   format standard input
+    checkers lsp                                     the language server, on standard input and output
+    checkers doc DIR -o OUT                          a package's documentation, as Markdown and HTML
+    checkers site SRC -o OUT                         the site: Markdown pages, as Markdown and HTML
+    checkers --version
+
+In a directory with checkers.json, the compiler commands first fetch the package's
+dependencies and update checkers.lock; the file defaults to main.ck.
+`ckc` is found through CKC, else next to `checkers`, else on PATH.
+-- exit 2
+$ checkers run --release tests/tool/run.ck x
+-- stdout
+[b"x"] Some b"1"
+-- stderr
+-- exit 3
+$ checkers run --release tests/tool/admitted.ck
+-- stdout
+-- stderr
+error[E0455]: a release build can't rely on an `admit`
+  --> tests/tool/admitted.ck:13:9
+   |
+13 |         admit
+   |         ^^^^^ assumed, not proven: double n >= n
+   = help: prove it, or build without `--release`
+
+error: `--release` refuses this program: it relies on 1 `admit`
+-- exit 1
+$ checkers run --frobnicate tests/tool/run.ck
+-- stdout
+-- stderr
+checkers: `run` has no option `--frobnicate`
+
+checkers — the Checkers build tool
+
+USAGE:
+    checkers check|build|stage|parse ...             run the compiler, `ckc` (see `ckc --help`)
+    checkers run [--threads N] [--release] FILE.ck [ARG]...
+                                                     build the program (kept in .checkers/),
+                                                     then run it with ARGs on N threads
+    checkers fmt [--check] [PATH]...                 format .ck files (see `checkers fmt --help`)
+    checkers fmt -                                   format standard input
+    checkers lsp                                     the language server, on standard input and output
+    checkers doc DIR -o OUT                          a package's documentation, as Markdown and HTML
+    checkers site SRC -o OUT                         the site: Markdown pages, as Markdown and HTML
+    checkers --version
+
+In a directory with checkers.json, the compiler commands first fetch the package's
+dependencies and update checkers.lock; the file defaults to main.ck.
+`ckc` is found through CKC, else next to `checkers`, else on PATH.
+-- exit 2
+$ checkers run
+-- stdout
+-- stderr
+checkers: `run` needs a file
+
+checkers — the Checkers build tool
+
+USAGE:
+    checkers check|build|stage|parse ...             run the compiler, `ckc` (see `ckc --help`)
+    checkers run [--threads N] [--release] FILE.ck [ARG]...
+                                                     build the program (kept in .checkers/),
+                                                     then run it with ARGs on N threads
+    checkers fmt [--check] [PATH]...                 format .ck files (see `checkers fmt --help`)
+    checkers fmt -                                   format standard input
+    checkers lsp                                     the language server, on standard input and output
+    checkers doc DIR -o OUT                          a package's documentation, as Markdown and HTML
+    checkers site SRC -o OUT                         the site: Markdown pages, as Markdown and HTML
+    checkers --version
+
+In a directory with checkers.json, the compiler commands first fetch the package's
+dependencies and update checkers.lock; the file defaults to main.ck.
+`ckc` is found through CKC, else next to `checkers`, else on PATH.
+-- exit 2
+$ ckc run tests/tool/run.ck
+-- stdout
+-- stderr
+error: unknown command `run`
+
+ckc — the Checkers compiler (usually run through `checkers`, the build tool)
+
+USAGE:
+    ckc build [--release] [--overlay MAP] <FILE.ck> -o <PROGRAM>
+                                               check and prove, then write an executable
+                                               (its threads: CHECKERS_THREADS, default: cores);
+                                               --release refuses any `admit` the program relies on
+    ckc check [--deny-warnings] <FILE.ck>...   type-check and run `check`s; report diagnostics
+    ckc check --json [--overlay MAP] <FILE.ck> the same as JSON lines, phase by phase, for tools (§15.5);
+                                               MAP is a JSON object from paths to unsaved text
+                                               (`-`: read it from standard input)
+
+    check, build and stage reuse Z3's answers, and the elaborated imports,
+    from `.checkers/` beside the file, and build reuses a program built before
+    from unchanged sources; --no-cache (before the file) or CHECKERS_NO_CACHE=1
+    turns that off, and CHECKERS_CACHE_STATS=1 prints how many were reused, on
+    standard error.
+
+    To run a program, use `checkers run` (see `checkers --help`).
+
+    Before the file, packages (`checkers` passes these from checkers.json):
+      --package NAME=DIR    a dependency, importable as `NAME.module`
+      --uses PKG=A,B        the packages PKG may import (`.` is this program's own)
+    ckc complete [--overlay MAP] <FILE.ck> LINE COL
+                                               what can be written at LINE, COL (from 0, the
+                                               column in bytes), as JSON lines (§15.5)
+    ckc index [--overlay MAP] <FILE.ck>        the names of every module of FILE's package
+                                               (the files under the directory its module
+                                               name is relative to), as JSON lines
+    ckc stage <FILE.ck>                        print each function's code as compiled, with
+                                               what is known when compiling computed (§8.9)
+    ckc parse <FILE.ck>                        print the syntax tree
+    ckc --version
+
+-- exit 2

@@ -1,22 +1,22 @@
 error[E0354]: `Bad` occurs in a negative position in field `f`
- --> positivity_computed.ck:7:1
+ --> positivity_computed.ck:8:36
   |
-7 | enum Bad
-  | ^^^^^^^^
+8 |     Mk b f : b~Bool, f~(if b then (Bad -> Nat) else Nat)    # error E0354
+  |                                    ^^^
   = help: a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent
 
 error[E0354]: `Held` occurs in field `f` as an argument of `Neg`, which may use it in a negative position
-  --> positivity_computed.ck:14:1
+  --> positivity_computed.ck:15:41
    |
-14 | enum Held
-   | ^^^^^^^^^
+15 |     Hold b f : b~Bool, f~Neg (if b then Held else Nat)      # error E0354
+   |                                         ^^^^
    = help: a recursive type may appear only where it is strictly positive; `Neg` uses that parameter to the left of an `->`
 
 error[E0354]: `Through` occurs in field `x` as an argument of `Hide`, which may use it in a negative position
-  --> positivity_computed.ck:23:1
+  --> positivity_computed.ck:24:21
    |
-23 | enum Through
-   | ^^^^^^^^^^^^
+24 |     Wrap x : x~Hide Through                                 # error E0354
+   |                     ^^^^^^^
    = help: a recursive type may appear only where it is strictly positive; `Hide` uses that parameter to the left of an `->`
 
 error[E0359]: `Plus` marks `+v`, but field `f` has `v` to the left of an `->`

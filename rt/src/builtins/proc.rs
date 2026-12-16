@@ -8,6 +8,7 @@ use crate::poll::PollFd;
 /// Each builtin: its standard-library name, symbol and function.
 pub const TABLE: &[Builtin] = &[
     ("std.proc.exec", "ckb_proc_exec", ckb_proc_exec),
+    ("std.proc.with_env", "ckb_proc_with_env", ckb_proc_with_env),
     ("std.proc.run", "ckb_proc_run", ckb_proc_run),
     ("std.proc.spawn", "ckb_proc_spawn", ckb_proc_spawn),
     ("std.proc.wait", "ckb_proc_wait", ckb_proc_wait),
@@ -28,19 +29,42 @@ fn code_of(st: std::process::ExitStatus) -> usize {
     }
 }
 
-/// The program and its arguments, the operating system's bytes as they are.
-fn command(program: W, args: W) -> std::process::Command {
+/// The program and its arguments, the operating system's bytes as they
+/// are, started through the capability `p`: with the environment variables
+/// it sets (`proc.with_env`).
+fn command(program: W, args: W, p: W) -> std::process::Command {
     use std::os::unix::ffi::OsStrExt;
     let os = |w: W| std::ffi::OsStr::from_bytes(&b(w)).to_os_string();
     let mut c = std::process::Command::new(os(program));
     c.args(list_items(args).into_iter().map(os));
+    for (k, v) in env_of(p).iter() {
+        c.env(std::ffi::OsStr::from_bytes(k), std::ffi::OsStr::from_bytes(v));
+    }
     c
 }
+
+/// The environment variables `p` sets for the programs it starts, in order.
+fn env_of(p: W) -> std::sync::Arc<Vec<(Vec<u8>, Vec<u8>)>> {
+    match obj(p) {
+        Some(Obj::Proc(vars)) => vars.clone(),
+        _ if p == CAP_PROC => Default::default(),
+        _ => bug("expected a process capability"),
+    }
+}
+
+// `p`, setting the variables `vars` too, after those it sets; nothing runs.
+builtin!(ckb_proc_with_env, |a| {
+    let mut vars = (*env_of(a[1])).clone();
+    for pair in list_items(a[0]) {
+        vars.push((b(field(pair, 0)).to_vec(), b(field(pair, 1)).to_vec()));
+    }
+    new_obj(Obj::Proc(std::sync::Arc::new(vars)))
+});
 
 // Waiting for a child doesn't hold a behaviour's thread (#607).
 
 builtin!(ckb_proc_exec, |a| {
-    let mut c = command(a[0], a[1]);
+    let mut c = command(a[0], a[1], a[2]);
     // Output written so far comes first.
     crate::io::flush();
     blocking(move || match c.status() {
@@ -50,7 +74,7 @@ builtin!(ckb_proc_exec, |a| {
 });
 
 builtin!(ckb_proc_run, |a| {
-    let c = command(a[0], a[1]);
+    let c = command(a[0], a[1], a[3]);
     let input = b(a[2]).to_vec();
     blocking(move || run_child(c, input))
 });
@@ -87,7 +111,7 @@ builtin!(ckb_proc_spawn, |a| {
         Conn::Pipe => Stdio::piped(),
         Conn::Discard => Stdio::null(),
     };
-    let mut c = command(a[0], a[1]);
+    let mut c = command(a[0], a[1], a[3]);
     c.stdin(stdio(conns[0])).stdout(stdio(conns[1])).stderr(stdio(conns[2]));
     // Output written so far comes before the child's.
     crate::io::flush();

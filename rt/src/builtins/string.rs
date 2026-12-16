@@ -5,7 +5,6 @@ use super::*;
 
 /// Each builtin: its standard-library name, symbol and function.
 pub const TABLE: &[Builtin] = &[
-    ("std.string.chars", "ckb_string_chars", ckb_string_chars),
     ("std.string.from_chars", "ckb_from_chars", ckb_from_chars),
     ("std.string.from_char", "ckb_from_char", ckb_from_char),
     ("std.string.bytes", "ckb_string_bytes", ckb_string_bytes),
@@ -54,8 +53,6 @@ builtin!(ckb_from_utf8, |a| match std::str::from_utf8(&b(a[0])) {
     Ok(_) => some(bytes_obj(a[0])),
     Err(_) => none(),
 });
-
-builtin!(ckb_string_chars, |a| list(s(a[0]).chars().map(|c| crate::obj::nat(c as usize)).collect()));
 
 // Whether bytes are UTF-8: what every string is (#170).
 builtin!(ckb_valid_utf8, |a| bool_w(std::str::from_utf8(&b(a[0])).is_ok()));

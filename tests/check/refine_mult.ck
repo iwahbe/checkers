@@ -6,9 +6,6 @@ module refine_mult
 fn ghost_param f -> r : f~(v~ghost a -> b), r~Unit
     ()
 
-fn comptime_param f -> r : f~(v~comptime Int -> Int), r~Unit
-    ()
-
 fn own_result f -> r : f~(v~a -> w~own b), r~Unit
     ()
 

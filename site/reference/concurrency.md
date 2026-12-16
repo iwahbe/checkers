@@ -169,7 +169,7 @@ The process exits once `main`'s action has finished and no behaviour remains sch
 
 ## Running behaviours
 
-Behaviours run on a pool of threads, by default one per core: `checkers run --threads N` sets the number, and a built executable reads `CHECKERS_THREADS`. With one thread, behaviours run in the order they were scheduled, one at a time, so output is deterministic. `main`'s action runs as a behaviour too.
+Behaviours run on a pool of threads, by default one per core: a program reads the number from `CHECKERS_THREADS`, which `checkers run --threads N` sets. With one thread, behaviours run in the order they were scheduled, one at a time, so output is deterministic. `main`'s action runs as a behaviour too.
 
 - A behaviour that waits (to read a pipe or the terminal, for a child to finish) is parked, and keeps its cowns; its thread runs other behaviours until it can go on. Nothing in the program changes for this: there is no `async`.
 - Each action that writes to the terminal is atomic: lines from different behaviours never interleave within one.

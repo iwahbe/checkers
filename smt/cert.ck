@@ -276,14 +276,14 @@ export transparent fn structure_clause t which -> r : t~Term, which~Nat, r~Optio
             if which == 0
                 Some (yes t :: all_no ps)
             else
-                match list.head (list.drop (which - 1) ps)
+                match term.element (which - 1) ps
                     Some p -> Some [no t, yes p]
                     None   -> None
         OrOf ps       ->
             if which == 0
                 Some (no t :: all_yes ps)
             else
-                match list.head (list.drop (which - 1) ps)
+                match term.element (which - 1) ps
                     Some p -> Some [yes t, no p]
                     None   -> None
         ImpliesOf a b ->
@@ -367,7 +367,7 @@ fn shape_clause sig x k -> r : sig~Sig, x~Term, k~Nat, r~Option (List Lit)
 export transparent fn step_clause c goal s -> r : c~Context, goal~Term, s~Step, r~Option (List Lit)
     match s
         Fact k              ->
-            match list.head (list.drop k (term.facts c))
+            match term.element k (term.facts c)
                 Some f -> Some [yes f]
                 None   -> None
         NotGoal             -> Some [no goal]
@@ -387,7 +387,7 @@ export transparent fn step_clause c goal s -> r : c~Context, goal~Term, s~Step, 
         SelCon t j          ->
             match t
                 App (Con d k _) xs ->
-                    match list.head (list.drop j xs)
+                    match term.element j xs
                         Some x -> Some [yes (eq (App (Sel d k j) [t]) x)]
                         None   -> None
                 _                  -> None
@@ -403,7 +403,7 @@ export transparent fn step_clause c goal s -> r : c~Context, goal~Term, s~Step, 
             match (t, u)
                 (App (Con d k _) xs, App (Con e l _) ys) ->
                     if d == e and k == l
-                        match (list.head (list.drop j xs), list.head (list.drop j ys))
+                        match (term.element j xs, term.element j ys)
                             (Some x, Some y) -> Some [no (eq t u), yes (eq x y)]
                             _                -> None
                     else
@@ -462,7 +462,7 @@ export transparent fn terms c goal refutation -> ts : c~Context, goal~Term, refu
 # The clauses added so far are `db`, the last first: clause `h` (numbered
 # from 0, in the order added) is the one with `h` clauses before it.
 export transparent fn clause_at db h -> r : db~List (List Lit), h~Nat, r~Option (List Lit)
-    if h < len db then list.head (list.drop (len db - 1 - h) db) else None
+    if h < len db then term.element (len db - 1 - h) db else None
 
 # The literals of `cl` whose negation isn't in `assigned`.
 export transparent fn open_lits assigned cl -> r : assigned~List Lit, cl~List Lit, r~List Lit
@@ -583,7 +583,7 @@ lemma open_holds c m assigned cl : c~Context, m~Model, assigned~List Lit, cl~Lis
                     have open_holds c m assigned rest
 
 lemma drop_holds c m db k cl : c~Context, m~Model, db~List (List Lit), k~Nat, cl~List Lit, db_holds c m db,
-                               list.head (list.drop k db) == Some cl
+                               term.element k db == Some cl
     ensures clause_holds c m cl
     proof
         match db
@@ -653,7 +653,7 @@ lemma atoms_yes ts : ts~List Term
             _ :: rest -> have atoms_yes rest
 
 lemma nth_holds c m ps i p : c~Context, m~Model, ps~List Term, i~Nat, p~Term, model.holds_all c m ps,
-                             list.head (list.drop i ps) == Some p
+                             term.element i ps == Some p
     ensures model.holds c m p
     proof
         match ps
@@ -663,7 +663,7 @@ lemma nth_holds c m ps i p : c~Context, m~Model, ps~List Term, i~Nat, p~Term, mo
                 if i == 0 then auto else have nth_holds c m rest (i - 1) p
 
 lemma nth_fails c m ps i p : c~Context, m~Model, ps~List Term, i~Nat, p~Term, model.fails_all c m ps,
-                             list.head (list.drop i ps) == Some p
+                             term.element i ps == Some p
     ensures model.fails c m p
     proof
         match ps
@@ -671,7 +671,7 @@ lemma nth_fails c m ps i p : c~Context, m~Model, ps~List Term, i~Nat, p~Term, mo
             _ :: rest -> if i == 0 then auto else have nth_fails c m rest (i - 1) p
 
 lemma nth_fails_one c m ps i p : c~Context, m~Model, ps~List Term, i~Nat, p~Term, model.fails c m p,
-                                 list.head (list.drop i ps) == Some p
+                                 term.element i ps == Some p
     ensures model.fails_one c m ps
     proof
         match ps
@@ -679,7 +679,7 @@ lemma nth_fails_one c m ps i p : c~Context, m~Model, ps~List Term, i~Nat, p~Term
             _ :: rest -> if i == 0 then auto else have nth_fails_one c m rest (i - 1) p
 
 lemma nth_holds_one c m ps i p : c~Context, m~Model, ps~List Term, i~Nat, p~Term, model.holds c m p,
-                                 list.head (list.drop i ps) == Some p
+                                 term.element i ps == Some p
     ensures model.holds_one c m ps
     proof
         match ps
@@ -747,7 +747,7 @@ lemma structure_sound c m t which cl : c~Context, m~Model, t~Term, which~Nat, cl
                     have atoms_no ps
                     if model.holds c m t then auto else have some_false c m ps
                 else
-                    match list.head (list.drop (which - 1) ps)
+                    match term.element (which - 1) ps
                         Some p ->
                             if model.holds c m t then have nth_holds c m ps (which - 1) p else auto
                         None   -> auto
@@ -757,7 +757,7 @@ lemma structure_sound c m t which cl : c~Context, m~Model, t~Term, which~Nat, cl
                     have atoms_yes ps
                     if model.holds c m t then have some_true c m ps else auto
                 else
-                    match list.head (list.drop (which - 1) ps)
+                    match term.element (which - 1) ps
                         Some p ->
                             have model.not_both c m p
                             if model.holds c m p then have nth_holds_one c m ps (which - 1) p else auto
@@ -781,7 +781,7 @@ lemma structure_sound c m t which cl : c~Context, m~Model, t~Term, which~Nat, cl
             _             -> auto
 
 lemma fact_holds c m fs k f : c~Context, m~Model, fs~List Term, k~Nat, f~Term, model.holds_all c m fs,
-                              list.head (list.drop k fs) == Some f
+                              term.element k fs == Some f
     ensures model.holds c m f
     proof
         have nth_holds c m fs k f
@@ -939,7 +939,7 @@ lemma cong_sound c m h xs ys ls : c~Context, m~Model, h~Head, xs~List Term, ys~L
 # constructors with exactly its fields (`model.eval_constructed`).
 
 lemma selcon_sound c m d k args xs j x : c~Context, m~Model, d~Nat, k~Nat, args~List Sort, xs~List Term, j~Nat, x~Term,
-                                         list.head (list.drop j xs) == Some x,
+                                         term.element j xs == Some x,
                                          model.booleans c (atoms [yes (eq (App (Sel d k j) [App (Con d k args) xs]) x)]),
                                          valued c m (atoms [yes (eq (App (Sel d k j) [App (Con d k args) xs]) x)])
     ensures clause_holds c m [yes (eq (App (Sel d k j) [App (Con d k args) xs]) x)]
@@ -992,7 +992,7 @@ lemma distinct_sound c m d k a xs l b ys : c~Context, m~Model, d~Nat, k~Nat, a~L
 
 lemma inject_sound c m d k a xs b ys j x y : c~Context, m~Model, d~Nat, k~Nat, a~List Sort, xs~List Term, b~List Sort,
                                              ys~List Term, j~Nat, x~Term, y~Term,
-                                             list.head (list.drop j xs) == Some x, list.head (list.drop j ys) == Some y,
+                                             term.element j xs == Some x, term.element j ys == Some y,
                                              model.booleans c (atoms [no (eq (App (Con d k a) xs) (App (Con d k b) ys)), yes (eq x y)]),
                                              valued c m (atoms [no (eq (App (Con d k a) xs) (App (Con d k b) ys)), yes (eq x y)])
     ensures clause_holds c m [no (eq (App (Con d k a) xs) (App (Con d k b) ys)), yes (eq x y)]
@@ -1021,7 +1021,7 @@ lemma selections_values c m d k j n x fs vs : c~Context, m~Model, d~Nat, k~Nat, 
                                               vs~List Value, model.eval c m x == Ok (Constructed k fs),
                                               len fs == n, j <= n,
                                               model.evals c m (selections d k j n x) == list.map (\v -> Ok v) vs
-    ensures vs == list.drop j fs
+    ensures vs == drop j fs
     proof
         decreasing n - j
         if j < n
@@ -1089,7 +1089,7 @@ lemma step_sound c goal m db s cl : c~Context, goal~Term, m~Model, db~List (List
     proof
         match s
             Fact k               ->
-                match list.head (list.drop k (term.facts c))
+                match term.element k (term.facts c)
                     Some f -> have fact_holds c m (term.facts c) k f
                     None   -> auto
             NotGoal              -> have model.two_valued c m goal
@@ -1109,7 +1109,7 @@ lemma step_sound c goal m db s cl : c~Context, goal~Term, m~Model, db~List (List
             SelCon t j           ->
                 match t
                     App (Con d k args) xs ->
-                        match list.head (list.drop j xs)
+                        match term.element j xs
                             Some x -> have selcon_sound c m d k args xs j x
                             None   -> auto
                     _                     -> auto
@@ -1124,7 +1124,7 @@ lemma step_sound c goal m db s cl : c~Context, goal~Term, m~Model, db~List (List
             Inject t u j         ->
                 match (t, u)
                     (App (Con d k a) xs, App (Con _ _ b) ys) ->
-                        match (list.head (list.drop j xs), list.head (list.drop j ys))
+                        match (term.element j xs, term.element j ys)
                             (Some x, Some y) -> have inject_sound c m d k a xs b ys j x y
                             _                -> auto
                     _                                        -> auto
@@ -1892,13 +1892,13 @@ export lemma goal_used c goal refutation : c~Context, goal~Term, refutation~Refu
 
 export lemma fact_used c goal refutation k f : c~Context, goal~Term, refutation~Refutation, k~Nat, f~Term,
                                                contains refutation.steps (Fact k),
-                                               list.head (list.drop k (term.facts c)) == Some f
+                                               term.element k (term.facts c) == Some f
     ensures contains (terms c goal refutation) f
     proof
         have fact_in_steps c goal refutation.steps k f
 
 lemma fact_in_steps c goal steps k f : c~Context, goal~Term, steps~List Step, k~Nat, f~Term, contains steps (Fact k),
-                                       list.head (list.drop k (term.facts c)) == Some f
+                                       term.element k (term.facts c) == Some f
     ensures contains (terms_of c goal steps) f
     proof
         match steps

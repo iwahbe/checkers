@@ -1,15 +1,15 @@
 error[E0354]: `Bad` occurs in a negative position in field `f`
- --> positivity.ck:3:1
+ --> positivity.ck:4:17
   |
-3 | enum Bad
-  | ^^^^^^^^
+4 |     Wrap f : f~(Bad -> Nat)
+  |                 ^^^
   = help: a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent
 
 error[E0354]: `Twice` occurs in a negative position in field `f`
-  --> positivity.ck:15:1
+  --> positivity.ck:17:16
    |
-15 | enum Twice
-   | ^^^^^^^^^^
+17 |     Mk f : f~((Twice -> Nat) -> Nat)
+   |                ^^^^^
    = help: a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent
 
 positivity.ck: 2 errors, 0 warnings

@@ -1,11 +1,11 @@
 # format.ck — a typed `fmt`, staged at compile time (SPEC §8.9, milestone M6).
 #
 # `fmt "{} is {n} years old"` has type `String -> Int -> String`: the
-# format string is a `comptime` parameter, so its placeholders are known
+# format string is known when compiling, so its placeholders are known
 # while type checking, and `format_type` turns them into a function type.
-# Staging then expands `go` over the pieces: what runs is a chain of `++`,
-# with no format string left to parse (`checkers stage format.ck` shows it).
-# A placeholder other than `{}` and `{n}` is an error at the call.
+# Compiling then unrolls `go` over the pieces: what runs is a chain of
+# `++`, with no format string left to parse (`ckc stage format.ck` shows
+# it). A placeholder other than `{}` and `{n}` is an error at the call.
 
 module format
 
@@ -71,8 +71,8 @@ fn flush text rest -> ps : text~List Char, rest~List Piece, ps~List Piece
         [] -> rest
         _  -> Text (string.from_chars (reverse text)) :: rest
 
-# Expanded at compile time, piece by piece: each placeholder becomes a lambda.
-fn go ps acc -> f : ps~comptime List Piece, acc~String, f~format_type ps
+# Unrolled at compile time, piece by piece: each placeholder becomes a lambda.
+fn go ps acc -> f : ps~List Piece, acc~String, f~format_type ps
     match ps
         []             -> acc
         Text t :: rest -> go rest (acc ++ t)
@@ -80,7 +80,7 @@ fn go ps acc -> f : ps~comptime List Piece, acc~String, f~format_type ps
         Num :: rest    -> \n -> go rest (acc ++ string.display n [])
         Bad :: _       -> Rejected
 
-export fn fmt s -> f : s~comptime String, valid (string.bytes s) 0,
+export fn fmt s -> f : s~String, valid (string.bytes s) 0,
                        f~format_type (pieces (string.bytes s) 0 [])
     go (pieces (string.bytes s) 0 []) ""
 

@@ -26,7 +26,7 @@ impl Elab {
     }
 
     /// The same, with whether each is implicit.
-    fn type_former_binders(&self, d: DefId) -> Vec<(usize, Name, bool)> {
+    pub(super) fn type_former_binders(&self, d: DefId) -> Vec<(usize, Name, bool)> {
         let mut out = Vec::new();
         let mut v = eval(&self.g, &crate::core::Env::new(), &self.g.defs[d.0 as usize].ty);
         let mut k = 0;

@@ -2,7 +2,7 @@
 # same line. Shows `std.net`: a listener and its connections are resources,
 # `accept` waits without holding a thread, each connection is served by a
 # behaviour of its own, and a deadline bounds how long a client may take.
-# Run it with a port (`ckc run examples/echo.ck 7000`), then connect with
+# Run it with a port (`checkers run examples/echo.ck 7000`), then connect with
 # `nc 127.0.0.1 7000`.
 
 module echo

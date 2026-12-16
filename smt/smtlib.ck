@@ -33,7 +33,7 @@ import model
 # ── Errors ───────────────────────────────────────────────────────────────────
 
 # What went wrong, and where in `src` (a byte offset).
-export record Error src : src~ghost Bytes
+export record Error src : src~Bytes
     pos~Nat, pos <= len src
     message~Bytes
 
@@ -64,7 +64,7 @@ export enum Atom
     Numeral n          : n~Nat
 
 # An S-expression of `src`, with the offset where it starts.
-export enum SExpr src : src~ghost Bytes
+export enum SExpr src : src~Bytes
     Leaf a at     : a~Atom, at~Nat, at < len src
     Node items at : items~List (SExpr src), at~Nat, at < len src
 
@@ -575,7 +575,7 @@ fn inferred src sig n d k ss p -> r : src~Bytes, sig~Sig, n~Name, d~Nat, k~Nat, 
         Err (Error p (b"unknown constructor " ++ shown n))
     else
         let dt = sig.datatypes[d]
-        match list.head (list.drop k dt.ctors)
+        match term.element k dt.ctors
             None   -> Err (Error p (b"unknown constructor " ++ shown n))
             Some c ->
                 match match_sorts (term.field_sorts c.fields) ss []
@@ -1732,7 +1732,7 @@ fn simple n i -> r : n~Name, i~Nat, i <= len n, r~Bool
 
 # The name of bound variable `i`.
 fn name_at ns i -> r : ns~List Name, i~Nat, i < len ns, r~Name
-    match list.head (list.drop i ns)
+    match term.element i ns
         Some n -> n
 
 # A sort; `params` name a datatype's parameters.
@@ -1748,7 +1748,7 @@ fn w_sort sig params s acc -> r : sig~Sig, params~List Name, s~Sort, term.sort_o
         Unin u []   -> w_name sig.sorts[u].name acc
         Unin u args -> b")" :: w_sorts sig params args (w_name sig.sorts[u].name (b"(" :: acc))
         Param k     ->
-            match list.head (list.drop k params)
+            match term.element k params
                 Some n -> w_name n acc
 
 # Sorts, each after a space.
@@ -1776,7 +1776,7 @@ fn w_head sig h acc -> r : sig~Sig, h~Head, term.head_ok sig h, acc~List Bytes, 
         Sel d k j    ->
             match term.ctor sig d k
                 Some c ->
-                    match list.head (list.drop j c.fields)
+                    match term.element j c.fields
                         Some f -> w_name f.name acc
         Num n        -> numeral n :: acc
         Boolean b    -> (if b then b"true" else b"false") :: acc
@@ -1795,7 +1795,7 @@ fn w_term sig vars t acc -> r : sig~Sig, vars~List Name, t~Term, term.heads_ok s
             let a = w_binds sig vars binds (b"(let (" :: acc)
             let inner = list.reverse (list.keys binds) ++ vars
             have list.len_keys binds
-            have list.len_reverse (list.keys binds)
+            have len (list.reverse (list.keys binds)) == len (list.keys binds)
             have list.len_append (list.reverse (list.keys binds)) vars
             b")" :: w_term sig inner body (b") " :: a)
         Lam n s body   ->
@@ -1908,7 +1908,7 @@ lemma params_env vs : vs~List (Name, Sort)
     ensures len (list.reverse (list.keys vs)) == len vs
     proof
         have list.len_keys vs
-        have list.len_reverse (list.keys vs)
+        have len (list.reverse (list.keys vs)) == len (list.keys vs)
 
 fn w_dt_heads ds acc -> r : ds~List Datatype, acc~List Bytes, r~List Bytes
     match ds
@@ -1994,8 +1994,8 @@ fn w_with_goal sig cs ls k g acc -> r : sig~Sig, cs~List Command, term.commands_
                     l :: more if grouped l cs and leaves l <= k ->
                         have commands_drop sig (leaves l) cs
                         let a = b")\n" :: w_group sig l cs [] (b"(assert " :: acc)
-                        w_with_goal sig (list.drop (leaves l) cs) more (k - leaves l) g a
-                    _ -> w_with_goal sig rest (list.drop 1 ls) (k - 1) g (w_command sig c acc)
+                        w_with_goal sig (drop (leaves l) cs) more (k - leaves l) g a
+                    _ -> w_with_goal sig rest (if 1 <= len ls then drop 1 ls else []) (k - 1) g (w_command sig c acc)
 
 fn w_groups sig cs ls acc -> r : sig~Sig, cs~List Command, term.commands_ok sig cs, ls~List Layout, acc~List Bytes,
                                  r~List Bytes
@@ -2006,8 +2006,8 @@ fn w_groups sig cs ls acc -> r : sig~Sig, cs~List Command, term.commands_ok sig 
             match ls
                 l :: more if grouped l cs ->
                     have commands_drop sig (leaves l) cs
-                    w_groups sig (list.drop (leaves l) cs) more (b")\n" :: w_group sig l cs [] (b"(assert " :: acc))
-                _ -> w_groups sig rest (list.drop 1 ls) (w_command sig c acc)
+                    w_groups sig (drop (leaves l) cs) more (b")\n" :: w_group sig l cs [] (b"(assert " :: acc))
+                _ -> w_groups sig rest (if 1 <= len ls then drop 1 ls else []) (w_command sig c acc)
 
 # Whether the first commands of `cs` can be written as `l`, as the reader
 # makes it (`split`): two or more of them, at least one an axiom, and
@@ -2016,7 +2016,7 @@ fn grouped l cs -> r : l~Layout, cs~List Command, r~Bool,
                        r implies 1 <= leaves l and leaves l <= len cs and fits l cs []
     match l
         One -> False
-        _   -> 2 <= leaves l and leaves l <= len cs and assumes (list.take (leaves l) cs) and fits l cs []
+        _   -> 2 <= leaves l and leaves l <= len cs and assumes (take (leaves l) cs) and fits l cs []
 
 # Whether one of `cs` is an axiom.
 fn assumes cs -> r : cs~List Command, r~Bool
@@ -2046,12 +2046,12 @@ fn fits l cs prems -> r : l~Layout, cs~List Command, prems~List Term, r~Bool
                         None   -> False
                 []     -> False
         Both ps    -> len ps >= 2 and fits_all ps cs prems
-        Unless a b -> fits a cs prems and fits b (list.drop (leaves a) cs) prems
+        Unless a b -> fits a cs prems and fits b (if leaves a <= len cs then drop (leaves a) cs else []) prems
 
 fn fits_all ps cs prems -> r : ps~List Layout, cs~List Command, prems~List Term, r~Bool
     match ps
         []        -> True
-        p :: rest -> fits p cs prems and fits_all rest (list.drop (leaves p) cs) prems
+        p :: rest -> fits p cs prems and fits_all rest (if leaves p <= len cs then drop (leaves p) cs else []) prems
 
 fn leaf_fits c prems -> r : c~Command, prems~List Term, r~Bool
     match c
@@ -2109,7 +2109,8 @@ fn w_group sig l cs prems acc -> r : sig~Sig, l~Layout, cs~List Command, term.co
         Both ps    -> b")" :: w_parts sig ps cs prems (b"(and" :: acc)
         Unless a b ->
             have commands_drop sig (leaves a) cs
-            b")" :: w_group sig b (list.drop (leaves a) cs) prems (b") false " :: w_group sig a cs prems (b"(ite (not " :: acc))
+            let rest = if leaves a <= len cs then drop (leaves a) cs else []
+            b")" :: w_group sig b rest prems (b") false " :: w_group sig a cs prems (b"(ite (not " :: acc))
 
 fn w_parts sig ps cs prems acc -> r : sig~Sig, ps~List Layout, cs~List Command, term.commands_ok sig cs,
                                       prems~List Term, fits_all ps cs prems, acc~List Bytes, r~List Bytes
@@ -2117,7 +2118,8 @@ fn w_parts sig ps cs prems acc -> r : sig~Sig, ps~List Layout, cs~List Command, 
         []        -> acc
         p :: rest ->
             have commands_drop sig (leaves p) cs
-            w_parts sig rest (list.drop (leaves p) cs) prems (w_group sig p cs prems (b" " :: acc))
+            let after = if leaves p <= len cs then drop (leaves p) cs else []
+            w_parts sig rest after prems (w_group sig p cs prems (b" " :: acc))
 
 # An unnamed fact or axiom, without the premises `prems` already written
 # outside it, inside an assertion.
@@ -2170,7 +2172,7 @@ lemma premise_heads sig c d g : sig~Sig, c~Command, term.command_ok sig c, d~Nat
             _          -> auto
 
 lemma commands_drop sig n cs : sig~Sig, n~Nat, cs~List Command, term.commands_ok sig cs
-    ensures term.commands_ok sig (list.drop n cs)
+    ensures term.commands_ok sig (if n <= len cs then drop n cs else [])
     proof
         match cs
             []        -> auto
