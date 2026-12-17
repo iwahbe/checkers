@@ -22,6 +22,7 @@ import ck.packages (Caps)
 import ck.text (as_string, bytes_end_with, join_path_bytes, natural)
 import ck.regex (Regex)
 import ck.regex
+import ck.duration
 
 # What `checkers test` was asked.
 record Options
@@ -78,8 +79,8 @@ partial fn options args o -> r : args~List Bytes, o~Options, r~Result String Opt
                 Some k if k > 0 -> options rest (Options o.only o.seed k o.timeout o.verbose o.files)
                 _ -> Err "`--iterations` needs a number, at least 1"
         b"--timeout" :: d :: rest    ->
-            match duration d 0 0
-                Some ms if ms > 0 -> options rest (Options o.only o.seed o.iterations ms o.verbose o.files)
+            match duration.parse d
+                Some ns if ns > 0 -> options rest (Options o.only o.seed o.iterations ((ns + 999999) / 1000000) o.verbose o.files)
                 _ -> Err "`--timeout` needs a duration, as 90s, 5m or 1h30m"
         b"--verbose" :: rest         -> options rest (Options o.only o.seed o.iterations o.timeout True o.files)
         a :: rest                    ->
@@ -99,27 +100,6 @@ fn whole b -> r : b~Bytes, r~Option Nat
     match natural b
         Some (n, rest) -> if len rest == 0 then Some n else None
         None           -> None
-
-# A duration in milliseconds: numbers, each with its unit (`ms`, `s`, `m`
-# or `h`), added: `1h30m`, `90s`, `250ms`.
-partial fn duration b i acc -> r : b~Bytes, i~Nat, acc~Nat, r~Option Nat
-    if i >= len b
-        if i == 0 then None else Some acc
-    else
-        match natural (bytes.slice b i (len b))
-            None           -> None
-            Some (n, rest) ->
-                let unit_at = if len rest <= len b then len b - len rest else len b
-                if bytes.matches_at b unit_at b"ms"
-                    duration b (unit_at + 2) (acc + n)
-                else if bytes.matches_at b unit_at b"s"
-                    duration b (unit_at + 1) (acc + n * 1000)
-                else if bytes.matches_at b unit_at b"m"
-                    duration b (unit_at + 1) (acc + n * 60000)
-                else if bytes.matches_at b unit_at b"h"
-                    duration b (unit_at + 1) (acc + n * 3600000)
-                else
-                    None
 
 fn usage_error msg term -> code : msg~String, term~Term, code~Io ExitCode
     do
@@ -375,7 +355,7 @@ partial fn outcome label name path exe out written key kept kept_file report o c
         do
             _ <- files.write kept_file (b"fail\n" ++ choices ++ b"\n" ++ seed ++ b"\n" ++ key ++ b"\n") c.fs
             terminal.print_line ("FAIL  " ++ label ++ ": " ++ why) c.term
-            terminal.print_line ("      input: " ++ as_string input) c.term
+            _ <- if len input > 0 then terminal.print_line ("      input: " ++ as_string input) c.term else pure ()
             terminal.print_line ("      seed:  " ++ as_string seed) c.term
             terminal.print_line ("      again: checkers test --seed " ++ as_string seed ++ " --run '^" ++ as_string name ++ "$' " ++ as_string path) c.term
             # A failure's output is the failing case's alone: it runs once

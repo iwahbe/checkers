@@ -10,7 +10,7 @@ import std.collection.list (List)
 import std.collection.array (Bytes)
 import std.string (String)
 import std.monad (pure)
-import std.system (System, ExitCode, Env, Clock)
+import std.system (System, ExitCode, Env, Clock, Proc, Net)
 import std.terminal (Term)
 import std.files (Fs)
 import std.cown (Sched)
@@ -228,16 +228,20 @@ export enum Verdict
     Pass
     Fail
 
-# The capabilities a test may take, confined (SPEC §17): the file system
-# within a directory of its own, made for each case and removed after; the
-# terminal, whose output the test's process keeps for `checkers test`; an
-# environment with no variables; the clock and the scheduler.
+# The capabilities a test may take (SPEC §17): the file system within a
+# directory of its own, made for each case and removed after; the terminal,
+# whose output the test's process keeps for `checkers test`; an environment
+# with no variables; the clock, the scheduler, processes and the network as
+# they are; and the whole `System`, as `main` gets it.
 export record Caps
     term~Term
     fs~Fs
     env~Env
     clock~Clock
     sched~Sched
+    proc~Proc
+    net~Net
+    system~System
 
 # A case of a test, made from a source: its inputs shown, and the action that
 # runs it on them, given its capabilities; and the choices it was made from.
@@ -288,18 +292,20 @@ export fn skip -> r : r~Io Verdict
 # A program of tests, run by `checkers test` (SPEC §17). With the argument
 # `--list` it writes the tests' names, one to a line; with `--key NAME`, what
 # test `NAME` depends on; with `NAME SEED ITERATIONS TIMEOUT REPORT`, and
-# perhaps `CHOICES`, it runs test `NAME`: SEED is a number, or `-` for one of its
-# own; TIMEOUT, in milliseconds (0: none), ends the process with exit code
-# 124 if the run takes longer. A run writes `seed N` to the file REPORT,
-# then, before each case, `case CHOICES\tINPUT`,
-# so that if the case ends the process, the parent knows which; then at the
-# end `pass N` (N cases passed), or `fail CHOICES\tINPUT` with the failing
-# case shrunk, or `none`: no inputs met the preconditions. With CHOICES (a
-# failing case's, kept from an earlier run, as `1,0,3`), that case runs
-# first. Exit code 0: passed; 1: failed.
+# perhaps `CHOICES`, it runs test `NAME`: SEED is a number, or `-` for one of
+# its own; TIMEOUT, in milliseconds (0: none), ends the process with exit
+# code 124 if the run takes longer. A run writes to the file REPORT its seed,
+# `seed N`, and on the next line, before each case, `case CHOICES\tINPUT`, so
+# that if the case ends the process, the parent knows which; then at the end
+# `pass N` (N cases passed), or `fail CHOICES\tINPUT` with the failing case
+# shrunk (after a line `kept` if it is the case given), or `none`: no inputs
+# met the preconditions. CHOICES are a case's size and choices, as
+# `5:1,0,3`; given (a failing case's, kept from an earlier run), that case
+# runs first, and with ITERATIONS 0 it is the only one, not shrunk, so its
+# output is the process's. Exit code 0: passed; 1: failed.
 export partial fn run tests args sys -> code : tests~List Test, args~List Bytes, sys~System, code~Io ExitCode
-    let System { term, fs, env = e, clock, sched } = sys
-    let caps = Caps term fs (empty_env e) clock sched
+    let System { term, fs, env = e, clock, sched, proc = p, net } = sys
+    let caps = Caps term fs (empty_env e) clock sched p net sys
     match args
         [b"--list"]                                             ->
             do
@@ -504,7 +510,7 @@ partial fn in_temp_dir run caps fs -> r : run~(Caps -> Io Verdict), caps~Caps, f
             Err _   -> run caps
             Ok path ->
                 do
-                    v <- run (Caps caps.term (files.within path fs) caps.env caps.clock caps.sched)
+                    v <- run (Caps caps.term (files.within path fs) caps.env caps.clock caps.sched caps.proc caps.net caps.system)
                     _ <- remove_dir path fs
                     pure v
 

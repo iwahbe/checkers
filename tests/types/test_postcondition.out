@@ -12,18 +12,20 @@ error[E0379]: test `action_says_nothing` doesn't say what it checks
    |      ^^^^^^^^^^^^^^^^^^^ no postcondition on `r`
    = help: state what the action must give: `r~Io (ok~Bool, ok)`
 
-error[E0381]: test `in_function`'s result can't be checked by running it
-  --> test_postcondition.ck:28:36
+error[E0381]: cannot check `r~(Int -> Nat)` by running the test
+  --> test_postcondition.ck:28:44
    |
 28 | test in_function x -> r : x~Int, r~(Int -> Nat)
-   |                                    ^^^^^^^^^^^^ `Nat` is inside a function, which a run can't check
-   = help: give `r` a type a run can check, and state the rest as a postcondition that runs
+   |                                    ------------ `r`'s type
+   |                                            ^^^ this refinement is inside a function type: a run can't check every input
+   = help: drop the refinement from `r`'s type, `r~(Int -> Int)`, and state what you need of `r` as a postcondition, which runs
 
-error[E0381]: test `in_abstract`'s result can't be checked by running it
-  --> test_postcondition.ck:31:36
+error[E0381]: cannot check `r~Map Int Nat` by running the test
+  --> test_postcondition.ck:31:44
    |
 31 | test in_abstract x -> r : x~Int, r~Map Int Nat
-   |                                    ^^^^^^^^^^^ `Nat` is inside `Map`, whose values a run can't look into
-   = help: give `r` a type a run can check, and state the rest as a postcondition that runs
+   |                                    ----------- `r`'s type
+   |                                            ^^^ this refinement is inside `Map`, a sealed type a run can't look into
+   = help: drop the refinement from `r`'s type, `r~Map Int Int`, and state what you need of `r` as a postcondition, which runs
 
 test_postcondition.ck: 4 errors, 0 warnings

@@ -1,5 +1,5 @@
-# The capabilities a test may take are given to it confined (§17.1):
-# `System`, `Proc` and `Net` can't be.
+# A test may take any capability (§17.1): `Fs`, `Term` and `Env` are given
+# to it confined, the others as they are, `System` too.
 module test_capabilities
 
 import std.system (System, Proc, Net)

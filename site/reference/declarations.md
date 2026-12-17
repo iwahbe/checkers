@@ -252,7 +252,7 @@ test applies f -> ok : f~(Int -> Int), ok~Bool, ok
     f 0 == f 0
 ```
 
-A test may take capabilities, which it is given confined: `Fs` to a new directory for each case, `Term` whose output is kept (shown when the test fails), an `Env` with no variables, and `Clock` and `Sched`. `System`, `Proc` and `Net` can't be confined (E0380). Such a test returns an action, and its postcondition is the refinement of what the action gives:
+A test may take capabilities, which it is given confined: `Fs` to a new directory for each case, `Term` whose output is kept (shown when the test fails), an `Env` with no variables, and `Clock`, `Sched`, `Proc` and `Net` as they are; `System`, the root capability, may be taken too. Such a test returns an action, and its postcondition is the refinement of what the action gives:
 
 ```checkers
 import std.files (Fs)

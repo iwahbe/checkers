@@ -1,23 +1,25 @@
 //! `test` declarations (§17): what checking one adds to checking a
 //! `partial fn`. A test's inputs are made from their types when it runs,
 //! so each must be a type whose values can be made (E0377); a capability it
-//! takes is given to it confined, so only the capabilities that can be
-//! confined may be taken (E0380); its preconditions are run on the inputs
-//! (E0378); and it states what it checks, a postcondition (E0379).
+//! takes is given to it (`Fs`, `Term` and `Env` confined); its
+//! preconditions are run on the inputs (E0378); and it states what it
+//! checks, a postcondition (E0379), which a run can check (E0381).
 
 use super::decls::Sig;
 use super::*;
 use crate::syntax::ast::{Constraint, Ident};
 
-/// The capabilities a test may take (§17): each is given to it confined.
-pub const TEST_CAPABILITIES: &[(&str, &str)] =
-    &[("std.terminal", "Term"), ("std.files", "Fs"), ("std.system", "Env"), ("std.system", "Clock"), ("std.cown", "Sched")];
-
-/// The capabilities a test can't take, and why.
-const REFUSED: &[(&str, &str, &str)] = &[
-    ("std.system", "System", "it holds every capability, and a test is given only those it names"),
-    ("std.system", "Proc", "a process it started could reach outside the test's temporary directory"),
-    ("std.system", "Net", "the network is outside the test"),
+/// The capabilities a test may take (§17), each given to it by its run:
+/// `Fs`, `Term` and `Env` confined, the others as they are.
+pub const TEST_CAPABILITIES: &[(&str, &str)] = &[
+    ("std.terminal", "Term"),
+    ("std.files", "Fs"),
+    ("std.system", "Env"),
+    ("std.system", "Clock"),
+    ("std.cown", "Sched"),
+    ("std.system", "Proc"),
+    ("std.system", "Net"),
+    ("std.system", "System"),
 ];
 
 /// Why a type's values can't be made for a test's input.
@@ -138,8 +140,7 @@ impl Elab {
     pub fn capability_of(&self, v: &Val) -> Option<(TyId, &'static str, &'static str)> {
         let Val::TyCon(t, _) = force(&self.g, v.clone()) else { return None };
         let info = &self.g.tys[t.0 as usize];
-        let all = TEST_CAPABILITIES.iter().map(|(m, n)| (*m, *n)).chain(REFUSED.iter().map(|(m, n, _)| (*m, *n)));
-        for (m, n) in all {
+        for &(m, n) in TEST_CAPABILITIES {
             if *info.module == *m && *info.name == *n {
                 return Some((t, m, n));
             }
@@ -256,6 +257,12 @@ impl Elab {
                 _ => None,
             })
         };
+        let typing_expr = |p: &str| {
+            constraints.iter().find_map(|c| match c {
+                Constraint::Typed { name, ty, .. } if *name.name == *p => Some(ty),
+                _ => None,
+            })
+        };
         let test = self.named_def(did);
         for k in sig.n_implicit..sig.binders.len() {
             if sig.inner.contains(&k) {
@@ -280,21 +287,8 @@ impl Elab {
             let cx = sig.cx.clone();
             let lvl = k;
             let tv = eval(&self.g, &crate::core::Env::from(cx.env.to_vec()[..lvl].to_vec()), &ty);
-            if let Some((t, m, n)) = self.capability_of(&tv) {
-                if let Some((_, _, why)) = REFUSED.iter().find(|(rm, rn, _)| *rm == m && *rn == n) {
-                    let shown = self.named_ty(t);
-                    let allowed: Vec<String> = TEST_CAPABILITIES.iter().map(|(m, n)| format!("`{}`", self.std_named(m, n))).collect();
-                    let help = if n == "System" {
-                        format!("take the capabilities the test uses, each a parameter of its own: {}", allowed.join(", "))
-                    } else {
-                        format!("a test may take {}", allowed.join(", "))
-                    };
-                    self.err(
-                        Diagnostic::error("E0380", format!("a test can't take `{shown}`: {why}"), ty_at)
-                            .with_label(format!("`{shown_param}` is a `{shown}`"))
-                            .with_help(help),
-                    );
-                }
+            // A capability is given to the test, not made.
+            if self.capability_of(&tv).is_some() {
                 continue;
             }
             let Some((why, through)) = self.unmade(lvl, &tv) else { continue };
@@ -359,18 +353,24 @@ impl Elab {
         };
         let unrunnable = self.unrunnable_refinement(&given, None);
         if let Some((d, why)) = unrunnable {
-            let at = typing(&sig.result_name).unwrap_or(name.span);
-            let alias = self.named_def(d);
+            let typed = typing_expr(&sig.result_name);
+            let at = typed.map(|e| e.span).unwrap_or(name.span);
             let r = crate::core::local_named(&sig.result_name);
+            let written = self.src_marked(&sig.cx, at, true);
+            // The refinement, where it is written: the alias's name, or an
+            // inline refinement, inside what a run can't look into.
+            let place = typed.and_then(|e| self.refinement_written(e, d, false)).unwrap_or(at);
             let label = match why {
-                Some(Some(t)) => format!("`{alias}` is inside `{}`, whose values a run can't look into", self.named_ty(t)),
-                Some(None) => format!("`{alias}` is inside a function, which a run can't check"),
-                None => format!("`{alias}`'s predicate has `forall`, which can't run"),
+                Some(Some(t)) => format!("this refinement is inside `{}`, a sealed type a run can't look into", self.named_ty(t)),
+                Some(None) => "this refinement is inside a function type: a run can't check every input".to_string(),
+                None => "this refinement's predicate has `forall`, which no run can check".to_string(),
             };
+            let without = self.show_runnable(&sig.cx, &rty);
             self.err(
-                Diagnostic::error("E0381", format!("test `{test}`'s result can't be checked by running it"), at)
+                Diagnostic::error("E0381", format!("cannot check `{r}~{written}` by running the test"), place)
                     .with_label(label)
-                    .with_help(format!("give `{r}` a type a run can check, and state the rest as a postcondition that runs")),
+                    .with_secondary(at, format!("`{r}`'s type"))
+                    .with_help(format!("drop the refinement from `{r}`'s type, `{r}~{without}`, and state what you need of `{r}` as a postcondition, which runs")),
             );
         }
         if !has_post && has_result && unrunnable.is_none() {
@@ -400,3 +400,83 @@ impl Elab {
     }
 }
 
+
+impl Elab {
+    /// Where, in the type `e` as written, the refinement `d` is written
+    /// inside something a run can't look into (`inside`): the alias's name,
+    /// or an inline refinement.
+    fn refinement_written(&self, e: &crate::syntax::ast::Expr, d: DefId, inside: bool) -> Option<Span> {
+        use crate::syntax::ast::ExprKind;
+        let anon = crate::core::is_anon_alias(&self.g, d);
+        let name = self.g.defs[d.0 as usize].name.to_string();
+        match &e.kind {
+            ExprKind::Con(n) if inside && !anon && *n == name => Some(e.span),
+            ExprKind::Refine(r) if inside && anon && r.arrow.is_none() => Some(e.span),
+            ExprKind::Refine(r) => {
+                let inner = inside || r.arrow.is_some();
+                self.refinement_written(&r.dom, d, inner).or_else(|| r.arrow.as_ref().and_then(|(_, c)| self.refinement_written(c, d, true)))
+            }
+            ExprKind::Arrow(a, b) => self.refinement_written(a, d, true).or_else(|| self.refinement_written(b, d, true)),
+            ExprKind::Own(a) => self.refinement_written(a, d, inside),
+            ExprKind::Tuple(xs) => xs.iter().find_map(|x| self.refinement_written(x, d, inside)),
+            ExprKind::App(..) => {
+                // The head, and whether a run can look into it.
+                let mut args = Vec::new();
+                let mut h = e;
+                while let ExprKind::App(f, a) = &h.kind {
+                    args.push(&**a);
+                    h = f;
+                }
+                let sealed = match &h.kind {
+                    ExprKind::Con(n) => match self.resolve(n, true) {
+                        Some(Sym::Ty(t)) => {
+                            let wk = &self.g.well_known;
+                            self.g.tys[t.0 as usize].is_abstract && Some(t) != wk.array && Some(t) != wk.list && Some(t) != wk.io
+                        }
+                        _ => false,
+                    },
+                    _ => false,
+                };
+                args.into_iter().rev().find_map(|a| self.refinement_written(a, d, inside || sealed))
+            }
+            _ => None,
+        }
+    }
+
+    /// `v` with the refinements a run can't check removed, as a
+    /// diagnostic shows a type: those inside a function type or a sealed
+    /// type, and those with `forall`. The others are kept: a run checks them.
+    fn show_runnable(&self, cx: &Cx, v: &Val) -> String {
+        let t = quote(&self.g, cx.lvl(), v);
+        let t = self.runnable_tm(&t, cx.lvl(), false);
+        let shown = crate::core::show_marked(&self.g, cx, &t);
+        // After `r~`, a function type is written in parentheses.
+        if matches!(t, Tm::Pi(..)) { format!("({shown})") } else { shown }
+    }
+
+    fn runnable_tm(&self, t: &Tm, lvl: usize, inside: bool) -> Tm {
+        let wk = &self.g.well_known;
+        // A refinement alias applied: dropped where a run can't check it.
+        let (h, _) = t.spine_cloned();
+        if let Tm::Def(d) = h {
+            if self.alias_preds.contains_key(&d) {
+                let unrunnable = inside || self.alias_preds[&d].iter().any(|p| !Self::forall_free(&p.tm));
+                if unrunnable {
+                    let v = eval(&self.g, &crate::core::Env::from((0..lvl).map(Val::var).collect::<Vec<_>>()), t);
+                    if let Some(u) = unfold(&self.g, &v) {
+                        let base = quote(&self.g, lvl, &u);
+                        return self.runnable_tm(&base, lvl, inside);
+                    }
+                }
+            }
+        }
+        match t {
+            Tm::TyConApp(id, args) => {
+                let sealed = self.g.tys[id.0 as usize].is_abstract && Some(*id) != wk.array && Some(*id) != wk.list && Some(*id) != wk.io;
+                Tm::TyConApp(*id, args.iter().map(|a| self.runnable_tm(a, lvl, inside || sealed)).collect())
+            }
+            Tm::Pi(..) => t.map_sub(|x, n| self.runnable_tm(x, lvl + n, true)),
+            _ => t.map_sub(|x, n| self.runnable_tm(x, lvl + n, inside)),
+        }
+    }
+}

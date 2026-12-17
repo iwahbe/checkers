@@ -9,6 +9,8 @@ import std.files
 import std.io (Io)
 import std.string (debug)
 import std.string
+import std.collection.map (Map)
+import std.collection.map
 
 fn rev xs -> r : xs~List Int, r~List Int
     match xs
@@ -31,6 +33,12 @@ test sum_below xs -> ok : xs~List Nat, ok~Bool, ok
 
 test nested_result xs -> r : xs~List Int, r~List Nat
     rev xs
+
+test map_typed -> r : r~Map Int Int, map.lookup 7 r == Some 3
+    map.from [(7, 3)]
+
+test map_inferred -> r : map.lookup 7 r == Some 4
+    map.from [(7, 3)]
 
 test once -> ok : ok~Bool, ok
     rev [1, 2] == [2, 1]
