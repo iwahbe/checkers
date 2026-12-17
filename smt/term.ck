@@ -264,6 +264,11 @@ export enum DefKind
 # A universal formula: `forall vars, body`. Each of `patterns` is a list of
 # terms that must all match for E-matching to make an instance.
 #
+# A pattern's terms may hold a `lambda` (`ckc` writes a function argument
+# so, in a pattern of a `forall` about it), never a `let` or a `forall`
+# (`smtlib.pattern_term`). A pattern holding a `lambda` is never a trigger:
+# nothing here instantiates an axiom by matching one, at any stage.
+#
 # With `patterns = []` the axiom is still a fact of the problem; it only
 # gives E-matching nothing to match, so it is never instantiated that way.
 # A later stage may instantiate it at ground terms of its variables' sorts:
@@ -491,7 +496,7 @@ export transparent fn prim_sort op found -> r : op~Op, found~List Sort, r~Option
             match found
                 [a, b] if a == b -> Some Bool
                 _ -> None
-        Add        -> int2 found Int
+        Add        -> if len found >= 2 and list.all (\s -> s == Int) found then Some Int else None
         Sub        -> int2 found Int
         Mul        -> int2 found Int
         Div        -> int2 found Int
@@ -3126,7 +3131,8 @@ export transparent fn funs_below n t -> r : n~Nat, t~Term, r~Bool
         All _ body ps  -> funs_below n body and patterns_funs_below n ps
 
 # Whether `t` has no `forall` (`All`) in it: such a term has a value in a
-# model that answers every read (`model.total_has_value`).
+# model that answers every read (`model.total_has_value`). A `lambda`'s
+# body is looked into, as every other part is.
 export transparent fn quantifier_free t -> r : t~Term, r~Bool
     match t
         Var _          -> True
@@ -3151,7 +3157,8 @@ export transparent fn patterns_quantifier_free ps -> r : ps~List (List Term), r~
         p :: rest -> all_quantifier_free p and patterns_quantifier_free rest
 
 # Whether no command of `c` has a `forall` inside a formula (`All`): not a
-# fact, an axiom's body or patterns, nor a definition's body.
+# fact, an axiom's body or patterns (a `lambda` in a pattern looked into,
+# as in a body), nor a definition's body.
 export transparent fn context_quantifier_free c -> r : c~Context, r~Bool
     commands_quantifier_free c.commands
 

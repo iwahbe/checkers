@@ -224,6 +224,12 @@ let PARITY = ints b"" b"(or (= (mod x 2) 0) (= (mod x 2) 1))"
 check solved PARITY 100000 == Proved
 check not_out PARITY 0 (worked PARITY 100000) == []
 check worked PARITY 100000 == 3914
+# `+` of three arguments, taken apart as two are: `x + y + z = 3`, `x = 1`
+# and `y = 1` give `z = 1`.
+let ADD_THREE = ints b"(assert (= (+ x y z) 3))(assert (= x 1))(assert (= y 1))" b"(= z 1)"
+
+check solved ADD_THREE 100000 == Proved
+check linear_steps ADD_THREE 100000 > 0
 # Without `x = y`, `f x` and `f y` are different terms to arithmetic.
 check solved (ints b"(assert (<= (f x) 0))" b"(< (f y) 1)") 10000 == GaveUp Incomplete
 # A rational solution, no integer one (`x` is 1/2): no integer reasoning
