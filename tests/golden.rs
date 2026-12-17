@@ -519,6 +519,12 @@ fn run(path: &Path, mode: &str) -> String {
 /// The repository.
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 
+/// The diagnostics a standard-library module checked by itself gives, by
+/// code. `std.time`'s `internal fn nanos` is used by `std.net` only, which
+/// `std.time` doesn't load: unused there, as an `internal` declaration
+/// checked without the modules of its package using it is (§9.7).
+const STD_WARNINGS: &[(&str, &str)] = &[("std.time", "W020")];
+
 /// A case: it passes if it gives no failures. It runs on a thread with a big
 /// stack, since checking recurses deeply.
 fn case(name: impl Into<String>, run: impl FnOnce() -> Vec<String> + Send + 'static) -> Trial {
@@ -865,6 +871,21 @@ fn cases() -> Vec<Trial> {
                 .filter(|ck| !run.contains(&ck.canonicalize().unwrap()))
                 .map(|ck| format!("── {}: no `.args` runs it (a module the cases import goes in a subdirectory) ──", ck.strip_prefix(root).unwrap().display()))
                 .collect()
+        });
+    }
+
+    // Every standard-library file, checked by itself, is clean, as any file
+    // checked by itself is warned about (its unused code too, §9.7): but for
+    // what `STD_WARNINGS` lists.
+    for m in checkers::elab::stdlib::modules() {
+        let rel = m.strip_prefix("std.").unwrap().replace('.', "/");
+        let path = root.join("stdlib").join(format!("{rel}.ck"));
+        cases.push(format!("stdlib/{rel}"), move || {
+            let text = fs::read_to_string(&path).unwrap();
+            let c = checkers::check_in(&path.to_string_lossy(), &text, path.parent().unwrap());
+            let codes: Vec<&str> = c.diags.iter().map(|d| d.code).collect();
+            let allowed: Vec<&str> = STD_WARNINGS.iter().filter(|(n, _)| *n == m).map(|(_, code)| *code).collect();
+            if codes == allowed { vec![] } else { vec![format!("── stdlib/{rel}.ck must be clean ──\n{}", c.report())] }
         });
     }
 

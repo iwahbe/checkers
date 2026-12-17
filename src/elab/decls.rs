@@ -1123,8 +1123,11 @@ impl Elab {
             ("std.cown", "Sched") => wk.sched = Some(tid),
             ("std.io", "Io") => wk.io = Some(tid),
             ("std.io", "IoOnce") => wk.io_once = Some(tid),
-            _ => {}
+            _ => return,
         }
+        // The compiler uses it: it is no unused code (W020), private or not.
+        let at = Span { start: super::SYNTHETIC, end: super::SYNTHETIC };
+        self.reference(at, super::index::Target::Ty(tid), super::unused::RefKind::Use);
     }
 
     /// `main` is `fn main args sys -> code : args~List Bytes, sys~System,

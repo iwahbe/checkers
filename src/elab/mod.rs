@@ -4255,10 +4255,26 @@ impl Elab {
         }
     }
 
+    /// Whether the module being elaborated is the standard library loaded
+    /// for the module checked: its warnings aren't reported, nor its uses
+    /// recorded. A standard-library file checked by itself is the module
+    /// checked, warned about as any other (its privileges, `__builtin`, are
+    /// `stdlib_mode`'s).
+    pub fn loaded_std(&self) -> bool {
+        self.stdlib_mode && self.root.as_deref() != Some(self.cur.as_str())
+    }
+
+    /// Whether the module being elaborated is the program's own code, whose
+    /// warnings are reported: the module checked, or another of its
+    /// package's; not the standard library loaded for it, nor a dependency.
+    pub fn own_code(&self) -> bool {
+        self.root.as_deref() == Some(self.cur.as_str()) || !self.stdlib_mode && self.package_of(&self.cur) == "."
+    }
+
     /// Whether branches here are asked about (#633 d): the program's own
     /// code, outside specifications, written by its author.
     pub fn probing(&self, span: Span) -> bool {
-        self.in_spec == 0 && !self.stdlib_mode && self.completing.is_none() && span.start < SYNTHETIC && span.end > span.start
+        self.in_spec == 0 && !self.loaded_std() && self.completing.is_none() && span.start < SYNTHETIC && span.end > span.start
     }
 
     /// Ask, in the proofs phase, whether the conditions in `cx`'s facts can

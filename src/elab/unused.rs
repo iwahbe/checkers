@@ -62,9 +62,10 @@ pub struct Unused {
 }
 
 impl Elab {
-    /// Record a reference from the code being elaborated (not the standard library's).
+    /// Record a reference from the code being elaborated (not the standard
+    /// library's loaded for it).
     pub fn reference(&mut self, span: Span, t: Target, kind: RefKind) {
-        if self.stdlib_mode || self.completing.is_some() {
+        if self.loaded_std() || self.completing.is_some() {
             return;
         }
         self.refs.push(Ref { module: self.cur.clone(), span, target: t, kind });
@@ -72,7 +73,7 @@ impl Elab {
 
     /// A value of type `ty` formatted or compared: each of its fields read.
     pub fn observe(&mut self, span: Span, ty: Val) {
-        if !self.stdlib_mode && self.completing.is_none() {
+        if !self.loaded_std() && self.completing.is_none() {
             self.observed.push((self.cur.clone(), span, ty));
         }
     }
@@ -102,7 +103,7 @@ impl Elab {
 
     /// Record module `name`'s declarations.
     pub fn note_decls(&mut self, name: &str, m: &ast::Module, ids: &[Option<Sym>]) {
-        if self.stdlib_mode {
+        if self.loaded_std() {
             return;
         }
         let mut v = Vec::new();
