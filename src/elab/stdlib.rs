@@ -357,6 +357,92 @@ impl Elab {
     }
 }
 
+/// The program's modules under `root` (#548): every `.ck` file whose path
+/// is a module's name (`a/b.ck` is `a.b`), by path; none under a hidden
+/// directory or `target`. What `ckc index` takes for a package.
+pub fn package_modules(root: &std::path::Path) -> Vec<String> {
+    fn walk(base: &std::path::Path, dir: &std::path::Path, out: &mut Vec<String>) {
+        for (name, is_dir) in crate::overlay::list_dir(dir) {
+            if name.starts_with('.') || name == "target" {
+                continue;
+            }
+            let p = dir.join(&name);
+            if is_dir {
+                walk(base, &p, out);
+            } else if p.extension().is_some_and(|x| x == "ck") {
+                if let Ok(rel) = p.strip_prefix(base) {
+                    let parts: Vec<String> = rel.with_extension("").iter().map(|c| c.to_string_lossy().to_string()).collect();
+                    // Only names a module can have (§9.1).
+                    if parts.iter().all(|s| s.chars().next().is_some_and(|c| c.is_ascii_lowercase()) && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
+                        out.push(parts.join("."));
+                    }
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out
+}
+
+/// The modules a module's text imports, read from its `import` lines
+/// alone: the text before its first declaration, which is a line at the
+/// left margin, outside parentheses, that is neither its `module` line nor
+/// an `import` (§9.2: imports come first).
+pub fn imports_of(text: &str) -> Vec<String> {
+    let mut depth = 0i32;
+    let mut end = text.len();
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let code = line.split('#').next().unwrap_or("");
+        if depth == 0 && code.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            let mut words = code.split_whitespace();
+            let first = words.next().unwrap_or("");
+            let import = match first {
+                "module" | "import" => true,
+                "export" | "internal" => words.next() == Some("import"),
+                _ => false,
+            };
+            if !import {
+                end = at;
+                break;
+            }
+        }
+        depth += code.matches('(').count() as i32 - code.matches(')').count() as i32;
+        at += line.len();
+    }
+    let (m, _) = crate::syntax::parse_module(&text[..end]);
+    m.imports.iter().map(|i| i.path.dotted()).collect()
+}
+
+/// Which of `targets`, modules of package `pkg` (`std`, or the program's,
+/// `.`, under `base`), a module of that package other than those `loaded`
+/// imports, as their `import` lines say (§9.7).
+pub fn imported_elsewhere(pkg: &str, base: Option<&std::path::Path>, targets: &HashSet<&str>, loaded: &[String]) -> HashSet<String> {
+    let modules = match (pkg, base) {
+        ("std", _) => modules(),
+        (".", Some(b)) => package_modules(b),
+        _ => Vec::new(),
+    };
+    let mut out = HashSet::new();
+    for m in modules {
+        if loaded.contains(&m) {
+            continue;
+        }
+        let text = if pkg == "std" {
+            source(&m)
+        } else {
+            base.and_then(|b| crate::overlay::read(&b.join(m.split('.').collect::<PathBuf>().with_extension("ck"))).ok())
+        };
+        for i in imports_of(text.as_deref().unwrap_or("")) {
+            if targets.contains(i.as_str()) {
+                out.insert(i);
+            }
+        }
+    }
+    out
+}
+
 /// Does standard-library module `from` import module `to`, directly or
 /// through the modules it imports, as their sources say? (Whether `to` can
 /// import `from` without a cycle, whether or not either is loaded.)

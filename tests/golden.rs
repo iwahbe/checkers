@@ -60,8 +60,8 @@
 //! tools/, examples/, bench/, stdlib/, tests/{types,run,stage,stress}: every .ck file must be
 //!                         formatted; every .ck file in the repository must format to a
 //!                         fixed point with the same syntax tree (#588).
-//! stdlib/**/*.ck → each, checked by itself, must give no errors and no warnings,
-//!                         or what tests/stdlib/NAME.out says (case `stdlib/NAME`).
+//! stdlib/**/*.ck → each, checked by itself, must give no errors and no warnings
+//!                         (case `stdlib/NAME`).
 //! examples/*.ck, bench/*.ck → must check with no errors and no warnings; those
 //!                         with a `main` are compiled with CHECKERS_RESIDUAL_CHECK=1, as
 //!                         are tools/checkers.ck and every run and stress case (§8.9).
@@ -871,8 +871,7 @@ fn cases() -> Vec<Trial> {
     }
 
     // Every standard-library file, checked by itself, is clean, as any file
-    // checked by itself is warned about (its unused code too, §9.7); or it
-    // gives what tests/stdlib/NAME.out says.
+    // checked by itself is warned about (its unused code too, §9.7).
     for m in checkers::elab::stdlib::modules() {
         let rel = m.strip_prefix("std.").unwrap().replace('.', "/");
         cases.push(format!("stdlib/{rel}"), move || {
@@ -880,14 +879,7 @@ fn cases() -> Vec<Trial> {
             let path = root.join(&file);
             let text = fs::read_to_string(&path).unwrap();
             let c = checkers::check_in(&file, &text, path.parent().unwrap());
-            let out = root.join("tests").join("stdlib").join(format!("{rel}.out"));
-            let mut failures = Vec::new();
-            if out.exists() {
-                compare(root, &out, &c.report(), update, &mut failures);
-            } else if !c.diags.is_empty() {
-                failures.push(format!("── {file} must be clean (or give what tests/stdlib/{rel}.out says) ──\n{}", c.report()));
-            }
-            failures
+            if c.diags.is_empty() { vec![] } else { vec![format!("── {file} must be clean ──\n{}", c.report())] }
         });
     }
 

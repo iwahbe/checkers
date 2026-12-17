@@ -44,6 +44,8 @@ pub struct Entry {
     pub what: &'static str,
     pub sym: Option<Sym>,
     pub export: bool,
+    /// Declared `internal` (§6 rule 10).
+    pub internal: bool,
     pub origin: Origin,
 }
 
@@ -121,8 +123,9 @@ impl Elab {
                 _ => "instance",
             };
             let name = super::decls::decl_name(d).map(|n| (n.name.clone(), n.span));
-            // An `internal` declaration is no root (§6 rule 10, §9.7).
-            v.push(Entry { span: d.span, name, what, sym: *id, export: d.export != Export::No && !d.internal, origin });
+            // An `internal` declaration is a root only while a module
+            // importing its module isn't loaded (§6 rule 10, §9.7).
+            v.push(Entry { span: d.span, name, what, sym: *id, export: d.export != Export::No && !d.internal, internal: d.internal, origin });
         }
         self.decl_table.insert(name.to_string(), v);
     }
@@ -143,6 +146,27 @@ impl Elab {
             types.chain(values).map(|(_, s)| *s).collect()
         };
         let scratch = !program && self.decl_table.get(root).is_none_or(|v| v.iter().all(|e| !e.export)) && reexported(root).is_empty();
+        // What a module re-exports to its package alone (`internal import`).
+        let reexported_internal = |m: &str| -> Vec<Sym> {
+            let Some(mi) = self.modules.get(m) else { return Vec::new() };
+            let types = mi.reexported_types.iter().filter(|(n, _)| mi.internal_types.contains(*n));
+            let values = mi.reexported_values.iter().filter(|(n, _)| mi.internal_values.contains(*n));
+            types.chain(values).map(|(_, s)| *s).collect()
+        };
+        // The modules with `internal` declarations or re-exports that a
+        // module of their package that isn't loaded imports (§9.7): those
+        // are roots, as exports are, since that module may use them.
+        let mut open: HashSet<String> = HashSet::new();
+        let mut by_pkg: HashMap<String, HashSet<&str>> = HashMap::new();
+        for m in own {
+            let internal = self.decl_table.get(m).is_some_and(|v| v.iter().any(|e| e.internal)) || !reexported_internal(m).is_empty();
+            if internal {
+                by_pkg.entry(self.package_of(m)).or_default().insert(m.as_str());
+            }
+        }
+        for (pkg, targets) in &by_pkg {
+            open.extend(stdlib::imported_elsewhere(pkg, self.base_dir.as_deref(), targets, own));
+        }
         // Each class function or lemma stands for its class.
         let mut member_of: HashMap<DefId, TyId> = HashMap::new();
         for m in own {
@@ -227,7 +251,7 @@ impl Elab {
         for m in own {
             for e in self.decl_table.get(m).map(|v| v.as_slice()).unwrap_or(&[]) {
                 let is_main = m == root && e.name.as_ref().is_some_and(|n| n.0 == "main") && (e.what == "function" || e.what == "constant" && e.export);
-                if !(is_main || e.export || (scratch && m == root)) {
+                if !(is_main || e.export || (e.internal && open.contains(m)) || (scratch && m == root)) {
                     continue;
                 }
                 if let Owner::Node(t) = node_of(e) {
@@ -246,7 +270,8 @@ impl Elab {
             }
         }
         for m in own {
-            for sym in reexported(m) {
+            let internal = if open.contains(m) { reexported_internal(m) } else { Vec::new() };
+            for sym in reexported(m).into_iter().chain(internal) {
                 let t = match sym {
                     Sym::Def(d) => member_of.get(&d).map_or(Target::Def(d), |t| Target::Ty(*t)),
                     Sym::Ty(t) => Target::Ty(t),
@@ -349,7 +374,13 @@ impl Elab {
                         let them = if users.len() == 1 { "it is unused too" } else { "they are unused too" };
                         d = d.with_note(format!("only {list} use{} it, and {them}", if users.len() == 1 { "s" } else { "" }));
                     }
-                    d = d.with_help("remove it, or export it if other modules should use it");
+                    // Every module of its package that could use an
+                    // `internal` one is loaded (§9.7).
+                    d = d.with_help(if e.internal {
+                        "remove it, or export it if other packages should use it"
+                    } else {
+                        "remove it, or export it if other modules should use it"
+                    });
                     out.warnings.push((m.clone(), d));
                     continue;
                 }

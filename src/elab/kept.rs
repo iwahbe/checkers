@@ -773,7 +773,7 @@ persist_enum!(index::Use { Global(a), Local { name, def, ty, param, ty_head }, M
 persist_enum!(index::Target { Def(a), Ty(a), Con(a), Field(a, b), Univ });
 persist_struct!(unused::Ref { module, span, target, kind });
 persist_enum!(unused::RefKind { Use, Build, Match, Read });
-persist_struct!(unused::Entry { span, name, what, sym, export, origin });
+persist_struct!(unused::Entry { span, name, what, sym, export, internal, origin });
 persist_struct!(exposed::Iface { who, member, vis, part });
 persist_enum!(exposed::Part { Signature, Pre, Post, Statement, Fields, Invariant, Clause, Definition, Type, Base, Condition, Default });
 persist_struct!(classes::ClassDef { module, name, params, members, tid, span, clauses, supers });

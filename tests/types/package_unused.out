@@ -9,6 +9,6 @@ warning[W020]: function `unused` is never used
    |
 13 | internal fn unused x -> y : x~Int, y~Int
    |             ^^^^^^ nothing exported reaches it
-   = help: remove it, or export it if other modules should use it
+   = help: remove it, or export it if other packages should use it
 
 package_unused.ck: 0 errors, 2 warnings
