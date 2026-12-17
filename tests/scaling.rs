@@ -484,6 +484,14 @@ fn obligations_usage(dir: &Path, n: usize) -> (u64, f64) {
     for i in 0..n {
         s += &format!("\nfn f{i} x -> r : x~Shape, r~Nat, weight x <= r\n    weight x + {i}\n");
     }
+    proved_usage(dir, &name, &s, n)
+}
+
+/// The peak heap of `ckc check` on module `name`, of `source`, whose `n`
+/// obligations must all be proved, and the mean size of the module's
+/// queries (from `CHECKERS_SMT_TIME`).
+#[cfg(target_os = "linux")]
+fn proved_usage(dir: &Path, name: &str, s: &str, n: usize) -> (u64, f64) {
     std::fs::write(dir.join(format!("{name}.ck")), s).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_ckc"))
         .args(["check", "--no-cache", &format!("{name}.ck")])
@@ -578,6 +586,110 @@ fn obligations_share_the_locals_in_scope() {
         large >> 20,
         per,
         per / locals as f64
+    );
+}
+
+/// The peak heap of `ckc check` on a module of `n` functions, each with a
+/// postcondition about `lift`, which adds `weight`, a function over an enum
+/// of 300 constructors, to a call of `pos`, whose postcondition is the
+/// fact needed; and the mean size of the module's queries. Z3 gives up on
+/// each goal's first query, with the small work limit (all of `weight`
+/// unfolded, and `pos`'s body), so each query waits for the steps after,
+/// and the weaker ones prove it.
+#[cfg(target_os = "linux")]
+fn open_obligations_usage(dir: &Path, n: usize) -> (u64, f64) {
+    let name = format!("open{n}");
+    let mut s = format!("module {name}\n\nenum Shape\n");
+    for c in 0..300 {
+        s += &format!("    S{c} a b : a~Nat, b~Nat\n");
+    }
+    s += "\nfn weight x -> r : x~Shape, r~Nat\n    match x\n";
+    for c in 0..300 {
+        s += &format!("        S{c} a b -> a + b + {c}\n");
+    }
+    s += "\nfn pos x -> r : x~Nat, r~Nat, 1 <= r\n    x * x + 1\n";
+    s += "\nfn lift x -> r : x~Shape, r~Nat\n    weight x + pos (weight x)\n";
+    for i in 0..n {
+        s += &format!("\nfn f{i} x -> r : x~Shape, r~Nat, 1 <= r\n    lift x + {i}\n");
+    }
+    proved_usage(dir, &name, &s, n + 1)
+}
+
+/// A query Z3 doesn't settle with its first ask kept its texts in full,
+/// every variant a later step may ask, until the module's queries were all
+/// answered (859 MB of texts held at once in `smt/model.ck`, of 82 MB of
+/// distinct lines): 50 to 200 such obligations added 6.9 times the mean
+/// query each to the peak heap. Now a waiting query keeps its texts as runs
+/// of numbers of lines in one table, as the queries waiting repeat most of
+/// their lines: 0.60 times the mean query, most of it what would show a
+/// counterexample. Each obligation added may add at most the mean query.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_open_obligation_keeps_its_query_as_lines() {
+    let dir = std::env::temp_dir().join(format!("checkers-scaling-{}-open", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (small, large) = (50, 200);
+    let (heap_small, _) = open_obligations_usage(&dir, small);
+    let (heap_large, query) = open_obligations_usage(&dir, large);
+    let _ = std::fs::remove_dir_all(&dir);
+    let per = heap_large.saturating_sub(heap_small) as f64 / (large - small) as f64;
+    assert!(
+        per < query,
+        "{small} open obligations took a heap of {} KB at peak, {large} took {} KB: {per:.0} bytes per obligation added, {:.2} times the mean query ({query:.0} bytes)",
+        heap_small / 1024,
+        heap_large / 1024,
+        per / query
+    );
+}
+
+/// The peak heap of `ckc check` on a module of `n` functions, each
+/// recursing by a measure of `weight`, a function over an enum of 300
+/// constructors, and each with a precondition, and the mean size of the
+/// module's queries: whether each recursion ends without its precondition
+/// is asked too (`ends_everywhere`).
+#[cfg(target_os = "linux")]
+fn measures_usage(dir: &Path, n: usize) -> (u64, f64) {
+    let name = format!("measures{n}");
+    let mut s = format!("module {name}\n\nenum Shape\n");
+    for c in 0..300 {
+        s += &format!("    S{c} a b : a~Nat, b~Nat\n");
+    }
+    s += "\nfn weight x -> r : x~Shape, r~Nat\n    match x\n";
+    for c in 0..300 {
+        s += &format!("        S{c} a b -> a + b + {c}\n");
+    }
+    for i in 0..n {
+        s += &format!(
+            "\nfn g{i} n x k -> r : n~Nat, x~Shape, k~Nat, 1 <= k, r~Nat\n    decreasing n + weight x + {i}\n    if n == 0 then {i} else g{i} (n - 1) x k\n"
+        );
+    }
+    proved_usage(dir, &name, &s, 3 * n)
+}
+
+/// Whether each recursion ends without its function's preconditions was
+/// asked of every such function's measures at once, each query made in
+/// full first, every variant: 50 to 200 functions added 3.9 times the mean
+/// query each to the peak heap (in `smt/main.ck`, 0.8 GB at once, before
+/// `smt/printed.ck`'s proofs). Now each query is asked as it is made, and
+/// keeps only the text asked next: 1.6 times the mean query, what the
+/// proofs of the three obligations each function has hold. Each function
+/// added may add at most 2.5 times the mean query.
+#[cfg(target_os = "linux")]
+#[test]
+fn measures_asked_without_preconditions_keep_only_what_is_asked_next() {
+    let dir = std::env::temp_dir().join(format!("checkers-scaling-{}-measures", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (small, large) = (50, 200);
+    let (heap_small, _) = measures_usage(&dir, small);
+    let (heap_large, query) = measures_usage(&dir, large);
+    let _ = std::fs::remove_dir_all(&dir);
+    let per = heap_large.saturating_sub(heap_small) as f64 / (large - small) as f64;
+    assert!(
+        per < 2.5 * query,
+        "{small} functions took a heap of {} KB at peak, {large} took {} KB: {per:.0} bytes per function added, {:.2} times the mean query ({query:.0} bytes)",
+        heap_small / 1024,
+        heap_large / 1024,
+        per / query
     );
 }
 
