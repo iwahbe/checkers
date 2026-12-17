@@ -33,7 +33,12 @@
 # goal is true in every model of the context's facts in which the terms the
 # refutation uses have values and the context's axioms, definitions and
 # array laws hold at their values. Every satisfiable context has such a
-# model, so it says something about every query.
+# model, so it says something about every query it accepts: `checks`
+# accepts nothing for a context with a `forall` inside a formula
+# (`term.All`). Evaluation never decides one, so an interpretation that
+# satisfies such a context may have no `Model` whose facts hold (one where
+# the `forall` is reached), and the theorem would not speak of every
+# interpretation.
 #
 # **The other answer.** `invalid_sound` is the `Invalid` theorem: when
 # `model.refutes c goal m`, and every call of a definition finishes
@@ -511,10 +516,15 @@ export transparent fn run c goal db steps -> r : c~Context, goal~Term, db~List (
                 None    -> None
 
 # Whether `refutation` refutes the facts of `c` and the goal taken as false:
-# the goal is a closed `Bool` term of `c`, every step is right, and the
-# last adds the empty clause.
+# the goal is a closed `Bool` term of `c`, every step is right, the last
+# adds the empty clause, and neither `c` (`term.context_quantifier_free`)
+# nor a term the refutation uses has a `forall` inside a formula
+# (`term.All`): no model gives one a value, so an interpretation that
+# satisfies a context with one, where it is reached, may have no `Model`
+# meeting `checks_sound`'s premises, and the theorem would not speak of
+# every interpretation.
 export transparent fn checks c goal refutation -> r : c~Context, goal~Term, refutation~Refutation, r~Bool
-    model.boolean c goal
+    model.boolean c goal and term.context_quantifier_free c and term.all_quantifier_free (terms c goal refutation)
         and match run c goal [] refutation.steps
             Some (last :: _) -> last == []
             _                -> False
@@ -2003,7 +2013,16 @@ lemma all_defined c goal refutation m : c~Context, goal~Term, refutation~Refutat
     ensures forall t : t~Term, contains (terms c goal refutation) t implies model.has_value c m t
     proof
         have used_boolean c goal refutation t
+        have quantifier_free_member (terms c goal refutation) t
         have model.total_has_value c m t term.Bool
+
+# A term of a list without a `forall` in it has none.
+lemma quantifier_free_member ts t : ts~List Term, t~Term, term.all_quantifier_free ts, contains ts t
+    ensures term.quantifier_free t
+    proof
+        match ts
+            []        -> auto
+            u :: rest -> if u == t then auto else have quantifier_free_member rest t
 
 # `checks_sound` with its premises at all values (S-A): every function of
 # the model total (`model.gives` at every read), and the axioms, the

@@ -1,4 +1,9 @@
 -- stdout
-(error "line 4 column 12: an assertion of facts and `forall`s joined by `and` or `(ite (not A) false …)` is in the subset `ckc` writes only without a name: it is read as several assertions")
+(set-logic ALL)
+(declare-const n Int)
+(declare-fun f (Int) Int)
+(assert (! (ite (not (>= n 0)) false (forall ((a Int)) (! (>= (f a) n) :pattern ((f a))))) :named a))
+(assert (not (>= (f 1) 0)))
+(check-sat)
 -- stderr
--- exit 1
+-- exit 0

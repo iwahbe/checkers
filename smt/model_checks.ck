@@ -123,6 +123,16 @@ check model.eval (context X) X_IS_3 (App (Prim term.Mul) [XT, XT]) == Ok (Intege
 check model.eval (context X) X_IS_3 (App (Prim term.Le) [XT, App (Num 3) []]) == Ok (Truth True)
 check model.eval (context X) X_IS_3 (App (Prim term.Gt) [XT, App (Num 3) []]) == Ok (Truth False)
 check model.eval (context X) X_IS_3 (App (Prim term.Ge) [XT, App (Num 4) []]) == Ok (Truth False)
+# `abs` at a negative, zero and a positive integer.
+check model.eval (context X) X_IS_3 (App (Prim term.Abs) [App (Prim term.Neg) [XT]]) == Ok (Integer 3)
+check model.eval (context X) X_IS_3 (App (Prim term.Abs) [App (Num 0) []]) == Ok (Integer 0)
+check model.eval (context X) X_IS_3 (App (Prim term.Abs) [XT]) == Ok (Integer 3)
+# A `forall` inside a formula has no value; `or` with a true part holds
+# without it, as Kleene's connectives do.
+let ALL_Y = term.All [(b"y", term.Int)] (App (Prim term.Ge) [Var 0, XT]) []
+check model.eval (context X) X_IS_3 ALL_Y == Err model.Quantified
+check model.eval (context X) X_IS_3 (App (Prim term.Or) [App (Boolean True) [], ALL_Y]) == Ok (Truth True)
+check model.eval (context X) X_IS_3 (App (Prim term.And) [App (Boolean True) [], ALL_Y]) == Err model.Quantified
 # `(+ true 1)` isn't a term of any sort: it has no value, so `int_meaning`
 # says nothing of it.
 check model.eval (context X) X_IS_3 (App (Prim term.Add) [App (Boolean True) [], App (Num 1) []]) == Err IllSorted
@@ -429,10 +439,10 @@ lemma premises_refuel c m n r s a b i j x env senv xs body : c~Context, m~Model,
         have model.has_value_fuel c m n body
 
 # ── In a total model every term has a value, from another module ───────────
-# As a theorem would use it: a closed term has a value; a `Bool` one holds
-# or fails; its sort is one of the context's.
+# As a theorem would use it: a closed term without a `forall` inside has a
+# value; a `Bool` one holds or fails; its sort is one of the context's.
 
-lemma defined c m t s : c~Context, m~Model, t~Term, s~Sort, term.sort_of (term.signature c) [] t == Ok s,
+lemma defined c m t s : c~Context, m~Model, t~Term, s~Sort, term.sort_of (term.signature c) [] t == Ok s, term.quantifier_free t,
                         total: forall r : r~model.Read, model.gives c m r,
                         arrays_total: forall s2 a2 b2 i2 j2 x2 vs2 ss2 xs2 body2 : s2~Sort, a2~Nat, b2~Nat, i2~Value, j2~Value,
                         x2~Value, vs2~List Value, ss2~List Sort,
@@ -442,7 +452,7 @@ lemma defined c m t s : c~Context, m~Model, t~Term, s~Sort, term.sort_of (term.s
     proof
         have model.total_has_value c m t s
 
-lemma decided c m t : c~Context, m~Model, t~Term, term.sort_of (term.signature c) [] t == Ok Bool,
+lemma decided c m t : c~Context, m~Model, t~Term, term.sort_of (term.signature c) [] t == Ok Bool, term.quantifier_free t,
                       total: forall r : r~model.Read, model.gives c m r,
                       arrays_total: forall s2 a2 b2 i2 j2 x2 vs2 ss2 xs2 body2 : s2~Sort, a2~Nat, b2~Nat, i2~Value, j2~Value,
                       x2~Value, vs2~List Value, ss2~List Sort,
@@ -461,7 +471,7 @@ lemma boolean_of_sort c t : c~Context, t~Term, term.sort_of (term.signature c) [
 lemma sort_of_boolean c t : c~Context, t~Term, model.boolean c t
     ensures term.sort_of (term.signature c) [] t == Ok Bool
 
-lemma boolean_defined c m t : c~Context, m~Model, t~Term, model.boolean c t,
+lemma boolean_defined c m t : c~Context, m~Model, t~Term, model.boolean c t, term.quantifier_free t,
                               total: forall r : r~model.Read, model.gives c m r,
                               arrays_total: forall s2 a2 b2 i2 j2 x2 vs2 ss2 xs2 body2 : s2~Sort, a2~Nat, b2~Nat, i2~Value,
                               j2~Value, x2~Value, vs2~List Value,

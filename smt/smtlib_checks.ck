@@ -85,10 +85,16 @@ let UNLESS_FACT = HEAD ++ b"(assert (ite (not (>= n 0)) false (>= n 1)))\n" ++ T
 check commands UNLESS_FACT == Some 3
 check rendered UNLESS_FACT None == Some UNLESS_FACT
 
-# Near shapes are refused: `or` and `implies` as `ckc` writes them,
-# `(ite A false B)`, a `forall` in `A`, and a name.
-check commands (HEAD ++ b"(assert (ite (not (>= n 0)) " ++ AXIOM ++ b" true))\n" ++ TAIL) == None
-check commands (HEAD ++ b"(assert (ite (not (>= n 0)) true " ++ AXIOM ++ b"))\n" ++ TAIL) == None
-check commands (HEAD ++ b"(assert (ite (>= n 0) false " ++ AXIOM ++ b"))\n" ++ TAIL) == None
-check commands (HEAD ++ b"(assert (ite (not " ++ AXIOM ++ b") false (>= n 0)))\n" ++ TAIL) == None
-check commands (HEAD ++ b"(assert (! (ite (not (>= n 0)) false " ++ AXIOM ++ b") :named a))\n" ++ TAIL) == None
+# Near shapes aren't split: `or` and `implies` as `ckc` writes them,
+# `(ite A false B)` and a `forall` in `A` are one fact each, its `forall` a
+# `term.All` inside it, written back as read, also with a name.
+let NEAR_OR = HEAD ++ b"(assert (ite (not (>= n 0)) " ++ AXIOM ++ b" true))\n" ++ TAIL
+let NEAR_IMPLIES = HEAD ++ b"(assert (ite (not (>= n 0)) true " ++ AXIOM ++ b"))\n" ++ TAIL
+let NEAR_POSITIVE = HEAD ++ b"(assert (ite (>= n 0) false " ++ AXIOM ++ b"))\n" ++ TAIL
+let NEAR_FIRST = HEAD ++ b"(assert (ite (not " ++ AXIOM ++ b") false (>= n 0)))\n" ++ TAIL
+check commands NEAR_OR == Some 3 and rendered NEAR_OR None == Some NEAR_OR
+check commands NEAR_IMPLIES == Some 3 and rendered NEAR_IMPLIES None == Some NEAR_IMPLIES
+check commands NEAR_POSITIVE == Some 3 and rendered NEAR_POSITIVE None == Some NEAR_POSITIVE
+check commands NEAR_FIRST == Some 3 and rendered NEAR_FIRST None == Some NEAR_FIRST
+let NEAR_NAMED = HEAD ++ b"(assert (! (ite (not (>= n 0)) false " ++ AXIOM ++ b") :named a))\n" ++ TAIL
+check commands NEAR_NAMED == Some 3 and rendered NEAR_NAMED None == Some NEAR_NAMED
