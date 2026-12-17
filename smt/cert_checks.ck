@@ -1092,10 +1092,10 @@ check cert.step_clause (context TWO) (goal TWO) (Unfold 2 [TX, TY]) == Some [yes
 fn two_model swapped -> m : swapped~Bool, m~Model
     let funs = \f vs ->
         match (f, vs)
-            (0, [])                                 -> Some (model.Integer 5)
-            (1, [])                                 -> Some (model.Integer 2)
+            (0, [])                     -> Some (model.Integer 5)
+            (1, [])                     -> Some (model.Integer 2)
             (2, [Integer a, Integer b]) -> Some (model.Integer (if swapped then b - a else a - b))
-            _                                       -> None
+            _                           -> None
     model.without_arrays funs (\_ -> None) (\_ -> None) (\_ _ _ -> None) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
 
 check holds_with TWO (two_model False) (Unfold 2 [TX, TY])
