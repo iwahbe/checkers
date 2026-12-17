@@ -4083,13 +4083,15 @@ impl Elab {
         }
     }
 
-    /// In a specification only a callee's precondition is checked: a spec
-    /// mustn't speak of a call that can't be made (M17). A specification
-    /// elaborated twice (a lemma's `ensures`) obliges once; each of several
-    /// conditions at one place is its own obligation.
+    /// In a specification a callee's precondition, a type's conditions and
+    /// the obligations of operations that can fail (`Nat` subtraction,
+    /// division, indexing) are checked: a spec mustn't speak of a value no
+    /// program computes (M17, §7.1). A specification elaborated twice (a
+    /// lemma's `ensures`) obliges once; each of several conditions at one
+    /// place is its own obligation.
     fn spec_skips(&self, span: Span, kind: &ObKind, text: &str) -> bool {
         self.in_spec > 0
-            && (!matches!(kind, ObKind::Pre { .. } | ObKind::TypeParams { .. })
+            && (!matches!(kind, ObKind::Pre { .. } | ObKind::TypeParams { .. } | ObKind::NatSub | ObKind::Div | ObKind::Index)
                 || self.obligations.iter().any(|o| o.span == span && o.module == self.cur && o.kind == *kind && o.text == text))
     }
 

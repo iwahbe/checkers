@@ -1656,10 +1656,18 @@ impl Elab {
             let l = cx.bind(&name.name, tv, Mult::Zero);
             self.bound_at(&mut cx, l, name.span);
             self.g.alias_subject.insert(*did, Rc::from(name.name.as_str()));
+            // Each predicate may rely on its type's and those before it
+            // (§7.1): `type Mid = n~Small, n > 3, n - 3 < 6`.
+            let facts_before = cx.facts.len();
+            for (fact, ..) in self.alias_facts(&cx, l, &t, Val::var(l)) {
+                cx.assume(fact);
+            }
             for c in &constraints[1..] {
                 match c {
                     Constraint::Pred(e) | Constraint::Named(_, e) => {
                         let p = self.elab_pred(&mut cx, e, false);
+                        let v = self.fact(&cx, &p.tm);
+                        cx.assume(v);
                         self.alias_preds.entry(*did).or_default().push(p);
                     }
                     Constraint::Typed { name, .. } => {
@@ -1671,6 +1679,7 @@ impl Elab {
                     }
                 }
             }
+            cx.facts.truncate(facts_before);
             self.iface = None;
             self.solve_deferred();
             // Whether its predicates can all hold, with its type's (E0457).
