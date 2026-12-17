@@ -116,12 +116,12 @@ pub fn check(name: &str, text: &str) -> Checked {
     check_in(name, text, &dir_of(name))
 }
 
-/// closed lemma, with imported modules looked up in `dir`.
+/// `check`, with imported modules looked up in `dir`.
 pub fn check_in(name: &str, text: &str, dir: &std::path::Path) -> Checked {
     let t = std::time::Instant::now();
-    let (mut c, e) = elaborate(name, text, dir);
+    let (mut c, mut e) = elaborate(name, text, dir);
     phase_time(name, "types", t);
-    if let Some((e, user)) = &e {
+    if let Some((e, user)) = &mut e {
         let t = std::time::Instant::now();
         doc_comments(&mut c, e, user, dir);
         phase_time(name, "doc comments", t);
@@ -176,7 +176,7 @@ fn phase_time(name: &str, phase: &str, t: std::time::Instant) {
 /// errors mean it does nothing. Returns whether there were errors.
 pub fn check_json(name: &str, text: &str, dir: &std::path::Path, out: &mut dyn FnMut(String)) -> bool {
     let main = overlay::absolute(std::path::Path::new(name));
-    let (mut c, e) = elaborate(name, text, dir);
+    let (mut c, mut e) = elaborate(name, text, dir);
     let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let user = e.as_ref().map(|(_, u)| u.clone()).unwrap_or_default();
     emit_new(&c, e.as_ref().map(|x| &x.0), &main, "types", &mut seen, out);
@@ -225,7 +225,7 @@ pub fn check_json(name: &str, text: &str, dir: &std::path::Path, out: &mut dyn F
     }
     emit_new(&c, e.as_ref().map(|x| &x.0), &main, "lemmas", &mut seen, out);
     out(r#"{"kind":"done","phase":"lemmas"}"#.to_string());
-    if let Some((e, user)) = &e {
+    if let Some((e, user)) = &mut e {
         prove(&mut c, e, user);
         known_failures(&mut c, e, user);
     }
@@ -557,6 +557,7 @@ pub fn check_stdlib() -> String {
     for m in &modules {
         e.load_stdlib(m);
     }
+    e.release_metas();
     let mut out = String::new();
     for (m, d) in &e.diags {
         if let Some(f) = e.sources.get(m) {
@@ -638,7 +639,7 @@ fn remembered<'a>(c: &'a mut Checked, e: &elab::Elab, user: &str) -> &'a std::co
     c.remembered.as_ref().unwrap()
 }
 
-fn prove(c: &mut Checked, e: &elab::Elab, user: &str) {
+fn prove(c: &mut Checked, e: &mut elab::Elab, user: &str) {
     let known = remembered(c, e, user).clone();
     let keys = verify::module_keys(e);
     let mut fresh: Vec<(String, verify::Verified)> = Vec::new();
@@ -650,6 +651,7 @@ fn prove(c: &mut Checked, e: &elab::Elab, user: &str) {
             Some((_, r)) => verify::Verified { diags: r.warnings.clone(), proved: r.proved, asked: 0, reused: 0 },
             None => {
                 let v = verify::proofs(e, &m);
+                e.proofs_done(&m);
                 let warnings = v.diags.iter().filter(|d| d.code == "W022").cloned().collect();
                 fresh.push((m.clone(), verify::Verified { diags: warnings, proved: v.proved, asked: 0, reused: 0 }));
                 v
@@ -1064,7 +1066,7 @@ fn ready(
     let (mut c, e) = phase::time("types", || elaborate(name, text, dir));
     let Some((mut e, user)) = e else { return Err(Ran { report: c.report(), code: 2 }) };
     phase::time("lemmas", || run_checks(&mut c, &e, &user));
-    phase::time("proofs", || prove(&mut c, &e, &user));
+    phase::time("proofs", || prove(&mut c, &mut e, &user));
     if c.errors() > 0 || !c.internal.is_empty() {
         return Err(Ran { report: shown_report(&c), code: 2 });
     }

@@ -229,7 +229,7 @@ impl Elab {
                             levels.push(ty.map(|ty| {
                                 let l = acx.define(x, ty, f.clone(), Mult::Zero);
                                 if let Some(at) = self.binder_span(x) {
-                                    acx.locals[l].span = Some(at);
+                                    acx.local_mut(l).span = Some(at);
                                 }
                                 l
                             }));
@@ -812,7 +812,7 @@ impl Elab {
         for total in &v.measured {
             for (caller, callee, ob) in std::mem::take(&mut self.measure_obs) {
                 if total.contains(&caller) && total.contains(&callee) {
-                    let ob = self.kept_obligation(&ob);
+                    let ob = self.with_reps(ob);
                     self.obligations.push(ob);
                 } else {
                     self.measure_obs.push((caller, callee, ob));
@@ -1286,7 +1286,7 @@ impl Elab {
         // Guards' distances.
         for c in calls {
             let lvl = c.ob.ctx.len();
-            for f in &c.ob.facts {
+            for f in c.ob.facts.iter() {
                 let t = quote(&self.g, lvl, f);
                 let mut found = Vec::new();
                 comparisons(&self.g, &t, true, &mut found);

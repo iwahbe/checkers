@@ -523,13 +523,44 @@ const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 /// stack, since checking recurses deeply.
 fn case(name: impl Into<String>, run: impl FnOnce() -> Vec<String> + Send + 'static) -> Trial {
     Trial::test(name, move || {
-        let failures = checkers::with_big_stack(run);
+        let failures = checkers::with_big_stack(move || {
+            let failures = run();
+            give_back();
+            failures
+        });
         if failures.is_empty() {
             Ok(())
         } else {
             Err(failures.join("\n").into())
         }
     })
+}
+
+// Most cases are checked in this process, one per test thread, and a check
+// can hold gigabytes for a while. Memory a case frees goes back to the
+// system, so the run holds about what its running cases hold, not the most
+// it ever held. Rust's allocations are mimalloc's, as in `ckc`: it returns
+// freed pages on its own, after a short delay. Z3's are the C library's
+// `malloc`, whose freed memory stays with the process until trimmed.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+unsafe extern "C" {
+    fn mi_collect(force: bool);
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    fn malloc_trim(pad: usize) -> std::ffi::c_int;
+}
+
+/// Gives the system back the memory a case freed, at its end, on its thread:
+/// this thread's mimalloc heap at once, and the C library's free memory.
+fn give_back() {
+    // SAFETY: collects the calling thread's own mimalloc heap.
+    unsafe { mi_collect(true) };
+    // SAFETY: glibc's trim takes each arena's lock in turn; any thread may call it.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        malloc_trim(0);
+    }
 }
 
 /// A file removed when the case using it is done.

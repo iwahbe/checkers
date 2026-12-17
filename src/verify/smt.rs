@@ -8,7 +8,7 @@
 //! function with a postcondition contributes that postcondition (#538).
 
 use crate::core::{eval, force, max_var, quote, CaseTm, ConId, DefId, Lit, Mult, Prim, Tm, TyId, Val};
-use crate::elab::{has_meta, Elab, ObLocal, Obligation};
+use crate::elab::{has_meta, Elab, ObFacts, ObLocals, Obligation};
 use super::Sx;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -1066,19 +1066,107 @@ fn mentions(x: &Sx, a: &Sx) -> bool {
 /// fields, sort at its datatype's parameters `T0`, `T1`, …).
 pub type ConSorts = BTreeMap<String, (ConId, Vec<(usize, Sort)>)>;
 
+/// The lines of a module's open queries (`Text`), each distinct line kept
+/// once and numbered in the order first kept. The queries of a module
+/// repeat most of their lines (the definitions and axioms they reach), and
+/// each has several variants: in `smt/model.ck`, the open queries' texts in
+/// full were ten times their distinct lines.
+#[derive(Default)]
+pub struct Lines(RefCell<LineTable>);
+
+/// Each line's number, and the lines by number.
+#[derive(Default)]
+struct LineTable {
+    numbers: HashMap<Rc<str>, u32>,
+    lines: Vec<Rc<str>>,
+}
+
+/// One of a query's texts: whole as it is made, and as the numbers of its
+/// lines in a table of `Lines` while it waits for a later step
+/// (`Query::keep_lines`), each run of consecutive numbers as its first and
+/// its length: a text's new lines are numbered in its order, and the texts
+/// of a module's queries repeat long stretches of each other's lines in
+/// order, so a text is mostly a few runs. Joined again, it is the same
+/// text, byte for byte.
+pub enum Text {
+    Whole(String),
+    Lines(Rc<Lines>, Box<[(u32, u32)]>),
+}
+
+impl Text {
+    /// The text itself.
+    pub fn get(&self) -> std::borrow::Cow<'_, str> {
+        match self {
+            Text::Whole(t) => std::borrow::Cow::Borrowed(t),
+            Text::Lines(table, runs) => {
+                let table = table.0.borrow();
+                let lines = runs.iter().flat_map(|&(first, len)| &table.lines[first as usize..(first + len) as usize]);
+                let mut out = String::with_capacity(lines.clone().map(|l| l.len()).sum());
+                lines.for_each(|l| out += l);
+                std::borrow::Cow::Owned(out)
+            }
+        }
+    }
+
+    /// The text, owned.
+    pub fn into_string(self) -> String {
+        match self {
+            Text::Whole(t) => t,
+            t => t.get().into_owned(),
+        }
+    }
+
+    /// The same text as the numbers of its lines in `table`.
+    fn kept(&mut self, table: &Rc<Lines>) {
+        let Text::Whole(t) = self else { return };
+        let mut tb = table.0.borrow_mut();
+        let mut runs: Vec<(u32, u32)> = Vec::new();
+        for l in t.split_inclusive('\n') {
+            let n = match tb.numbers.get(l) {
+                Some(&n) => n,
+                None => {
+                    let n = tb.lines.len() as u32;
+                    let l: Rc<str> = l.into();
+                    tb.numbers.insert(l.clone(), n);
+                    tb.lines.push(l);
+                    n
+                }
+            };
+            match runs.last_mut() {
+                Some((first, len)) if *first + *len == n => *len += 1,
+                _ => runs.push((n, 1)),
+            }
+        }
+        drop(tb);
+        *self = Text::Lines(table.clone(), runs.into());
+    }
+}
+
+impl PartialEq for Text {
+    fn eq(&self, other: &Text) -> bool {
+        match (self, other) {
+            // In one table, two texts are the same exactly when their
+            // lines' numbers are, and so their runs (each as long as it
+            // goes).
+            (Text::Lines(a, x), Text::Lines(b, y)) if Rc::ptr_eq(a, b) => x == y,
+            _ => self.get() == other.get(),
+        }
+    }
+}
+
 pub struct Query {
-    pub text: String,
+    pub text: Text,
     /// The full query without tables' elements (#638), when it has some.
-    pub no_tables: Option<String>,
+    pub no_tables: Option<Text>,
     /// Without tables' elements and without the postconditions of calls in
     /// reflected bodies (`without_bodies`), when it has tables: the query
     /// asked first. Weaker, so `unsat` proves the goal, and most goals need
     /// neither; a model of it may break them, so `sat` is no
     /// counterexample.
-    pub lean: Option<String>,
+    pub lean: Option<Text>,
     /// The same query without the quantified `Nat` axioms: Z3 is complete on
     /// it, so it can find a counterexample where the full query is `unknown`.
-    pub without_axioms: Option<String>,
+    pub without_axioms: Option<Text>,
     /// The query's lemmas (`lemmas`), each a line of its texts: facts that
     /// follow from the definitions it gives, or from those the query for a
     /// model gives in place of declarations (`model_defs`, each a line and
@@ -1090,11 +1178,11 @@ pub struct Query {
     /// bodies (`body_axioms`), when it has some: weaker, so `unsat` still
     /// proves the goal, and most goals need none of them. A model of it may
     /// break them, so `sat` is no counterexample.
-    pub without_bodies: Option<String>,
+    pub without_bodies: Option<Text>,
     /// The same query with every reflected definition uninterpreted: what
     /// the conditions and types say, without what the bodies do. Whether a
     /// declaration's conditions can hold, and whether a branch is reached.
-    pub facts_only: Option<String>,
+    pub facts_only: Option<Text>,
     /// `facts_only` without the quantified axioms and the memberships of
     /// functions, as `focused` and `premised`: weaker, so `unsat` still
     /// proves the goal, and often far faster when the facts in scope
@@ -1102,18 +1190,18 @@ pub struct Query {
     /// those axioms in, Z3 can't build a model of it where the goal needs
     /// a definition's body, and searches until its limit; without them it
     /// mostly answers either way.
-    pub facts_lean: Option<String>,
+    pub facts_lean: Option<Text>,
     /// Only the definitions the goal mentions reflected, without the
     /// quantified axioms: weaker again, and Z3 doesn't unfold functions
     /// whose results the facts in scope already give (M12).
-    pub focused: Option<String>,
+    pub focused: Option<Text>,
     /// Only the definitions the facts in scope mention reflected, without
     /// the quantified axioms: the premises unfolded, the goal's functions
     /// not. Z3 unfolds a recursive function without end when the negated
     /// goal rules out its base case's result: each unfolding is forced by
     /// propagation alone, which Z3's limit on unfolding depth doesn't bound,
     /// so it never gets to the case split a premise's body needs.
-    pub premised: Option<String>,
+    pub premised: Option<Text>,
     /// Why facts in scope could not be given to the solver.
     pub dropped: Vec<String>,
     /// The obligation's facts left out for a type error (§7.3), by index.
@@ -1149,8 +1237,8 @@ impl Query {
     /// postconditions of calls in reflected bodies (the full text where it
     /// has neither). `unsat` proves the goal; where it leaves something out
     /// (`leaves_out`), `sat` is no counterexample.
-    pub fn lean_text(&self) -> &str {
-        self.lean.as_deref().or(self.without_bodies.as_deref()).unwrap_or(&self.text)
+    pub fn lean_text(&self) -> &Text {
+        self.lean.as_ref().or(self.without_bodies.as_ref()).unwrap_or(&self.text)
     }
 
     /// Whether `lean_text` leaves out facts the full query has.
@@ -1188,7 +1276,7 @@ impl Query {
     /// Let go of the texts once the query's answer is final: nothing asks
     /// Z3 about it again, and a diagnostic needs only the rest.
     pub fn forget_texts(&mut self) {
-        self.text = String::new();
+        self.text = Text::Whole(String::new());
         self.no_tables = None;
         self.lean = None;
         self.without_axioms = None;
@@ -1208,11 +1296,13 @@ impl Query {
         self.array_vars = Vec::new();
     }
 
-    /// Give back the room the texts were built with beyond their length.
-    pub fn fit_texts(&mut self) {
-        self.text.shrink_to_fit();
+    /// Keep the texts as the numbers of their lines in `table` (`Text`),
+    /// while the query waits for a later step: the queries waiting share
+    /// most of their lines.
+    pub fn keep_lines(&mut self, table: &Rc<Lines>) {
+        self.text.kept(table);
         for t in [&mut self.no_tables, &mut self.lean, &mut self.without_axioms, &mut self.without_bodies, &mut self.facts_only, &mut self.facts_lean, &mut self.focused, &mut self.premised].into_iter().flatten() {
-            t.shrink_to_fit();
+            t.kept(table);
         }
     }
 }
@@ -1471,7 +1561,7 @@ pub struct Builder<'a> {
     /// Function values given to a local function as fresh constants (`select`).
     fun_args: usize,
     ctx: Vec<Option<Ent>>,
-    ctx_src: Vec<ObLocal>,
+    ctx_src: ObLocals,
     /// The names a counterexample shows the obligation's locals and its
     /// goal's `forall` variables by (`Obligation::scope`).
     names: Option<crate::elab::ObScope>,
@@ -1595,7 +1685,7 @@ impl<'a> Builder<'a> {
             reached_defs: BTreeMap::new(),
             binder_marks: 0,
             ctx: Vec::new(),
-            ctx_src: Vec::new(),
+            ctx_src: ObLocals::default(),
             names: None,
             goal_vars: 0,
             lets: Default::default(),
@@ -2402,7 +2492,7 @@ impl<'a> Builder<'a> {
                 continue;
             }
             // The dictionary's class's arguments' sorts, as written for it.
-            let Val::TyCon(_, targs) = force(&self.e.g, self.ctx_src[l].ty.clone()) else { continue };
+            let Val::TyCon(_, targs) = force(&self.e.g, self.ctx_src.ty(l).clone()) else { continue };
             let env: Vec<Ent> = (0..l).map(|k| Ent::Opaque(format!("@{k}"))).collect();
             let mut ps = Vec::new();
             for a in targs.iter() {
@@ -2952,7 +3042,8 @@ impl<'a> Builder<'a> {
         if self.lets.holds(lvl) {
             return self.define_let(lvl);
         }
-        let l = self.ctx_src[lvl].clone();
+        let src = self.ctx_src.clone();
+        let l = src.get(lvl).expect("a local in scope");
         let env: Vec<Ent> = (0..lvl).map(|k| Ent::Opaque(format!("@{k}"))).collect();
         let ty = force(&self.e.g, l.ty.clone());
         let name = sym(&format!("{}#{lvl}", l.name));
@@ -2994,13 +3085,13 @@ impl<'a> Builder<'a> {
                 let tyt = self.quote_ctx(lvl, &ty);
                 let s = self.sort_of(&env, &tyt)?;
                 self.consts.push(format!("(declare-const {name} {})", s.render(self.e)));
-                let nat = self.is_nat_val(&l.ty).then(|| format!("(>= {name} 0)"));
+                let nat = self.is_nat_val(l.ty).then(|| format!("(>= {name} 0)"));
                 self.asserts.extend(nat.clone());
                 // What its type says beyond the sort: a refinement alias's
                 // predicates (`U8`), its parts' and fields' (`(Char,
                 // (stop~Nat, k < stop))`, `Parsed Members …`), its
                 // constructor's invariants (#505).
-                let raw = self.quote_ctx(lvl, &l.ty);
+                let raw = self.quote_ctx(lvl, l.ty);
                 let facts = self.value_terms(&env, &raw, &name, &s);
                 self.asserts.extend(facts.into_iter().filter(|t| Some(t) != nat.as_ref()));
                 if s == Sort::Str {
@@ -3050,7 +3141,8 @@ impl<'a> Builder<'a> {
         if let Some(why) = self.lets_outside.get(&lvl) {
             return Err(why.clone());
         }
-        let l = self.ctx_src[lvl].clone();
+        let src = self.ctx_src.clone();
+        let l = src.get(lvl).expect("a local in scope");
         let def = l.def.as_ref().expect("a held local is defined");
         let tm = self.quote_ctx(lvl, def);
         // The value as it is, not under the conditions of the place it is
@@ -5142,7 +5234,7 @@ impl<'a> Builder<'a> {
     /// disjunction to add to the goal, and each `forall` in scope over one
     /// `Nat` or `Int` given at `w` when `w` is an index. Z3 alone doesn't
     /// conclude that two sequences are equal from their elements.
-    fn extensional(&mut self, lvl: usize, goal: &Tm, facts: &[Val]) -> Tx<Option<(String, Vec<String>)>> {
+    fn extensional(&mut self, lvl: usize, goal: &Tm, facts: &ObFacts) -> Tx<Option<(String, Vec<String>)>> {
         let Tm::PrimApp(Prim::Eq, sides, _) = goal else { return Ok(None) };
         if sides.len() < 2 {
             return Ok(None);
@@ -5159,7 +5251,7 @@ impl<'a> Builder<'a> {
         let ext = format!("(and (= (seq.len {a}) (seq.len {b})) (=> {inside} (= (seq.nth {a} {w}) (seq.nth {b} {w}))))");
         let (nat, int) = (self.wk().nat, self.wk().int);
         let mut at = Vec::new();
-        for f in facts {
+        for f in facts.iter() {
             let Tm::PrimApp(Prim::Forall(_), fa, _) = self.quote_ctx(lvl, f) else { continue };
             let [pi] = fa.as_slice() else { continue };
             let Tm::Pi(_, _, _, dom, body, _) = pi else { continue };
@@ -8332,20 +8424,21 @@ impl<'a> Builder<'a> {
         let sorted = |t: &mut String| *t = with_inst_sorts(t, sorts_end, &inst_syms);
         sorted(&mut text);
         [&mut no_tables, &mut lean, &mut without_axioms, &mut without_bodies, &mut facts_only, &mut facts_lean, &mut focused, &mut premised].into_iter().flatten().for_each(sorted);
+        let whole = |t: Option<String>| t.map(Text::Whole);
         Ok(Query {
             sorts_end,
             inst_syms,
-            text,
+            text: Text::Whole(text),
             lemmas,
             model_defs,
-            no_tables,
-            lean,
-            without_axioms,
-            without_bodies,
-            facts_only,
-            facts_lean,
-            focused,
-            premised,
+            no_tables: whole(no_tables),
+            lean: whole(lean),
+            without_axioms: whole(without_axioms),
+            without_bodies: whole(without_bodies),
+            facts_only: whole(facts_only),
+            facts_lean: whole(facts_lean),
+            focused: whole(focused),
+            premised: whole(premised),
             dropped,
             ill_typed,
             foralls,

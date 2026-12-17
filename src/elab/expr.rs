@@ -4000,8 +4000,8 @@ impl Elab {
         if let ExprKind::Var(src) = &rhs.kind {
             let found = cx.locals.iter().take(l).rposition(|x| x.name.as_ref() == src.as_str());
             if let Some(sl) = found {
-                cx.locals[l].sub = cx.locals[sl].sub;
-                cx.locals[l].sub_cond = cx.locals[sl].sub_cond;
+                cx.local_mut(l).sub = cx.locals[sl].sub;
+                cx.local_mut(l).sub_cond = cx.locals[sl].sub_cond;
             }
         }
         let body = self.block_from(cx, rest, result, expected, tail);
@@ -4079,8 +4079,8 @@ impl Elab {
                 cx.assume(f);
             }
         }
-        cx.locals[l].sub = map_sub.map(|e| e.p);
-        cx.locals[l].sub_cond = map_sub.and_then(|e| e.cond);
+        cx.local_mut(l).sub = map_sub.map(|e| e.p);
+        cx.local_mut(l).sub_cond = map_sub.and_then(|e| e.cond);
         // The cowns a call's action makes are new (§8.5): the rest of the
         // block is built before the action runs, so every cown in scope
         // existed before.

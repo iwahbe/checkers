@@ -902,7 +902,7 @@ fn ends_everywhere(e: &Elab, obs: &[&Obligation]) {
             continue;
         }
         let mut reduced = (*o).clone();
-        reduced.facts.drain(..n_pre);
+        reduced.facts.skip(n_pre);
         match cands.iter_mut().find(|(d, _)| *d == owner) {
             Some((_, v)) => v.push(reduced),
             None => cands.push((owner, vec![reduced])),
@@ -915,16 +915,37 @@ fn ends_everywhere(e: &Elab, obs: &[&Obligation]) {
     let user = &all[0].module;
     let defs = smt::Defs::default();
     // Each query without what is given last (`solve`) first, then, where
-    // that proves nothing and it leaves something out, the full query.
-    let queries: Vec<Option<smt::Query>> = all.iter().map(|o| smt::Builder::new(e, user).sharing(&defs).query(o).ok()).collect();
-    let mut answers = ask_all(&queries.iter().map(|q| q.as_ref().map(|q| q.lean_text())).collect::<Vec<_>>());
-    let full: Vec<Option<&str>> = queries
-        .iter()
-        .zip(&answers)
-        .map(|(q, a)| q.as_ref().filter(|q| q.leaves_out() && !matches!(a, Some(Answer::Unsat))).map(|q| q.text.as_str()))
-        .collect();
+    // that proves nothing and it leaves something out, the full query. As
+    // in `solve`, each query is asked as it is made, and keeps only the
+    // full text (as the numbers of its lines, `smt::Text`) where that is
+    // asked next: the candidates' queries in full, every variant, were all
+    // held at once.
+    let lines = std::rc::Rc::new(smt::Lines::default());
+    let queries: RefCell<Vec<Option<smt::Query>>> = RefCell::new(Vec::with_capacity(all.len()));
+    let mut answers = ask_produced(
+        all.len(),
+        |k| {
+            let q = smt::Builder::new(e, user).sharing(&defs).query(all[k]).ok();
+            let first = q.as_ref().map(|q| q.lean_text().get().into_owned());
+            queries.borrow_mut().push(q);
+            first
+        },
+        |k, a| {
+            if let Some(q) = &mut queries.borrow_mut()[k] {
+                if q.leaves_out() && !matches!(a, Answer::Unsat) {
+                    q.keep_lines(&lines);
+                } else {
+                    q.forget_texts();
+                }
+            }
+        },
+    );
+    let queries = queries.into_inner();
+    let full: Vec<Option<&smt::Query>> =
+        queries.iter().zip(&answers).map(|(q, a)| q.as_ref().filter(|q| q.leaves_out() && !matches!(a, Some(Answer::Unsat)))).collect();
     if full.iter().any(Option::is_some) {
-        for (k, a) in ask_all(&full).into_iter().enumerate() {
+        let asked = ask_produced(full.len(), |k| Some(full[k]?.text.get().into_owned()), |_, _| {});
+        for (k, a) in asked.into_iter().enumerate() {
             if full[k].is_some() {
                 answers[k] = a;
             }
@@ -993,14 +1014,16 @@ fn verify(e: &Elab, user: &str) -> Verified {
     // Those proved already, so that the module's own functions could run
     // while it was checked or for the values above: taken as proved.
     let early = e.early.borrow();
-    let obs: Vec<&Obligation> = e
+    let opened: Vec<Obligation> = e
         .obligations
         .iter()
         .enumerate()
         .filter(|(k, o)| o.module == user && !early.proved(*k, o))
         .map(|(_, o)| o)
         .filter(|o| o.only_if_nat.as_ref().is_none_or(|t| smt::is_nat(e, t)))
+        .map(|o| e.kept_obligation(o))
         .collect();
+    let obs: Vec<&Obligation> = opened.iter().collect();
     let mut v = Verified { diags: Vec::new(), proved: 0, asked: 0, reused: 0 };
     v.proved += early.counts.get(user).copied().unwrap_or(0);
     drop(early);
@@ -1078,7 +1101,7 @@ fn verify(e: &Elab, user: &str) -> Verified {
                 // hold elements no program can build (#692): shown only once
                 // checked against them.
                 let (shown, broken) = if q.foralls || q.elements { check_model(e, user, o, q, weak[k], &defs, &model) } else { (Some(model.clone()), None) };
-                let shown = shown.map(|m| render_model(e, &m, &ShownVars { query: &q.text, shown: &q.shown, strings: &q.string_vars, arrays: &q.array_vars, cons: &q.con_sorts }, &private_cons(e, user)));
+                let shown = shown.map(|m| render_model(e, &m, &ShownVars { query: &q.text.get(), shown: &q.shown, strings: &q.string_vars, arrays: &q.array_vars, cons: &q.con_sorts }, &private_cons(e, user)));
                 let any = shown.is_some();
                 let mut d = failed(e, o, shown);
                 if let Some(n) = broken {
@@ -1132,10 +1155,10 @@ fn verify(e: &Elab, user: &str) -> Verified {
 /// proves, so that each obligation is proved once.
 fn settle_known(e: &Elab, user: &str) {
     let early = e.early.borrow();
-    let obs: Vec<&Obligation> = e.obligations.iter().enumerate().filter(|(k, o)| o.module == user && !early.proved(*k, o)).map(|(_, o)| o).collect();
+    let obs: Vec<&crate::elab::KeptOb> = e.obligations.iter().enumerate().filter(|(k, o)| o.module == user && !early.proved(*k, o)).map(|(_, o)| o).collect();
     drop(early);
     for o in obs {
-        known_calls(e, o);
+        known_calls(e, &e.kept_obligation(o));
     }
 }
 
@@ -1249,7 +1272,7 @@ fn solve(
     // counterexample: the full query decides (6b with the small work limit,
     // 6d with the full one), and the query without them, asked with the
     // full work limit between the two (6c), can still prove the goal.
-    fn lean_of(q: &smt::Query) -> &str {
+    fn lean_of(q: &smt::Query) -> &smt::Text {
         q.lean_text()
     }
     // 1. Everything but what is given last, with a small work limit (#639):
@@ -1259,6 +1282,7 @@ fn solve(
     // Whether each query has postconditions of calls in reflected bodies,
     // or tables' elements.
     let bodies: RefCell<Vec<bool>> = RefCell::new(Vec::with_capacity(obs.len()));
+    let lines = std::rc::Rc::new(smt::Lines::default());
     let dump = std::env::var_os("CHECKERS_SMT_DUMP").is_some();
     let firsts = ask_produced(
         obs.len(),
@@ -1266,9 +1290,9 @@ fn solve(
             let q = smt::Builder::new(e, user).sharing(&defs).with_body_posts().query(obs[k]);
             if dump {
                 let o = obs[k];
-                eprintln!(";; ── {:?} at {:?}\n{}", o.kind, o.span, q.as_ref().map_or(";; outside the fragment", |q| q.text.as_str()));
+                eprintln!(";; ── {:?} at {:?}\n{}", o.kind, o.span, q.as_ref().map_or(";; outside the fragment".into(), |q| q.text.get()));
             }
-            let first = q.as_ref().ok().map(|q| with_limit(lean_of(q), FIRST_RLIMIT));
+            let first = q.as_ref().ok().map(|q| with_limit(&lean_of(q).get(), FIRST_RLIMIT));
             bodies.borrow_mut().push(q.as_ref().is_ok_and(smt::Query::leaves_out));
             queries.borrow_mut().push(q);
             first
@@ -1276,7 +1300,8 @@ fn solve(
         // An answer that is final (below) needs none of the query's texts:
         // let go of them now, so that a module's queries aren't all held
         // until the last is answered. The others are kept for the steps
-        // after, at their size.
+        // after, as the numbers of their lines in one table (`Text`): the
+        // open queries' texts repeat most of their lines.
         |k, a| {
             if let Ok(q) = &mut queries.borrow_mut()[k] {
                 if matches!(a, Answer::Unsat) || matches!(a, Answer::Sat(_)) && !bodies.borrow()[k] {
@@ -1285,12 +1310,29 @@ fn solve(
                         q.forget_shown();
                     }
                 } else {
-                    q.fit_texts();
+                    q.keep_lines(&lines);
                 }
             }
         },
     );
     let (queries, bodies) = (queries.into_inner(), bodies.into_inner());
+    // Each open query's texts are joined again only as a step asks one.
+    let ask_joined = |texts: &[Option<&smt::Text>], limit: Option<u64>| -> Vec<Option<Answer>> {
+        if texts.iter().all(Option::is_none) {
+            return texts.iter().map(|_| None).collect();
+        }
+        ask_produced(
+            texts.len(),
+            |k| {
+                let t = texts[k]?.get();
+                Some(match limit {
+                    Some(limit) => with_limit(&t, limit),
+                    None => t.into_owned(),
+                })
+            },
+            |_, _| {},
+        )
+    };
     // Left for the full query.
     let mut with_bodies = vec![false; obs.len()];
     let mut answers: Vec<Option<Answer>> = firsts
@@ -1316,10 +1358,10 @@ fn solve(
     }
     // The texts of the queries not answered yet (the others' are gone).
     let open = |k: usize| answers[k].is_none();
-    let texts: Vec<Option<&str>> = queries.iter().enumerate().map(|(k, q)| q.as_ref().ok().filter(|_| open(k)).map(|q| q.text.as_str())).collect();
-    let fallbacks: Vec<Option<&str>> =
-        queries.iter().enumerate().map(|(k, q)| q.as_ref().ok().filter(|_| open(k)).and_then(|q| q.without_axioms.as_deref())).collect();
-    let lean: Vec<Option<&str>> = queries.iter().enumerate().map(|(k, q)| q.as_ref().ok().filter(|_| open(k)).map(lean_of)).collect();
+    let texts: Vec<Option<&smt::Text>> = queries.iter().enumerate().map(|(k, q)| q.as_ref().ok().filter(|_| open(k)).map(|q| &q.text)).collect();
+    let fallbacks: Vec<Option<&smt::Text>> =
+        queries.iter().enumerate().map(|(k, q)| q.as_ref().ok().filter(|_| open(k)).and_then(|q| q.without_axioms.as_ref())).collect();
+    let lean: Vec<Option<&smt::Text>> = queries.iter().enumerate().map(|(k, q)| q.as_ref().ok().filter(|_| open(k)).map(lean_of)).collect();
     // Z3 gave up: weaker queries, weakest first. `unsat` from a weaker query
     // is still a proof (§7.2).
     // 2. Definitions uninterpreted: fast when the facts in scope suffice.
@@ -1337,7 +1379,7 @@ fn solve(
     // gave up: a query that can't prove its goal often searches until its
     // limit.
     const TIERS: usize = 4;
-    let weaker: Vec<[Option<&String>; TIERS]> = queries
+    let weaker: Vec<[Option<&smt::Text>; TIERS]> = queries
         .iter()
         .zip(&answers)
         .zip(&with_bodies)
@@ -1350,7 +1392,7 @@ fn solve(
     let mut gave_up: Vec<[bool; TIERS]> = vec![[true; TIERS]; obs.len()];
     for limit in [FIRST_RLIMIT, QUICK_RLIMIT] {
         for tier in 0..TIERS {
-            let ask_q: Vec<Option<String>> = weaker
+            let ask_q: Vec<Option<&smt::Text>> = weaker
                 .iter()
                 .enumerate()
                 .map(|(k, w)| {
@@ -1360,10 +1402,10 @@ fn solve(
                     if proven[k] || w[..tier].contains(&Some(t)) || !gave_up[k][tier] {
                         return None;
                     }
-                    Some(with_limit(t, limit))
+                    Some(t)
                 })
                 .collect();
-            for (k, a) in ask_all(&ask_q).into_iter().enumerate() {
+            for (k, a) in ask_joined(&ask_q, Some(limit)).into_iter().enumerate() {
                 match a {
                     Some(Answer::Unsat) => proven[k] = true,
                     Some(Answer::Sat(_)) => gave_up[k][tier] = false,
@@ -1378,16 +1420,17 @@ fn solve(
     //     answer is as final, and Z3 finds a model of it where checking one
     //     against a lemma would take enumerating a function's arguments, or
     //     induction.
-    let for_model: Vec<Option<String>> = queries
+    let for_model: Vec<Option<&smt::Query>> = queries
         .iter()
         .enumerate()
         .map(|(k, q)| match q {
-            Ok(q) if !proven[k] && answers[k].is_none() && !with_bodies[k] => q.without_lemmas(lean_of(q)).map(|t| with_limit(&t, FIRST_RLIMIT)),
+            Ok(q) if !proven[k] && answers[k].is_none() && !with_bodies[k] && !q.lemmas.is_empty() => Some(q),
             _ => None,
         })
         .collect();
     if for_model.iter().any(Option::is_some) {
-        for (k, a) in ask_all(&for_model).into_iter().enumerate() {
+        let asked = ask_produced(for_model.len(), |k| for_model[k]?.without_lemmas(&lean_of(for_model[k]?).get()).map(|t| with_limit(&t, FIRST_RLIMIT)), |_, _| {});
+        for (k, a) in asked.into_iter().enumerate() {
             match a {
                 Some(Answer::Unsat) => {
                     proven[k] = true;
@@ -1404,12 +1447,12 @@ fn solve(
     //    that is the full query: with the small work limit (6b), then the
     //    query without what it leaves out with the full one (6c), then the
     //    full query with the full one (6d).
-    let rest: Vec<Option<&str>> = lean
+    let rest: Vec<Option<&smt::Text>> = lean
         .iter()
         .enumerate()
         .map(|(k, t)| if proven[k] || answers[k].is_some() || with_bodies[k] || bodies[k] { None } else { *t })
         .collect();
-    for (k, a) in ask_all(&rest).into_iter().enumerate() {
+    for (k, a) in ask_joined(&rest, None).into_iter().enumerate() {
         if proven[k] {
             answers[k] = Some(Answer::Unsat);
         } else if matches!(a, Some(Answer::Unsat)) {
@@ -1442,12 +1485,12 @@ fn solve(
     //     settled it: its counterexample is real.
     for limit in [FIRST_RLIMIT, RLIMIT] {
         if limit == RLIMIT {
-            let lean_rest: Vec<Option<&str>> = lean
+            let lean_rest: Vec<Option<&smt::Text>> = lean
                 .iter()
                 .enumerate()
                 .map(|(k, t)| if lean_open[k] && with_bodies[k] && answers[k].is_none() { *t } else { None })
                 .collect();
-            for (k, a) in ask_all(&lean_rest).into_iter().enumerate() {
+            for (k, a) in ask_joined(&lean_rest, None).into_iter().enumerate() {
                 if matches!(a, Some(Answer::Unsat)) {
                     proven[k] = true;
                     answers[k] = a;
@@ -1455,12 +1498,8 @@ fn solve(
                 }
             }
         }
-        let full: Vec<Option<String>> = texts
-            .iter()
-            .enumerate()
-            .map(|(k, t)| if with_bodies[k] { t.as_ref().map(|t| with_limit(t, limit)) } else { None })
-            .collect();
-        for (k, a) in ask_all(&full).into_iter().enumerate() {
+        let full: Vec<Option<&smt::Text>> = texts.iter().enumerate().map(|(k, t)| if with_bodies[k] { *t } else { None }).collect();
+        for (k, a) in ask_joined(&full, Some(limit)).into_iter().enumerate() {
             if full[k].is_none() {
                 continue;
             }
@@ -1481,13 +1520,13 @@ fn solve(
     }
     // 7. Z3 gave up on everything: a counterexample without the axioms, with
     //    the full work limit, is better than nothing (§7.2).
-    let retry: Vec<Option<&str>> = answers
+    let retry: Vec<Option<&smt::Text>> = answers
         .iter()
         .zip(&fallbacks)
         .map(|(a, f)| if matches!(a, Some(Answer::Unknown(_))) { *f } else { None })
         .collect();
     if retry.iter().any(|r| r.is_some()) {
-        for ((a, w), r) in answers.iter_mut().zip(&mut weak).zip(ask_all(&retry)) {
+        for ((a, w), r) in answers.iter_mut().zip(&mut weak).zip(ask_joined(&retry, None)) {
             if let Some(r @ Answer::Sat(_)) = r {
                 *a = Some(r);
                 *w = true;
@@ -1601,7 +1640,7 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             for bj in b.iter().rev() {
                 goal = and(Tm::PrimApp(Prim::Le, vec![Tm::Lit(Lit::Num(0)), bj.clone()], crate::core::Pos::NONE), goal);
             }
-            let env: crate::core::Env = c.ob.ctx.iter().enumerate().map(|(l, x)| x.def.clone().unwrap_or_else(|| Val::var(l))).collect();
+            let env: crate::core::Env = c.ob.ctx.iter().enumerate().map(|(l, x)| x.def.cloned().unwrap_or_else(|| Val::var(l))).collect();
             let mut o = c.ob.clone();
             o.goal = eval(&e.g, &env, &goal);
             let func = e.named_def(c.caller);
@@ -1630,7 +1669,7 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
     let texts: Vec<Option<String>> = obs
         .iter()
         .flatten()
-        .map(|o| quick(smt::Builder::new(e, user).sharing(&defs).query(o).ok().map(|q| q.no_tables.unwrap_or(q.text))))
+        .map(|o| quick(smt::Builder::new(e, user).sharing(&defs).query(o).ok().map(|q| q.no_tables.unwrap_or(q.text).into_string())))
         .collect();
     let mut answers: Vec<Option<Answer>> = texts.iter().map(|_| None).collect();
     let singles = combos.iter().take_while(|c| c.iter().all(|m| m.0.len() == 1)).count();
@@ -1768,10 +1807,10 @@ fn vacuous(e: &Elab, user: &str) -> Vec<Diagnostic> {
         checks.len(),
         |k| {
             let c = checks[k];
-            let q = smt::Builder::new(e, user).sharing(&defs).named_facts().query(&c.ob);
+            let q = smt::Builder::new(e, user).sharing(&defs).named_facts().query(&e.kept_obligation(&c.ob));
             let ill_typed = q.as_ref().map_or(&[][..], |q| &q.ill_typed[..]);
             conds.push((0..c.conds.len()).filter(|k| c.conds[*k].is_some() && !ill_typed.contains(k)).collect());
-            let t = q.ok().filter(|_| !conds.last().is_some_and(|ks| ks.is_empty())).map(|q| with_limit(q.facts_only.as_deref().unwrap_or(q.lean_text()), VACUITY_RLIMIT));
+            let t = q.ok().filter(|_| !conds.last().is_some_and(|ks| ks.is_empty())).map(|q| with_limit(&q.facts_only.as_ref().unwrap_or(q.lean_text()).get(), VACUITY_RLIMIT));
             if dump {
                 eprintln!(";; ── can `{}`'s conditions hold, at {:?}\n{}", c.name, c.at, t.as_deref().unwrap_or(";; outside the fragment"));
             }
@@ -1870,8 +1909,8 @@ fn unreachable(e: &Elab, user: &str) -> Vec<Diagnostic> {
         probes.len(),
         |k| {
             // Marked, so a cached answer is never taken for an obligation's.
-            let q = smt::Builder::new(e, user).sharing(&defs).query(&probes[k].ob).ok();
-            q.map(|q| with_limit(q.facts_only.as_deref().unwrap_or(q.lean_text()), PROBE_RLIMIT) + ";; reachable?\n")
+            let q = smt::Builder::new(e, user).sharing(&defs).query(&e.kept_obligation(&probes[k].ob)).ok();
+            q.map(|q| with_limit(&q.facts_only.as_ref().unwrap_or(q.lean_text()).get(), PROBE_RLIMIT) + ";; reachable?\n")
         },
         |_, _| {},
     );
@@ -1914,7 +1953,7 @@ fn unreachable(e: &Elab, user: &str) -> Vec<Diagnostic> {
                 .with_label(format!("`{src}` can't be false here"))
                 .with_help("remove the `if`, keeping its first branch"),
         };
-        let mut before = p.ob.clone();
+        let mut before = e.kept_obligation(&p.ob);
         before.facts.truncate(p.before);
         if let Some(n) = facts_note(e, &before) {
             d = d.with_note(n);
@@ -1956,7 +1995,7 @@ fn known_calls(e: &Elab, o: &Obligation) -> Vec<crate::core::Val> {
     // The goal, the facts and the values of the `let`s they use, each
     // once (a chain of `let`s isn't its whole self again at each).
     let mut out = Vec::new();
-    for (at, t) in o.held_terms(&e.g, std::iter::once(&o.goal).chain(&o.facts)) {
+    for (at, t) in o.held_terms(&e.g, std::iter::once(&o.goal).chain(o.facts.iter())) {
         let mut found = Vec::new();
         collect(e, &t, 0, &mut found);
         let env = (0..at).map(Val::var).collect::<crate::core::Env>();
@@ -2083,7 +2122,7 @@ fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
     let lvl = names.names.len();
     // `x >= 0` for a `Nat` local restates its type (#609): not shown.
     let implied: Vec<String> = (0..o.ctx.len())
-        .filter(|l| crate::core::is_nat(&e.g, &o.ctx[*l].ty))
+        .filter(|l| crate::core::is_nat(&e.g, o.ctx.ty(*l)))
         .map(|l| format!("{} >= 0", crate::core::show_marked(&e.g, &names, &Tm::Var(lvl - 1 - l))))
         .collect();
     let mut shown: Vec<String> = implied.clone();
@@ -2093,7 +2132,7 @@ fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
     let held = |s: &Tm, c: crate::core::ConId, i: usize| {
         let field = Tm::Field(Rc::new(s.clone()), c, i, crate::core::Pos::NONE);
         (0..o.ctx.len()).rev().find(|l| {
-            let x = &o.ctx[*l];
+            let Some(x) = o.ctx.get(*l) else { return false };
             !x.name.starts_with('$') && x.def.as_ref().is_some_and(|v| crate::core::tm_eq(&crate::core::quote(&e.g, lvl, v), &field))
         })
     };
@@ -2588,9 +2627,10 @@ fn check_model(e: &Elab, user: &str, o: &Obligation, asked: &smt::Query, weak: b
     // `weak` model.
     let asked_text = |q: &smt::Query| {
         if weak {
-            q.without_axioms.clone().unwrap_or_else(|| q.text.clone())
+            q.without_axioms.as_ref().unwrap_or(&q.text).get().into_owned()
         } else {
-            q.without_lemmas(&q.text).unwrap_or_else(|| q.text.clone())
+            let t = q.text.get();
+            q.without_lemmas(&t).unwrap_or_else(|| t.into_owned())
         }
     };
     let b = if asked.elements { builder().with_elements() } else { builder() };
@@ -2607,7 +2647,7 @@ fn check_model(e: &Elab, user: &str, o: &Obligation, asked: &smt::Query, weak: b
         if let Ok(shaped) = builder().with_lengths(lengths).query(o) {
             let full = with_limit(&asked_text(&shaped), QUICK_RLIMIT);
             // Without the axioms, without those postconditions too.
-            let lean = shaped.without_bodies.as_deref().filter(|_| !weak).map(|t| with_limit(&shaped.without_lemmas(t).unwrap_or_else(|| t.to_string()), QUICK_RLIMIT));
+            let lean = shaped.without_bodies.as_ref().filter(|_| !weak).map(|t| t.get()).map(|t| with_limit(&shaped.without_lemmas(&t).unwrap_or_else(|| t.into_owned()), QUICK_RLIMIT));
             if let Answer::Sat(m) = ask(lean.as_deref().unwrap_or(&full)) {
                 if lean.is_none() {
                     return (Some(m), None);

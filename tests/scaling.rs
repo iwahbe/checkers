@@ -437,18 +437,20 @@ fn a_chain_of_calls_in_lets_checks_in_linear_time_and_memory() {
 /// unfolded: 16 functions take 0.7 ms.
 ///
 /// The standard library's modules are proved once, and kept
-/// (`CHECKERS_STD_CACHE`): its checking peaks at a larger heap than 500
-/// functions do. Each function is also elaborated in time linear in the
-/// module's declarations (#926), which 4,000 functions show. (250 to 500
-/// functions add 3.6 MB to the peak heap, 500 to 1,000 7.2 MB, and 1,000
-/// take 2.7 times the time of 250.)
+/// (`CHECKERS_STD_CACHE`). Loading them peaks at a larger heap than 500
+/// functions add to what they leave (the solutions of their unknowns that
+/// nothing refers to are released once they are loaded), so the module is
+/// measured from 1,000 functions. Each function is also elaborated in time
+/// linear in the module's declarations (#926), which 4,000 functions
+/// show. (1,000 to 2,000 functions add 15.1 MB to the peak heap, 2,000 to
+/// 4,000 30.4 MB.)
 #[cfg(target_os = "linux")]
 #[test]
 fn functions_each_calling_the_one_before_twice_check_in_linear_time_and_memory() {
     let dir = std::env::temp_dir().join(format!("checkers-scaling-{}-twice", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let std_cache = dir.join("std");
-    let sizes = [250, 500, 1000];
+    let sizes = [1000, 2000, 4000];
     let at = sizes.map(|n| {
         let name = format!("twice{n}");
         let mut s = format!("module {name}\n\nfn d0 k -> r : k~Int, r~Int\n    k\n");
@@ -485,6 +487,14 @@ fn obligations_usage(dir: &Path, n: usize) -> (u64, f64) {
     for i in 0..n {
         s += &format!("\nfn f{i} x -> r : x~Shape, r~Nat, weight x <= r\n    weight x + {i}\n");
     }
+    proved_usage(dir, &name, &s, n)
+}
+
+/// The peak heap of `ckc check` on module `name`, of `source`, whose `n`
+/// obligations must all be proved, and the mean size of the module's
+/// queries (from `CHECKERS_SMT_TIME`).
+#[cfg(target_os = "linux")]
+fn proved_usage(dir: &Path, name: &str, s: &str, n: usize) -> (u64, f64) {
     std::fs::write(dir.join(format!("{name}.ck")), s).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_ckc"))
         .args(["check", "--no-cache", &format!("{name}.ck")])
@@ -533,6 +543,153 @@ fn a_proved_obligation_keeps_nothing_of_its_query() {
     assert!(
         per < query / 2.0,
         "{small} obligations took a heap of {} KB at peak, {large} took {} KB: {per:.0} bytes per obligation added, {:.2} times the mean query ({query:.0} bytes)",
+        heap_small / 1024,
+        heap_large / 1024,
+        per / query
+    );
+}
+
+/// Obligations and branches asked about share the context they are in: each
+/// copied every local in scope (its name, type, value and refined type, 272
+/// bytes) and every fact, and kept the copies until the program was checked.
+/// A module of 2,000 `let`s followed by n `if`s, each asking about both its
+/// branches and a precondition inside, took 2.2 MB more at peak for each `if`
+/// (869 MB for 400 of them, 247 MB for 100; 166 MB of the 455 MB `smt/main.ck`
+/// held once its imports were loaded). Now each adds 5 KB, whatever the
+/// locals in scope: each `if` may add less than 8 bytes per local in scope.
+#[cfg(target_os = "linux")]
+#[test]
+fn obligations_share_the_locals_in_scope() {
+    let dir = std::env::temp_dir().join(format!("checkers-scaling-{}-in-scope", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let std_cache = dir.join("std");
+    let locals = 2000;
+    let sizes = [100, 400];
+    let [small, large] = sizes.map(|n| {
+        let name = format!("in_scope{n}");
+        let mut s = format!("module {name}\n\nfn pos y -> r : y~Int, r~Int, y > 0\n    y\n\nexport fn f x -> r : x~Int, r~Int, x > 0\n");
+        for i in 1..=locals {
+            s += &format!("    let a{i} = {i}\n");
+        }
+        s += "    0";
+        for j in 1..=n {
+            s += &format!(" + (if x > {j} then pos x else 0)");
+        }
+        s += "\n";
+        source_usage_with(&dir, &name, &s, &[("CHECKERS_STD_CACHE", &std_cache)]).1
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    let per = large.saturating_sub(small) as f64 / (sizes[1] - sizes[0]) as f64;
+    assert!(
+        per < 8.0 * locals as f64,
+        "{} `if`s after {locals} `let`s took a heap of {} MB at peak, {} took {} MB: {:.0} bytes per `if` added, {:.1} per local in scope",
+        sizes[0],
+        small >> 20,
+        sizes[1],
+        large >> 20,
+        per,
+        per / locals as f64
+    );
+}
+
+/// The peak heap of `ckc check` on a module of `n` functions, each with a
+/// postcondition about `lift`, which adds `weight`, a function over an enum
+/// of 300 constructors, to a call of `pos`, whose postcondition is the
+/// fact needed; and the mean size of the module's queries. Z3 gives up on
+/// each goal's first query, with the small work limit (all of `weight`
+/// unfolded, and `pos`'s body), so each query waits for the steps after,
+/// and the weaker ones prove it.
+#[cfg(target_os = "linux")]
+fn open_obligations_usage(dir: &Path, n: usize) -> (u64, f64) {
+    let name = format!("open{n}");
+    let mut s = format!("module {name}\n\nenum Shape\n");
+    for c in 0..300 {
+        s += &format!("    S{c} a b : a~Nat, b~Nat\n");
+    }
+    s += "\nfn weight x -> r : x~Shape, r~Nat\n    match x\n";
+    for c in 0..300 {
+        s += &format!("        S{c} a b -> a + b + {c}\n");
+    }
+    s += "\nfn pos x -> r : x~Nat, r~Nat, 1 <= r\n    x * x + 1\n";
+    s += "\nfn lift x -> r : x~Shape, r~Nat\n    weight x + pos (weight x)\n";
+    for i in 0..n {
+        s += &format!("\nfn f{i} x -> r : x~Shape, r~Nat, 1 <= r\n    lift x + {i}\n");
+    }
+    proved_usage(dir, &name, &s, n + 1)
+}
+
+/// A query Z3 doesn't settle with its first ask kept its texts in full,
+/// every variant a later step may ask, until the module's queries were all
+/// answered (859 MB of texts held at once in `smt/model.ck`, of 82 MB of
+/// distinct lines): 50 to 200 such obligations added 6.9 times the mean
+/// query each to the peak heap. Now a waiting query keeps its texts as runs
+/// of numbers of lines in one table, as the queries waiting repeat most of
+/// their lines: 0.60 times the mean query, most of it what would show a
+/// counterexample. Each obligation added may add at most the mean query.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_open_obligation_keeps_its_query_as_lines() {
+    let dir = std::env::temp_dir().join(format!("checkers-scaling-{}-open", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (small, large) = (50, 200);
+    let (heap_small, _) = open_obligations_usage(&dir, small);
+    let (heap_large, query) = open_obligations_usage(&dir, large);
+    let _ = std::fs::remove_dir_all(&dir);
+    let per = heap_large.saturating_sub(heap_small) as f64 / (large - small) as f64;
+    assert!(
+        per < query,
+        "{small} open obligations took a heap of {} KB at peak, {large} took {} KB: {per:.0} bytes per obligation added, {:.2} times the mean query ({query:.0} bytes)",
+        heap_small / 1024,
+        heap_large / 1024,
+        per / query
+    );
+}
+
+/// The peak heap of `ckc check` on a module of `n` functions, each
+/// recursing by a measure of `weight`, a function over an enum of 300
+/// constructors, and each with a precondition, and the mean size of the
+/// module's queries: whether each recursion ends without its precondition
+/// is asked too (`ends_everywhere`).
+#[cfg(target_os = "linux")]
+fn measures_usage(dir: &Path, n: usize) -> (u64, f64) {
+    let name = format!("measures{n}");
+    let mut s = format!("module {name}\n\nenum Shape\n");
+    for c in 0..300 {
+        s += &format!("    S{c} a b : a~Nat, b~Nat\n");
+    }
+    s += "\nfn weight x -> r : x~Shape, r~Nat\n    match x\n";
+    for c in 0..300 {
+        s += &format!("        S{c} a b -> a + b + {c}\n");
+    }
+    for i in 0..n {
+        s += &format!(
+            "\nfn g{i} n x k -> r : n~Nat, x~Shape, k~Nat, 1 <= k, r~Nat\n    decreasing n + weight x + {i}\n    if n == 0 then {i} else g{i} (n - 1) x k\n"
+        );
+    }
+    proved_usage(dir, &name, &s, 3 * n)
+}
+
+/// Whether each recursion ends without its function's preconditions was
+/// asked of every such function's measures at once, each query made in
+/// full first, every variant: 50 to 200 functions added 3.9 times the mean
+/// query each to the peak heap (in `smt/main.ck`, 0.8 GB at once, before
+/// `smt/printed.ck`'s proofs). Now each query is asked as it is made, and
+/// keeps only the text asked next: 1.6 times the mean query, what the
+/// proofs of the three obligations each function has hold. Each function
+/// added may add at most 2.5 times the mean query.
+#[cfg(target_os = "linux")]
+#[test]
+fn measures_asked_without_preconditions_keep_only_what_is_asked_next() {
+    let dir = std::env::temp_dir().join(format!("checkers-scaling-{}-measures", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (small, large) = (50, 200);
+    let (heap_small, _) = measures_usage(&dir, small);
+    let (heap_large, query) = measures_usage(&dir, large);
+    let _ = std::fs::remove_dir_all(&dir);
+    let per = heap_large.saturating_sub(heap_small) as f64 / (large - small) as f64;
+    assert!(
+        per < 2.5 * query,
+        "{small} functions took a heap of {} KB at peak, {large} took {} KB: {per:.0} bytes per function added, {:.2} times the mean query ({query:.0} bytes)",
         heap_small / 1024,
         heap_large / 1024,
         per / query
@@ -695,4 +852,53 @@ fn function_fields_leave_a_weaker_query_proving() {
     for (n, (limit, work)) in proofs {
         assert!(limit < 6_000_000, "{n} function fields: the lemma needed the full query ({work} work)");
     }
+}
+
+/// The unknowns made checking a program that imports a module with a
+/// constant of `n` pairs, and the solutions still held once it is
+/// elaborated (`CHECKERS_UNKNOWNS=1`, counted after its imports load and
+/// again once it is done): exact, and the same in every run.
+fn literal_unknowns(dir: &Path, n: usize) -> (u64, u64) {
+    let pairs: Vec<String> = (0..n).map(|i| format!("({i}, {})", i + 1)).collect();
+    std::fs::write(dir.join("table.ck"), format!("module table\n\nexport let TABLE = [{}]\n", pairs.join(", "))).unwrap();
+    std::fs::write(dir.join("main.ck"), "module main\n\nimport table\n\nexport fn count n -> r : n~Nat, r~Nat\n    n + len table.TABLE\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ckc"))
+        .args(["check", "--no-cache", "main.ck"])
+        .current_dir(dir)
+        .env("CHECKERS_UNKNOWNS", "1")
+        .output()
+        .expect("run ckc");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{n} pairs: ckc failed:\n{err}{}", String::from_utf8_lossy(&out.stdout));
+    // `unknowns: <made> made, <held> solutions held`, the last once the
+    // program is elaborated.
+    let last = err.lines().filter_map(|l| l.strip_prefix("unknowns: ")).next_back().unwrap_or_else(|| panic!("{n} pairs: no count of unknowns in\n{err}"));
+    let num = |s: &str| s.split_whitespace().next().unwrap().parse::<u64>().unwrap();
+    let (made, held) = last.split_once(", ").unwrap();
+    (num(made), num(held))
+}
+
+/// A solved unknown nothing refers to holds nothing: every unknown made
+/// elaborating a module kept its solution for as long as checking ran, so
+/// the memory the state held grew with the unknowns made, though a
+/// module's terms keep only some of them (a constant's literal, each of
+/// its elements' types, none). The standard library alone left 13,400
+/// solutions held, 81 MB of the 565 MB held once `smt/main.ck`'s imports
+/// were loaded. Now those nothing refers to are released once the imports
+/// are loaded and once the program is elaborated: 3 of each element's
+/// unknowns are made, and none of their solutions held.
+#[test]
+fn an_imported_literal_holds_no_solutions() {
+    let dir = std::env::temp_dir().join(format!("checkers-scaling-{}-unknowns", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (small, large) = (500, 2000);
+    let (made_small, held_small) = literal_unknowns(&dir, small);
+    let (made_large, held_large) = literal_unknowns(&dir, large);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(made_large >= made_small + (large - small) as u64, "{small} pairs made {made_small} unknowns, {large} made {made_large}: fewer than one for each pair added");
+    assert!(
+        held_large <= held_small,
+        "{small} pairs left {held_small} solutions held, {large} left {held_large}: {} for each pair added",
+        (held_large - held_small) as f64 / (large - small) as f64
+    );
 }
