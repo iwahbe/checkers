@@ -82,7 +82,7 @@ struct Failed;
 type PResult<T> = Result<T, Failed>;
 
 /// What a declaration starts with, for the parser's messages.
-const DECLARATION: &str = "a declaration (`fn`, `enum`, `record`, `type`, `lemma`, `let`, `class`, `instance`)";
+const DECLARATION: &str = "a declaration (`fn`, `enum`, `record`, `type`, `lemma`, `let`, `class`, `instance`, `test`)";
 
 struct Parser {
     /// The source the tokens are of, for messages that quote it.
@@ -457,6 +457,16 @@ impl Parser {
         let keyword = vis.map_or("export", |(k, _)| k.as_str());
         let kind = match self.peek() {
             Tok::Kw(Kw::Fn) | Tok::Kw(Kw::Partial) => self.fn_decl()?,
+            Tok::Kw(Kw::Test) => {
+                if let Some((kw, at)) = vis {
+                    self.diags.push(
+                        Diagnostic::error("E0131", format!("a test can't be `{}`", kw.as_str()), at)
+                            .with_label("no code can call a test")
+                            .with_help(format!("remove `{}`: `checkers test` runs every test of a package", kw.as_str())),
+                    );
+                }
+                self.fn_decl()?
+            }
             Tok::Kw(Kw::Enum) => self.enum_decl()?,
             Tok::Kw(Kw::Record) => self.record_decl()?,
             Tok::Kw(Kw::Type) => self.alias_decl()?,
@@ -606,12 +616,24 @@ impl Parser {
     }
 
     fn fn_decl(&mut self) -> PResult<DeclKind> {
-        let partial = self.eat_kw(Kw::Partial);
-        self.expect_kw(Kw::Fn)?;
+        let test = self.eat_kw(Kw::Test);
+        let partial = !test && self.eat_kw(Kw::Partial);
+        if !test {
+            self.expect_kw(Kw::Fn)?;
+        }
         self.keyword_params.clear();
-        let name = self.ident("a function name")?;
+        let name = self.ident(if test { "a test name" } else { "a function name" })?;
         let params = self.names_until_header_end();
         let result_name = if self.eat(&Tok::Arrow) { Some(self.ident("a result name after `->`")?) } else { None };
+        // A test states what it checks: a result and its postcondition.
+        if test && result_name.is_none() {
+            let at = Span::empty_at(self.prev_span().end);
+            self.diags.push(
+                Diagnostic::error("E0130", format!("test `{}` has no result", name.name), name.span)
+                    .with_secondary(at, "`-> r` expected here")
+                    .with_help("a test returns a result and states what it must meet: `-> ok : ok~Bool, ok`"),
+            );
+        }
         let constraints = self.opt_constraints()?;
         let result = result_name.clone();
         // A header without a body yet (being written) is still checked.
@@ -620,7 +642,7 @@ impl Parser {
             let span = Span::empty_at(self.prev_span().end);
             let result = Box::new(Expr { kind: ExprKind::Error, span });
             let body = Block { stmts: Vec::new(), result, span };
-            return Ok(DeclKind::Fn { partial, name, params, result: result_name, constraints, decreasing: None, body });
+            return Ok(DeclKind::Fn { partial, test, name, params, result: result_name, constraints, decreasing: None, body });
         }
         // A body that fails to parse keeps the header (#599): uses of the
         // function still see its signature.
@@ -645,7 +667,7 @@ impl Parser {
                 (None, Block { stmts: Vec::new(), result, span })
             }
         };
-        Ok(DeclKind::Fn { partial, name, params, result, constraints, decreasing, body })
+        Ok(DeclKind::Fn { partial, test, name, params, result, constraints, decreasing, body })
     }
 
     fn enum_decl(&mut self) -> PResult<DeclKind> {

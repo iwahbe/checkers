@@ -58,6 +58,8 @@ src/elab/eq.rs       `==` never compares functions: in compiled code, and throug
 src/elab/descr.rs    showing values by type (#170): which type parameters get descriptors, closed over calls; E0293
 src/doc.rs           `ckc doc FILE`: a module's exported declarations and descriptions as JSON lines (§15.6, #623)
 src/elab/termination.rs  structural recursion over call-graph SCCs (§5.3)
+src/elab/testing.rs  `test` declarations (§17): inputs that can be made (E0378), runnable preconditions (E0379), a postcondition (E0380) a run can check (E0381)
+src/elab/test_build.rs `ckc build --tests`: a generator for each input type, from its structure, as core terms; each test's inputs, shown, run; its key
 src/elab/settle.rs   a module's own functions proved on demand, so their values are known in it (§8.9); the proofs phase reuses those proofs
 src/literate.rs      doc comments' links and code blocks: W030–W033, their index and completion (#642 e, f)
 src/elab/unused.rs   unused declarations, constructors and fields: references marked from the roots (#633)
@@ -87,11 +89,15 @@ rt/src/blocking.rs   threads for calls that can't be polled
 src/verify/mod.rs    prover driver: in-process Z3, diagnostics, counterexamples (§7)
 src/verify/smt.rs    obligations → SMT-LIB: sorts, datatypes, reflected functions, postconditions
 stdlib/*.ck          standard library, the package `std` (`stdlib/json.ck` is `std.json`)
+stdlib/testing.ck    what a program of tests is made of (§17): choices, generators, shrinking, its `main`
 stdlib/markdown.ck   CommonMark 0.31.2 → syntax tree (with spans) and HTML, a port of commonmark.js (#640); `tests/commonmark/` runs the spec's 652 examples
 scripts/tables.py    writes the Unicode and HTML entity tables into stdlib/char.ck, string.ck, html.ck (#640)
 tools/checkers.ck    `checkers`, the build tool, in Checkers (#586): passes compiler commands to `ckc`; `fmt`
 tools/fmt.ck         `checkers fmt`: files, --check, standard input (§15.4)
 tools/lsp.ck         `checkers lsp`, the language server (§15.5, #601): checks as child processes, phases, hover, definition, references, tokens; answers wait for the index of the text asked about (#622)
+tools/tests.ck       `checkers test` (§15.7): builds each module's tests, runs each in a process of its own, keeps passes and failures in `.checkers/test/`
+tools/ck/regex.ck    regular expressions for `checkers test --run`
+tools/ck/duration.ck durations, as Go writes them (`1h30m`): every duration `checkers` takes
 tools/doc.ck         `checkers doc` (a package's documentation) and `checkers site` (the site in `site/`, llms.txt), as Markdown and HTML (§15.6, #623)
 tools/ck/literate.ck those pages: std.markdown, `[name]` links, code blocks compiled and run by `ckc`, highlighting, tables (#642)
 tools/ck/jsonrpc.ck  LSP messages: framing, JSON helpers
@@ -108,6 +114,7 @@ tests/args.rs        command-line arguments that aren't UTF-8: a program gets th
 tests/scaling.rs     checking time and memory grow with the program, not its square: long operator chains, long `let` chains
 tests/rc_scaling.rs  reference counting's work grows with the code, not its square: nested `match`es reusing cells, chains of borrowing calls
 tests/rc_atomics.rs  no atomic count updates for static data, nor for a cell no one else holds whose fields a `match` takes (`CHECKERS_RC_ATOMICS`)
+tests/test_cache.rs  `checkers test` keeps passes until what they depend on changes, tries a failure's case first
 tests/tailrec_scaling.rs `++` after a recursive call (`f.acc`) runs in time linear in the result: strings, bytes, arrays, lists
 tests/deep_values.rs a false closed lemma shows a value nested a million deep (its golden output would be megabytes)
 tests/std.rs         standard library on disk: `CHECKERS_STD`, edits without rebuilding, E0223/E0361, §16.3 lists every builtin

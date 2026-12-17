@@ -976,15 +976,15 @@ let TOKEN_MODIFIERS = ["declaration", "readonly"]
 
 fn type_index role -> n : role~String, n~Nat
     position_in role ["module", "type", "constructor", "field", "function", "parameter", "variable", "keyword",
-                      "comment", "string", "number", "lemma", "constant"] 0
+                      "comment", "string", "number", "lemma", "constant", "test"] 0
 
-# Lemmas are shown as functions, constants as (read-only) variables.
+# Lemmas and tests are shown as functions, constants as (read-only) variables.
 fn position_in role names k -> n : role~String, names~List String, k~Nat, n~Nat
     match names
         []        -> 10
         x :: rest ->
             if x == role
-                if k == 11 then 4 else if k == 12 then 6 else k
+                if k == 11 or k == 13 then 4 else if k == 12 then 6 else k
             else
                 position_in role rest (k + 1)
 
@@ -1065,7 +1065,7 @@ fn symbol_kind role -> n : role~String, n~Nat
         12
 
 fn outlined e : e~Entry
-    is_declaration e and (e.role == "function" or e.role == "lemma" or e.role == "type"
+    is_declaration e and (e.role == "function" or e.role == "lemma" or e.role == "test" or e.role == "type"
                           or e.role == "constructor" or e.role == "constant" or e.role == "field")
 
 partial fn name_text text s -> r : text~Bytes, s~Span, r~String

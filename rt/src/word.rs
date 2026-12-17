@@ -96,6 +96,8 @@ pub const CAP_PROC: W = 32 + 4;
 pub const CAP_NET: W = 40 + 4;
 pub const CAP_CLOCK: W = 48 + 4;
 pub const CAP_SCHED: W = 56 + 4;
+/// An `Env` with no variables: a test's (SPEC §17).
+pub const CAP_ENV_EMPTY: W = 64 + 4;
 
 #[repr(C)]
 pub struct Hdr {

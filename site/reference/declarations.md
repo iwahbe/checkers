@@ -3,7 +3,7 @@
 A module's body is a sequence of declarations:
 
 ```text
-decl      ::= [ 'export' [ 'abstract' | 'transparent' ] ] decl_body | instance
+decl      ::= [ 'export' [ 'abstract' | 'transparent' ] ] decl_body | test | instance
 decl_body ::= fn | enum | record | alias | const | lemma | class
 ```
 
@@ -221,3 +221,52 @@ fn double x -> y : x~Int, y~Int
 lemma doubles_two
     ensures double 2 == 4
 ```
+
+## Tests
+
+```text
+test ::= 'test' lname { lname } '->' lname [ ':' constraints ] NL INDENT block DEDENT
+```
+
+A test checks by running what a proof doesn't: a property not proved, code that takes capabilities, code that may not end. It has a function's form, and a result with a postcondition, which says what the test checks. Its parameters are its inputs: `checkers test` makes values of their types that meet the test's preconditions, runs the body on each, and the test fails when a result doesn't meet the postcondition. A failing input is shrunk to a smaller one that still fails, and reported with the seed of the random choices it was made from.
+
+```checkers
+fn reverse xs -> r : xs~List Int, r~List Int
+    match xs
+        []        -> []
+        x :: rest -> reverse rest ++ [x]
+
+test twice xs -> ok : xs~List Int, ok~Bool, ok
+    reverse (reverse xs) == xs
+
+test small -> ok : ok~Bool, ok
+    reverse [1, 2] == [2, 1]
+```
+
+A test with no inputs runs once. A test is checked as a `partial fn` is: its calls' preconditions are proved under its own, and it may call `partial` code; its postcondition, and the refinements in its result's type at any depth (`r~List Nat`), are never proved: running the test checks them, and one no run can check (inside a function or an abstract type) is E0381. Its name is in no scope: no code calls a test, and it is never exported (E0131). A test without a result is E0130, one that states nothing of its result E0380.
+
+Inputs are made from their types: numbers, strings, bytes, lists, arrays, tuples, and records and enums from their constructors, each value meeting its type's refinements and invariants. An input whose values can't be made is E0378: an abstract type, a function, a type parameter:
+
+```checkers,compile_fail,E0378
+test applies f -> ok : f~(Int -> Int), ok~Bool, ok
+    f 0 == f 0
+```
+
+A test may take capabilities, which it is given confined: `Fs` to a new directory for each case, `Term` whose output is kept (shown when the test fails), an `Env` with no variables, and `Clock`, `Sched`, `Proc` and `Net` as they are; `System`, the root capability, may be taken too. Such a test returns an action, and its postcondition is the refinement of what the action gives:
+
+```checkers
+import std.files (Fs)
+import std.files
+import std.io (Io)
+
+test writes fs text -> r : fs~Fs, text~Bytes, r~Io (ok~Bool, ok)
+    do
+        _ <- files.write b"f" text fs
+        back <- files.read b"f" fs
+        match back
+            Ok b  -> pure (b == text)
+            Err _ -> pure False
+```
+
+`checkers test` runs every test of a package, each in a process of its own, with a timeout; a test that passed isn't run again until something it depends on changes, and a failure's input is tried first the next time.
+

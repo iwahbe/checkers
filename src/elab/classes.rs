@@ -2238,6 +2238,7 @@ impl Elab {
                         internal: d.internal,
                         kind: DeclKind::Fn {
                             partial: false,
+                            test: false,
                             name: f.clone(),
                             params: params.clone(),
                             result: result.clone(),
@@ -2298,6 +2299,7 @@ impl Elab {
                             internal: false,
                             kind: DeclKind::Fn {
                                 partial: false,
+                                test: false,
                                 name: ident(&default_fn_name(&name.name, &f.name), at),
                                 params: params.clone(),
                                 result: result.clone(),
@@ -3502,6 +3504,7 @@ impl Elab {
                         internal: false,
                         kind: DeclKind::Fn {
                             partial: false,
+                            test: false,
                             name: ident(&gname, own_name),
                             params: all_iparams.clone(),
                             result,
@@ -3710,6 +3713,7 @@ impl Elab {
             internal: false,
             kind: DeclKind::Fn {
                 partial: false,
+                test: false,
                 name: ident(&text, Span { start: sp.start, end: sp.start }),
                 params: Vec::new(),
                 result: Some(ident("$dict", sp)),

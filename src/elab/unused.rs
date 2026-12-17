@@ -3,7 +3,7 @@
 //!
 //! Every resolved name is a reference from the declaration it is written
 //! in (found by its span) to what it names. Marking from the roots (`main`
-//! and every export; every lemma and instance) over those
+//! and every export; every lemma, test and instance) over those
 //! references finds what is used, mutual recursion that nothing else
 //! reaches included.
 
@@ -40,7 +40,7 @@ pub struct Entry {
     pub span: Span,
     /// Its name and where it is written.
     pub name: Option<(String, Span)>,
-    /// `function`, `lemma`, `constant`, `enum`, `record`, `type`, `class` or `instance`.
+    /// `function`, `lemma`, `constant`, `enum`, `record`, `type`, `class`, `instance` or `test`.
     pub what: &'static str,
     pub sym: Option<Sym>,
     pub export: bool,
@@ -110,6 +110,7 @@ impl Elab {
             let origin = self.decl_origin.get(k).cloned().unwrap_or_default();
             let what = match (&d.kind, &origin) {
                 (_, Origin::ClassRecord) => "class",
+                (DeclKind::Fn { test: true, .. }, _) => "test",
                 (DeclKind::Fn { .. }, _) => "function",
                 (DeclKind::Lemma { .. }, _) => "lemma",
                 (DeclKind::Const { .. }, _) => "constant",
@@ -173,7 +174,7 @@ impl Elab {
                     Some(t) => Owner::Node(Target::Ty(*t)),
                     None => Owner::Root,
                 },
-                (_, _) if matches!(e.what, "lemma" | "instance") => Owner::Root,
+                (_, _) if matches!(e.what, "lemma" | "instance" | "test") => Owner::Root,
                 (_, Some(Sym::Def(d))) => Owner::Node(Target::Def(d)),
                 (_, Some(Sym::Ty(t))) => Owner::Node(Target::Ty(t)),
                 _ => Owner::Root,
@@ -328,7 +329,7 @@ impl Elab {
         for m in own {
             let text = self.sources.get(m).map(|f| f.text.as_str()).unwrap_or("");
             for e in self.decl_table.get(m).map(|v| v.as_slice()).unwrap_or(&[]) {
-                if !matches!(e.origin, Origin::Written | Origin::ClassRecord) || matches!(e.what, "lemma" | "instance") {
+                if !matches!(e.origin, Origin::Written | Origin::ClassRecord) || matches!(e.what, "lemma" | "instance" | "test") {
                     continue;
                 }
                 let (Some((name, at)), Owner::Node(t)) = (&e.name, node_of(e)) else { continue };

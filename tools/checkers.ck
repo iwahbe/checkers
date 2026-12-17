@@ -19,6 +19,7 @@ import std.collection.list
 import fmt
 import lsp
 import doc
+import tests
 import ck.packages (Caps)
 import ck.text (bytes_end_with, natural)
 
@@ -31,6 +32,8 @@ let USAGE = string.concat [
     "    checkers run [--threads N] [--release] FILE.ck [ARG]...\n",
     "                                                     build the program (kept in .checkers/),\n",
     "                                                     then run it with ARGs on N threads\n",
+    "    checkers test [--run REGEX] [--seed N] [--iterations N] [--timeout D] [--verbose] [FILE.ck]...\n",
+    "                                                     run the package's tests (see `checkers test --help`)\n",
     "    checkers fmt [--check] [PATH]...                 format .ck files (see `checkers fmt --help`)\n",
     "    checkers fmt -                                   format standard input\n",
     "    checkers lsp                                     the language server, on standard input and output\n",
@@ -243,34 +246,53 @@ export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io E
 # paths into pages, so theirs must be text.
 partial fn command args term fs e p -> code : args~List Bytes, term~Term, fs~Fs, e~Env, p~Proc, code~Io ExitCode
     match args
-        b"fmt" :: rest  -> fmt.run rest term fs
-        b"doc" :: rest  ->
+        b"fmt" :: rest       -> fmt.run rest term fs
+        b"doc" :: rest       ->
             match traverse text rest
                 Ok text ->
                     do
                         ckc <- ckc_path e
                         doc.run text ckc term fs e p
                 Err b   -> not_text b term
-        b"site" :: rest ->
+        b"site" :: rest      ->
             match traverse text rest
                 Ok text ->
                     do
                         ckc <- ckc_path e
                         doc.site text ckc term fs p
                 Err b   -> not_text b term
-        [b"--version"]  ->
+        [b"--version"]       ->
             do
                 terminal.print_line ("checkers " ++ VERSION) term
                 pure Success
-        [b"--help"]     ->
+        [b"--help"]          ->
             do
                 terminal.print_line USAGE term
                 pure Success
-        []              ->
+        []                   ->
             do
                 terminal.print_line USAGE term
                 pure Success
-        b"run" :: rest  ->
+        [b"test", b"--help"] ->
+            do
+                terminal.print_line tests.USAGE term
+                pure Success
+        b"test" :: rest      ->
+            do
+                ckc <- ckc_path e
+                manifest <- files.read b"checkers.json" fs
+                match manifest
+                    Err _ -> tests.run rest [] ckc (Caps fs e p term)
+                    Ok _  ->
+                        do
+                            resolved <- packages.resolve (Caps fs e p term)
+                            match resolved
+                                Err msg ->
+                                    do
+                                        terminal.eprint_line ("checkers: " ++ msg) term
+                                        pure (Failure 1)
+                                Ok b    -> tests.run rest (list.map string.bytes (packages.flags b)) ckc (Caps fs e p term)
+        b"run" :: rest       ->
             do
                 manifest <- files.read b"checkers.json" fs
                 match manifest
@@ -286,7 +308,7 @@ partial fn command args term fs e p -> code : args~List Bytes, term~Term, fs~Fs,
                                 Ok b    ->
                                     let flags = list.map string.bytes (packages.flags b)
                                     run_program rest None False flags True (Caps fs e p term)
-        c :: rest       ->
+        c :: rest            ->
             if compiler_command c
                 do
                     manifest <- files.read b"checkers.json" fs

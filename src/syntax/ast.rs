@@ -155,6 +155,9 @@ pub struct Field {
 pub enum DeclKind {
     Fn {
         partial: bool,
+        /// A `test` (§17): checked as a `partial fn` is, its postcondition
+        /// checked by running it, never proved; never called by code.
+        test: bool,
         name: Ident,
         params: Vec<Ident>,
         result: Option<Ident>,
@@ -455,7 +458,7 @@ mod kept {
     persist_struct!(Ctor { name, params, constraints, span });
     persist_struct!(Field { name, mult, ty, preds, span });
     persist_enum!(DeclKind {
-        Fn { partial, name, params, result, constraints, decreasing, body },
+        Fn { partial, test, name, params, result, constraints, decreasing, body },
         Enum { name, params, constraints, ctors },
         Record { name, params, constraints, fields },
         Alias { name, params, constraints },

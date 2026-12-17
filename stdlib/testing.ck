@@ -1,0 +1,584 @@
+# testing.ck — running a package's `test`s (SPEC §17). `ckc build --tests`
+# makes a program of a module's tests whose `main` is `run`: it makes each
+# test's inputs from their types, with the generators below, runs the test
+# on them, and when one fails, shrinks the input. `checkers test` runs that
+# program, one test to a process.
+module std.testing
+
+import std.core (Bool, Char, Int, Nat, Option, Result, U64, Unit)
+import std.collection.list (List)
+import std.collection.array (Bytes)
+import std.string (String)
+import std.monad (pure)
+import std.system (System, ExitCode, Env, Clock, Proc, Net)
+import std.terminal (Term)
+import std.files (Fs)
+import std.cown (Sched)
+import std.io (Io)
+import std.terminal
+import std.files
+import std.string (debug)
+import std.string
+import std.bytes
+import std.seq (len)
+import std.collection.list
+import std.collection.array (Array)
+import std.collection.array
+
+# ── Choices ──────────────────────────────────────────────────────────────────
+
+# Where a test's choices come from: random from a seed, or the choices of a
+# case made before, to run it again or to shrink it. Every value a test is
+# given is made from its choices, each a number below a bound its maker
+# gives: a smaller choice makes a simpler value. Past the end of a case's
+# choices, each is 0.
+export enum Source
+    Random seed : seed~Int
+    Replay tape : tape~Array Nat
+
+# The choice at `pos`, random: the same for the same seed and position.
+fn random seed pos -> r : seed~Int, pos~Nat, r~U64
+    __builtin
+
+# The choices made so far: how many, and each, the last first.
+export record Draws
+    pos~Nat
+    taken~List Nat
+
+# A choice below `n`, and the choices with it.
+export fn draw n src d -> r : n~Nat, n > 0, src~Source, d~Draws, r~(Nat, Draws)
+    let Draws { pos, taken } = d
+    let raw = match src
+        Random seed -> random seed pos
+        Replay tape -> if pos < len tape then tape[pos] else 0
+    let c = raw % n
+    (c, Draws (pos + 1) (c :: taken))
+
+# The choices made, in order, without the zeros at the end, which a case
+# replayed makes past the end of its choices: each no larger than the
+# choice it was made from.
+partial fn tape_of d -> r : d~Draws, r~Array Nat
+    array.from (list.reverse (drop_zeros d.taken))
+
+partial fn drop_zeros ns -> r : ns~List Nat, r~List Nat
+    match ns
+        0 :: rest -> drop_zeros rest
+        _         -> ns
+
+# ── Generators ───────────────────────────────────────────────────────────────
+
+# A generator of values of type `a` is a function of the size (how large a
+# value to make), the source, and the choices made before: the value and the
+# choices with its own, or `None` when the value made doesn't meet its
+# type's predicates.
+
+# `x`, from no choice: generators' `pure`.
+export partial fn just x size src d -> r : x~a, size~Nat, src~Source, d~Draws, r~Option (a, Draws)
+    Some (x, d)
+
+# The value `g` makes, given to `k`, which makes the generator of what follows.
+export partial fn bind g k size src d -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)),
+                                             k~(a -> Nat -> Source -> Draws -> Option (b, Draws)),
+                                             size~Nat, src~Source, d~Draws, r~Option (b, Draws)
+    match g size src d
+        None        -> None
+        Some (x, e) -> k x size src e
+
+# `x` if `ok`; else no value.
+export partial fn guard ok x size src d -> r : ok~Bool, x~a, size~Nat, src~Source, d~Draws, r~Option (a, Draws)
+    if ok then Some (x, d) else None
+
+# The values of `g` that meet `p`.
+export partial fn such_that p g size src d -> r : p~(a -> Bool), g~(Nat -> Source -> Draws -> Option (a, Draws)),
+                                                  size~Nat, src~Source, d~Draws, r~Option (a, Draws)
+    match g size src d
+        None        -> None
+        Some (x, e) -> if p x then Some (x, e) else None
+
+# `g` at a smaller size: one of `k` parts of what is left of the size, for
+# a constructor with `k` fields of its own type, so a value's size bounds
+# how many constructors it has.
+export partial fn smaller k g size src d -> r : k~Nat, k > 0, g~(Nat -> Source -> Draws -> Option (a, Draws)),
+                                                size~Nat, src~Source, d~Draws, r~Option (a, Draws)
+    g (if size == 0 then 0 else (size - 1) / k) src d
+
+# One of `all`; at size 0, one of `simple` (the constructors with no field of
+# their type), which `all` starts with. The first is the simplest.
+export partial fn one_of simple all size src d -> r : simple~List (Nat -> Source -> Draws -> Option (a, Draws)),
+                                                      all~List (Nat -> Source -> Draws -> Option (a, Draws)),
+                                                      size~Nat, src~Source, d~Draws, r~Option (a, Draws)
+    let choices = if size == 0 then simple else all
+    match choices
+        []         -> None
+        first :: _ ->
+            let (k, e) = draw (len choices) src d
+            match at choices k
+                Some g -> g size src e
+                None   -> first size src e
+
+# Element `k` of `xs`, if it has one.
+partial fn at xs k -> r : xs~List a, k~Nat, r~Option a
+    match xs
+        []        -> None
+        x :: rest -> if k == 0 then Some x else at rest (k - 1)
+
+# Numbers worth trying at any size: around the limits of fixed-width numbers.
+let EDGES = [0, 1, -1, 2, 127, 128, 255, 256, 65535, 65536, 2147483647, -2147483648, 4294967295, 4294967296,
+             9223372036854775807, -9223372036854775808, 18446744073709551615, 18446744073709551616]
+
+let WORD = 18446744073709551616
+
+# An integer, between `lo` and `hi` where they are given: mostly small (no
+# further from 0 than one more than the size), sometimes any 64-bit number, sometimes a
+# limit of fixed-width numbers. Shrinks toward 0, or toward the bound nearer
+# it.
+export partial fn int lo hi size src d -> r : lo~Option Int, hi~Option Int, size~Nat, src~Source, d~Draws,
+                                              r~Option (Int, Draws)
+    let (kind, e) = draw 8 src d
+    let (negative, f) = draw 2 src e
+    let (choice, g) = if kind < 6 then draw (size + 2) src f else if kind == 6 then draw WORD src f else draw (len EDGES) src f
+    let v = if kind < 7 then signed (negative == 1) choice else edge choice
+    let fitted = match (lo, hi)
+        (None, None)     -> Some v
+        (Some l, None)   -> Some (if v >= l then v else l + (l - v) % (size + 1))
+        (None, Some h)   -> Some (if v <= h then v else h - (v - h) % (size + 1))
+        (Some l, Some h) ->
+            if h < l
+                None
+            else if l <= v and v <= h
+                Some v
+            else
+                Some (l + abs v % (h - l + 1))
+    match fitted
+        None   -> None
+        Some n -> Some (n, g)
+
+fn signed negative n -> r : negative~Bool, n~Nat, r~Int
+    if negative then 0 - n else n
+
+partial fn edge k -> r : k~Nat, r~Int
+    match at EDGES k
+        Some x -> x
+        None   -> 0
+
+fn abs v -> r : v~Int, r~Nat
+    if v < 0 then 0 - v else v
+
+# A Unicode scalar value: mostly a lower-case letter, sometimes any printable
+# ASCII character, sometimes any.
+export partial fn char size src d -> r : size~Nat, src~Source, d~Draws, r~Option (Char, Draws)
+    let (kind, e) = draw 4 src d
+    let (n, f) = if kind < 2
+        let (c, f) = draw 26 src e
+        ('a' + c, f)
+    else if kind == 2
+        let (c, f) = draw 95 src e
+        (32 + c, f)
+    else
+        draw 0x110000 src e
+    if n < 0xD800 or 0xE000 <= n and n < 0x110000 then Some (n, f) else None
+
+# Elements of `g` until a choice of 0 (one in eight) or the size: a choice
+# before each element says whether there is one, so leaving out a choice
+# and an element's shrinks a list.
+export partial fn list g size src d -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)), size~Nat, src~Source,
+                                           d~Draws, r~Option (List a, Draws)
+    elements g size src d 0 []
+
+partial fn elements g size src d n acc -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)), size~Nat,
+                                              src~Source, d~Draws, n~Nat, acc~List a, r~Option (List a, Draws)
+    let (more, e) = draw 8 src d
+    if n >= size or more == 0
+        Some (list.reverse acc, e)
+    else
+        match g size src e
+            None        -> None
+            Some (x, f) -> elements g size src f (n + 1) (x :: acc)
+
+# An array of the elements `list g` makes.
+export partial fn array g size src d -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)), size~Nat, src~Source,
+                                            d~Draws, r~Option (Array a, Draws)
+    match list g size src d
+        None         -> None
+        Some (xs, e) -> Some (array.from xs, e)
+
+# A string of the characters `char` makes.
+export partial fn string size src d -> r : size~Nat, src~Source, d~Draws, r~Option (String, Draws)
+    match list char size src d
+        None         -> None
+        Some (cs, e) -> Some (string.from_chars cs, e)
+
+# Whether `p` holds of every element of `xs`: the check of a test's result
+# whose type refines its elements' (`List Nat`).
+export partial fn all_list p xs -> r : p~(a -> Bool), xs~List a, r~Bool
+    match xs
+        []        -> True
+        x :: rest -> p x and all_list p rest
+
+# Whether `p` holds of every element of `xs`.
+export partial fn all_array p xs -> r : p~(a -> Bool), xs~Array a, r~Bool
+    all_list p (list.from xs)
+
+# ── Tests ────────────────────────────────────────────────────────────────────
+
+# What one case of a test came to.
+export enum Verdict
+    # Its inputs don't meet its preconditions: it isn't a case.
+    Skip
+    Pass
+    Fail
+
+# The capabilities a test may take (SPEC §17): the file system within a
+# directory of its own, made for each case and removed after; the terminal,
+# whose output the test's process keeps for `checkers test`; an environment
+# with no variables; the clock, the scheduler, processes and the network as
+# they are; and the whole `System`, as `main` gets it.
+export record Caps
+    term~Term
+    fs~Fs
+    env~Env
+    clock~Clock
+    sched~Sched
+    proc~Proc
+    net~Net
+    system~System
+
+# A case of a test, made from a source: its inputs shown, and the action that
+# runs it on them, given its capabilities; and the choices it was made from.
+export record Case
+    shown~String
+    run~(Caps -> Io Verdict)
+    tape~Array Nat
+
+# A test of the module, as `ckc build --tests` makes it: its name, what it
+# depends on (`checkers test` runs it again when that changes), whether it
+# has no inputs (it runs once), and its cases.
+export record Test
+    name~String
+    key~String
+    once~Bool
+    case~(Nat -> Source -> Option Case)
+
+# A test whose inputs, of type `a`, are made by `inputs`, shown by `show`
+# and run by `run`.
+export partial fn make name key once inputs show run -> t : name~String, key~String, once~Bool,
+                                                            inputs~(Nat -> Source -> Draws -> Option (a, Draws)),
+                                                            show~(a -> String), run~(a -> Caps -> Io Verdict), t~Test
+    Test name key once (\size src -> case_of inputs show run size src)
+
+partial fn case_of inputs show run size src -> r : inputs~(Nat -> Source -> Draws -> Option (a, Draws)),
+                                                   show~(a -> String), run~(a -> Caps -> Io Verdict), size~Nat,
+                                                   src~Source, r~Option Case
+    match inputs size src (Draws 0 [])
+        None        -> None
+        Some (x, d) -> Some (Case (show x) (run x) (tape_of d))
+
+# Whether a test's result met its postcondition.
+export fn verdict ok -> r : ok~Bool, r~Io Verdict
+    pure (if ok then Pass else Fail)
+
+# A test's action, run, and its postcondition `ok` checked of what it gives.
+export fn verdict_of act ok -> r : act~Io a, ok~(a -> Bool), r~Io Verdict
+    do
+        x <- act
+        verdict (ok x)
+
+# The case its preconditions don't hold for.
+export fn skip -> r : r~Io Verdict
+    pure Skip
+
+# ── Running ──────────────────────────────────────────────────────────────────
+
+# A program of tests, run by `checkers test` (SPEC §17). With the argument
+# `--list` it writes the tests' names, one to a line; with `--key NAME`, what
+# test `NAME` depends on; with `NAME SEED ITERATIONS TIMEOUT REPORT`, and
+# perhaps `CHOICES`, it runs test `NAME`: SEED is a number, or `-` for one of
+# its own; TIMEOUT, in milliseconds (0: none), ends the process with exit
+# code 124 if the run takes longer. A run writes to the file REPORT its seed,
+# `seed N`, before its timeout starts; then adds a line before each case,
+# `case CHOICES\tINPUT`, so that if the case ends the process, the parent
+# knows which (the last such line); then at the end
+# `pass N` (N cases passed), or `fail CHOICES\tINPUT` with the failing case
+# shrunk (after a line `kept` if it is the case given), or `none`: no inputs
+# met the preconditions. CHOICES are a case's size and choices, as
+# `5:1,0,3`; given (a failing case's, kept from an earlier run), that case
+# runs first, and with ITERATIONS 0 it is the only one, not shrunk, so its
+# output is the process's. Exit code 0: passed; 1: failed.
+export partial fn run tests args sys -> code : tests~List Test, args~List Bytes, sys~System, code~Io ExitCode
+    let System { term, fs, env = e, clock, sched, proc = p, net } = sys
+    let caps = Caps term fs (empty_env e) clock sched p net sys
+    match args
+        [b"--list"]                                             ->
+            do
+                terminal.write (string.concat (list.map (\t -> t.name ++ "\n") tests)) term
+                pure Success
+        [b"--key", name]                                        ->
+            match find tests name
+                Some t ->
+                    do
+                        terminal.write (t.key ++ "\n") term
+                        pure Success
+                None   -> unknown name term
+        name :: seed :: iterations :: timeout :: report :: rest ->
+            match (find tests name, natural iterations, natural timeout, choices rest)
+                (Some t, Some n, Some ms, Some first) ->
+                    do
+                        s <- if seed == b"-" then fresh_seed clock else pure (number_or seed)
+                        _ <- files.write report (string.bytes ("seed " ++ debug s ++ "\n")) fs
+                        _ <- if ms > 0 then deadline ms else pure ()
+                        run_test t s n (Report report) first caps fs
+                (None, _, _, _)                       -> unknown name term
+                _                                     -> usage term
+        _                                                       -> usage term
+
+fn usage term -> code : term~Term, code~Io ExitCode
+    do
+        terminal.eprint_line "usage: PROGRAM --list | --key NAME | NAME SEED ITERATIONS TIMEOUT REPORT [CHOICES]" term
+        pure (Failure 2)
+
+fn unknown name term -> code : name~Bytes, term~Term, code~Io ExitCode
+    do
+        terminal.eprint_line ("no test " ++ debug name) term
+        pure (Failure 2)
+
+partial fn find tests name -> r : tests~List Test, name~Bytes, r~Option Test
+    match tests
+        []        -> None
+        t :: rest -> if string.bytes t.name == name then Some t else find rest name
+
+partial fn number_or b -> r : b~Bytes, r~Int
+    match number b
+        Some n -> n
+        None   -> 0
+
+# A decimal number, with a `-` before it if it is negative.
+partial fn number b -> r : b~Bytes, r~Option Int
+    if len b > 0 and b[0] == '-'
+        match natural (bytes.slice b 1 (len b))
+            Some n -> Some (0 - n)
+            None   -> None
+    else
+        match natural b
+            Some n -> Some n
+            None   -> None
+
+partial fn natural b -> r : b~Bytes, r~Option Nat
+    if len b == 0 then None else digits b 0 0
+
+partial fn digits b i acc -> r : b~Bytes, i~Nat, acc~Nat, r~Option Nat
+    if i >= len b
+        Some acc
+    else if '0' <= b[i] and b[i] <= '9'
+        digits b (i + 1) (acc * 10 + (b[i] - '0'))
+    else
+        None
+
+# The case to run first, if any: its size and choices, `5:1,0,3`.
+partial fn choices rest -> r : rest~List Bytes, r~Option (Option (Nat, Array Nat))
+    match rest
+        []  -> Some None
+        [c] ->
+            match colon c 0
+                Some k ->
+                    match (natural (bytes.slice c 0 k), numbers c (k + 1) 0 False [])
+                        (Some size, Some ns) -> Some (Some (size, array.from ns))
+                        _                    -> None
+                None   -> None
+        _   -> None
+
+partial fn colon b i -> r : b~Bytes, i~Nat, r~Option (k~Nat, k < len b)
+    if i >= len b then None else if b[i] == ':' then Some i else colon b (i + 1)
+
+partial fn numbers b i acc any out -> r : b~Bytes, i~Nat, acc~Nat, any~Bool, out~List Nat, r~Option (List Nat)
+    if i >= len b
+        if any then Some (list.reverse (acc :: out)) else if len out == 0 then Some [] else None
+    else if b[i] == ','
+        if any then numbers b (i + 1) 0 False (acc :: out) else None
+    else if '0' <= b[i] and b[i] <= '9'
+        numbers b (i + 1) (acc * 10 + (b[i] - '0')) True out
+    else
+        None
+
+# A case's size and choices, as `choices` reads them.
+partial fn shown_choices size tape -> s : size~Nat, tape~Array Nat, s~String
+    string.concat (debug size :: ":" :: commas (list.from tape))
+
+partial fn commas ns -> r : ns~List Nat, r~List String
+    match ns
+        []        -> []
+        [n]       -> [debug n]
+        n :: rest -> debug n :: "," :: commas rest
+
+# An environment with no variables: a test's.
+fn empty_env e -> r : e~Env, r~Env
+    __builtin
+
+# A directory of its own for a case, made in the system's temporary directory.
+fn temp_dir fs -> r : fs~Fs, r~Io (Result files.IoError Bytes)
+    __builtin
+
+# A seed for a run given none: from the time and the process.
+fn fresh_seed c -> r : c~Clock, r~Io Nat
+    __builtin
+
+# The process ending after `ms` milliseconds, whatever is running then: a
+# test's timeout. Its exit code is then 124.
+fn deadline ms -> r : ms~Nat, r~Io ()
+    __builtin
+
+# The directory `path` removed, with everything in it.
+fn remove_dir path fs -> r : path~Bytes, fs~Fs, r~Io (Result files.IoError ())
+    __builtin
+
+# Where a run's report goes.
+record Report
+    path~Bytes
+
+# `line` added to the report. Each line is added whole, so a run its
+# deadline ends leaves a report of whole lines.
+fn note r line fs -> u : r~Report, line~String, fs~Fs, u~Io (Result files.IoError ())
+    append_file r.path (string.bytes line) fs
+
+# `contents` added to the end of the file `path`, in one write; the file is
+# made if missing.
+fn append_file path contents fs -> r : path~Bytes, contents~Bytes, fs~Fs, r~Io (Result files.IoError ())
+    __builtin
+
+# How a case came out: passed, skipped (its inputs didn't meet the test's
+# preconditions), or failed, with its choices and its inputs shown.
+enum Outcome
+    Passed
+    Skipped
+    Failed tape shown : tape~Array Nat, shown~String
+
+partial fn run_test t seed iterations report first caps fs -> code : t~Test, seed~Int, iterations~Nat, report~Report,
+                                                                     first~Option (Nat, Array Nat), caps~Caps, fs~Fs,
+                                                                     code~Io ExitCode
+    do
+        replayed <- match first
+            None              -> pure Skipped
+            Some (size, tape) -> attempt t size (Replay tape) report caps fs
+        match replayed
+            Failed tape shown ->
+                if iterations == 0
+                    do
+                        _ <- note report ("kept\nfail " ++ shown_choices (first_size first) tape ++ "\t" ++ shown ++ "\n") fs
+                        pure (Failure 1)
+                else
+                    failed t (first_size first) tape shown "kept\n" report caps fs
+            _                 -> cases t seed (if t.once then 1 else iterations) 0 0 report caps fs
+
+fn first_size first -> n : first~Option (Nat, Array Nat), n~Nat
+    match first
+        Some (size, _) -> size
+        None           -> 0
+
+# Case `i`, of which `passed` passed: each at a size of its own, from 0 up,
+# and random choices from a seed of its own. Cases whose inputs don't meet
+# the preconditions are tried ten times as often as cases are wanted, at
+# most.
+partial fn cases t seed iterations i passed report caps fs -> code : t~Test, seed~Int, iterations~Nat, i~Nat,
+                                                                     passed~Nat, report~Report, caps~Caps, fs~Fs,
+                                                                     code~Io ExitCode
+    if passed >= iterations or i >= 10 * iterations
+        do
+            let line = if passed == 0 and iterations > 0 then "none\n" else "pass " ++ debug passed ++ "\n"
+            _ <- note report line fs
+            pure Success
+    else
+        do
+            r <- attempt t i (Random (seed * 1000003 + i)) report caps fs
+            match r
+                Failed tape shown -> failed t i tape shown "" report caps fs
+                Passed            -> cases t seed iterations (i + 1) (passed + 1) report caps fs
+                Skipped           -> cases t seed iterations (i + 1) passed report caps fs
+
+# A case of the test at a size, from `src`.
+partial fn attempt t size src report caps fs -> r : t~Test, size~Nat, src~Source, report~Report, caps~Caps, fs~Fs,
+                                                    r~Io Outcome
+    match t.case size src
+        None   -> pure Skipped
+        Some c ->
+            do
+                _ <- note report ("case " ++ shown_choices size c.tape ++ "\t" ++ c.shown ++ "\n") fs
+                v <- in_temp_dir c.run caps fs
+                match v
+                    Fail -> pure (Failed c.tape c.shown)
+                    Pass -> pure Passed
+                    Skip -> pure Skipped
+
+# `run` given capabilities whose file system is a new directory, removed after.
+partial fn in_temp_dir run caps fs -> r : run~(Caps -> Io Verdict), caps~Caps, fs~Fs, r~Io Verdict
+    do
+        made <- temp_dir fs
+        match made
+            Err _   -> run caps
+            Ok path ->
+                do
+                    v <- run (Caps caps.term (files.within path fs) caps.env caps.clock caps.sched caps.proc caps.net caps.system)
+                    _ <- remove_dir path fs
+                    pure v
+
+# A failing case, shrunk, written to the report.
+partial fn failed t size tape shown before report caps fs -> code : t~Test, size~Nat, tape~Array Nat, shown~String,
+                                                                    before~String, report~Report, caps~Caps, fs~Fs,
+                                                                    code~Io ExitCode
+    do
+        small <- shrink t size tape shown report caps fs
+        let (best, best_shown) = small
+        _ <- note report (before ++ "fail " ++ shown_choices size best ++ "\t" ++ best_shown ++ "\n") fs
+        pure (Failure 1)
+
+# A failing case's choices made smaller until no smaller one fails: pieces
+# left out, then each choice made 0, halved, less by one. A case's choices
+# as it uses them are no larger than those it was made from, so each step
+# makes them fewer, or earlier ones smaller, and shrinking ends.
+partial fn shrink t size tape shown report caps fs -> r : t~Test, size~Nat, tape~Array Nat, shown~String, report~Report,
+                                                          caps~Caps, fs~Fs, r~Io (Array Nat, String)
+    do
+        found <- first_failing t size (candidates tape) report caps fs
+        match found
+            Some (smaller, s) -> shrink t size smaller s report caps fs
+            None              -> pure (tape, shown)
+
+partial fn first_failing t size tapes report caps fs -> r : t~Test, size~Nat, tapes~List (Array Nat), report~Report,
+                                                            caps~Caps, fs~Fs, r~Io (Option (Array Nat, String))
+    match tapes
+        []           -> pure None
+        tape :: rest ->
+            do
+                r <- attempt t size (Replay tape) report caps fs
+                match r
+                    Failed used s -> pure (Some (used, s))
+                    _             -> first_failing t size rest report caps fs
+
+# The cases to try in place of `tape`, each before it.
+partial fn candidates tape -> r : tape~Array Nat, r~List (Array Nat)
+    append (cuts tape [8, 4, 2, 1]) (lowered tape 0)
+
+partial fn append xs ys -> r : xs~List a, ys~List a, r~List a
+    match xs
+        []        -> ys
+        x :: rest -> x :: append rest ys
+
+# `tape` without `k` choices in a row, for each `k` of `ks`, from each place.
+partial fn cuts tape ks -> r : tape~Array Nat, ks~List Nat, r~List (Array Nat)
+    match ks
+        []        -> []
+        k :: rest -> append (cuts_from tape k 0) (cuts tape rest)
+
+partial fn cuts_from tape k i -> r : tape~Array Nat, k~Nat, i~Nat, r~List (Array Nat)
+    if i + k > len tape then [] else without tape i k :: cuts_from tape k (i + 1)
+
+# `tape` without the `k` choices from `i`.
+partial fn without tape i k -> r : tape~Array Nat, i~Nat, k~Nat, i + k <= len tape, r~Array Nat
+    array.concat [array.slice tape 0 i, array.slice tape (i + k) (len tape)]
+
+# `tape` with each choice from `i` on made smaller: 0, half, one less.
+partial fn lowered tape i -> r : tape~Array Nat, i~Nat, r~List (Array Nat)
+    if i >= len tape
+        []
+    else
+        let v = tape[i]
+        let tries = if v == 0 then [] else if v == 1 then [0] else if v == 2 then [0, 1] else [0, v / 2, v - 1]
+        append (list.map (\w -> array.set tape i w) tries) (lowered tape (i + 1))

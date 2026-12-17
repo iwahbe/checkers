@@ -126,6 +126,7 @@ impl Persist for Elab {
             ends_everywhere,
             saturated_heads,
             closed_lemmas,
+            tests,
             resource_vars,
             local_spans,
             binder_spans,
@@ -340,6 +341,7 @@ impl Persist for Elab {
         ends_everywhere.put(w);
         saturated_heads.put(w);
         closed_lemmas.put(w);
+        tests.put(w);
         resource_vars.put(w);
         local_spans.put(w);
         binder_spans.values().cloned().collect::<Vec<(Name, Span)>>().put(w);
@@ -561,6 +563,7 @@ impl Persist for Elab {
         e.ends_everywhere = Persist::get(r)?;
         e.saturated_heads = Persist::get(r)?;
         e.closed_lemmas = Persist::get(r)?;
+        e.tests = Persist::get(r)?;
         e.resource_vars = Persist::get(r)?;
         e.local_spans = Persist::get(r)?;
         e.binder_spans = Vec::<(Name, Span)>::get(r)?.into_iter().map(|(n, s)| (Rc::as_ptr(&n) as *const u8 as usize, (n, s))).collect();

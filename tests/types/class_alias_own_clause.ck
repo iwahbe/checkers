@@ -15,14 +15,14 @@ instance Tag Bool
 class Make t
     fn make x t -> r : Tag a, x~a, t~ghost Type, r~t
     fn pair x y -> r : Tag a, Tag b, x~a, y~b, r~t
-    fn test x f -> b : Tag a, x~a, f~(t -> Bool), b~Bool
+    fn try x f -> b : Tag a, x~a, f~(t -> Bool), b~Bool
 
 instance Make Int
     fn make x t
         -1
     fn pair x y
         -1
-    fn test x f
+    fn try x f
         f (-1)
 
 fn explicit -> n : n~Nat
@@ -41,4 +41,4 @@ fn small n -> b : n~Nat, b~Bool
     n < 10
 
 fn parameter -> b : b~Bool
-    Make.test True small
+    Make.try True small

@@ -35,6 +35,8 @@ mod template;
 mod tyeq;
 pub mod stdlib;
 pub mod termination;
+pub mod testing;
+mod test_build;
 pub mod unused;
 
 use crate::core::*;
@@ -1602,6 +1604,9 @@ pub struct Elab {
     pub saturated_heads: HashSet<Span>,
     /// Closed lemmas whose statements run (§7.2): decided by running them.
     pub closed_lemmas: Vec<ClosedLemma>,
+    /// `test` declarations (§17): module, definition and where its name
+    /// is, in order. A test has no name in scope: no code refers to one.
+    pub tests: Vec<(String, DefId, Span)>,
     /// Variables that are linear because of their type (#533): (function, name) → (span, type).
     pub resource_vars: HashMap<(DefId, String), (Span, String)>,
     /// Where each named local of a function is bound, for usage messages
@@ -1982,6 +1987,7 @@ impl Elab {
             decl_sig: HashMap::new(),
             def_class: HashMap::new(),
             closed_lemmas: Vec::new(),
+            tests: Vec::new(),
             specs: HashMap::new(),
             transparent: HashSet::new(),
             con_invs: HashMap::new(),
@@ -5342,11 +5348,29 @@ pub fn check_module_at(name_hint: &str, file: &SourceFile, m: &ast::Module, dir:
         e.release_metas();
         return e;
     }
+    // A program of tests (§17) is made of `std.testing` too.
+    if TESTING.with(|t| t.get()) {
+        e.load_stdlib("std.testing");
+    }
     e.sources.insert(name.clone(), SourceFile::new(file.name.clone(), file.text.clone()));
     e.elab_module(&name, m, is_std);
     // Checks and proofs read the state, and make no unknowns of their own.
     e.release_metas();
     e
+}
+
+thread_local! {
+    /// Whether the module is checked to build its tests (§17).
+    static TESTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `f`, checking modules to build their tests: `std.testing` is loaded
+/// with each.
+pub fn with_testing<T>(f: impl FnOnce() -> T) -> T {
+    let was = TESTING.with(|t| t.replace(true));
+    let r = f();
+    TESTING.with(|t| t.set(was));
+    r
 }
 
 impl Elab {
