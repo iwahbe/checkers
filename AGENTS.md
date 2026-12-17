@@ -92,6 +92,8 @@ stdlib/*.ck          standard library, the package `std` (`stdlib/json.ck` is `s
 stdlib/testing.ck    what a program of tests is made of (§17): choices, generators, shrinking, its `main`
 stdlib/markdown.ck   CommonMark 0.31.2 → syntax tree (with spans) and HTML, a port of commonmark.js (#640); `tests/commonmark/` runs the spec's 652 examples
 scripts/tables.py    writes the Unicode and HTML entity tables into stdlib/char.ck, string.ck, html.ck (#640)
+scripts/package.sh   lays out a release package (`bin/`, `lib/checkers/std`, `lib/checkers/libcheckers_rt.a`): the release workflow's and tests/package.rs's one layout
+scripts/package_smoke.sh a package on its own (no source tree, a bare PATH) builds and runs a program and runs `checkers test`
 tools/checkers.ck    `checkers`, the build tool, in Checkers (#586): passes compiler commands to `ckc`; `fmt`
 tools/fmt.ck         `checkers fmt`: files, --check, standard input (§15.4)
 tools/lsp.ck         `checkers lsp`, the language server (§15.5, #601): checks as child processes, phases, hover, definition, references, tokens; answers wait for the index of the text asked about (#622)
@@ -117,6 +119,7 @@ tests/rc_atomics.rs  no atomic count updates for static data, nor for a cell no 
 tests/test_cache.rs  `checkers test` keeps passes until what they depend on changes, tries a failure's case first
 tests/tailrec_scaling.rs `++` after a recursive call (`f.acc`) runs in time linear in the result: strings, bytes, arrays, lists
 tests/deep_values.rs a false closed lemma shows a value nested a million deep (its golden output would be megabytes)
+tests/package.rs     the release package, laid out by scripts/package.sh, builds and runs programs on its own (scripts/package_smoke.sh); without its runtime library it can't
 tests/std.rs         standard library on disk: `CHECKERS_STD`, edits without rebuilding, E0223/E0361, §16.3 lists every builtin
 tests/golden.rs      golden test runner (tests/parse, check, types, stage, run, stress, fmt, tool, doc; examples; tools; repository formatting)
 ```
