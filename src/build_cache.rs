@@ -80,7 +80,7 @@ impl Cache {
             return None;
         }
         env.sort();
-        let rt = crate::native::runtime_library()?;
+        let rt = crate::native::runtime_library().ok()?;
         let pkgs = crate::elab::stdlib::packages();
         let mut dirs: Vec<String> = pkgs.dirs.iter().map(|(k, d)| format!("{k}={}", overlay::absolute(d).display())).collect();
         dirs.sort();
