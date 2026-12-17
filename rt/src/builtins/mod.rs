@@ -146,6 +146,10 @@ pub const EFFECTS: &[&str] = &[
     "std.terminal.stderr",
     "std.time.monotonic",
     "std.time.sleep_ns",
+    "std.testing.fresh_seed",
+    "std.testing.deadline",
+    "std.testing.temp_dir",
+    "std.testing.remove_dir",
 ];
 
 /// Every builtin.
