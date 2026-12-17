@@ -1,0 +1,5 @@
+(set-logic ALL)
+(declare-const p Bool)
+(assert (! (and p (forall ((x Int)) (= x x))) :named both))
+(assert (not p))
+(check-sat)

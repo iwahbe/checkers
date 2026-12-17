@@ -1,4 +1,4 @@
 -- stdout
-unknown: unsupported: a `forall` inside a formula, one that is neither a whole unnamed assertion nor the conclusion of its `=>`s or a part of its `and`s (under `not`, in a premise of `=>`, inside `or`, `=` or another `forall`, in a named assertion, the goal or a definition): nothing here decides whether one holds
+unknown: unsupported: a `forall` inside a formula, one not read as an axiom (an assertion's `forall` is one where it is the whole assertion or the conclusion of its `=>`s, and, in an unnamed assertion, also where it is reached through `and`s (`(ite (not A) false B)` among them) and the conclusions of `=>`s; any other is inside a formula: under `not`, in a premise of `=>`, inside `or`, `=` or another `forall`, in a part of a named assertion's `and`, in the goal or a definition): nothing here decides whether one holds
 -- stderr
 -- exit 0

@@ -2483,27 +2483,19 @@ lemma declared_ok sig ds k : sig~Sig, ds~List Datatype, check_command sig (Decla
         have first + k < len big.values
         have fits big (first + k) n big.values[first + k] (Data (first + k) (params_of n 0))
 
-# An array with nothing appended is itself (stated alone: in `extend_ok`'s
-# context Z3 runs out of work on it).
-lemma append_none xs : xs~Array a
-    ensures xs ++ array.from [] == xs
-    proof
-        auto
-
 # A checked command keeps every datatype as accepting it made it.
 lemma extend_ok sig cmd : sig~Sig, cmd~Command, check_command sig cmd == Ok (),
                           before: forall x : x~Nat, x < len sig.datatypes implies datatype_ok sig x
     ensures forall y : y~Nat, y < len (extend sig cmd).datatypes implies datatype_ok (extend sig cmd) y
     proof
-        let no_sorts = array.from []
-        let no_dts = array.from []
-        let no_funs = array.from []
-        let no_vals = array.from []
-        have sig.sorts ++ no_sorts == sig.sorts
-        have sig.datatypes ++ no_dts == sig.datatypes
-        have sig.funs ++ no_funs == sig.funs
-        have append_none sig.values
-        have sig.values ++ no_vals == sig.values
+        let no_sorts = array.concat []
+        let no_dts = array.concat []
+        let no_funs = array.concat []
+        let no_vals = array.concat []
+        have array.concat_nil sig.sorts
+        have array.concat_nil sig.datatypes
+        have array.concat_nil sig.funs
+        have array.concat_nil sig.values
         match cmd
             DeclareDatatypes ds ->
                 let dts = array.from ds

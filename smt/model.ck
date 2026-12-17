@@ -3453,6 +3453,7 @@ lemma div_mod_value low mode c m env senv x k : low~Lower, mode~Mode, c~Context,
                 have value low mode c m env senv q == Ok (Integer (k * (n / k)))
                 have value low mode c m env senv sum == Ok (Integer (k * (n / k) + n % k))
                 have euclid n k
+                # The equation's value, stated: without it Z3 runs out of work.
                 have value low mode c m env senv (App (Prim Eq) [x, sum]) == Ok (Truth True)
             _              -> auto
 
@@ -7314,6 +7315,7 @@ lemma normal_store_law c m s k j x i : c~Context, m~Model, s~Sort, k~Nat, j~Valu
                             have normal_store_in sig m.domain ix w k j x l (code f)
                             have index_indexed c n ix i
                             have normal_store_read sig m.domain ix w k j x l i
+                            # What `n` is at these arguments, stated: without it Z3 runs out of work.
                             have n.store s k j x == Some l
                             have n.array_in s l
                             have n.select s l i == normal_select l i
@@ -7403,6 +7405,7 @@ export lemma normal_select_total c m s k i : c~Context, m~Model, s~Sort, k~Nat, 
                             have normal_parts sig m.domain ix w k f k
                             have read_normal sig m.domain w f.stores f.base i ix k
                             have normal_sorted c m w (read_stores_at f.stores f.base i) k
+                            # `select`'s value and its sort, stated: without them Z3 runs out of work.
                             have n.select s k i == Some (read_stores_at f.stores f.base i)
                             have of_sort c n w (read_stores_at f.stores f.base i)
                 else
@@ -8615,6 +8618,7 @@ lemma agree_prim lb lc c b cm e1 e2 senv t op args s found : lb~Lower, lc~Lower,
                         have given_array_agrees c b cm w (NotGiven (Prim MapAdd)) (b.sum w p q)
                     _                                                          -> auto
             (SeqNth, [a, i])   ->
+                # `prim`'s case through `nth_prim`: with `prim` unfolded, Z3 runs out of work.
                 have nth_prim lb Unfolding c b e1 senv t a i
                 have nth_prim lc AsGiven c cm e2 senv t a i
                 match (r1, r2, sort_here c senv t)
@@ -8624,7 +8628,9 @@ lemma agree_prim lb lc c b cm e1 e2 senv t op args s found : lb~Lower, lc~Lower,
                     _                                                        -> auto
             _                  -> auto
 
-# `seq.nth`'s value, from its arguments' (`prim`'s case, stated alone).
+# `seq.nth`'s value, from its arguments' (`prim`'s case, stated alone:
+# `agree_prim` uses it, since with `prim` unfolded there Z3 runs out of
+# work).
 lemma nth_prim low mode c m env senv t a i : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                              senv~List Sort, t~Term, a~Term, i~Term
     ensures prim low mode c m env senv t SeqNth [a, i]
