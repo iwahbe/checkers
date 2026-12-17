@@ -1066,6 +1066,15 @@ check solve.verdict (solve.solve (solve.prepare (context DEF)) (goal DEF) (Limit
 check cert.step_clause (context DEF) (goal DEF) (Unfold 1 []) == Some [yes D_IS]
 check cert.step_clause (context DEF) (goal DEF) (Unfold 3 []) == None
 
+# So a refutation by it is refused, where the same refutation by a
+# `define-fun`'s is accepted.
+let REC_CONST = b"(set-logic ALL)(define-fun-rec r () Int (+ r 1))(assert (not (= r (+ r 1))))(check-sat)"
+let PLAIN_CONST = b"(set-logic ALL)(define-fun k () Int 1)(assert (not (= k 1)))(check-sat)"
+
+check parses REC_CONST and parses PLAIN_CONST
+check not (checks REC_CONST [NotGoal, Unfold 0 [], Resolve [] [0, 1]])
+check checks PLAIN_CONST [NotGoal, Unfold 0 [], Resolve [] [0, 1]]
+
 # A recursive definition with a parameter that has no solution: `(f 0)`
 # would be `(f 0)` plus 1. SMT-LIB reads the script as unsatisfiable, and
 # `checks` accepts its refutation by `Unfold`; Z3 5.3.3 answers `sat` to it

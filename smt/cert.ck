@@ -157,9 +157,10 @@ export enum Step
     # (the first definition of `n`, `term.definition`), applied to one
     # argument for each parameter; neither `d`'s body nor an argument has a
     # `lambda` or a `forall`; and a definition without parameters is a
-    # `define-fun` (`Plain`), as for `Define`: a recursive one without
-    # parameters is refused (Z3 answers `sat` to
-    # `(define-fun-rec f () Int (+ f 1))`). `body[a…]` is
+    # `define-fun` (`Plain`): a recursive one without parameters is refused,
+    # so that for a definition without parameters `Unfold` gives a clause
+    # exactly where `Define` does (`model.constant_body`), one rule for that
+    # case. `body[a…]` is
     # `term.instance_of d.body args`. That the arguments are closed and of
     # their parameters' sorts is `run`'s `model.booleans`. It holds where the
     # definition's equation holds at the arguments' values. A recursive
@@ -1225,9 +1226,10 @@ lemma unfold_sound c m n d args used : c~Context, m~Model, n~Nat, d~Def, args~Li
 
 # Terms among `xs ++ ys` that are among `used`: those of `xs`, and those of
 # `ys`. `list.contains_append` at each term, stated over all of them:
-# `run_sound`'s `inside` premise is a `forall`, proved at a call at a fresh
-# term the proof can't name, so std's lemma, which takes the term as an
-# argument, can't be given there; these give it under the `forall`.
+# `run_sound`'s `inside` premise and `step_sound`'s `in_used` are
+# `forall`s, proved at a call at a fresh term the proof can't name, so
+# std's lemma, which takes the term as an argument, can't be given there;
+# these give it under the `forall`.
 lemma used_front used xs ys : used~List Term, xs~List Term, ys~List Term,
                               inside: (forall t : t~Term, contains (xs ++ ys) t, contains used t)
     ensures forall t : t~Term, contains xs t implies contains used t
@@ -2000,8 +2002,8 @@ export transparent fn values_among c m ts vs -> r : c~Context, m~Model, ts~List 
 # - `axioms`, `definitions`: each axiom of `c`, and each definition's
 #   equation, holds at the values of the terms `term.closed_subterms`
 #   lists for the terms `refutation` uses: each of them and, recursively,
-#   each application's arguments, nothing under a binder (a `let`, a
-#   `lambda`). They are closed because `checks` requires the terms used to
+#   each application's arguments: nothing under a binder (a `let`'s body,
+#   a `lambda`'s) and none of a `let`'s bound terms. They are closed because `checks` requires the terms used to
 #   be, not because `closed_subterms` picks them. So a step may use an
 #   equation at a call's arguments;
 # - `arrays`: the array laws but `lambda`'s hold, and the model answers, at

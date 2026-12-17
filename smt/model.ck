@@ -7679,8 +7679,10 @@ export lemma unfolds_within_more c m f vs k l : c~Context, m~Model, f~Nat, vs~Li
 #
 # Several lemmas below take the values' results as a list `rs` with
 # `rs == list.map (\v -> Ok v) vs` rather than writing the `map` in their
-# statement: there nothing fixes the lambda's error type, and the prover
-# rejects the obligation as an unsupported type (#910).
+# statement: in a lemma's statement nothing fixes the lambda's error type,
+# and the prover rejects the obligation as an unsupported type (#910). A
+# `have` of a `std` lemma at `(\v -> Ok v)` (as `list.len_map` in
+# `value_instance`) is accepted.
 
 # One head applied in two environments to arguments with the same values
 # and sorts, as one term or another of the same sort, gives the same value:
