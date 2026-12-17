@@ -316,7 +316,7 @@ impl Elab {
         for PendingNew { fact, lvl, stated, new, held, given } in std::mem::take(&mut self.pending_new) {
             let holds = !given.iter().any(|g| self.reaches_cown(lvl, g, &new, true)) && self.one_cown_type(lvl, &new, &held);
             let v = if holds { stated } else { self.bool_val(true) };
-            self.g.metas.borrow_mut()[fact.0 as usize] = crate::core::MetaEntry::Solved(v);
+            self.g.set_meta(fact, v);
         }
     }
 

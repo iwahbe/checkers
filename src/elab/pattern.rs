@@ -76,7 +76,7 @@ pub struct PatState {
     /// Arms already reported for dropping a resource (each arm once).
     dropped: Vec<Span>,
     /// Cases left out, each an obligation that it can't occur (#633 e).
-    uncovered: Vec<Obligation>,
+    uncovered: Vec<KeptOb>,
     /// The arms some value reaches (the others are W021).
     reached: Vec<Span>,
     /// Each row that reached its arm's body: the arm, and the alternatives
@@ -182,7 +182,7 @@ impl Elab {
         }
         let f = self.false_val();
         let span = self.match_span;
-        let o = self.obligation(cx, span, ObKind::Uncovered { case: item, binding: self.match_binding }, String::new(), f, None);
+        let o = self.obligation(cx, span, ObKind::Uncovered { case: item, binding: self.match_binding }, String::new(), f);
         self.pm.uncovered.push(o);
     }
 
@@ -412,7 +412,7 @@ impl Elab {
                 let l = if self.pm.as_if.is_some() {
                     let l = cx.define_holding("$s", sty, v, Mult::Many, false);
                     cx.say_of(l, crate::core::Of::Is(Rc::new(st.clone())));
-                    cx.locals[l].in_place = true;
+                    cx.local_mut(l).in_place = true;
                     l
                 } else {
                     cx.define_by("$s", sty, v, Mult::Many, st.clone())
@@ -703,9 +703,9 @@ impl Elab {
             if cx.locals[*occ].name.starts_with('$') {
                 cx.say_of(l, crate::core::Of::Names(*occ));
             }
-            cx.locals[l].sub = cx.locals[*occ].sub;
-            cx.locals[l].sub_cond = cx.locals[*occ].sub_cond;
-            cx.locals[l].param = cx.locals[*occ].param;
+            cx.local_mut(l).sub = cx.locals[*occ].sub;
+            cx.local_mut(l).sub_cond = cx.locals[*occ].sub_cond;
+            cx.local_mut(l).param = cx.locals[*occ].param;
             self.bound_at(cx, l, *at);
             lets.push((self.binder_name(name, *at), mult, tyt, t));
         }
@@ -1222,9 +1222,9 @@ impl Elab {
                 };
                 // Unless a pattern names it, the field of the value matched.
                 cx.say_of(l, crate::core::Of::Is(Rc::new(Tm::Field(whole.clone(), c, k, crate::core::Pos::NONE))));
-                cx.locals[l].part_of = Some(whole);
-                cx.locals[l].sub = sub;
-                cx.locals[l].sub_cond = sub_cond;
+                cx.local_mut(l).part_of = Some(whole);
+                cx.local_mut(l).sub = sub;
+                cx.local_mut(l).sub_cond = sub_cond;
                 env.push(match &given {
                     Some(args) => args[self.g.arity_ty(tid) + k].clone(),
                     None => Val::var(l),
@@ -1415,10 +1415,10 @@ impl Elab {
                         }
                         let saved = (cx.locals[l].ty.clone(), cx.locals[l].refined.clone());
                         if mentions_level_from(&new, cx.lvl(), l) {
-                            cx.locals[l].refined = Some(ty);
+                            cx.local_mut(l).refined = Some(ty);
                         } else {
-                            cx.locals[l].ty = ty;
-                            cx.locals[l].refined = None;
+                            cx.local_mut(l).ty = ty;
+                            cx.local_mut(l).refined = None;
                         }
                         retyped.push((l, saved.0, saved.1));
                     }
@@ -1439,8 +1439,8 @@ impl Elab {
             cx.known_as.truncate(known);
             self.givens.truncate(givens_before);
             for (l, ty, refined) in retyped {
-                cx.locals[l].ty = ty;
-                cx.locals[l].refined = refined;
+                cx.local_mut(l).ty = ty;
+                cx.local_mut(l).refined = refined;
             }
             cx.facts.truncate(saved);
             self.pm.frames.pop();

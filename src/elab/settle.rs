@@ -50,7 +50,7 @@ struct Owners {
 
 impl Early {
     /// Was obligation `o`, at index `k`, proved already?
-    pub fn proved(&self, k: usize, o: &Obligation) -> bool {
+    pub fn proved(&self, k: usize, o: &KeptOb) -> bool {
         self.obs.contains(&k) || matches!(o.kind, ObKind::Measure { .. }) && self.measures.iter().any(|(s, kind)| *s == o.span && *kind == o.kind)
     }
 }
@@ -202,15 +202,17 @@ impl Elab {
         }
         // Their obligations, those of their signatures too.
         let early = self.early.borrow();
-        let (ks, mut obs): (Vec<usize>, Vec<&Obligation>) = self
+        let (ks, mut opened): (Vec<usize>, Vec<Obligation>) = self
             .obligations
             .iter()
             .enumerate()
             .filter(|(k, o)| o.module == module && owned(&o.owner, o.span) && !early.proved(*k, o))
+            .map(|(k, o)| (k, self.kept_obligation(o)))
             .unzip();
         drop(early);
-        let n = obs.len();
-        obs.extend(measures.iter());
+        let n = opened.len();
+        opened.extend(measures);
+        let obs: Vec<&Obligation> = opened.iter().collect();
         let gs: Vec<&termination::GuessGroup> = guesses.iter().collect();
         let Some(proved) = crate::verify::prove_now(self, module, &obs, &gs) else { return false };
         let mut early = self.early.borrow_mut();
@@ -219,6 +221,29 @@ impl Elab {
         early.guesses.extend(guesses.into_iter().map(|g| g.members));
         *early.counts.entry(module.to_string()).or_default() += proved;
         true
+    }
+
+    /// Module `m`'s proofs are done (`crate::verify::proofs`): what was
+    /// kept for them, its obligations, branches to ask about and
+    /// conditions to ask whether they can hold, is let go. Its proofs are
+    /// remembered (`module_proofs`), so nothing asks for them again.
+    pub fn proofs_done(&mut self, m: &str) {
+        let early = self.early.get_mut();
+        let mut kept = 0;
+        let index: Vec<Option<usize>> = self
+            .obligations
+            .iter()
+            .map(|o| {
+                (o.module != m).then(|| {
+                    kept += 1;
+                    kept - 1
+                })
+            })
+            .collect();
+        early.obs = early.obs.iter().filter_map(|&k| index[k]).collect();
+        self.obligations.retain(|o| o.module != m);
+        self.probes.retain(|p| p.ob.module != m);
+        self.vacuities.retain(|v| v.ob.module != m);
     }
 
     /// Is type function `d` (a function whose result is a type) proved, its
@@ -318,7 +343,8 @@ impl Elab {
         if ks.is_empty() && gs.is_empty() {
             return true;
         }
-        let these: Vec<&Obligation> = ks.iter().map(|&k| &self.obligations[k]).collect();
+        let opened: Vec<Obligation> = ks.iter().map(|&k| self.kept_obligation(&self.obligations[k])).collect();
+        let these: Vec<&Obligation> = opened.iter().collect();
         let Some(proved) = crate::verify::prove_now(self, module, &these, &gs) else { return false };
         let mut early = self.early.borrow_mut();
         early.obs.extend(ks);
