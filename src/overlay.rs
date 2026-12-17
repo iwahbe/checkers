@@ -76,6 +76,22 @@ fn list_dir_now(path: &Path) -> Vec<(String, bool)> {
     out
 }
 
+/// The entries of directory `path` that a search for a package's modules
+/// depends on (§9.7): its directories and `.ck` files, none hidden nor
+/// `target`; sorted, each with whether it is a directory. What else the
+/// directory holds (`.checkers/`, a program built there) doesn't change it.
+pub fn list_sources(path: &Path) -> Vec<(String, bool)> {
+    let r = list_sources_now(path);
+    note(path, || Seen::Sources(r.clone()));
+    r
+}
+
+fn list_sources_now(path: &Path) -> Vec<(String, bool)> {
+    let mut v = list_dir_now(path);
+    v.retain(|(n, d)| !n.starts_with('.') && n != "target" && (*d || n.ends_with(".ck")));
+    v
+}
+
 /// What a build saw of one path.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Seen {
@@ -85,6 +101,8 @@ pub enum Seen {
     File(bool),
     /// A directory's entries.
     Dir(Vec<(String, bool)>),
+    /// A directory's entries that are sources (`list_sources`).
+    Sources(Vec<(String, bool)>),
 }
 
 impl Seen {
@@ -94,6 +112,7 @@ impl Seen {
             Seen::Text(t) => read_now(path).ok() == *t,
             Seen::File(f) => is_file_now(path) == *f,
             Seen::Dir(d) => list_dir_now(path) == *d,
+            Seen::Sources(d) => list_sources_now(path) == *d,
         }
     }
 }

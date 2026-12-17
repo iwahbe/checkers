@@ -359,13 +359,11 @@ impl Elab {
 
 /// The program's modules under `root` (#548): every `.ck` file whose path
 /// is a module's name (`a/b.ck` is `a.b`), by path; none under a hidden
-/// directory or `target`. What `ckc index` takes for a package.
+/// directory or `target` (`overlay::list_sources`). What `ckc index` takes
+/// for a package. An empty `root` is the current directory.
 pub fn package_modules(root: &std::path::Path) -> Vec<String> {
     fn walk(base: &std::path::Path, dir: &std::path::Path, out: &mut Vec<String>) {
-        for (name, is_dir) in crate::overlay::list_dir(dir) {
-            if name.starts_with('.') || name == "target" {
-                continue;
-            }
+        for (name, is_dir) in crate::overlay::list_sources(dir) {
             let p = dir.join(&name);
             if is_dir {
                 walk(base, &p, out);
@@ -380,6 +378,7 @@ pub fn package_modules(root: &std::path::Path) -> Vec<String> {
             }
         }
     }
+    let root = if root.as_os_str().is_empty() { std::path::Path::new(".") } else { root };
     let mut out = Vec::new();
     walk(root, root, &mut out);
     out
