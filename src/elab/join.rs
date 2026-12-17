@@ -141,10 +141,18 @@ impl Elab {
     /// `Some 300`, checked against a type parameter): the range of their
     /// values. `None` for any other type.
     pub fn literal_range(&self, ty: &Val) -> Option<Range> {
-        let Val::Neutral(Head::Meta(m), _) = self.force(ty) else { return None };
+        let ty = self.force(ty);
+        // An unknown type itself (over the locals it may mention), not a
+        // class's type read from a dictionary not found yet (`Seq.Elem s`):
+        // that dictionary decides it, and another of its types (`Seq.Piece
+        // s`) is not a literal's.
+        let Val::Neutral(Head::Meta(_), sp) = &ty else { return None };
+        if sp.iter().any(|e| !matches!(e, Elim::App(..))) {
+            return None;
+        }
         let mut range: Option<Range> = None;
         for d in &self.deferred {
-            if !matches!(self.force(&d.ty), Val::Neutral(Head::Meta(m2), _) if m2 == m) {
+            if !self.same_type(&self.force(&d.ty), &ty) {
                 continue;
             }
             let Some((_, Tm::Lit(Lit::Num(n)))) = &d.lit else { return None };

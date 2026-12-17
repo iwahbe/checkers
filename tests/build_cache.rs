@@ -106,8 +106,13 @@ fn unchanged_build_does_no_work() {
     // The program kept gets its arguments, and gives its exit code.
     assert_eq!(program(&dir, &["x"]), (3, "one\n".into()));
 
-    // An output changed since is replaced, without building again.
-    std::fs::write(dir.join("prog"), "not the program").unwrap();
+    // An output changed since is replaced, without building again. The
+    // change is a new file renamed over it, as a program that has run must
+    // be changed: the system may hold it a while after its process ends, and
+    // until then refuses to write it in place.
+    std::fs::write(dir.join("prog.new"), "not the program").unwrap();
+    std::fs::rename(dir.join("prog.new"), dir.join("prog")).unwrap();
+    assert_eq!(std::fs::read(dir.join("prog")).unwrap(), b"not the program");
     let replaced = ckc(&dir, &["build", "main.ck", "-o", "prog"], &[]);
     assert!(replaced.reused(), "{}", replaced.stderr);
     assert_eq!(program(&dir, &[]), (0, "one\n".into()));

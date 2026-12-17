@@ -4257,10 +4257,26 @@ impl Elab {
         }
     }
 
+    /// Whether the module being elaborated is the standard library loaded
+    /// for the module checked: its warnings aren't reported, nor its uses
+    /// recorded. A standard-library file checked by itself is the module
+    /// checked, warned about as any other (its privileges, `__builtin`, are
+    /// `stdlib_mode`'s).
+    pub fn loaded_std(&self) -> bool {
+        self.stdlib_mode && self.root.as_deref() != Some(self.cur.as_str())
+    }
+
+    /// Whether the module being elaborated is the program's own code, whose
+    /// warnings are reported: the module checked, or another of its
+    /// package's; not the standard library loaded for it, nor a dependency.
+    pub fn own_code(&self) -> bool {
+        self.root.as_deref() == Some(self.cur.as_str()) || !self.stdlib_mode && self.package_of(&self.cur) == "."
+    }
+
     /// Whether branches here are asked about (#633 d): the program's own
     /// code, outside specifications, written by its author.
     pub fn probing(&self, span: Span) -> bool {
-        self.in_spec == 0 && !self.stdlib_mode && self.completing.is_none() && span.start < SYNTHETIC && span.end > span.start
+        self.in_spec == 0 && !self.loaded_std() && self.completing.is_none() && span.start < SYNTHETIC && span.end > span.start
     }
 
     /// Ask, in the proofs phase, whether the conditions in `cx`'s facts can
@@ -4818,9 +4834,13 @@ impl Elab {
     /// number, default it to `Nat` now and return true. Such a type can never
     /// be a function or `Unit`, so this only sharpens error messages.
     pub fn default_if_numeric(&mut self, ty: &Val) -> bool {
-        let Val::Neutral(Head::Meta(m), _) = self.force(ty) else { return false };
+        let ty = self.force(ty);
+        let Val::Neutral(Head::Meta(m), _) = ty else { return false };
+        // The same type, not only the same unknown: `Seq.Elem s` and
+        // `Seq.Piece s` of a dictionary not found yet are two.
+        let same = |el: &Self, v: &Val| el.same_type(&el.force(v), &ty);
         // The result of arithmetic: settle its operands' type first.
-        let pos = self.arith_results.iter().position(|a| matches!(self.force(&a.result), Val::Neutral(Head::Meta(m2), _) if m2 == m));
+        let pos = self.arith_results.iter().position(|a| same(self, &a.result));
         if let Some(pos) = pos {
             let a = self.arith_results.remove(pos);
             self.default_if_numeric(&a.operands);
@@ -4831,10 +4851,7 @@ impl Elab {
             if !matches!(d.kind, OpClass::Numeric | OpClass::Ordered) {
                 return None;
             }
-            match self.force(&d.ty) {
-                Val::Neutral(Head::Meta(m2), _) if m2 == m => Some((d.ty.clone(), d.lvl)),
-                _ => None,
-            }
+            same(self, &d.ty).then(|| (d.ty.clone(), d.lvl))
         });
         match hit {
             Some((dty, lvl)) => {
@@ -4842,7 +4859,7 @@ impl Elab {
                 // dictionary not found yet (`Seq.Elem ?s`) is compared once
                 // it is, not now.
                 let n = self.nat();
-                unify(&self.g, lvl, &dty, &n).is_ok() && !matches!(self.force(ty), Val::Neutral(Head::Meta(m2), _) if m2 == m)
+                unify(&self.g, lvl, &dty, &n).is_ok() && !matches!(self.force(&ty), Val::Neutral(Head::Meta(m2), _) if m2 == m)
             }
             None => false,
         }

@@ -673,11 +673,6 @@ fn is_para k : k~Kind
         KPara -> True
         _     -> False
 
-fn is_list k : k~Kind
-    match k
-        KList _ -> True
-        _       -> False
-
 fn accepts_lines k : k~Kind
     match k
         KFence _ _ _ -> True
