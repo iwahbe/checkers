@@ -1,9 +1,9 @@
 //! `test` declarations (§17): what checking one adds to checking a
 //! `partial fn`. A test's inputs are made from their types when it runs,
-//! so each must be a type whose values can be made (E0382); a capability it
+//! so each must be a type whose values can be made (E0378); a capability it
 //! takes is given to it (`Fs`, `Term` and `Env` confined); its
-//! preconditions are run on the inputs (E0383); and it states what it
-//! checks, a postcondition (E0384), which a run can check (E0385).
+//! preconditions are run on the inputs (E0379); and it states what it
+//! checks, a postcondition (E0380), which a run can check (E0381).
 
 use super::decls::Sig;
 use super::*;
@@ -277,7 +277,7 @@ impl Elab {
             let shown_param = crate::core::local_named(&pname);
             if mult == Mult::Zero {
                 self.err(
-                    Diagnostic::error("E0382", format!("test `{test}`'s input `{shown_param}` is `ghost`"), at)
+                    Diagnostic::error("E0378", format!("test `{test}`'s input `{shown_param}` is `ghost`"), at)
                         .with_label("a test's inputs are made and given to it when it runs")
                         .with_help("remove `ghost`, or make the value inside the test"),
                 );
@@ -326,7 +326,7 @@ impl Elab {
                 Unmade::Stuck => (format!("this type doesn't compute to a type{inside}"), "write the type out".to_string()),
             };
             self.err(
-                Diagnostic::error("E0382", format!("test `{test}` can't make its input `{shown_param}~{shown_ty}`"), ty_at)
+                Diagnostic::error("E0378", format!("test `{test}` can't make its input `{shown_param}~{shown_ty}`"), ty_at)
                     .with_label(label)
                     .with_help(help),
             );
@@ -335,7 +335,7 @@ impl Elab {
         for p in sig.preds.iter().filter(|p| !p.is_post && p.alias.is_none()) {
             if !Self::forall_free(&p.tm) {
                 self.err(
-                    Diagnostic::error("E0383", format!("test `{test}`'s precondition can't run"), p.span)
+                    Diagnostic::error("E0379", format!("test `{test}`'s precondition can't run"), p.span)
                         .with_label("`forall` ranges over every value, which no run can check")
                         .with_help("check it with a function of the input, which runs, or prove the property as a lemma"),
                 );
@@ -367,7 +367,7 @@ impl Elab {
             };
             let without = self.show_runnable(&sig.cx, &rty);
             self.err(
-                Diagnostic::error("E0385", format!("cannot check `{r}~{written}` by running the test"), place)
+                Diagnostic::error("E0381", format!("cannot check `{r}~{written}` by running the test"), place)
                     .with_label(label)
                     .with_secondary(at, format!("`{r}`'s type"))
                     .with_help(format!("drop the refinement from `{r}`'s type, `{r}~{without}`, and state what you need of `{r}` as a postcondition, which runs")),
@@ -383,7 +383,7 @@ impl Elab {
                 format!("state what `{r}` must be: `{}`", self.example(&format!("{0}~Bool, {0}", sig.result_name)))
             };
             self.err(
-                Diagnostic::error("E0384", format!("test `{test}` doesn't say what it checks"), name.span)
+                Diagnostic::error("E0380", format!("test `{test}` doesn't say what it checks"), name.span)
                     .with_label(format!("no postcondition on `{r}`"))
                     .with_help(help),
             );
