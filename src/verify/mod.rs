@@ -153,24 +153,37 @@ fn std_cache_dir() -> Option<std::path::PathBuf> {
 }
 
 std::thread_local! {
-    /// Whether the queries this thread asks now are a standard-library
-    /// module's: set while one is proved, and in the workers solving them.
-    static PROVING_STD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The module whose queries this thread asks now: set while one is
+    /// proved, and in the workers solving them.
+    static PROVING: std::cell::RefCell<Option<std::sync::Arc<str>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// While it lives, this thread's queries are module `m`'s.
-struct Proving(bool);
+/// While it lives, this thread's queries are module `m`'s, and elaborator
+/// `e` holds the answers to them (`Answers`).
+struct Proving(Option<std::sync::Arc<str>>);
 
 impl Proving {
-    fn module(m: &str) -> Proving {
-        Proving(PROVING_STD.replace(is_std(m)))
+    fn module(e: &Elab, m: &str) -> Proving {
+        let m: std::sync::Arc<str> = m.into();
+        lock_answers().entry(m.clone()).or_default().holders.insert(e.uid);
+        Proving(PROVING.replace(Some(m)))
     }
 }
 
 impl Drop for Proving {
     fn drop(&mut self) {
-        PROVING_STD.set(self.0);
+        PROVING.set(self.0.take());
     }
+}
+
+/// The module whose queries this thread asks now, if any.
+fn proving() -> Option<std::sync::Arc<str>> {
+    PROVING.with_borrow(|m| m.clone())
+}
+
+/// Whether the queries this thread asks now are a standard-library module's.
+fn proving_std() -> bool {
+    PROVING.with_borrow(|m| m.as_deref().is_some_and(is_std))
 }
 
 /// A module of the package `std`.
@@ -504,7 +517,7 @@ fn cache_path(dir: &std::path::Path, version: &str, query: &str) -> std::path::P
 }
 
 fn cached(query: &str) -> Option<String> {
-    let dir = cache_for(PROVING_STD.get())?;
+    let dir = cache_for(proving_std())?;
     let version = z3_version()?;
     let data = std::fs::read_to_string(cache_path(&dir, &version, query)).ok()?;
     let (header, rest) = data.split_once('\n')?;
@@ -514,7 +527,7 @@ fn cached(query: &str) -> Option<String> {
 }
 
 fn store(query: &str, out: &str) {
-    let (Some(dir), Some(version)) = (cache_for(PROVING_STD.get()), z3_version()) else { return };
+    let (Some(dir), Some(version)) = (cache_for(proving_std()), z3_version()) else { return };
     let path = cache_path(&dir, &version, query);
     let Some(parent) = path.parent() else { return };
     if std::fs::create_dir_all(parent).is_err() {
@@ -533,10 +546,10 @@ fn ask(query: &str) -> Answer {
     answer(ask_out(query))
 }
 
-/// Z3's answers in this process, by query. A query is kept as the numbers
-/// of its lines, each distinct line kept once and numbered in the order
-/// first seen: two queries have the same numbers exactly when their texts
-/// are the same, so an answer is found by the whole text (a hash only
+/// Z3's answers to one module's queries, by query. A query is kept as the
+/// numbers of its lines, each distinct line kept once and numbered in the
+/// order first seen: two queries have the same numbers exactly when their
+/// texts are the same, so an answer is found by the whole text (a hash only
 /// picks where to look), at a few bytes a line for the lines queries share.
 #[derive(Default)]
 struct Memo {
@@ -575,19 +588,64 @@ impl Memo {
     }
 }
 
+/// Z3's answers in this process to the queries of the modules being
+/// proved (#639), each module's (`Memo`) held by the elaborators proving it:
+/// kept from the first query an elaborator asks for the module (its own
+/// functions proved early, §8.9, then its proofs phase) until every one
+/// holding them has ended the module's proofs phase (`proofs`) or is gone
+/// (`release`). After that, nothing asks them again: another elaborator
+/// proving the module (a doc comment's code block importing it, #642 k)
+/// holds them from its own first query.
+#[derive(Default)]
+struct Held {
+    memo: Memo,
+    /// The elaborators holding them, by `Elab::uid`.
+    holders: std::collections::HashSet<u64>,
+}
+
+type Answers = HashMap<std::sync::Arc<str>, Held>;
+
+fn lock_answers() -> std::sync::MutexGuard<'static, Answers> {
+    static ANSWERS: std::sync::LazyLock<std::sync::Mutex<Answers>> = std::sync::LazyLock::new(Default::default);
+    ANSWERS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Elaborator `uid` holds the answers to module `m`'s queries no longer.
+fn release_module(uid: u64, m: &str) {
+    let mut answers = lock_answers();
+    if let Some(held) = answers.get_mut(m) {
+        held.holders.remove(&uid);
+        if held.holders.is_empty() {
+            answers.remove(m);
+        }
+    }
+}
+
+/// Elaborator `uid` is gone: it holds no answers.
+pub fn release(uid: u64) {
+    lock_answers().retain(|_, held| {
+        held.holders.remove(&uid);
+        !held.holders.is_empty()
+    });
+}
+
 /// Z3's output for one SMT-LIB script, from the cache or a fresh Z3 context.
 fn ask_out(query: &str) -> String {
     ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    // The same query asked twice in this process: Z3's answer depends only
-    // on the text, so it is reused (#639), found by the whole text. Each
-    // query is kept as its lines, each distinct line once (`Memo`): the
-    // queries of a module share most of their lines, and their texts in
-    // full would take far more memory than the answers (#768).
-    static MEMO: std::sync::Mutex<Option<Memo>> = std::sync::Mutex::new(None);
+    // The same query asked twice while proving: Z3's answer depends only on
+    // the text, so it is reused (#639), found by the whole text, among the
+    // answers held for every module being proved. Each query is kept as its
+    // lines, each distinct line once (`Memo`): the queries of a module share
+    // most of their lines, and their texts in full would take far more
+    // memory than the answers (#768).
+    let proving = proving();
     let memo = |out: &str| {
-        MEMO.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).keep(query, out);
+        let Some(m) = &proving else { return };
+        if let Some(held) = lock_answers().get_mut(m) {
+            held.memo.keep(query, out);
+        }
     };
-    if let Some(out) = MEMO.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.answer(query)) {
+    if let Some(out) = lock_answers().values().find_map(|h| h.memo.answer(query)) {
         REUSED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         return out;
     }
@@ -767,13 +825,13 @@ fn ask_produced_out(n: usize, mut produce: impl FnMut(usize) -> Option<String>, 
             answered(i, out);
         }
     };
-    let std = PROVING_STD.get();
+    let proving = proving();
     std::thread::scope(|s| {
         for _ in 0..workers {
             // Z3 recurses deeply on large terms: give it a big stack.
             let worker = std::thread::Builder::new().stack_size(512 << 20);
             let spawned = worker.spawn_scoped(s, || {
-                PROVING_STD.set(std);
+                PROVING.set(proving.clone());
                 loop {
                     let next = {
                         let mut q = shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -847,13 +905,13 @@ fn ask_all_out<T: AsRef<str> + Sync>(texts: &[Option<T>]) -> Vec<Option<String>>
     let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).min(8).min(seen.len());
     let next = std::sync::atomic::AtomicUsize::new(0);
     let results: Vec<std::sync::Mutex<Option<String>>> = texts.iter().map(|_| std::sync::Mutex::new(None)).collect();
-    let std = PROVING_STD.get();
+    let proving = proving();
     std::thread::scope(|s| {
         for _ in 0..workers {
             // Z3 recurses deeply on large terms: give it a big stack.
             let worker = std::thread::Builder::new().stack_size(512 << 20);
             let spawned = worker.spawn_scoped(s, || {
-                PROVING_STD.set(std);
+                PROVING.set(proving.clone());
                 loop {
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let Some(t) = texts.get(i) else { break };
@@ -945,7 +1003,7 @@ fn ends_everywhere(e: &Elab, obs: &[&Obligation]) {
 /// Module `user`'s proofs phase: its proofs (`proved`), after W022 for
 /// its branches that never run, which needs the program's unused code.
 pub fn proofs(e: &Elab, user: &str) -> Verified {
-    let _proving = Proving::module(user);
+    let proving = Proving::module(e, user);
     let mut v = proved(e, user);
     let (asked0, reused0) = (ASKED.load(std::sync::atomic::Ordering::Relaxed), REUSED.load(std::sync::atomic::Ordering::Relaxed));
     let mut diags = unreachable(e, user);
@@ -953,6 +1011,9 @@ pub fn proofs(e: &Elab, user: &str) -> Verified {
     v.reused += REUSED.load(std::sync::atomic::Ordering::Relaxed) - reused0;
     diags.append(&mut v.diags);
     v.diags = diags;
+    // Its proofs phase ended: nothing asks its queries again.
+    drop(proving);
+    release_module(e.uid, user);
     v
 }
 
@@ -966,7 +1027,7 @@ pub fn proved(e: &Elab, user: &str) -> Verified {
     if let Some(v) = proved_before(e, user) {
         return v;
     }
-    let _proving = Proving::module(user);
+    let _proving = Proving::module(e, user);
     e.proving.borrow_mut().insert(user.to_string());
     let v = verify(e, user);
     e.proving.borrow_mut().remove(user);
@@ -1199,7 +1260,7 @@ fn computed(e: &Elab, obs: Vec<&Obligation>) -> (usize, Vec<Obligation>, Vec<boo
 /// checked (§8.9): how many were proved, if every one is; else None (the
 /// proofs phase then asks again, and reports what fails).
 pub fn prove_now(e: &Elab, user: &str, obs: &[&Obligation], guesses: &[&crate::elab::termination::GuessGroup]) -> Option<usize> {
-    let _proving = Proving::module(user);
+    let _proving = Proving::module(e, user);
     let mut v = Verified { diags: Vec::new(), proved: 0, asked: 0, reused: 0 };
     for g in guesses {
         if !guess_group(e, user, g, &mut v) {

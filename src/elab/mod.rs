@@ -5082,6 +5082,13 @@ impl Default for Elab {
     }
 }
 
+impl Drop for Elab {
+    /// Z3's answers it held for the modules it was proving are let go.
+    fn drop(&mut self) {
+        crate::verify::release(self.uid);
+    }
+}
+
 /// Where module `name`'s program is (#548): `dir`, the directory of its file,
 /// or the directory its name is relative to when `dir` ends with the name's
 /// leading parts (`tools/ck`, of `ck.syntax`, is in `tools`), so that its
