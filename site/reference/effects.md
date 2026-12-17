@@ -71,7 +71,7 @@ fn greet term -> r : term~Term, r~Io Nat
 - An `if` or a `match` whose branches do something is a line of the block (here its last), and each branch is an action: a `do` block of its own, or `pure v`. An `if` or `match` that only computes a value is a `let`.
 - A loop is a function whose action ends by running the action of a call of itself. One that reads until its input ends has no argument that gets smaller, so it is `partial` ([Termination](termination.md#partial)).
 - The same call is the same action. Two lines `terminal.read_line term` run one action twice, and the two values they bind are two of their own, never known to be equal. All the prover knows of what an action gives is its type: a function with the result `r~Io (n~Nat, n > 0)` promises a positive number to the line that binds it.
-- `check`s and code run at compile time may build actions but never run one: no action runs while a program is compiled ([Staging](staging.md)).
+- Lemmas with no parameters and code run at compile time may build actions but never run one: no action runs while a program is compiled ([Staging](staging.md)).
 - `==` never compares actions in code that runs (E0263), as it never compares functions.
 
 ## Actions that may fail

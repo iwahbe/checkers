@@ -14,7 +14,7 @@
 //! `C.Name a`) needs `Eq` found in turn. Another module's abstract type is
 //! not walked: its module's `instance Eq` decides it.
 //!
-//! `==`/`!=` in compiled code (function bodies, `check`s) on a type that
+//! `==`/`!=` in compiled code (function bodies, closed lemmas that run) on a type that
 //! doesn't compare is E0263.
 
 use super::*;

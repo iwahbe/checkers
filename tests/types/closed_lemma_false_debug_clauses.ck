@@ -1,6 +1,6 @@
-module check_false_debug_clauses
+module closed_lemma_false_debug_clauses
 
-# A false `check` comparing what a type's own `Debug` gives, for a type
+# A false lemma comparing what a type's own `Debug` gives, for a type
 # with a class clause in its header: computed when compiling, as when the
 # program runs.
 
@@ -16,4 +16,5 @@ instance Debug (Box a)
 fn shown x -> s : x~a, s~String
     debug x
 
-check shown [Box 3] == "[<4>]"
+lemma shown_uses_own_debug
+    ensures shown [Box 3] == "[<4>]"

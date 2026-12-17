@@ -12,10 +12,11 @@ module first
 fn max a b -> m : a~Int, b~Int, m~Int, m >= a, m >= b, m == a or m == b
     if a >= b then a else b
 
-check max 3 7 == 7
+lemma max_picks_larger
+    ensures max 3 7 == 7
 ```
 
-`a~Int` says `a` is an integer. The constraints on `m`, the result, are the postcondition: the compiler proves them for every input, not just the ones a test tries. `check` runs an expression at compile time and fails the build if it is false.
+`a~Int` says `a` is an integer. The constraints on `m`, the result, are the postcondition: the compiler proves them for every input, not just the ones a test tries. A lemma with no parameters is run at compile time, and fails the build if it is false.
 
 ## Indexes, termination and counterexamples
 
@@ -141,12 +142,15 @@ fn larger x y -> r : Ord a, x~a, y~a, r~a, le x r and le y r
     have refl y
     if le x y then y else x
 
-check sort [Version 1 2, Version 0 9, Version 1 0] == [Version 0 9, Version 1 0, Version 1 2]
-check larger "fig" "apple" == "fig"
+lemma sort_orders_versions
+    ensures sort [Version 1 2, Version 0 9, Version 1 0] == [Version 0 9, Version 1 0, Version 1 2]
+lemma larger_of_strings
+    ensures larger "fig" "apple" == "fig"
 
 # `sort_by` takes any comparison that orders every two values one way or
 # the other: a `forall` it requires, proved where it is called.
-check sort_by (\x y -> x >= y) [2, 3, 1] == [3, 2, 1]
+lemma sort_by_descending
+    ensures sort_by (\x y -> x >= y) [2, 3, 1] == [3, 2, 1]
 ```
 
 A class lists functions and lemmas; an instance gives the functions for one type and proves the lemmas (or Z3 does). A function generic over the class (`Ord a`) gets them where it is called, for the caller's type. The prelude's `Ord` has instances for numbers, `Bool`, `String`, `List` and `Option`; `std.collection.list` sorts by it (`sort`), by a key (`sort_as`), or by a comparison (`sort_by`), each proved to give a sorted permutation.

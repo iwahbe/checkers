@@ -11,4 +11,5 @@ fn first_or_zero p -> r : p~Packed s, r~Nat, r < 256
         []     -> 0
         x :: _ -> x
 
-check first_or_zero (Packed [7, 8]) == 7
+lemma first_or_zero_of_packed
+    ensures first_or_zero (Packed [7, 8]) == 7

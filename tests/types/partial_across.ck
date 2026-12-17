@@ -1,7 +1,7 @@
 # A total function may not call another module's `partial` function, however
 # it refers to it: qualified, imported by name, through `as`, as a function
-# value, or in an instance's function (E0302). A `check` may not call it
-# either. A `partial` function may.
+# value, or in an instance's function (E0302). A lemma's statement may not
+# call it either. A `partial` function may.
 module partial_across
 
 import std.collection.list
@@ -31,4 +31,5 @@ instance Step Int
 partial fn allowed n -> r : n~Int, r~Int
     loop.down n
 
-check loop.down 1 == 0
+lemma loop_down_called
+    ensures loop.down 1 == 0

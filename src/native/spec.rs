@@ -264,7 +264,7 @@ impl Specs {
     }
 
     /// The definition a runtime error in `d`'s code names (`None`: no
-    /// definition's, as in a `check`, or a constant no runtime error names,
+    /// definition's, as in a closed lemma, or a constant no runtime error names,
     /// which `report` doesn't copy).
     pub fn owner(&self, d: u32) -> Option<DefId> {
         match self.copy(d) {

@@ -21,16 +21,19 @@ instance TryFrom String Bool
 fn at_int -> r : r~Option Int
     try_from "12" Int
 
-check at_int == Some 12
+lemma at_int_expected_type
+    ensures at_int == Some 12
 
 # No expected type: the type passed decides.
-check try_from "yes" Bool == Some True
+lemma try_from_passed_bool
+    ensures try_from "yes" Bool == Some True
 
 # A clause can name a type passed explicitly, so a function can forward it.
 fn forward x t -> r : x~String, t~ghost Type, TryFrom String t, r~Option t
     try_from x t
 
-check forward "7" Int == Some 12
+lemma forward_passes_type
+    ensures forward "7" Int == Some 12
 
 # The same through a one-parameter class.
 class Parse a
@@ -43,7 +46,8 @@ instance Parse Int
 fn parse_as s t -> r : s~String, t~ghost Type, Parse t, r~Option t
     parse s
 
-check parse_as "3" Int == Some 3
+lemma parse_as_one_param_class
+    ensures parse_as "3" Int == Some 3
 
 # No instance for the type passed.
 fn missing -> r : r~Option (List Int)
@@ -58,7 +62,8 @@ fn later -> r : r~Option Int
     let f = try_from "1"
     f Int
 
-check later == Some 12
+lemma type_passed_later
+    ensures later == Some 12
 
 # The type passed later differs from the type expected.
 fn later_differs -> r : r~Option Bool

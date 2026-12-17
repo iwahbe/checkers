@@ -75,9 +75,12 @@ fn read_version b strict -> r : b~Bytes, strict~Bool, r~Option Version
 internal fn parse_version s -> r : s~String, r~Option Version
     read_version (string.bytes s) True
 
-check parse_version "1.2.3" == Some (Version 1 2 3) and parse_version "0.10.0" == Some (Version 0 10 0)
-check parse_version "01.2.3" == None and parse_version "1.01.0" == None and parse_version "1.2.03" == None
-check parse_version "00.0.0" == None and parse_version "1.2" == None and parse_version "1.2.3.4" == None
+lemma parse_version_accepts
+    ensures parse_version "1.2.3" == Some (Version 1 2 3) and parse_version "0.10.0" == Some (Version 0 10 0)
+lemma parse_version_leading_zeros
+    ensures parse_version "01.2.3" == None and parse_version "1.01.0" == None and parse_version "1.2.03" == None
+lemma parse_version_bad_shape
+    ensures parse_version "00.0.0" == None and parse_version "1.2" == None and parse_version "1.2.3.4" == None
 
 internal fn show v -> s : v~Version, s~String
     string.format"{v.major}.{v.minor}.{v.patch}"

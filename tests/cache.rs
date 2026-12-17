@@ -169,12 +169,12 @@ fn edited_module_is_checked_again() {
     let dir = scratch("edited");
     ckc(&dir, &["check", "sort.ck"]);
     let text = std::fs::read_to_string(dir.join("sort.ck")).unwrap();
-    let wrong = text.replace("check sort [3, 1, 2] == [1, 2, 3]", "check sort [3, 1, 2] == [3, 2, 1]");
+    let wrong = text.replace("ensures sort [3, 1, 2] == [1, 2, 3]", "ensures sort [3, 1, 2] == [3, 2, 1]");
     assert_ne!(text, wrong);
     std::fs::write(dir.join("sort.ck"), wrong).unwrap();
     let (ok, out) = ckc_status(&dir, &["check", "sort.ck"]);
-    assert!(!ok, "the false check fails:\n{out}");
-    // A failed check remembers nothing: it fails again.
+    assert!(!ok, "the false lemma fails:\n{out}");
+    // A false lemma remembers nothing: it fails again.
     let (ok, again) = ckc_status(&dir, &["check", "sort.ck"]);
     assert!(!ok, "still fails:\n{again}");
     let _ = std::fs::remove_dir_all(&dir);
@@ -203,7 +203,7 @@ fn remembered_module_keeps_its_warnings() {
     let dir = scratch("warnings");
     std::fs::write(
         dir.join("never.ck"),
-        "module never\n\nfn sign n -> r : n~Nat, r~Int\n    if n < 0 then -1 else 1\n\ncheck sign 2 == 1\n",
+        "module never\n\nfn sign n -> r : n~Nat, r~Int\n    if n < 0 then -1 else 1\n\nlemma sign_two\n    ensures sign 2 == 1\n",
     )
     .unwrap();
     let (_, first) = ckc_status(&dir, &["check", "never.ck"]);
@@ -229,7 +229,7 @@ fn editing_an_unimported_instance_forgets_its_user() {
     std::fs::write(dir.join("k/inst.ck"), inst("u + 1", "u + 1")).unwrap();
     // Doesn't import `k.inst`.
     std::fs::write(dir.join("k/user.ck"), "module k.user\n\nimport k.cls (Make)\n\nexport fn six -> r : r~Int, r == 6\n    Make.make 5\n").unwrap();
-    std::fs::write(dir.join("main.ck"), "module main\n\nimport k.inst\nimport k.user (six)\n\ncheck six == six\n").unwrap();
+    std::fs::write(dir.join("main.ck"), "module main\n\nimport k.inst\nimport k.user (six)\n\nlemma six_is_six\n    ensures six == six\n").unwrap();
     let (ok, first) = ckc_status(&dir, &["check", "main.ck"]);
     assert!(ok, "{first}");
     std::fs::write(dir.join("k/inst.ck"), inst("u", "u")).unwrap();
@@ -251,7 +251,7 @@ fn editing_an_unimported_operator_instance_forgets_its_user() {
     std::fs::write(dir.join("k/inst.ck"), inst("<=")).unwrap();
     // Doesn't import `k.inst`.
     std::fs::write(dir.join("k/user.ck"), "module k.user\n\nimport k.box (Box)\n\nexport fn ordered -> r : r~Bool, r\n    Box 1 <= Box 2\n").unwrap();
-    std::fs::write(dir.join("main.ck"), "module main\n\nimport k.inst\nimport k.user (ordered)\n\ncheck ordered == ordered\n").unwrap();
+    std::fs::write(dir.join("main.ck"), "module main\n\nimport k.inst\nimport k.user (ordered)\n\nlemma ordered_is_ordered\n    ensures ordered == ordered\n").unwrap();
     let (ok, first) = ckc_status(&dir, &["check", "main.ck"]);
     assert!(ok, "{first}");
     std::fs::write(dir.join("k/inst.ck"), inst(">=")).unwrap();
@@ -332,7 +332,7 @@ fn a_module_key_is_confirmed_by_its_text() {
 /// still being loaded: here `mid` runs `twice` while it is checked, which
 /// proves `base` (§8.9) and asks for keys before `top`'s import of `mid`,
 /// and `mid`'s of `base`'s module, are all recorded. Editing `base` makes
-/// `top`'s `check`, which runs `twice` through `four`, run again.
+/// `top`'s closed lemma, which runs `twice` through `four`, run again.
 #[test]
 fn editing_a_module_two_imports_down_forgets_its_importers() {
     let dir = scratch("depth");
@@ -343,12 +343,12 @@ fn editing_a_module_two_imports_down_forgets_its_importers() {
         "module mid\n\nimport base (twice)\n\nlet N = twice 3\n\nexport fn pick k -> r : k~Int, r~Nat\n    if k < 0 then N else 0\n\nexport fn four -> r : r~Int\n    twice 2\n",
     )
     .unwrap();
-    std::fs::write(dir.join("top.ck"), "module top\n\nimport mid (four)\n\ncheck four == 4\n").unwrap();
+    std::fs::write(dir.join("top.ck"), "module top\n\nimport mid (four)\n\nlemma four_is_four\n    ensures four == 4\n").unwrap();
     let (ok, first) = ckc_status(&dir, &["check", "top.ck"]);
     assert!(ok, "{first}");
     std::fs::write(dir.join("base.ck"), base("n + n + 1")).unwrap();
     let (ok, again) = ckc_status(&dir, &["check", "top.ck"]);
-    assert!(!ok && again.contains("E0260"), "`top`'s check runs again, and fails:\n{again}");
+    assert!(!ok && again.contains("E0260"), "`top`'s lemma runs again, and fails:\n{again}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

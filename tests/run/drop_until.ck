@@ -8,10 +8,14 @@ import std.io (Io)
 import std.terminal
 import std.string (debug)
 
-check drop_until (\x -> x == 0) [1, 2, 0, 3] == [0, 3]
-check drop_until (\x -> x == 0) [1, 2] == []
-check drop_until (\x -> x == 0) [0, 1] == [0, 1]
-check drop_until (\c -> c == c' ') "ab cd" == " cd"
+lemma drop_until_at_match
+    ensures drop_until (\x -> x == 0) [1, 2, 0, 3] == [0, 3]
+lemma drop_until_without_match
+    ensures drop_until (\x -> x == 0) [1, 2] == []
+lemma drop_until_first_matches
+    ensures drop_until (\x -> x == 0) [0, 1] == [0, 1]
+lemma drop_until_string
+    ensures drop_until (\c -> c == c' ') "ab cd" == " cd"
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do

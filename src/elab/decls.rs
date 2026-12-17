@@ -1051,7 +1051,7 @@ impl Elab {
                     self.index_header(index::Target::Def(id), name.span, d);
                     Some(Sym::Def(id))
                 }
-                DeclKind::Check { .. } | DeclKind::Class { .. } | DeclKind::Instance { .. } => None,
+                DeclKind::Class { .. } | DeclKind::Instance { .. } => None,
             };
             ids.push(id);
         }
@@ -3825,6 +3825,21 @@ impl Elab {
                             ens
                         }
                     };
+                    // A closed lemma whose statement can run is decided by
+                    // running it (§7.2): its proof is never used.
+                    if let Some(c) = self.closed_lemma(*did, &sig, &ens.tm, ensures.span) {
+                        if let Some(p) = proof {
+                            let name = self.named_def(*did);
+                            self.err(
+                                Diagnostic::error("E0377", format!("lemma `{name}` is decided by running it, so it takes no proof"), p.span)
+                                    .with_label("this proof would never be used")
+                                    .with_help("remove the proof: a lemma with no parameters whose statement can run is run, never proved"),
+                            );
+                        }
+                        self.closed_lemmas.push(c);
+                        self.cur_fn = None;
+                        continue;
+                    }
                     let goal = self.eval(&sig.cx, &ens.tm);
                     match proof {
                         None => {
@@ -3852,21 +3867,6 @@ impl Elab {
                         }
                     }
                     self.cur_fn = None;
-                }
-                DeclKind::Check { expr } if checks => {
-                    let mut cx = Cx::default();
-                    let b = self.bool_ty();
-                    self.last_eq_ty = None;
-                    self.in_check = true;
-                    let t = self.check(&mut cx, expr, &b, false);
-                    self.in_check = false;
-                    self.solve_deferred();
-                    if let (Tm::PrimApp(Prim::Eq, _, _), Some(ty)) = (&t, self.last_eq_ty.take()) {
-                        let ty = quote(&self.g, 0, &ty);
-                        self.check_eq_tys.insert(expr.span, ty);
-                    }
-                    let t = crate::core::zonk_metas(&self.g, 0, &t);
-                    self.checks.push((self.cur.clone(), expr.span, t));
                 }
                 _ => {}
             }
@@ -4298,7 +4298,7 @@ pub(super) fn decl_name(d: &ast::Decl) -> Option<&Ident> {
         | DeclKind::Record { name, .. }
         | DeclKind::Alias { name, .. }
         | DeclKind::Class { name, .. } => Some(name),
-        DeclKind::Check { .. } | DeclKind::Instance { .. } => None,
+        DeclKind::Instance { .. } => None,
     }
 }
 

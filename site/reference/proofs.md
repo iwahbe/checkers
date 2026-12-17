@@ -18,10 +18,10 @@ The compiler proves a program's conditions before it runs: every index in bounds
 | termination | each recursive call ([Termination](termination.md)) | the measure gets smaller |
 | case left out | each case a `match` doesn't handle ([Patterns](patterns.md#which-cases-a-match-covers)) | the case can't occur |
 | cown invariant | each value a behaviour hands back to a cown of a refined type ([Concurrency](concurrency.md#invariants)) | the refinement |
-| lemma | a lemma without a proof, or `auto` in a proof | its conclusion, or the goal |
+| lemma | a lemma without a proof (but one with no parameters that runs), or `auto` in a proof | its conclusion, or the goal |
 | `have e` | a `have` of a `Bool` | `e` |
 
-A `check` is not proved but evaluated ([Declarations](declarations.md#check)).
+A lemma with no parameters is not proved but run ([Lemmas with no parameters](#lemmas-with-no-parameters)).
 
 Each obligation is reported at its own place. When one fails, E0450 shows what couldn't be proved, the facts it was proved from, and, when Z3 finds one, a **counterexample**: values of the variables that satisfy every fact and break the obligation.
 
@@ -123,6 +123,37 @@ lemma double_even n : n~Nat
     ensures double n % 2 == 0
 ```
 
+### Lemmas with no parameters
+
+A lemma with no parameters states a fact about values the compiler knows. When its statement can run, it is decided by running it when the module is compiled, never by the prover: it holds if it gives `True`. If it gives `False`, the program doesn't compile (E0260), and the error shows the two sides of a comparison:
+
+```checkers,compile_fail,E0260
+fn double x -> y : x~Int, y~Int
+    x + x
+
+lemma doubles_two
+    ensures double 2 == 5
+```
+
+```text
+error[E0260]: lemma `doubles_two` is false
+ --> doubles.ck:5:13
+  |
+5 |     ensures double 2 == 5
+  |             ^^^^^^^^^^^^^ evaluates to `False`
+  = note: left side:  `4`
+  = note: right side: `5`
+```
+
+A run-time error while running it, such as a division by zero, is E0261. Running it gets no capabilities and runs no action, so it can't have effects; it runs only code whose obligations are proved, and calls only functions that end. Such a lemma takes no `proof`: one written for it would never be used, and is an error (E0377).
+
+A statement that can't run is proved, as any lemma's is: one with a `forall`, one comparing functions with `==`, or one reading a `ghost` field, which doesn't exist when the program runs.
+
+```checkers
+lemma all_naturals
+    ensures forall n : n~Nat, n + 1 > 0
+```
+
 **Proofs.** A `proof` block is code that is checked but never run: its statements are `have`s and `let`s, and `match` and `if` split the proof into cases, each proved separately. The block's last line, in each case, is `auto` (prove the goal from the facts), `admit` (assume it, without a proof), or a `have`, after which the goal is proved as by `auto`.
 
 ### Induction
@@ -167,12 +198,13 @@ fn max_by le x y -> r : le~(a -> a -> Bool), x~a, y~a,
     have total y y
     if le x y then y else x
 
-check max_by (\a b -> a <= b) 3 5 == 5
+lemma max_by_picks_larger
+    ensures max_by (\a b -> a <= b) 3 5 == 5
 ```
 
 ## What proofs rest on
 
-A program's proofs are Z3's and those of evaluating closed values (each `check`, and each fact about values known at compile time). Beyond them, they rest on two kinds of fact taken without a proof:
+A program's proofs are Z3's and those of evaluating closed values (each lemma with no parameters that runs, and each fact about values known at compile time). Beyond them, they rest on two kinds of fact taken without a proof:
 
 - **`admit`** assumes a goal without proof. It is allowed while developing; `checkers build --release` refuses a program that relies on one (E0455).
 - **Axioms** are lemmas of the standard library whose proof is `__builtin`: facts about functions implemented in the runtime, trusted like that code.

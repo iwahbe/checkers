@@ -6,13 +6,14 @@
 use std::path::Path;
 use std::process::Command;
 
-/// The types and checks phases' time, in milliseconds, for `check <expr> == n`.
+/// The types and lemmas phases' time, in milliseconds, for a closed lemma
+/// `ensures <expr> == n`.
 fn check_time(dir: &Path, name: &str, term: &str, op: &str, n: usize, wrap: fn(String) -> String) -> f64 {
     let chain = vec![term; n].join(&format!(" {op} "));
-    source_time(dir, name, &format!("module {name}\n\ncheck {} == {n}\n", wrap(chain)))
+    source_time(dir, name, &format!("module {name}\n\nlemma chain_sums\n    ensures {} == {n}\n", wrap(chain)))
 }
 
-/// The types and checks phases' time, in milliseconds, for module `name`.
+/// The types and lemmas phases' time, in milliseconds, for module `name`.
 fn source_time(dir: &Path, name: &str, source: &str) -> f64 {
     let file = dir.join(format!("{name}.ck"));
     std::fs::write(&file, source).unwrap();
@@ -31,7 +32,7 @@ fn source_time(dir: &Path, name: &str, source: &str) -> f64 {
             let times: Vec<f64> = err
                 .lines()
                 .filter_map(|l| l.strip_prefix(&prefix))
-                .filter(|l| l.starts_with("types ") || l.starts_with("checks "))
+                .filter(|l| l.starts_with("types ") || l.starts_with("lemmas "))
                 .map(|l| l.split(' ').nth(1).unwrap().parse::<f64>().unwrap())
                 .collect();
             assert_eq!(times.len(), 2, "{name}: no phase times in\n{err}");
@@ -117,10 +118,10 @@ fn reading_a_field_of_a_call_does_not_run_it() {
 #[cfg(target_os = "linux")]
 fn check_peak_heap(dir: &Path, name: &str, n: usize) -> u64 {
     let chain = vec!["x"; n].join(" + ");
-    source_usage(dir, name, &format!("module {name}\n\nfn f x -> r : x~Int, r~Int\n    {chain}\n\ncheck f 1 == {n}\n")).1
+    source_usage(dir, name, &format!("module {name}\n\nfn f x -> r : x~Int, r~Int\n    {chain}\n\nlemma chain_sums\n    ensures f 1 == {n}\n")).1
 }
 
-/// The types and checks phases' time, in milliseconds, and the peak heap,
+/// The types and lemmas phases' time, in milliseconds, and the peak heap,
 /// in bytes, of `ckc check` on module `name`.
 ///
 /// The phases' time is the module's own: not the standard library's
@@ -162,7 +163,7 @@ fn source_usage_with(dir: &Path, name: &str, source: &str, envs: &[(&str, &Path)
     let times: Vec<f64> = err
         .lines()
         .filter_map(|l| l.strip_prefix(&prefix))
-        .filter(|l| l.starts_with("types ") || l.starts_with("checks "))
+        .filter(|l| l.starts_with("types ") || l.starts_with("lemmas "))
         .map(|l| l.split(' ').nth(1).unwrap().parse::<f64>().unwrap())
         .collect();
     assert_eq!(times.len(), 2, "{name}: no phase times in\n{err}");
@@ -302,7 +303,7 @@ fn assert_lets_linear(tag: &str, [a, b, c]: [(f64, u64); 3]) {
         second <= 3.0 * first,
         "{tag}: peak heap: {n0} to {n1} lets added {first:.1} MB, {n1} to {n2} added {second:.1} MB"
     );
-    assert!(c.0 <= 8.0 * a.0, "{tag}: types and checks: {n0} lets took {:.0} ms, {n2} took {:.0} ms", a.0, c.0);
+    assert!(c.0 <= 8.0 * a.0, "{tag}: types and lemmas: {n0} lets took {:.0} ms, {n2} took {:.0} ms", a.0, c.0);
 }
 
 /// A function of n `let`s, each joining a string to the one before. `a{i}`'s
@@ -464,7 +465,7 @@ fn functions_each_calling_the_one_before_twice_check_in_linear_time_and_memory()
     let (first, second) = (mb(m1) - mb(m0), mb(m2) - mb(m1));
     let [n0, n1, n2] = sizes;
     assert!(second <= 3.0 * first, "peak heap: {n0} to {n1} functions added {first:.1} MB, {n1} to {n2} added {second:.1} MB");
-    assert!(t2 <= 8.0 * t0, "types and checks: {n0} functions took {t0:.0} ms, {n2} took {t2:.0} ms");
+    assert!(t2 <= 8.0 * t0, "types and lemmas: {n0} functions took {t0:.0} ms, {n2} took {t2:.0} ms");
 }
 
 /// The peak heap of `ckc check` on a module of `n` functions, each with a

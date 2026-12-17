@@ -85,5 +85,7 @@ fn by_hold t -> r : t~Tree, r~Bool
         One kid   -> by_hold kid
         Many kids -> (hold by_hold kids) t
 
-check walk (Many [One Leaf, Leaf])
-check by_partial 1 (Many [Leaf]) == 1
+lemma walk_nested
+    ensures walk (Many [One Leaf, Leaf])
+lemma by_partial_many
+    ensures by_partial 1 (Many [Leaf]) == 1

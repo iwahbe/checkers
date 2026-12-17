@@ -810,3 +810,15 @@ fn head_is_meta(t: &Tm) -> bool {
     let h = t.head();
     matches!(h, Tm::Meta(_))
 }
+
+/// Does the closed term `t`, of declaration `did`, use a `ghost` value
+/// where it would run (a `ghost` field read outside erased code), or break
+/// a usage rule? Then it has no compiled form (§7.2): nothing is reported.
+pub fn has_no_compiled_form(e: &mut Elab, did: DefId, t: &Tm) -> bool {
+    let before = e.diags.len();
+    let mut u = U { e, did, binders: Vec::new(), reported: false, copied_by: Default::default(), result_holds: Default::default(), ghost_reads: Vec::new(), matching: BTreeSet::new(), unused_in: Vec::new() };
+    let c = u.go(t);
+    let found = !c.ghost.is_empty() || u.reported;
+    e.forget_diags(before);
+    found
+}

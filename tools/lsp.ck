@@ -2,7 +2,7 @@
 # speaks LSP over standard input and output and runs `ckc check --json` on
 # every change, with the open documents as an overlay; a newer change of the
 # same document kills its check in progress. Diagnostics are published after
-# each of the check's phases (types, `check`s, proofs); hover, go to
+# each of the check's phases (types, closed lemmas, proofs); hover, go to
 # definition, references, highlighting and the outline come from the index
 # of the document's latest check, waiting for it if needed (#622).
 
@@ -540,7 +540,7 @@ partial fn step o ch acc g root docs c -> r : o~File, ch~Child, acc~Acc, g~Nat, 
         pure ()
 
 fn phase_name n -> s : n~Nat, s~String
-    if n == 1 then "types" else if n == 2 then "index" else if n == 3 then "checks" else "proofs"
+    if n == 1 then "types" else if n == 2 then "index" else if n == 3 then "lemmas" else "proofs"
 
 # ── Requests ─────────────────────────────────────────────────────────────────
 

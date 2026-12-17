@@ -107,7 +107,6 @@ fn decl(d: &Decl) -> String {
             s + ")"
         }
         DeclKind::Const { name, value } => format!("({ex}const {} {})", name.name, expr(value, 1)),
-        DeclKind::Check { expr: e } => format!("(check {})", expr(e, 1)),
         DeclKind::Class { name, params, context, members } => {
             let mut s = format!("({ex}class {} {}", name.name, names(params));
             if !context.is_empty() {

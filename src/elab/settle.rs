@@ -266,19 +266,21 @@ impl Elab {
         }
     }
 
-    /// May `check` `t`, of module `module` at `span`, run (§13)? Only if the
-    /// code it runs is proved: its own obligations, and those of every
+    /// May `t`, part of closed lemma `def`'s statement, of module `module`
+    /// at `span`, run (§13)? Only if the code it runs is proved: the
+    /// lemma's own obligations, and those of every
     /// function and constant it reaches, through their bodies, with their
     /// termination (a measure, written or guessed), none of them `partial`.
     /// What isn't proved yet is proved now, a definition's at once, and the
     /// proofs phase takes it as proved; what isn't proved is reported
     /// there. A module proved already with no errors, or remembered so,
     /// needs nothing more.
-    pub fn may_run(&self, module: &str, span: Span, t: &Tm, memo: &mut Runs) -> bool {
+    pub fn may_run(&self, module: &str, span: Span, def: DefId, t: &Tm, memo: &mut Runs) -> bool {
         let by = memo.by.get_or_insert_with(|| self.obligations_by_owner());
-        // The `check`'s own obligations.
+        // The lemma's own obligations.
         let inside = |s: Span| span.start <= s.start && s.end <= span.end;
-        let own: Vec<usize> = by.loose.get(module).into_iter().flatten().copied().filter(|&k| inside(self.obligations[k].span)).collect();
+        let loose = by.loose.get(module).into_iter().flatten().copied().filter(|&k| inside(self.obligations[k].span));
+        let own: Vec<usize> = loose.chain(by.owned.get(&def).into_iter().flatten().copied()).collect();
         if !self.prove_these(module, own, Vec::new()) {
             return false;
         }
@@ -313,8 +315,7 @@ impl Elab {
     }
 
     /// Each obligation by the definition it belongs to: its owner, or the
-    /// declaration it is in (a signature's); the others (a `check`'s) by
-    /// module.
+    /// declaration it is in (a signature's); the others by module.
     fn obligations_by_owner(&self) -> Owners {
         let mut by = Owners::default();
         for (k, o) in self.obligations.iter().enumerate() {

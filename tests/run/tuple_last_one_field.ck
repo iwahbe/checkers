@@ -36,5 +36,7 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         terminal.print_line (shown (1, Box (n, Box (3, 4)))) t
         pure Success
 
-check debug (1, Box (2, 3)) == "(1, Box (2, 3))"
-check debug (1, Pair (2, 3)) == "(1, <2 3>)"
+lemma debug_box_in_tuple
+    ensures debug (1, Box (2, 3)) == "(1, Box (2, 3))"
+lemma debug_pair_in_tuple
+    ensures debug (1, Pair (2, 3)) == "(1, <2 3>)"

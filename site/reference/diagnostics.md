@@ -4,7 +4,7 @@ Every error and warning the compiler reports has a code. Errors stop a program f
 
 Codes are never reused: a code whose rule is withdrawn is retired, not given a new meaning.
 
-**Checking past errors.** An error doesn't stop the check. After a syntax error, every declaration that could be parsed is still checked; a function whose body couldn't be parsed keeps its signature, so its callers are checked against it. A declaration with errors gets no proofs, and an obligation or `check` that mentions one is set aside rather than reported, since it would only repeat the error. Everything else is proved and run, so one mistake doesn't hide the rest.
+**Checking past errors.** An error doesn't stop the check. After a syntax error, every declaration that could be parsed is still checked; a function whose body couldn't be parsed keeps its signature, so its callers are checked against it. A declaration with errors gets no proofs, and an obligation or lemma with no parameters that mentions one is set aside rather than reported, since it would only repeat the error. Everything else is proved and run, so one mistake doesn't hide the rest.
 
 **Unknown types in messages.** A type the checker hasn't worked out is shown as `_`, or, when it stands for a function's type parameter, as that parameter's name after `?` (`List ?a`), with a note saying whose parameter it is.
 
@@ -80,8 +80,8 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0246` | a tuple pattern of the wrong size |
 | `E0247` | building, matching or reading the fields of an abstract type outside its module |
 | `E0248` | a `match` on a type other than a list that takes it apart both with `[]` or `::` and with its constructors |
-| `E0260` | a `check` is false |
-| `E0261` | a `check` stopped with a run-time error |
+| `E0260` | a lemma with no parameters is false: running it gave `False` |
+| `E0261` | a lemma with no parameters stopped with a run-time error while running |
 | `E0262` | a refinement gained through a type argument of an existing value (`List Int` as `List Nat`) |
 | `E0263` | `==` or `!=` on values that may not compare: functions, values that may contain them, a type without `Eq` |
 | `E0273` | an operation that fails when it runs, its values known when compiling (possible only in a program that relies on an `admit`) |
@@ -109,7 +109,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | Code | Meaning |
 |---|---|
 | `E0301` | no measure shows the recursion ends |
-| `E0302` | a function that isn't `partial`, a `check` or a `par` component calls a `partial` one |
+| `E0302` | a function that isn't `partial`, a type, a proof or a `par` component calls a `partial` one |
 | `E0303` | a function with `decreasing` used as a value in its own recursion |
 | `E0304` | functions that call each other with measures of different lengths |
 
@@ -144,6 +144,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0374` | a declaration's interface names a declaration less visible than it: an `export fn` whose signature names a private type, a precondition calling a private function, an exported record's field of an `internal` type; an `internal` declaration re-exported to every importer whose signature names another that isn't exported |
 | `E0375` | a class that holds itself through the clauses on its parameters (`class Left a : Right a` with `class Right a : Left a`, or `class Selfish a : Selfish a`) |
 | `E0376` | a class's function or lemma taking the class's parameter at another kind than its own: as a `ghost Type` when the class applies it to types (`f` in `f a`), so it isn't a `Type`, or a `Type` as `ghost (Type -> Type)` |
+| `E0377` | a `proof` on a lemma with no parameters that is run: it would never be used |
 
 ## Usage: resources and `ghost`
 
@@ -191,4 +192,4 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `W033` | a `compile_fail` block that compiles, or fails with another error |
 | `W034` | a documentation block whose `main` doesn't exit with `Success` |
 
-`W020` to `W024` aren't reported for the standard library or a package's dependencies. What counts as reachable: from `main` in a program; from the exports in a library; and, in both, from every `check`, lemma and instance. A module with neither `main` nor exports has every declaration counted as used.
+`W020` to `W024` aren't reported for the standard library or a package's dependencies. What counts as reachable: from `main` in a program; from the exports in a library; and, in both, from every lemma and instance. A module with neither `main` nor exports has every declaration counted as used.

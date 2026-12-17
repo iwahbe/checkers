@@ -8,10 +8,17 @@ import std.io (Io)
 import std.terminal
 import std.string (debug)
 
-check split_until (\x -> x == 0) [1, 2, 0, 3] == ([1, 2], [0, 3])
-check split_until (\x -> x == 0) [1, 2] == ([1, 2], [])
-check split_until (\x -> x == 0) [0, 1] == ([], [0, 1])
-check split_until (\c -> c == c' ') "ab cd" == ("ab", " cd")
+fn is_zero x -> r : x~Int, r~Bool
+    x == 0
+
+lemma split_until_at_match
+    ensures split_until is_zero [1, 2, 0, 3] == ([1, 2], [0, 3])
+lemma split_until_without_match
+    ensures split_until is_zero [1, 2] == ([1, 2], [])
+lemma split_until_match_first
+    ensures split_until is_zero [0, 1] == ([], [0, 1])
+lemma split_until_string
+    ensures split_until (\c -> c == c' ') "ab cd" == ("ab", " cd")
 
 # The elements before the first `n`, and whether there was one.
 fn before n xs -> r : n~Int, xs~List Int, r~String

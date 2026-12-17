@@ -39,7 +39,7 @@ pub struct TyInfo {
     /// many of them, the last, are its header's dictionaries (§9.8).
     pub debug: Option<(usize, usize, usize)>,
     /// That `debug` is the standard library's, so the derived form (a
-    /// failed `check`'s text) uses it too.
+    /// false closed lemma's sides) uses it too.
     pub std_debug: bool,
     /// A constructor has a counted field of the type itself (§5.3).
     pub recursive: bool,
@@ -128,7 +128,7 @@ static PROG: AtomicPtr<Prog> = AtomicPtr::new(std::ptr::null_mut());
 thread_local! {
     /// The program this thread evaluates for the compiler (`within`), which
     /// takes the place of `PROG` here. The compiler makes one program per
-    /// file it evaluates `check`s or staged values in, several at once on
+    /// file it evaluates closed lemmas or staged values in, several at once on
     /// different threads, so each must be this thread's own.
     static CURRENT: std::cell::Cell<*const Prog> = const { std::cell::Cell::new(std::ptr::null()) };
 }
@@ -467,7 +467,7 @@ pub fn conn(w: W) -> Conn {
 
 // ── errors ──────────────────────────────────────────────────────────────────
 
-/// Owner of code with no definition (a `check`, say).
+/// Owner of code with no definition (a closed lemma, say).
 pub const NO_OWNER: u32 = u32::MAX;
 
 /// Stop with a runtime error, as the interpreter reports it (#568): flush
@@ -544,7 +544,7 @@ pub fn set_work(n: u64) {
     WORK.with(|w| w.set(n));
 }
 
-/// Run compiled code for the compiler (a `check`, a value staging needs):
+/// Run compiled code for the compiler (a closed lemma, a value staging needs):
 /// on a thread of its own, on a fiber with a large stack. A runtime error
 /// doesn't exit the process: it comes back as `Err` with the message
 /// `checkers run` would print, and that thread stays parked. Running out

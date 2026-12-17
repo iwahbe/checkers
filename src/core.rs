@@ -584,7 +584,7 @@ pub struct Globals {
     /// Every obligation of the program is proved, and none of its facts is
     /// assumed by an `admit` (§13.3): native code compiled from here relies
     /// on the proofs, with no run-time checks of guarded operations. False
-    /// in a `check` or staging, which run before proving.
+    /// in a closed lemma or staging, which run before proving.
     pub proved: bool,
     /// Whether native code's calls on static data are computed when
     /// compiling (§8.9), and within how much work: set where `proved` is,

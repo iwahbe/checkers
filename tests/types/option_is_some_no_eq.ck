@@ -16,5 +16,7 @@ fn missing h -> r : h~Option Handler, r~Bool
 fn compared h -> r : h~Option Handler, r~Bool
     h != None
 
-check found (Some (Handler (\x -> x)))
-check missing None
+lemma found_holds_handler
+    ensures found (Some (Handler (\x -> x)))
+lemma missing_of_none
+    ensures missing None

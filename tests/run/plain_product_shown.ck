@@ -25,5 +25,7 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         terminal.print_line (debug ((n, 2), Two 3 4)) sys.term
         pure Success
 
-check debug (Two 1 (Two 2 3)) == "Two 1 (Two 2 3)"
-check Two 1 (Two 2 3) != Two 1 (Two 2 4)
+lemma debug_nested_product
+    ensures debug (Two 1 (Two 2 3)) == "Two 1 (Two 2 3)"
+lemma products_differ
+    ensures Two 1 (Two 2 3) != Two 1 (Two 2 4)

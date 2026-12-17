@@ -22,7 +22,8 @@ fn sum xs -> n : xs~List Nat, n~Nat
         []        -> 0
         x :: rest -> x + sum rest
 
-check total [1, 2, 3] == len [0, 0, 0, 0, 0, 0]
+lemma total_sums_list
+    ensures total [1, 2, 3] == len [0, 0, 0, 0, 0, 0]
 ```
 
 A file without a `module` line is error E0101; an import after a declaration is E0103. A module name is lowercase, its parts separated by `.`. Inside a program, the module `a.b` is the file `a/b.ck` below the program's root directory, and that file must declare `module a.b` (E0223). The root is the directory the module names are relative to: for the file `tools/ck/syntax.ck` declaring `module ck.syntax`, it is `tools/`.
@@ -43,7 +44,8 @@ import std.files (Fs, IoError)  # files.read; Fs and IoError unqualified
 fn count xs -> n : xs~List String, n~Nat
     len xs
 
-check str.concat ["a", "b"] == "ab"
+lemma str_concat_joins
+    ensures str.concat ["a", "b"] == "ab"
 ```
 
 **Where a module comes from** is decided by the first part of its name:
@@ -139,8 +141,10 @@ module uses_shapes
 import shapes (Circle, area)
 import shapes
 
-check area (Circle 2) == 12
-check shapes.side_area 3 == 9
+lemma circle_area_imported
+    ensures area (Circle 2) == 12
+lemma side_area_qualified
+    ensures shapes.side_area 3 == 9
 ```
 
 A re-export is the declaration itself, not a copy: it is sealed or `transparent` as declared, a type comes with its constructors, and importing it from both `circle` and `shapes` imports one declaration. `internal import` re-exports to the package's own modules only.
