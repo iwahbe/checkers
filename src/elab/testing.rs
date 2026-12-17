@@ -459,8 +459,8 @@ impl Elab {
         // A refinement alias applied: dropped where a run can't check it.
         let (h, _) = t.spine_cloned();
         if let Tm::Def(d) = h {
-            if self.alias_preds.contains_key(&d) {
-                let unrunnable = inside || self.alias_preds[&d].iter().any(|p| !Self::forall_free(&p.tm));
+            if self.alias_preds.contains_key(d) {
+                let unrunnable = inside || self.alias_preds[d].iter().any(|p| !Self::forall_free(&p.tm));
                 if unrunnable {
                     let v = eval(&self.g, &crate::core::Env::from((0..lvl).map(Val::var).collect::<Vec<_>>()), t);
                     if let Some(u) = unfold(&self.g, &v) {
