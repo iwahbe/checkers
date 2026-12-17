@@ -1,53 +1,53 @@
-error[E0377]: test `function` can't make its input `f~(Int -> Int)`
+error[E0382]: test `function` can't make its input `f~(Int -> Int)`
   --> test_inputs.ck:19:27
    |
 19 | test function f -> ok : f~(Int -> Int), ok~Bool, ok
    |                           ^^^^^^^^^^^^ a function: no function can be made from its type
    = help: take the values the function is built from, and build it in the test
 
-error[E0377]: test `parameter` can't make its input `xs~List a`
+error[E0382]: test `parameter` can't make its input `xs~List a`
   --> test_inputs.ck:22:30
    |
 22 | test parameter xs -> ok : xs~List a, ok~Bool, ok
    |                              ^^^^^^ `a` is a type parameter: inputs are made from a type written out
    = help: write the type out: `xs~List Int`
 
-error[E0377]: test `hidden` can't make its input `m~Map Int Int`
+error[E0382]: test `hidden` can't make its input `m~Map Int Int`
   --> test_inputs.ck:25:25
    |
 25 | test hidden m -> ok : m~Map Int Int, ok~Bool, ok
    |                         ^^^^^^^^^^^ `Map` is abstract: its constructors are hidden
    = help: take the values a `Map` is built from, and build it in the test
 
-error[E0377]: test `inside` can't make its input `h~Holder`
+error[E0382]: test `inside` can't make its input `h~Holder`
   --> test_inputs.ck:28:25
    |
 28 | test inside h -> ok : h~Holder, ok~Bool, ok
    |                         ^^^^^^ a function (in `Holder`'s field `f`): no function can be made from its type
    = help: take the values the function is built from, and build it in the test
 
-error[E0377]: test `capability_inside` can't make its input `fss~List Fs`
+error[E0382]: test `capability_inside` can't make its input `fss~List Fs`
   --> test_inputs.ck:31:40
    |
 31 | test capability_inside fss -> ok : fss~List Fs, ok~Bool, ok
    |                                        ^^^^^^^ `Fs` is a capability (in `Cons`'s field `x`): no value of it can be made
    = help: take a `Fs` as a parameter of its own
 
-error[E0377]: test `nested` can't make its input `n~Nest Int`
+error[E0382]: test `nested` can't make its input `n~Nest Int`
   --> test_inputs.ck:34:25
    |
 34 | test nested n -> ok : n~Nest Int, ok~Bool, ok
    |                         ^^^^^^^^ `Nest` holds itself at other arguments (in `Deeper`'s field `n`): its values have no bound
    = help: take the values it is built from, and build it in the test
 
-error[E0377]: test `witnessed` can't make its input `w~Witnessed`
+error[E0382]: test `witnessed` can't make its input `w~Witnessed`
   --> test_inputs.ck:37:28
    |
 37 | test witnessed w -> ok : w~Witnessed, ok~Bool, ok
    |                            ^^^^^^^^^ a `ghost` field (in `Witnessed`'s field `w`): no run has its value
    = help: take the values it is built from, and build it in the test
 
-error[E0377]: test `ghostly`'s input `n` is `ghost`
+error[E0382]: test `ghostly`'s input `n` is `ghost`
   --> test_inputs.ck:40:14
    |
 40 | test ghostly n -> ok : n~ghost Nat, ok~Bool, ok

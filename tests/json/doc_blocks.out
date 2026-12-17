@@ -20,6 +20,6 @@
 {"kind":"token","path":"$ROOT/tests/json/doc_blocks.ck","start":[5,19],"end":[5,20],"class":"number"}
 {"kind":"token","path":"$ROOT/tests/json/doc_blocks.ck","start":[5,25],"end":[5,26],"class":"number"}
 {"kind":"done","phase":"index"}
-{"kind":"done","phase":"checks"}
+{"kind":"done","phase":"lemmas"}
 {"kind":"done","phase":"proofs"}
 -- exit 0

@@ -127,7 +127,7 @@ pub fn check_in(name: &str, text: &str, dir: &std::path::Path) -> Checked {
         phase_time(name, "doc comments", t);
         let t = std::time::Instant::now();
         run_checks(&mut c, e, user);
-        phase_time(name, "checks", t);
+        phase_time(name, "lemmas", t);
         let t = std::time::Instant::now();
         prove(&mut c, e, user);
         known_failures(&mut c, e, user);
@@ -225,8 +225,8 @@ pub fn check_json(name: &str, text: &str, dir: &std::path::Path, out: &mut dyn F
         doc_comments(&mut c, e, user, dir);
         run_checks(&mut c, e, user);
     }
-    emit_new(&c, e.as_ref().map(|x| &x.0), &main, "checks", &mut seen, out);
-    out(r#"{"kind":"done","phase":"checks"}"#.to_string());
+    emit_new(&c, e.as_ref().map(|x| &x.0), &main, "lemmas", &mut seen, out);
+    out(r#"{"kind":"done","phase":"lemmas"}"#.to_string());
     if let Some((e, user)) = &e {
         prove(&mut c, e, user);
         known_failures(&mut c, e, user);
@@ -1084,7 +1084,7 @@ fn ready(
 ) -> Result<(elab::Elab, String, Checked), Ran> {
     let (mut c, e) = phase::time("types", || elaborate(name, text, dir));
     let Some((mut e, user)) = e else { return Err(Ran { report: c.report(), code: 2 }) };
-    phase::time("checks", || run_checks(&mut c, &e, &user));
+    phase::time("lemmas", || run_checks(&mut c, &e, &user));
     phase::time("proofs", || prove(&mut c, &e, &user));
     if c.errors() > 0 || !c.internal.is_empty() {
         return Err(Ran { report: shown_report(&c), code: 2 });

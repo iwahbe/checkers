@@ -1,18 +1,18 @@
-error[E0379]: test `says_nothing` doesn't say what it checks
+error[E0384]: test `says_nothing` doesn't say what it checks
   --> test_postcondition.ck:10:6
    |
 10 | test says_nothing x -> r : x~Int, r~Int
    |      ^^^^^^^^^^^^ no postcondition on `r`
    = help: state what `r` must be: `r~Bool, r`
 
-error[E0379]: test `action_says_nothing` doesn't say what it checks
+error[E0384]: test `action_says_nothing` doesn't say what it checks
   --> test_postcondition.ck:13:6
    |
 13 | test action_says_nothing t -> r : t~Term, r~Io Bool
    |      ^^^^^^^^^^^^^^^^^^^ no postcondition on `r`
    = help: state what the action must give: `r~Io (ok~Bool, ok)`
 
-error[E0381]: cannot check `r~(Int -> Nat)` by running the test
+error[E0385]: cannot check `r~(Int -> Nat)` by running the test
   --> test_postcondition.ck:28:44
    |
 28 | test in_function x -> r : x~Int, r~(Int -> Nat)
@@ -20,7 +20,7 @@ error[E0381]: cannot check `r~(Int -> Nat)` by running the test
    |                                            ^^^ this refinement is inside a function type: a run can't check every input
    = help: drop the refinement from `r`'s type, `r~(Int -> Int)`, and state what you need of `r` as a postcondition, which runs
 
-error[E0381]: cannot check `r~Map Int Nat` by running the test
+error[E0385]: cannot check `r~Map Int Nat` by running the test
   --> test_postcondition.ck:31:44
    |
 31 | test in_abstract x -> r : x~Int, r~Map Int Nat

@@ -145,7 +145,7 @@ error[E0260]: lemma `doubles_two` is false
   = note: right side: `5`
 ```
 
-A run-time error while running it, such as a division by zero, is E0261. Running it gets no capabilities and runs no action, so it can't have effects; it runs only code whose obligations are proved, and calls only functions that end. Such a lemma needs no `proof`: one written for it is never used (W026).
+A run-time error while running it, such as a division by zero, is E0261. Running it gets no capabilities and runs no action, so it can't have effects; it runs only code whose obligations are proved, and calls only functions that end. Such a lemma takes no `proof`: one written for it would never be used, and is an error (E0377).
 
 A statement that can't run is proved, as any lemma's is: one with a `forall`, one comparing functions with `==`, or one reading a `ghost` field, which doesn't exist when the program runs.
 

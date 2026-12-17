@@ -24,7 +24,7 @@ error[E0350]: test `uses` is defined twice in this module
    |      ^^^^
    = help: give each test of a module a name of its own
 
-error[E0378]: test `forall_pre`'s precondition can't run
+error[E0383]: test `forall_pre`'s precondition can't run
   --> test_checked.ck:30:56
    |
 30 | test forall_pre xs -> ok : xs~Array Int, all_positive: forall i : i~Nat, i < len xs implies xs[i] > 0, ok~Bool, ok
