@@ -144,6 +144,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0374` | a declaration's interface names a declaration less visible than it: an `export fn` whose signature names a private type, a precondition calling a private function, an exported record's field of an `internal` type; an `internal` declaration re-exported to every importer whose signature names another that isn't exported |
 | `E0375` | a class that holds itself through the clauses on its parameters (`class Left a : Right a` with `class Right a : Left a`, or `class Selfish a : Selfish a`) |
 | `E0376` | a class's function or lemma taking the class's parameter at another kind than its own: as a `ghost Type` when the class applies it to types (`f` in `f a`), so it isn't a `Type`, or a `Type` as `ghost (Type -> Type)` |
+| `E0377` | a `proof` on a lemma with no parameters that is run: it would never be used |
 
 ## Usage: resources and `ghost`
 
@@ -185,7 +186,6 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `W023` | a constructor nothing reachable builds |
 | `W024` | a field nothing reachable reads |
 | `W025` | an `instance Eq` for a type that isn't abstract: its fields already give it `Eq` |
-| `W026` | a `proof` of a lemma with no parameters that is run: it is never used |
 | `W030` | a documentation link that names nothing |
 | `W031` | a documentation link to something that isn't exported |
 | `W032` | a diagnostic in a documentation code block |

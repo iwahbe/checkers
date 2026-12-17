@@ -3831,9 +3831,9 @@ impl Elab {
                         if let Some(p) = proof {
                             let name = self.named_def(*did);
                             self.err(
-                                Diagnostic::warning("W026", format!("this proof is never used: lemma `{name}` is decided by running it"), p.span)
-                                    .with_label("never used")
-                                    .with_help("remove the proof"),
+                                Diagnostic::error("E0377", format!("lemma `{name}` is decided by running it, so it takes no proof"), p.span)
+                                    .with_label("this proof would never be used")
+                                    .with_help("remove the proof: a lemma with no parameters whose statement can run is run, never proved"),
                             );
                         }
                         self.closed_lemmas.push(c);

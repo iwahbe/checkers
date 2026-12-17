@@ -8,6 +8,6 @@
 {"kind":"token","path":"$ROOT/tests/json/universe.ck","start":[1,0],"end":[1,6],"class":"keyword"}
 {"kind":"token","path":"$ROOT/tests/json/universe.ck","start":[3,0],"end":[3,4],"class":"keyword"}
 {"kind":"done","phase":"index"}
-{"kind":"done","phase":"checks"}
+{"kind":"done","phase":"lemmas"}
 {"kind":"done","phase":"proofs"}
 -- exit 0

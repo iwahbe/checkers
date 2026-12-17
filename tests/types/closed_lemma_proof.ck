@@ -1,6 +1,7 @@
 module closed_lemma_proof
 
-# A closed lemma that runs needs no proof: one written for it is never used.
+# A closed lemma that runs takes no proof: one written for it would never be
+# used, so it is an error.
 
 fn double x -> r : x~Int, r~Int
     x + x

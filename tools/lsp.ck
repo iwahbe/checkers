@@ -540,7 +540,7 @@ partial fn step o ch acc g root docs c -> r : o~File, ch~Child, acc~Acc, g~Nat, 
         pure ()
 
 fn phase_name n -> s : n~Nat, s~String
-    if n == 1 then "types" else if n == 2 then "index" else if n == 3 then "checks" else "proofs"
+    if n == 1 then "types" else if n == 2 then "index" else if n == 3 then "lemmas" else "proofs"
 
 # ── Requests ─────────────────────────────────────────────────────────────────
 

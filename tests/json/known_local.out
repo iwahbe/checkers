@@ -210,6 +210,6 @@
 {"kind":"token","path":"$ROOT/tests/json/known_local.ck","start":[71,4],"end":[71,7],"class":"keyword"}
 {"kind":"token","path":"$ROOT/tests/json/known_local.ck","start":[71,16],"end":[71,17],"class":"number"}
 {"kind":"done","phase":"index"}
-{"kind":"done","phase":"checks"}
+{"kind":"done","phase":"lemmas"}
 {"kind":"done","phase":"proofs"}
 -- exit 0
