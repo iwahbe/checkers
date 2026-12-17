@@ -298,7 +298,7 @@ export lemma len_insert key d m : Ord k, Hash k, key~k, d~v, m~Map k v
 
 # Removing a key that is there takes one off the count.
 export lemma len_remove key m : Ord k, Hash k, key~k, m~Map k v
-    ensures Seq.len (remove key m) == if has key m then Seq.len m - 1 else Seq.len m
+    ensures Seq.len (remove key m) + (if has key m then 1 else 0) == Seq.len m
     proof
         have treap.len_remove key (tree m)
 
