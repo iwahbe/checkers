@@ -43,6 +43,7 @@ const SHOW_WORK: &[&str] = &[
     "CHECKERS_RC_STEPS",
     "CHECKERS_SPEC_STEPS",
     "CHECKERS_CODE_SIZE",
+    "CHECKERS_UNKNOWNS",
 ];
 
 /// Where one build of one program is kept.
