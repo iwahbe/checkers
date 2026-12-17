@@ -1052,12 +1052,31 @@ pub fn apply_closure(g: &Globals, c: &Closure, v: Val) -> Val {
     eval(g, &push(&c.env, v), &c.body)
 }
 
+thread_local! {
+    /// `binder_name`'s names, made once each.
+    static BINDER_NAMES: std::cell::RefCell<Vec<Name>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The name `x{k}` of a λ the checker makes (an unknown's solution, an
+/// η-expansion), one shared text for each `k`: a solution is a λ for each
+/// local in scope, and a name made for each held as much as the λ itself.
+fn binder_name(k: usize) -> Name {
+    BINDER_NAMES.with(|names| {
+        let mut names = names.borrow_mut();
+        while names.len() <= k {
+            let n = names.len();
+            names.push(Rc::from(format!("x{n}")));
+        }
+        names[k].clone()
+    })
+}
+
 /// Build the curried λ-term for an unsaturated head with `n` arguments.
 fn eta(n: usize, icits: &[Icit], mk: impl Fn(Vec<Tm>) -> Tm) -> Tm {
     let args: Vec<Tm> = (0..n).map(|i| Tm::Var(n - 1 - i)).collect();
     let mut t = mk(args);
     for i in (0..n).rev() {
-        t = Tm::Lam(Rc::from(format!("x{i}")), Mult::Many, icits.get(i).copied().unwrap_or(Icit::Expl), Rc::new(t));
+        t = Tm::Lam(binder_name(i), Mult::Many, icits.get(i).copied().unwrap_or(Icit::Expl), Rc::new(t));
     }
     t
 }
@@ -2573,7 +2592,7 @@ fn prune(g: &Globals, m2: MetaId, sp: &[Elim], p: &PartialRenaming) -> Option<(M
         }
     }
     for (k, (_, i, _)) in keep.iter().enumerate().rev() {
-        t = Tm::Lam(Rc::from(format!("x{k}")), Mult::Many, *i, Rc::new(t));
+        t = Tm::Lam(binder_name(k), Mult::Many, *i, Rc::new(t));
     }
     let sol = eval(g, &crate::core::Env::new(), &t);
     g.set_meta(m2, sol);
@@ -2655,7 +2674,7 @@ fn solve(g: &Globals, gamma: usize, m: MetaId, sp: &[Elim], rhs: &Val) -> Result
     }
     let mut t = body;
     for (k, i) in icits.iter().enumerate().rev() {
-        t = Tm::Lam(Rc::from(format!("x{k}")), Mult::Many, *i, Rc::new(t));
+        t = Tm::Lam(binder_name(k), Mult::Many, *i, Rc::new(t));
     }
     let sol = eval(g, &crate::core::Env::new(), &t);
     g.set_meta(m, sol);
