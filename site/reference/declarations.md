@@ -241,7 +241,7 @@ test small -> ok : ok~Bool, ok
     reverse [1, 2] == [2, 1]
 ```
 
-A test with no inputs runs once. A test is checked as a `partial fn` is: its calls' preconditions are proved under its own, and it may call `partial` code; its postcondition, and its result's refinements, are never proved. Its name is in no scope: no code calls a test, and it is never exported (E0131). A test without a result is E0130, one that states nothing of its result E0379.
+A test with no inputs runs once. A test is checked as a `partial fn` is: its calls' preconditions are proved under its own, and it may call `partial` code; its postcondition, and the refinements in its result's type at any depth (`r~List Nat`), are never proved: running the test checks them, and one no run can check (inside a function or an abstract type) is E0381. Its name is in no scope: no code calls a test, and it is never exported (E0131). A test without a result is E0130, one that states nothing of its result E0379.
 
 Inputs are made from their types: numbers, strings, bytes, lists, arrays, tuples, and records and enums from their constructors, each value meeting its type's refinements and invariants. An input whose values can't be made is E0377: an abstract type, a function, a type parameter:
 

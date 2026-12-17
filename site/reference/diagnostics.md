@@ -150,6 +150,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0378` | a test's precondition that can't run (`forall`) |
 | `E0379` | a test that states nothing of its result: no postcondition, and no refinement of its result's type |
 | `E0380` | a test taking `System`, `Proc` or `Net`, which can't be confined to it |
+| `E0381` | a refinement in a test's result type that no run can check: inside a function type, inside an abstract type, or with `forall` |
 
 ## Usage: resources and `ghost`
 

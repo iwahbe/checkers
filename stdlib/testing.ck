@@ -208,6 +208,17 @@ export partial fn string size src d -> r : size~Nat, src~Source, d~Draws, r~Opti
         None         -> None
         Some (cs, e) -> Some (string.from_chars cs, e)
 
+# Whether `p` holds of every element of `xs`: the check of a test's result
+# whose type refines its elements' (`List Nat`).
+export partial fn all_list p xs -> r : p~(a -> Bool), xs~List a, r~Bool
+    match xs
+        []        -> True
+        x :: rest -> p x and all_list p rest
+
+# Whether `p` holds of every element of `xs`.
+export partial fn all_array p xs -> r : p~(a -> Bool), xs~Array a, r~Bool
+    all_list p (list.from xs)
+
 # ── Tests ────────────────────────────────────────────────────────────────────
 
 # What one case of a test came to.

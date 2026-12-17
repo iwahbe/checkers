@@ -29,6 +29,9 @@ test reverse_twice xs -> ok : xs~List Int, ok~Bool, ok
 test sum_below xs -> ok : xs~List Nat, ok~Bool, ok
     sum xs < 5
 
+test nested_result xs -> r : xs~List Int, r~List Nat
+    rev xs
+
 test once -> ok : ok~Bool, ok
     rev [1, 2] == [2, 1]
 

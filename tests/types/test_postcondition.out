@@ -1,15 +1,29 @@
 error[E0379]: test `says_nothing` doesn't say what it checks
- --> test_postcondition.ck:8:6
-  |
-8 | test says_nothing x -> r : x~Int, r~Int
-  |      ^^^^^^^^^^^^ no postcondition on `r`
-  = help: state what `r` must be: `r~Bool, r`
+  --> test_postcondition.ck:10:6
+   |
+10 | test says_nothing x -> r : x~Int, r~Int
+   |      ^^^^^^^^^^^^ no postcondition on `r`
+   = help: state what `r` must be: `r~Bool, r`
 
 error[E0379]: test `action_says_nothing` doesn't say what it checks
-  --> test_postcondition.ck:11:6
+  --> test_postcondition.ck:13:6
    |
-11 | test action_says_nothing t -> r : t~Term, r~Io Bool
+13 | test action_says_nothing t -> r : t~Term, r~Io Bool
    |      ^^^^^^^^^^^^^^^^^^^ no postcondition on `r`
    = help: state what the action must give: `r~Io (ok~Bool, ok)`
 
-test_postcondition.ck: 2 errors, 0 warnings
+error[E0381]: test `in_function`'s result can't be checked by running it
+  --> test_postcondition.ck:28:36
+   |
+28 | test in_function x -> r : x~Int, r~(Int -> Nat)
+   |                                    ^^^^^^^^^^^^ `Nat` is inside a function, which a run can't check
+   = help: give `r` a type a run can check, and state the rest as a postcondition that runs
+
+error[E0381]: test `in_abstract`'s result can't be checked by running it
+  --> test_postcondition.ck:31:36
+   |
+31 | test in_abstract x -> r : x~Int, r~Map Int Nat
+   |                                    ^^^^^^^^^^^ `Nat` is inside `Map`, whose values a run can't look into
+   = help: give `r` a type a run can check, and state the rest as a postcondition that runs
+
+test_postcondition.ck: 4 errors, 0 warnings

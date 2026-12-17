@@ -4,6 +4,8 @@ module test_postcondition
 
 import std.terminal (Term)
 import std.io (Io)
+import std.collection.map (Map)
+import std.collection.map
 
 test says_nothing x -> r : x~Int, r~Int
     x
@@ -19,3 +21,12 @@ test by_action t -> r : t~Term, r~Io (n~Nat, n > 10)
 
 test by_predicate x -> r : x~Int, r~Int, r > x
     x
+
+test nested xs -> r : xs~List Int, r~List Nat
+    xs
+
+test in_function x -> r : x~Int, r~(Int -> Nat)
+    \y -> 0
+
+test in_abstract x -> r : x~Int, r~Map Int Nat
+    map.empty

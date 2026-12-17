@@ -55,22 +55,82 @@ impl Elab {
     /// checked against removed (§17): the result's own, or, for an action,
     /// those of what it gives. They are checked by running the test.
     pub(super) fn test_result_base(&self, rty: &Val) -> Val {
-        let strip = |mut v: Val| {
-            loop {
-                v = force_meta(&self.g, v);
-                if self.refined_alias(&v).is_none() {
-                    return v;
+        self.unrefined(rty)
+    }
+
+    /// `v` without refinements, at any depth: its aliases' predicates and
+    /// those of its arguments' types (`List Nat` is `List Int`). A
+    /// function type is kept as it is: a run can't check a function.
+    pub fn unrefined(&self, v: &Val) -> Val {
+        let mut v = force_meta(&self.g, v.clone());
+        loop {
+            if self.refined_alias(&v).is_none() {
+                break;
+            }
+            match unfold(&self.g, &v) {
+                Some(u) => v = force_meta(&self.g, u),
+                None => return v,
+            }
+        }
+        match force(&self.g, v.clone()) {
+            Val::TyCon(t, args) => Val::TyCon(t, args.iter().map(|a| self.unrefined(a)).collect()),
+            _ => v,
+        }
+    }
+
+    /// Whether `v` has a refinement, at any depth.
+    pub fn refined_anywhere(&self, v: &Val) -> bool {
+        let mut v = force_meta(&self.g, v.clone());
+        loop {
+            if self.refined_alias(&v).is_some() {
+                return true;
+            }
+            match unfold(&self.g, &v) {
+                Some(u) => v = force_meta(&self.g, u),
+                None => break,
+            }
+        }
+        match force(&self.g, v) {
+            Val::TyCon(_, args) => args.iter().any(|a| self.refined_anywhere(a)),
+            _ => false,
+        }
+    }
+
+    /// A refinement in a test's result type that no run can check: inside a
+    /// function type, or inside an abstract type a run can't look into, or
+    /// one with `forall`. The alias, and why: the function's type, the
+    /// abstract type, or neither (`forall`). `inside`: what it is inside.
+    pub fn unrunnable_refinement(&self, v: &Val, inside: Option<Option<TyId>>) -> Option<(DefId, Option<Option<TyId>>)> {
+        let mut v = force_meta(&self.g, v.clone());
+        loop {
+            if let Some((d, _)) = self.refined_alias(&v) {
+                if inside.is_some() {
+                    return Some((d, inside));
                 }
-                match unfold(&self.g, &v) {
-                    Some(u) => v = u,
-                    None => return v,
+                if self.alias_preds.get(&d).into_iter().flatten().any(|p| !Self::runs(&p.tm)) {
+                    return Some((d, None));
                 }
             }
-        };
-        let v = strip(rty.clone());
-        match force(&self.g, v.clone()) {
-            Val::TyCon(t, args) if Some(t) == self.g.well_known.io && args.len() == 1 => Val::TyCon(t, Rc::from(vec![strip(args[0].clone())])),
-            _ => v,
+            match unfold(&self.g, &v) {
+                Some(u) => v = force_meta(&self.g, u),
+                None => break,
+            }
+        }
+        let wk = &self.g.well_known;
+        match force(&self.g, v) {
+            Val::TyCon(t, args) => {
+                // What a run can look into: the built-in sequences, and a
+                // type whose constructors are seen.
+                let open = Some(t) == wk.array || Some(t) == wk.list || !self.g.tys[t.0 as usize].is_abstract;
+                let here = if open { inside } else { inside.or(Some(Some(t))) };
+                args.iter().find_map(|a| self.unrunnable_refinement(a, here))
+            }
+            Val::Pi(_, _, _, dom, clo, _) => {
+                // Its result's type, over a parameter no other level is.
+                let cod = apply_closure(&self.g, &clo, Val::var(1 << 20));
+                self.unrunnable_refinement(&dom, Some(None)).or_else(|| self.unrunnable_refinement(&cod, Some(None)))
+            }
+            _ => None,
         }
     }
 
@@ -289,12 +349,31 @@ impl Elab {
         }
         // It states what it checks (one without a result is E0130): a postcondition, or a refinement of its
         // result's type (of what its action gives).
-        let has_post = sig.preds.iter().any(|p| p.is_post) || {
-            let rty = eval(&self.g, &sig.cx.env(), &sig.result);
-            let base = self.test_result_base(&rty);
-            !same(&self.g, sig.cx.lvl(), &rty, &base)
+        let rty = eval(&self.g, &sig.cx.env(), &sig.result);
+        let has_post = sig.preds.iter().any(|p| p.is_post) || self.refined_anywhere(&rty);
+        // What it states of its result is checked by running: a refinement
+        // no run can check is an error.
+        let given = match force(&self.g, rty.clone()) {
+            Val::TyCon(t, args) if Some(t) == self.g.well_known.io && args.len() == 1 => args[0].clone(),
+            _ => rty.clone(),
         };
-        if !has_post && has_result {
+        let unrunnable = self.unrunnable_refinement(&given, None);
+        if let Some((d, why)) = unrunnable {
+            let at = typing(&sig.result_name).unwrap_or(name.span);
+            let alias = self.named_def(d);
+            let r = crate::core::local_named(&sig.result_name);
+            let label = match why {
+                Some(Some(t)) => format!("`{alias}` is inside `{}`, whose values a run can't look into", self.named_ty(t)),
+                Some(None) => format!("`{alias}` is inside a function, which a run can't check"),
+                None => format!("`{alias}`'s predicate has `forall`, which can't run"),
+            };
+            self.err(
+                Diagnostic::error("E0381", format!("test `{test}`'s result can't be checked by running it"), at)
+                    .with_label(label)
+                    .with_help(format!("give `{r}` a type a run can check, and state the rest as a postcondition that runs")),
+            );
+        }
+        if !has_post && has_result && unrunnable.is_none() {
             let r = crate::core::local_named(&sig.result_name);
             let rty = eval(&self.g, &sig.cx.env(), &sig.result);
             let action = matches!(force(&self.g, rty), Val::TyCon(t, _) if Some(t) == self.g.well_known.io);
@@ -321,8 +400,3 @@ impl Elab {
     }
 }
 
-/// Whether `a` and `b` are the same value, alias for alias: the result's
-/// type was stripped of nothing.
-fn same(g: &Globals, lvl: usize, a: &Val, b: &Val) -> bool {
-    format!("{:?}", quote(g, lvl, a)) == format!("{:?}", quote(g, lvl, b))
-}

@@ -5,6 +5,10 @@ FAIL  tests/tool/props.ck: sum_below: failed
       input: xs = [2, 3]
       seed:  1
       again: checkers test --seed 1 --run '^sum_below$' tests/tool/props.ck
+FAIL  tests/tool/props.ck: nested_result: failed
+      input: xs = [-1]
+      seed:  1
+      again: checkers test --seed 1 --run '^nested_result$' tests/tool/props.ck
 ok    tests/tool/props.ck: once
 ok    tests/tool/props.ck: prints
 FAIL  tests/tool/props.ck: keeps: failed
@@ -18,7 +22,7 @@ FAIL  tests/tool/props.ck: hangs: ran past its timeout
       again: checkers test --seed 1 --run '^hangs$' tests/tool/props.ck
       | checkers runtime: the test ran past its timeout
 FAIL  tests/tool/props.ck: never: no inputs met its preconditions
-3 passed, 4 failed
+3 passed, 5 failed
 -- stderr
 -- exit 1
 $ checkers test --seed 1 examples/sort.ck examples/wc.ck
