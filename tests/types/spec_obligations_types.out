@@ -1,0 +1,33 @@
+error[E0450]: cannot prove that this `Nat` subtraction stays at or above zero
+ --> spec_obligations_types.ck:5:40
+  |
+5 | fn in_result n -> r : n~Nat, r~(m~Nat, m - 1 + 1 == m)
+  |                                        ^^^^^ `-` on `Nat` needs the left side to be at least the right
+  = note: counterexample: n = 0, m = 0
+  = help: check it first (`if a >= b then a - b else …`), or write `a + (-b)` for a signed result
+
+error[E0450]: cannot prove that this `Nat` subtraction stays at or above zero
+ --> spec_obligations_types.ck:8:19
+  |
+8 | type Gap = n~Nat, n - 1 + 1 == n
+  |                   ^^^^^ `-` on `Nat` needs the left side to be at least the right
+  = note: counterexample: n = 0
+  = help: check it first (`if a >= b then a - b else …`), or write `a + (-b)` for a signed result
+
+error[E0450]: cannot prove that this `Nat` subtraction stays at or above zero
+  --> spec_obligations_types.ck:10:42
+   |
+10 | fn in_function f -> r : f~(n~Nat -> Nat, n - 1 + 1 == n), r~Nat
+   |                                          ^^^^^ `-` on `Nat` needs the left side to be at least the right
+   = note: counterexample: n = 0
+   = help: check it first (`if a >= b then a - b else …`), or write `a + (-b)` for a signed result
+
+error[E0450]: cannot prove that this `Nat` subtraction stays at or above zero
+  --> spec_obligations_types.ck:13:38
+   |
+13 | record Below lo hi : lo~Nat, hi~Nat, hi - lo >= 0
+   |                                      ^^^^^^^ `-` on `Nat` needs the left side to be at least the right
+   = note: counterexample: lo = 1, hi = 0
+   = help: check it first (`if a >= b then a - b else …`), or write `a + (-b)` for a signed result
+
+spec_obligations_types.ck: 4 errors, 0 warnings

@@ -1490,6 +1490,9 @@ impl Elab {
         self.head_checks_aliases = match &ft {
             Tm::Def(d) => self.specs.get(d).is_some_and(|s| s.preds.iter().any(|p| p.alias.is_some() && !p.is_post)),
             Tm::Con(c) => self.con_invs.contains_key(c),
+            // A refinement in a type parameter's typing is a condition on
+            // the type (#136), checked where the type is applied.
+            Tm::TyCon(tid) => self.ty_conds.contains_key(tid),
             _ => false,
         };
         let wants_type = matches!(want.as_ref().map(|w| self.force(w)), Some(Val::Univ(_)));

@@ -846,7 +846,16 @@ impl Elab {
         }
         let Some((res, b_expr)) = &r.arrow else {
             cx.bind(&x, av, Mult::Zero);
-            let preds: Vec<Pred> = r.preds.iter().map(|e| self.elab_pred(cx, e, false)).collect();
+            // Each predicate may rely on those before it (§7.1).
+            let facts_before = cx.facts.len();
+            let mut preds: Vec<Pred> = Vec::new();
+            for e in &r.preds {
+                let p = self.elab_pred(cx, e, false);
+                let v = self.fact(cx, &p.tm);
+                cx.assume(v);
+                preds.push(p);
+            }
+            cx.facts.truncate(facts_before);
             cx.pop();
             return self.anon_alias(cx, &x, &a_text, a, preds);
         };
@@ -877,6 +886,8 @@ impl Elab {
         // A type equation (SPEC §9.3): about the parameter, never the
         // result; the type checker's, never the prover's.
         let mut teqs: Vec<super::tyeq::AliasTeq> = Vec::new();
+        // Each predicate may rely on those before it (§7.1).
+        let facts_before = cx.facts.len();
         for e in &r.preds {
             if let Some((a, b)) = self.teq_sides_at(cx, e) {
                 if res.as_ref().is_some_and(|y| super::decls::mentions(e, &y.name)) {
@@ -899,8 +910,12 @@ impl Elab {
             }
             let p = self.elab_pred(cx, e, false);
             crate::core::forget_var(&self.g, cx.lvl(), &p.tm, cx.lvl() - 1);
-            preds.push(Pred { tm: crate::core::zonk_metas(&self.g, cx.lvl(), &p.tm), ..p });
+            let tm = crate::core::zonk_metas(&self.g, cx.lvl(), &p.tm);
+            let v = self.fact(cx, &tm);
+            cx.assume(v);
+            preds.push(Pred { tm, ..p });
         }
+        cx.facts.truncate(facts_before);
         cx.pop();
         // A predicate that mentions the result is a postcondition (#576).
         let (posts, pres): (Vec<Pred>, Vec<Pred>) = preds.into_iter().partition(|p| {
