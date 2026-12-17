@@ -904,6 +904,7 @@ const IGNORED: &[&str] = &[
     "CHECKERS_NO_CACHE",
     "CHECKERS_VERIFY_NATIVE",
     "CHECKERS_ELAB_ROUNDTRIP",
+    "CHECKERS_UNKNOWNS",
 ];
 
 /// Where kept elaborations are, if anywhere: beside Z3's answers (#591).
@@ -1039,6 +1040,7 @@ pub fn keep(e: &Elab, name: &str, m: &ast::Module, base: Option<&std::path::Path
 
 fn keep_in(dir: &std::path::Path, e: &Elab, name: &str, m: &ast::Module, base: Option<&std::path::Path>, steps: usize) {
     let key = key(name, m, base, steps);
+    e.release_metas();
     let mut w = W::default();
     key.put(&mut w);
     texts(e).put(&mut w);
@@ -1074,3 +1076,76 @@ pub fn round_trip(e: &Elab) -> Option<Elab> {
     back
 }
 
+
+impl Elab {
+    /// Drop the solutions of the unknowns nothing refers to any more
+    /// (#1471): a module's terms keep only some of the unknowns made
+    /// elaborating it, unsolved or solved (left to be filled in where a
+    /// term is used: proofs, messages), and the rest held their solutions
+    /// for good.
+    ///
+    /// What refers to an unknown is found by walking the elaborator's
+    /// whole state as it is written (`W::marking`), so every field is
+    /// walked, as every field is kept; then each solution and origin of an
+    /// unknown found, for the unknowns they refer to in turn. Any other is
+    /// `Released`: using it after is a checkers bug, reported where it
+    /// happens (`Globals::meta`). Nothing is released if the state can't be
+    /// walked whole (a value written later, such as a fact still to be
+    /// decided, that holds unknowns).
+    ///
+    /// Called where the state is handed on, and nothing outside it holds an
+    /// unknown: elaboration done, before the checks and proofs; and before
+    /// it is kept.
+    pub fn release_metas(&self) {
+        let mut w = W::marking();
+        self.put(&mut w);
+        if w.refused.is_some() {
+            return unknowns(self);
+        }
+        let n = self.g.metas.borrow().len();
+        let mut live = vec![false; n];
+        let mut found = w.metas.replace(Vec::new()).unwrap_or_default();
+        {
+            let metas = self.g.metas.borrow();
+            let origins = self.g.meta_origins.borrow();
+            while let Some(m) = found.pop() {
+                let k = m as usize;
+                if live[k] {
+                    continue;
+                }
+                live[k] = true;
+                if let crate::core::MetaEntry::Solved(v) = &metas[k] {
+                    v.put(&mut w);
+                }
+                if let Some(o) = origins.get(&crate::core::MetaId(m)) {
+                    o.put(&mut w);
+                }
+                found.append(w.metas.as_mut().unwrap());
+            }
+        }
+        if w.refused.is_some() {
+            return unknowns(self);
+        }
+        for (k, e) in self.g.metas.borrow_mut().iter_mut().enumerate() {
+            if !live[k] {
+                *e = crate::core::MetaEntry::Released;
+            }
+        }
+        let mut origins = self.g.meta_origins.borrow_mut();
+        origins.retain(|m, _| live[m.0 as usize]);
+        origins.shrink_to_fit();
+        drop(origins);
+        unknowns(self);
+    }
+}
+
+/// `CHECKERS_UNKNOWNS=1`: how many unknowns were made, and how many
+/// solutions are still held, after each `release_metas`
+/// (`tests/scaling.rs` counts them with it).
+fn unknowns(e: &Elab) {
+    if std::env::var_os("CHECKERS_UNKNOWNS").is_some() {
+        let metas = e.g.metas.borrow();
+        let held = metas.iter().filter(|m| matches!(m, crate::core::MetaEntry::Solved(_))).count();
+        eprintln!("unknowns: {} made, {held} solutions held", metas.len());
+    }
+}

@@ -515,6 +515,16 @@ pub struct ConInfo {
 pub enum MetaEntry {
     Unsolved,
     Solved(Val),
+    /// Nothing refers to it any more (`Elab::release_metas`): its solution
+    /// is dropped, and reading or solving it is a checkers bug.
+    Released,
+}
+
+/// Unknown `m` used after `Elab::release_metas` found nothing referring
+/// to it: something holds it that the elaborator's state doesn't.
+#[cold]
+fn released(g: &Globals, m: MetaId) -> ! {
+    panic!("internal error: unknown ?{} ({}) used after it was released", m.0, g.meta_name(m))
 }
 
 pub struct Globals {
@@ -844,7 +854,18 @@ impl Globals {
         match &self.metas.borrow()[m.0 as usize] {
             MetaEntry::Solved(v) => Some(v.clone()),
             MetaEntry::Unsolved => None,
+            MetaEntry::Released => released(self, m),
         }
+    }
+
+    /// Solve unknown `m` with `v` (or remember a solution's end, `force_meta`).
+    pub fn set_meta(&self, m: MetaId, v: Val) {
+        let mut metas = self.metas.borrow_mut();
+        if matches!(metas[m.0 as usize], MetaEntry::Released) {
+            drop(metas);
+            released(self, m);
+        }
+        metas[m.0 as usize] = MetaEntry::Solved(v);
     }
 
     pub fn bool_val(&self, b: bool) -> Val {
@@ -1153,7 +1174,7 @@ pub fn force_meta(g: &Globals, v: Val) -> Val {
             // long as the list).
             Some(sol @ Val::Neutral(Head::Meta(_), _)) if sp.is_empty() => {
                 let r = force_meta(g, sol);
-                g.metas.borrow_mut()[m.0 as usize] = MetaEntry::Solved(r.clone());
+                g.set_meta(m, r.clone());
                 r
             }
             Some(sol) => {
@@ -2555,7 +2576,7 @@ fn prune(g: &Globals, m2: MetaId, sp: &[Elim], p: &PartialRenaming) -> Option<(M
         t = Tm::Lam(Rc::from(format!("x{k}")), Mult::Many, *i, Rc::new(t));
     }
     let sol = eval(g, &crate::core::Env::new(), &t);
-    g.metas.borrow_mut()[m2.0 as usize] = MetaEntry::Solved(sol);
+    g.set_meta(m2, sol);
     Some((m3, keep.into_iter().filter(|k| k.0).map(|k| Elim::App(k.2, k.1)).collect()))
 }
 
@@ -2637,7 +2658,7 @@ fn solve(g: &Globals, gamma: usize, m: MetaId, sp: &[Elim], rhs: &Val) -> Result
         t = Tm::Lam(Rc::from(format!("x{k}")), Mult::Many, *i, Rc::new(t));
     }
     let sol = eval(g, &crate::core::Env::new(), &t);
-    g.metas.borrow_mut()[m.0 as usize] = MetaEntry::Solved(sol);
+    g.set_meta(m, sol);
     Ok(())
 }
 
@@ -4156,7 +4177,18 @@ mod kept {
     persist_newtype!(DefId(a));
     persist_newtype!(TyId(a));
     persist_newtype!(ConId(a));
-    persist_newtype!(MetaId(a));
+    /// An unknown: when marking (`W::marking`), recorded as referred to.
+    impl Persist for MetaId {
+        fn put(&self, w: &mut W) {
+            if let Some(m) = &mut w.metas {
+                m.push(self.0);
+            }
+            self.0.put(w)
+        }
+        fn get(r: &mut R) -> Option<MetaId> {
+            Some(MetaId(Persist::get(r)?))
+        }
+    }
     persist_newtype!(Pos(a));
     persist_newtype!(Bound(a));
     persist_enum!(Lit { Num(a), Big(a), Str(a), Bytes(a) });
@@ -4192,7 +4224,7 @@ mod kept {
     persist_struct!(DefInfo { name, module, ty, body, opaque, sealed, free, measure });
     persist_struct!(TyInfo { name, module, params, ctors, is_record, is_abstract, positive, negative, dicts, order, plain });
     persist_struct!(ConInfo { name, ty, tag, fields });
-    persist_enum!(MetaEntry { Unsolved, Solved(a) });
+    persist_enum!(MetaEntry { Unsolved, Solved(a), Released });
     persist_struct!(MetaOrigin { name, owner, at, spine, is_type, arity });
     persist_enum!(Marked { Def(a), Ty(a), Con(a), Var { level, at, hidden_by, avoid }, Meta(a), Written { type_pos }, Local });
     persist_enum!(PathStep { Field(a, b), Make });
@@ -4278,8 +4310,13 @@ mod kept {
             defs.put(w);
             tys.put(w);
             cons.put(w);
-            metas.put(w);
-            meta_origins.put(w);
+            // Marking, the unknowns' table isn't what refers to them: each
+            // solution and origin is walked once its unknown is found
+            // referred to (`Elab::release_metas`).
+            if w.metas.is_none() {
+                metas.put(w);
+                meta_origins.put(w);
+            }
             meta_scopes.put(w);
             op_metas.put(w);
             fuel.put(w);

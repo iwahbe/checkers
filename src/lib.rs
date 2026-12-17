@@ -554,6 +554,7 @@ pub fn check_stdlib() -> String {
     for m in &modules {
         e.load_stdlib(m);
     }
+    e.release_metas();
     let mut out = String::new();
     for (m, d) in &e.diags {
         if let Some(f) = e.sources.get(m) {

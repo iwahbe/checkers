@@ -5143,6 +5143,8 @@ pub fn check_module_at(name_hint: &str, file: &SourceFile, m: &ast::Module, dir:
         let mut keep = |e: &Elab, steps: usize| kept::keep(e, &name, m, base.as_deref(), steps);
         match e.preload(&name, m, from, &mut keep) {
             Some(_) => {
+                // The module is elaborated over what its imports left.
+                e.release_metas();
                 if std::env::var_os("CHECKERS_ELAB_ROUNDTRIP").is_some() {
                     if let Some(back) = kept::round_trip(&e) {
                         e = back;
@@ -5155,10 +5157,13 @@ pub fn check_module_at(name_hint: &str, file: &SourceFile, m: &ast::Module, dir:
         }
     };
     if is_std && e.modules.contains_key(&name) {
+        e.release_metas();
         return e;
     }
     e.sources.insert(name.clone(), SourceFile::new(file.name.clone(), file.text.clone()));
     e.elab_module(&name, m, is_std);
+    // Checks and proofs read the state, and make no unknowns of their own.
+    e.release_metas();
     e
 }
 
