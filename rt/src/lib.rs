@@ -49,6 +49,7 @@ pub fn symbols() -> Vec<(&'static str, *const u8)> {
         ("ck_ne", ops::ck_ne as *const u8),
         ("ck_concat", ops::ck_concat as *const u8),
         ("ck_concat_own", ops::ck_concat_own as *const u8),
+        ("ck_concat_into_right", ops::ck_concat_into_right as *const u8),
         ("ck_concat_push_own", ops::ck_concat_push_own as *const u8),
         ("ck_concat_all_own", ops::ck_concat_all_own as *const u8),
         ("ck_concat_all", ops::ck_concat_all as *const u8),
