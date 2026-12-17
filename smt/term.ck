@@ -3919,12 +3919,17 @@ export transparent fn patterns_at j rargs ps -> r : j~Nat, rargs~List Term, ps~L
         p :: rest -> instances_at j rargs p :: patterns_at j rargs rest
 
 # The definition of the `n`-th function: the first in `ds`.
+# `std.collection.list.lookup n ds`, written out (to be replaced, #1412:
+# `std` has no lemma that `lookup`'s answer is listed, which
+# `definition_listed` gives).
 export transparent fn definition ds n -> r : ds~List (Nat, Def), n~Nat, r~Option Def
     match ds
         []             -> None
         (g, d) :: rest -> if g == n then Some d else definition rest n
 
-# The first definition is one of them.
+# The first definition is one of them: for `lookup`, the lemma #1412 asks
+# `std` for (`lookup k ps == Some d` gives `contains ps (k, d)`); this goes
+# when `definition` does.
 export lemma definition_listed ds n d : ds~List (Nat, Def), n~Nat, d~Def, definition ds n == Some d
     ensures contains ds (n, d)
     proof

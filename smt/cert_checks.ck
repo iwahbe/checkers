@@ -19,7 +19,7 @@ import cert (Refutation, Lit, Fact, NotGoal, Structure, Resolve, Refl, Symm, Tra
 import cert (SelCon, IsCon, Distinct, Inject, Shape, LenNonneg, LenUnit, LenConcat, NthUnit, NthLeft, DivMod, ModNonneg, ModBelow, ModNonnegBy, ModBelowPos, ModBelowNeg,
              MulNonneg, MulNonpos, MulMixed, MulMixedRev, MulAtLeastRight, MulAtLeastLeft,
              IteThen, IteElse, Define, Unfold)
-import model (Model, Value, Truth, Element, ArrayElem, Countable, Constructed)
+import model (Model, Value, Truth, Element, ArrayElem, Countable, Constructed, Integer)
 import solve (Limits, Proved, GaveUp, Incomplete)
 
 fn query src -> q : src~Bytes, q~Option Query
@@ -1059,6 +1059,47 @@ check not (holds_with DEF (def_model 7) (Define 1))
 
 # The search refutes the query with it.
 check solve.verdict (solve.solve (solve.prepare (context DEF)) (goal DEF) (Limits 100000)).answer == Proved
+
+# `Unfold` at a function without parameters: at `d`, a `define-fun`, its
+# clause is `Define`'s; at `r`, defined recursively, there is none, as for
+# `Define`.
+check cert.step_clause (context DEF) (goal DEF) (Unfold 1 []) == Some [yes D_IS]
+check cert.step_clause (context DEF) (goal DEF) (Unfold 3 []) == None
+
+# A recursive definition with a parameter that has no solution: `(f 0)`
+# would be `(f 0)` plus 1. SMT-LIB reads the script as unsatisfiable, and
+# `checks` accepts its refutation by `Unfold`; Z3 5.3.3 answers `sat` to it
+# (`z3 -in`).
+let LOOP = b"(set-logic ALL)(define-fun-rec f ((x Int)) Int (+ (f x) 1))(assert (not (= (f 0) (+ (f 0) 1))))(check-sat)"
+
+check parses LOOP
+check cert.step_clause (context LOOP) (goal LOOP) (Unfold 0 [int 0]) == Some [yes (goal LOOP)]
+check checks LOOP [NotGoal, Unfold 0 [int 0], Resolve [] [0, 1]]
+
+# Two parameters, in order: `x` is the 0th function, `y` the 1st, `sub`
+# the 2nd. `Unfold` puts `x` for `a` and `y` for `b`.
+let TWO = b"(set-logic ALL)(declare-const x Int)(declare-const y Int)(define-fun sub ((a Int) (b Int)) Int (- a b))(assert (not (= (sub x y) (- x y))))(check-sat)"
+let TX = App (Fun 0) []
+let TY = App (Fun 1) []
+let SUB_XY = cert.eq (App (Fun 2) [TX, TY]) (op term.Sub TX TY)
+
+check parses TWO
+check cert.step_clause (context TWO) (goal TWO) (Unfold 2 [TX, TY]) == Some [yes SUB_XY]
+
+# At a model where `x` is 5, `y` is 2 and `sub` meets its equation, the
+# clause holds; where `sub` takes its arguments the other way round
+# (`b - a`), it doesn't.
+fn two_model swapped -> m : swapped~Bool, m~Model
+    let funs = \f vs ->
+        match (f, vs)
+            (0, [])                                 -> Some (model.Integer 5)
+            (1, [])                                 -> Some (model.Integer 2)
+            (2, [Integer a, Integer b]) -> Some (model.Integer (if swapped then b - a else a - b))
+            _                                       -> None
+    model.without_arrays funs (\_ -> None) (\_ -> None) (\_ _ _ -> None) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
+
+check holds_with TWO (two_model False) (Unfold 2 [TX, TY])
+check not (holds_with TWO (two_model True) (Unfold 2 [TX, TY]))
 
 # ── `ite` terms ──────────────────────────────────────────────────────────────
 

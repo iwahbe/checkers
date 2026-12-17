@@ -30,10 +30,12 @@
 # `checks` checks every step.
 #
 # `checks_sound` is the theorem the solver rests on (#72, design 1; the
-# statement decided on #84 and #86): if `checks` accepts a refutation, the
-# goal is true in every model of the context's facts in which the terms the
-# refutation uses have values and the context's axioms, definitions and
-# array laws hold at the values of those terms' closed subterms. Every
+# statement decided on #84 and #86, its `axioms` and `definitions`
+# premises widened on #893): if `checks` accepts a refutation, the goal is
+# true in every model of the context's facts in which the terms the
+# refutation uses have values, the context's axioms and definitions hold at
+# the values of those terms' closed subterms, and the array laws at the
+# values of the terms themselves. Every
 # satisfiable context has such a model, so it says something about every
 # query it accepts: `checks`
 # accepts nothing for a context with a `forall` inside a formula
@@ -154,12 +156,17 @@ export enum Step
     # `[(= (f a…) body[a…])]`: `f` is the `n`-th function, defined by `d`
     # (the first definition of `n`, `term.definition`), applied to one
     # argument for each parameter; neither `d`'s body nor an argument has a
-    # `lambda` or a `forall`. `body[a…]` is `term.instance_of d.body args`. That the
-    # arguments are closed and of their parameters' sorts is `run`'s
-    # `model.booleans`. It holds where the definition's equation holds at the
-    # arguments' values. A definition that has no such solution there (one
-    # that doesn't terminate, as `f x = f x + 1`) makes the script
-    # unsatisfiable in SMT-LIB too, so nothing more is asked of it.
+    # `lambda` or a `forall`; and a definition without parameters is a
+    # `define-fun` (`Plain`), as for `Define`: a recursive one without
+    # parameters is refused (Z3 answers `sat` to
+    # `(define-fun-rec f () Int (+ f 1))`). `body[a…]` is
+    # `term.instance_of d.body args`. That the arguments are closed and of
+    # their parameters' sorts is `run`'s `model.booleans`. It holds where the
+    # definition's equation holds at the arguments' values. A recursive
+    # definition with parameters that has no such solution there (one that
+    # doesn't terminate, as `f x = f x + 1`) makes the script unsatisfiable
+    # in SMT-LIB, so nothing more is asked of it; Z3 5.3.3 answers `sat` to
+    # such a script all the same (`cert_checks`' `LOOP`).
     Unfold n args        : n~Nat, args~List Term
     # ── Sequences ──
     # The length facts. Each clause is fixed by the terms the step names.
@@ -457,8 +464,8 @@ export transparent fn step_clause c goal s -> r : c~Context, goal~Term, s~Step, 
         Unfold n args       ->
             match term.definition (term.defs c) n
                 Some d ->
-                    if len args == len d.params and model.lambda_free d.body and model.all_lambda_free args
-                        and term.quantifier_free d.body and term.all_quantifier_free args
+                    if len args == len d.params and (len args > 0 or d.kind == term.Plain) and model.lambda_free d.body
+                        and model.all_lambda_free args and term.quantifier_free d.body and term.all_quantifier_free args
                             Some [yes (eq (App (Fun n) args) (term.instance_of d.body args))]
                     else
                         None
@@ -1217,7 +1224,10 @@ lemma unfold_sound c m n d args used : c~Context, m~Model, n~Nat, d~Def, args~Li
             Err _ -> auto
 
 # Terms among `xs ++ ys` that are among `used`: those of `xs`, and those of
-# `ys`.
+# `ys`. `list.contains_append` at each term, stated over all of them:
+# `run_sound`'s `inside` premise is a `forall`, proved at a call at a fresh
+# term the proof can't name, so std's lemma, which takes the term as an
+# argument, can't be given there; these give it under the `forall`.
 lemma used_front used xs ys : used~List Term, xs~List Term, ys~List Term,
                               inside: (forall t : t~Term, contains (xs ++ ys) t, contains used t)
     ensures forall t : t~Term, contains xs t implies contains used t
@@ -1988,10 +1998,12 @@ export transparent fn values_among c m ts vs -> r : c~Context, m~Model, ts~List 
 # - `defined`: every term `refutation` uses has a value of its sort (a model
 #   whose functions answer wherever these terms need them);
 # - `axioms`, `definitions`: each axiom of `c`, and each definition's
-#   equation, holds at the values of the closed subterms of the terms
-#   `refutation` uses (`term.closed_subterms`: those reached through
-#   applications), so that a step may use an equation at a call's
-#   arguments;
+#   equation, holds at the values of the terms `term.closed_subterms`
+#   lists for the terms `refutation` uses: each of them and, recursively,
+#   each application's arguments, nothing under a binder (a `let`, a
+#   `lambda`). They are closed because `checks` requires the terms used to
+#   be, not because `closed_subterms` picks them. So a step may use an
+#   equation at a call's arguments;
 # - `arrays`: the array laws but `lambda`'s hold, and the model answers, at
 #   the values of the terms used (`model.arrays_ok_but_lambda`,
 #   `model.arrays_total_but_lambda`).
@@ -2009,8 +2021,10 @@ export transparent fn values_among c m ts vs -> r : c~Context, m~Model, ts~List 
 # `axiom_premises_ok` shows that no axiom of `c` makes `axioms`
 # unsatisfiable at no values, and `model.definitions_ok` the same for
 # `definitions`. The `Unfold` and `Define` steps use `definitions`
-# (`Define` at no values: a definition without parameters is its body);
-# no step uses `axioms` yet. `arrays` asks nothing today: the terms used are closed
+# (`Define` at no values: a definition without parameters is its body).
+# No step here uses `axioms`: it is widened with `definitions` so that the
+# axiom instance step (#1414) builds on one statement change, reviewed
+# once. `arrays` asks nothing today: the terms used are closed
 # `Bool` terms, so no array is among their values. A step that needs an
 # array law will widen `arrays` as `Unfold` widened `definitions`, and a
 # step that needs `lambda`'s law adds a premise for the `lambda`s it names.

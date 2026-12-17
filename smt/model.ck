@@ -7668,13 +7668,19 @@ export lemma unfolds_within_more c m f vs k l : c~Context, m~Model, f~Nat, vs~Li
             None   -> auto
 
 # ── Instances of definitions ─────────────────────────────────────────────────
-# What `smt.cert`'s `Unfold` and `ite` steps rest on (#893): a definition's
+# What `smt.cert`'s `Unfold` step rests on (#893): a definition's
 # body with closed arguments put in (`term.instance_of`) has, at the top,
 # the value the body has where its parameters have the arguments' values;
 # so where the definition's equation holds at those values, a call equals
 # its instance. Neither the body nor an argument has a `lambda`: a
 # `lambda`'s value is the model's array for its syntax and environment,
-# which putting arguments in changes (#895).
+# which putting arguments in changes (#895). Nor a `forall`, which has no
+# value (`Quantified`).
+#
+# Several lemmas below take the values' results as a list `rs` with
+# `rs == list.map (\v -> Ok v) vs` rather than writing the `map` in their
+# statement: there nothing fixes the lambda's error type, and the prover
+# rejects the obligation as an unsupported type (#910).
 
 # One head applied in two environments to arguments with the same values
 # and sorts, as one term or another of the same sort, gives the same value:
@@ -7830,13 +7836,16 @@ lemma bound_weaken low mode c m e1 s1 e2 s2 bs ss : low~Lower, mode~Mode, c~Cont
                         have value_weaken low mode c m e1 s1 e2 s2 t s
                         have bound_weaken low mode c m e1 s1 e2 s2 rest sr
 
-lemma oks_at rs vs k : rs~List (Result Unknown Value), vs~List Value, k~Nat, rs == list.map (\v -> Ok v) vs
-    ensures match term.element k vs
-        Some v -> term.element k rs == Some (Ok v)
-        None   -> term.element k rs == None
+# `list.len_map` at `rs`, for `params_values`: there, with
+# `have list.len_map (\v -> Ok v) rest` in its place (with `rr`'s
+# equation stated first, or not), Z3 answers unknown for its goal,
+# using 206268 of the 200000 work it is given (#1341). (#910: `rs` for the
+# `map`, as above.)
+lemma oks_length rs vs : rs~List (Result Unknown Value), vs~List Value, rs == list.map (\v -> Ok v) vs
+    ensures len rs == len vs
     proof
         match (rs, vs)
-            (_ :: rr, _ :: vr) -> if k == 0 then auto else have oks_at rr vr (k - 1)
+            (_ :: rr, _ :: vr) -> have oks_length rr vr
             _                  -> auto
 
 # As many values as terms.
@@ -7847,13 +7856,6 @@ lemma values_length low mode c m env senv ts : low~Lower, mode~Mode, c~Context, 
         match ts
             []        -> auto
             _ :: rest -> have values_length low mode c m env senv rest
-
-lemma oks_length rs vs : rs~List (Result Unknown Value), vs~List Value, rs == list.map (\v -> Ok v) vs
-    ensures len rs == len vs
-    proof
-        match (rs, vs)
-            (_ :: rr, _ :: vr) -> have oks_length rr vr
-            _                  -> auto
 
 # The `k`-th value is the value of the `k`-th term.
 lemma values_nth low mode c m env senv ts k : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
@@ -7887,8 +7889,7 @@ lemma value_instance low mode c m e s ps rargs vs t st : low~Lower, mode~Mode, c
                 have term.sort_of_var sig (s ++ ps) i
                 have list.len_append s ps
                 have list.len_append e (list.map (\v -> Ok v) vs)
-                have oks_length (list.map (\v -> Ok v) vs) vs
-                have oks_length (values low mode c m [] [] rargs) vs
+                have list.len_map (\v -> Ok v) vs
                 have values_length low mode c m [] [] rargs
                 if i < len e
                     have list.head_drop i e
@@ -7897,7 +7898,6 @@ lemma value_instance low mode c m e s ps rargs vs t st : low~Lower, mode~Mode, c
                     let k = i - len e
                     have list.drop_append_past i e (list.map (\v -> Ok v) vs)
                     have list.drop_append_past i s ps
-                    have oks_at (list.map (\v -> Ok v) vs) vs k
                     have term.sorts_nth sig [] rargs ps k
                     have values_nth low mode c m [] [] rargs k
                     match term.element k rargs
@@ -7990,6 +7990,7 @@ lemma all_lambda_free_nth ts k t : ts~List Term, k~Nat, t~Term, all_lambda_free 
             []        -> auto
             _ :: rest -> if k == 0 then auto else have all_lambda_free_nth rest (k - 1) t
 
+# `map` over an append (#910: `rs` for the `map`, as above).
 lemma oks_append rs xs ys : rs~List (Result Unknown Value), xs~List Value, ys~List Value,
                             rs == list.map (\v -> Ok v) (xs ++ ys)
     ensures rs == list.map (\v -> Ok v) xs ++ list.map (\v -> Ok v) ys
@@ -7998,6 +7999,7 @@ lemma oks_append rs xs ys : rs~List (Result Unknown Value), xs~List Value, ys~Li
             (_ :: rest, _ :: rr) -> have oks_append rr rest ys
             _                    -> auto
 
+# `map` over a reversal (#910: `rs` for the `map`, as above).
 lemma oks_map_reversed rs vs : rs~List (Result Unknown Value), vs~List Value, rs == list.map (\v -> Ok v) vs
     ensures list.map (\v -> Ok v) (list.reverse vs) == list.reverse rs
     proof
@@ -8061,7 +8063,7 @@ lemma all_known_of_oks vs : vs~List Value
             _ :: rest -> have all_known_of_oks rest
 
 # The parameters of a binder list, `Var (k - 1)` … `Var 0`, have the
-# values bound to them, in order.
+# values bound to them, in order (#910: `rs` for the `map`, as above).
 lemma params_values low mode c m rs vs e senv : low~Lower, mode~Mode, c~Context, m~Model, rs~List (Result Unknown Value),
                                                 vs~List Value, e~List (Result Unknown Value), senv~List Sort,
                                                 rs == list.map (\v -> Ok v) vs
@@ -8089,21 +8091,6 @@ lemma evals_of_sorts c m ts ss vs : c~Context, m~Model, ts~List Term, ss~List So
                         have evals_of_sorts c m rest sr vr
             ([], _)              -> have term.sorts_of_nil (term.signature c) []
             _                    -> auto
-
-lemma apply_fun_call low mode c m env senv t n args : low~Lower, mode~Mode, c~Context, m~Model,
-                                                      env~List (Result Unknown Value), senv~List Sort, t~Term, n~Nat,
-                                                      args~List Term
-    ensures apply low mode c m env senv t (Fun n) args == call low mode c m senv t n (values low mode c m env senv args)
-
-# A call, as the model gives it: its answer at its arguments' values, if
-# each has one.
-lemma call_as_given low c m senv t n rs : low~Lower, c~Context, m~Model, senv~List Sort, t~Term, n~Nat,
-                                          rs~List (Result Unknown Value)
-    ensures call low AsGiven c m senv t n rs
-        == match (all_known rs, sort_here c senv t)
-            (Ok vs, Ok s) -> given c m s (Fun n) (m.funs n vs)
-            (Err e, _)    -> Err e
-            (_, Err e)    -> Err e
 
 # Unfolding: a call of a defined function at closed arguments, where the
 # definition's equation holds at their values, equals its body with the
@@ -8162,15 +8149,11 @@ export lemma instance_meaning c m n d args vs : c~Context, m~Model, n~Nat, d~Def
                 have all_known_of_oks vs
                 have len vs == len d.params
                 have sort_here c benv lhs == Ok d.result
-                have apply_fun_call low AsGiven c m env benv lhs n ps
-                have call_as_given low c m benv lhs n (list.map (\v -> Ok v) vs)
                 have value low AsGiven c m env benv lhs == given c m d.result (Fun n) (m.funs n vs)
                 have eval_is c m call_
                 have closed c call_
                 have app_value low AsGiven c m [] [] (Fun n) args
                 have sort_here c [] call_ == Ok d.result
-                have apply_fun_call low AsGiven c m [] [] call_ n args
-                have call_as_given low c m [] call_ n (list.map (\v -> Ok v) vs)
                 have eval c m call_ == given c m d.result (Fun n) (m.funs n vs)
                 # The body at `vs` is the instance.
                 have term.sorts_reverse sig [] args ss
@@ -8218,8 +8201,6 @@ export lemma call_args c m n args w : c~Context, m~Model, n~Nat, args~List Term,
         have eval_is c m (App (Fun n) args)
         have term.sort_of_app sig [] (Fun n) args
         have app_value low AsGiven c m [] [] (Fun n) args
-        have apply_fun_call low AsGiven c m [] [] (App (Fun n) args) n args
-        have call_as_given low c m [] (App (Fun n) args) n (values low AsGiven c m [] [] args)
         match term.sorts_of sig [] args
             Ok ss ->
                 have evals_values c m args ss
