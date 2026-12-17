@@ -1,5 +1,5 @@
-# The `help:` for comparing with `None` where `is_some` isn't imported:
-# where it comes from.
+# The `help:` for comparing with `None` where neither `is_some` nor
+# `std.core` is imported: by its full name.
 module eq_none_not_imported
 
 record Handler

@@ -587,8 +587,7 @@ impl Elab {
 
     /// The `help:` for `what` (`==` or `!=`) comparing `side` (as quoted,
     /// and whether it is one term) with `None`, at a type that can't be
-    /// compared: `std.core`'s `is_none` or `is_some`, which need no `Eq`,
-    /// and the import that brings it into scope where it isn't.
+    /// compared: `std.core`'s `is_none` or `is_some`, which need no `Eq`.
     fn none_test_help(&self, what: &str, (side, atom): &(String, bool)) -> Option<String> {
         let (f, says) = if what == "`!=`" { ("is_some", "holds a value") } else { ("is_none", "holds no value") };
         let def = match self.modules.get("std.core")?.values.get(f)? {
@@ -596,14 +595,10 @@ impl Elab {
             _ => return None,
         };
         let arg = if *atom { side.clone() } else { format!("({side})") };
-        let help = |name: &str| format!("`{name} {arg}` says whether `{side}` {says}, without comparing it");
-        Some(match self.written_sym(&self.cur, f, false) {
-            // Not in scope: as it is written once imported, and the import.
-            None => format!("{}; add `import std.core ({f})`", help(f)),
-            // In scope, or another of its name is: as this module refers
-            // to it.
-            Some(_) => help(&self.named_def(def)),
-        })
+        // Named as this module refers to it, by a path that resolves
+        // there: `is_some` in scope, else through `std.core` as imported
+        // (`core.is_some`), else in full (`std.core.is_some`).
+        Some(format!("`{} {arg}` says whether `{side}` {says}, without comparing it", self.named_def(def)))
     }
 
     /// `Eq` for each of the types `d`'s comparison leaves to be decided:

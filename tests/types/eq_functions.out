@@ -10,7 +10,7 @@ error[E0263]: `!=` can't compare `Option (Nat -> Nat)`: it contains a function, 
    |
 25 |     Some f != None
    |     ^^^^^^^^^^^^^^ has type `Option (Nat -> Nat)`
-   = help: `is_some (Some f)` says whether `Some f` holds a value, without comparing it; add `import std.core (is_some)`
+   = help: `std.core.is_some (Some f)` says whether `Some f` holds a value, without comparing it
 
 error[E0263]: `==` can't compare `(Nat, Nat -> Nat)`: it contains a function, `Nat -> Nat`
   --> eq_functions.ck:28:5

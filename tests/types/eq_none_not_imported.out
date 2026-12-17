@@ -3,13 +3,13 @@ error[E0263]: `!=` can't compare `Option Handler`: it contains a function, `Int 
   |
 9 |     h != None
   |     ^^^^^^^^^ has type `Option Handler`
-  = help: `is_some h` says whether `h` holds a value, without comparing it; add `import std.core (is_some)`
+  = help: `std.core.is_some h` says whether `h` holds a value, without comparing it
 
 error[E0263]: `==` can't compare `Option Handler`: it contains a function, `Int -> Int`
   --> eq_none_not_imported.ck:12:5
    |
 12 |     h == None
    |     ^^^^^^^^^ has type `Option Handler`
-   = help: `is_none h` says whether `h` holds no value, without comparing it; add `import std.core (is_none)`
+   = help: `std.core.is_none h` says whether `h` holds no value, without comparing it
 
 eq_none_not_imported.ck: 2 errors, 0 warnings
