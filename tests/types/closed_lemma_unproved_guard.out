@@ -1,9 +1,9 @@
 error[E0450]: cannot prove that this `Nat` subtraction stays at or above zero
- --> check_runtime_error.ck:9:5
+ --> closed_lemma_unproved_guard.ck:9:5
   |
 9 |     n - 3
   |     ^^^^^ `-` on `Nat` needs the left side to be at least the right
   = note: counterexample: n = 0
   = help: check it first (`if a >= b then a - b else …`), or write `a + (-b)` for a signed result
 
-check_runtime_error.ck: 1 error, 0 warnings
+closed_lemma_unproved_guard.ck: 1 error, 0 warnings

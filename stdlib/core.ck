@@ -60,8 +60,10 @@ export transparent fn not b -> r : b~Bool, r~Bool
 # the type of what `o` holds needs no `Eq`.
 #
 # ```
-# check is_some (Some 1)
-# check not (is_some (the (Option Int) None))
+# lemma is_some_of_some
+#     ensures is_some (Some 1)
+# lemma is_some_of_none
+#     ensures not (is_some (the (Option Int) None))
 # ```
 export transparent fn is_some o -> r : o~Option a, r~Bool
     match o
@@ -72,8 +74,10 @@ export transparent fn is_some o -> r : o~Option a, r~Bool
 # needs no `Eq`.
 #
 # ```
-# check is_none (the (Option Int) None)
-# check not (is_none (Some 1))
+# lemma is_none_of_none
+#     ensures is_none (the (Option Int) None)
+# lemma is_none_of_some
+#     ensures not (is_none (Some 1))
 # ```
 export transparent fn is_none o -> r : o~Option a, r~Bool
     match o

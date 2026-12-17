@@ -1,7 +1,7 @@
 error[E0235]: this line is a computation of `Result String`, but the `do` block's monad is `Result Int`
-  --> result_error_first.ck:31:14
+  --> result_error_first.ck:34:14
    |
-31 |         x <- r
+34 |         x <- r
    |              ^ this is a `Result String Int`
 
 result_error_first.ck: 1 error, 0 warnings

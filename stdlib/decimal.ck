@@ -34,8 +34,10 @@ export fn of_int n -> d : n~Int, d~Decimal
 export fn scaled m e -> d : m~Int, e~Int, d~Decimal
     __builtin
 
-check mantissa (scaled 1250 (-3)) == 125 and exponent (scaled 1250 (-3)) == -2
-check mantissa (scaled 0 7) == 0 and exponent (scaled 0 7) == 0 and exponent (scaled (-1) 30) == 30
+lemma scaled_strips_zeros
+    ensures mantissa (scaled 1250 (-3)) == 125 and exponent (scaled 1250 (-3)) == -2
+lemma scaled_zero_and_exponent
+    ensures mantissa (scaled 0 7) == 0 and exponent (scaled 0 7) == 0 and exponent (scaled (-1) 30) == 30
 
 # `d` with exactly `places` digits after the point (and no point for 0),
 # rounded half away from zero, never with an exponent: `2.345` with 2 is
@@ -69,7 +71,8 @@ fn decimal_options os plus places -> r : os~List DecimalOption, plus~Bool, place
                 Plus     -> decimal_options rest True places
                 Places n -> decimal_options rest plus (Some n)
 
-check display (of_int (-3)) [Places 2] == "-3.00" and display (of_int 7) [Plus] == "+7"
+lemma display_places_and_sign
+    ensures display (of_int (-3)) [Places 2] == "-3.00" and display (of_int 7) [Plus] == "+7"
 
 # ── Writing numbers ──────────────────────────────────────────────────────────
 
@@ -120,10 +123,14 @@ fn digit d -> s : d~Nat, d < 10, s~String, len s.bytes == 1, s.bytes[0] == '0' +
     else
         if d == 5 then "5" else if d == 6 then "6" else if d == 7 then "7" else if d == 8 then "8" else "9"
 
-check places 5 3 == "005" and places 1234 4 == "1234" and places 0 2 == "00"
-check render (scaled 125 (-1)) == "12.5" and render (scaled (-1) (-3)) == "-0.001" and render (scaled 1 30) == "1e30"
-check render (scaled 1 21) == "1000000000000000000000" and render (scaled 1 (-7)) == "0.0000001" and render (scaled 1 (-8)) == "1e-8"
-check render (scaled 0 5) == "0" and render (scaled (-15) (-10)) == "-15e-10"
+lemma places_pads_zeros
+    ensures places 5 3 == "005" and places 1234 4 == "1234" and places 0 2 == "00"
+lemma render_point_or_exponent
+    ensures render (scaled 125 (-1)) == "12.5" and render (scaled (-1) (-3)) == "-0.001" and render (scaled 1 30) == "1e30"
+lemma render_exponent_threshold
+    ensures render (scaled 1 21) == "1000000000000000000000" and render (scaled 1 (-7)) == "0.0000001" and render (scaled 1 (-8)) == "1e-8"
+lemma render_zero_and_negative
+    ensures render (scaled 0 5) == "0" and render (scaled (-15) (-10)) == "-15e-10"
 
 # ── Reading numbers ──────────────────────────────────────────────────────────
 

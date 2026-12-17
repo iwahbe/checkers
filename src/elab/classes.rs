@@ -1293,7 +1293,7 @@ fn parse_text(text: &str) -> Option<(Expr, usize)> {
             return None;
         }
         match m.decls.into_iter().next().map(|d| d.kind) {
-            Some(DeclKind::Check { expr }) => Some(expr),
+            Some(DeclKind::Lemma { ensures, .. }) => Some(ensures),
             Some(DeclKind::Fn { mut constraints, .. }) => match constraints.pop() {
                 Some(Constraint::Typed { ty, .. }) if constraints.is_empty() => Some(ty),
                 _ => None,
@@ -1301,9 +1301,9 @@ fn parse_text(text: &str) -> Option<(Expr, usize)> {
             _ => None,
         }
     };
-    const CHECK: &str = "module m\ncheck ";
+    const EXPR: &str = "module m\nlemma l\n    ensures ";
     const TYPE: &str = "module m\nfn f x : x~";
-    parsed(CHECK, "\n").map(|e| (e, CHECK.len())).or_else(|| parsed(TYPE, "\n    x\n").map(|e| (e, TYPE.len())))
+    parsed(EXPR, "\n").map(|e| (e, EXPR.len())).or_else(|| parsed(TYPE, "\n    x\n").map(|e| (e, TYPE.len())))
 }
 
 /// Told of a name an expression binds, or a use of one, and where it is.
@@ -1887,7 +1887,7 @@ impl Elab {
                 | DeclKind::Lemma { name, .. }
                 | DeclKind::Const { name, .. }
                 | DeclKind::Class { name, .. } => vec![(name.name.clone(), false)],
-                DeclKind::Check { .. } | DeclKind::Instance { .. } => vec![],
+                DeclKind::Instance { .. } => vec![],
             })
             .collect();
         for d in &m.decls {

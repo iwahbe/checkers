@@ -1,0 +1,8 @@
+warning[W026]: this proof is never used: lemma `doubles_two` is decided by running it
+  --> closed_lemma_proof.ck:11:9
+   |
+11 |         auto
+   |         ^^^^ never used
+   = help: remove the proof
+
+closed_lemma_proof.ck: 0 errors, 1 warning

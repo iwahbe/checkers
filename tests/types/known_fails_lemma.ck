@@ -1,4 +1,4 @@
-module known_fails_check
+module known_fails_lemma
 
 # A known value whose computation fails when compiling, in a program that
 # relies on an `admit` (SPEC §8.9): `ckc check` reports the error at the

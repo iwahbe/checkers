@@ -82,7 +82,7 @@ pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(Strin
             DeclKind::Record { name, .. } => {
                 names.insert(&name.name, k);
             }
-            DeclKind::Check { .. } | DeclKind::Class { .. } | DeclKind::Instance { .. } => {}
+            DeclKind::Class { .. } | DeclKind::Instance { .. } => {}
         }
     }
     // `C.f`: a class's function or lemma, by its class's name (#268).
@@ -180,7 +180,7 @@ pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(Strin
                 head.constraints(constraints, &bound);
                 need(Node::Head(k), &head, false);
             }
-            DeclKind::Check { .. } | DeclKind::Class { .. } | DeclKind::Instance { .. } => {}
+            DeclKind::Class { .. } | DeclKind::Instance { .. } => {}
         }
     }
     // A function or lemma may use an instance (#615), except a builtin,
@@ -273,10 +273,7 @@ pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(Strin
 
     // Nodes, in file order (so independent declarations keep it).
     let mut nodes = Vec::new();
-    for (k, d) in m.decls.iter().enumerate() {
-        if matches!(d.kind, DeclKind::Check { .. }) {
-            continue;
-        }
+    for k in 0..m.decls.len() {
         nodes.push(Node::Head(k));
         if has_body(k) {
             nodes.push(Node::Body(k));

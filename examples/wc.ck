@@ -121,9 +121,15 @@ test counts_a_file fs text -> r : fs~Fs, text~Bytes, r~Io (ok~Bool, ok)
             Ok c  -> pure (c == count text)
             Err _ -> pure False
 
-check count b"hello world\nbye\n" == Counts 2 3 16
-check count b"" == Counts 0 0 0
-check render (Counts 1 2 3) b"f.txt" == b"1 2 3 f.txt\n"
-check ends_in_word b"ab" False
-check not (ends_in_word b"ab " True)
-check ends_in_word b"" True
+lemma count_sample_text
+    ensures count b"hello world\nbye\n" == Counts 2 3 16
+lemma count_empty_input
+    ensures count b"" == Counts 0 0 0
+lemma render_report_line
+    ensures render (Counts 1 2 3) b"f.txt" == b"1 2 3 f.txt\n"
+lemma ends_inside_word
+    ensures ends_in_word b"ab" False
+lemma ends_after_space
+    ensures not (ends_in_word b"ab " True)
+lemma empty_block_keeps_state
+    ensures ends_in_word b"" True

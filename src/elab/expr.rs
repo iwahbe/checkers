@@ -1050,10 +1050,10 @@ impl Elab {
     /// definition (§5.3). A function body's references are calls, which
     /// termination checks (`termination_verdict`); every other reference
     /// to one, wherever it is (a signature, a type, a proof, a `have`, an
-    /// erased argument, a constant's value, a `check`), is E0302 here.
+    /// erased argument, a constant's value), is E0302 here.
     fn note_reference(&mut self, d: DefId, span: Span) {
         let logic = self.in_spec > 0 || self.in_proof > 0 || self.in_erased > 0 || self.in_have > 0;
-        if !logic && !self.in_check && self.cur_fn.is_some() {
+        if !logic && self.cur_fn.is_some() {
             self.note_call(d, span);
             return;
         }
@@ -1062,9 +1062,7 @@ impl Elab {
             return;
         }
         let name = self.named_def(d);
-        let (what, help) = if self.in_check {
-            ("a `check` cannot call it", "a `check` runs while compiling, so it may call only functions that terminate")
-        } else if logic {
+        let (what, help) = if logic {
             ("it cannot be used in a type or proof", "types and proofs may use only functions that terminate")
         } else {
             ("a constant's value cannot use it", "a constant's value is computed while compiling, so it may use only functions that terminate")
@@ -3582,9 +3580,6 @@ impl Elab {
                         lit: None,
                         site: site.clone(),
                     });
-                }
-                if op == Op::EqEq {
-                    self.last_eq_ty = Some(lty.clone());
                 }
                 if matches!(op, Op::EqEq | Op::Ne) {
                     self.observe(operands, lty.clone());

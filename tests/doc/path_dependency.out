@@ -2,7 +2,7 @@ $ ckc doc tests/doc/path_dependency/main.ck
 -- stdout
 {"kind":"module","name":"main","doc":"Uses a path dependency.","public":true}
 {"kind":"import","module":"geometry.circle","as":"circle","names":["diameter"],"reexport":null}
-{"kind":"decl","what":"fn","name":"four","line":12,"signature":"export fn four -> n : n~Nat","doc":"Twice two.\n\n```\n#! import geometry.circle (diameter)\ncheck main.four == diameter 2\n```","items":[]}
+{"kind":"decl","what":"fn","name":"four","line":13,"signature":"export fn four -> n : n~Nat","doc":"Twice two.\n\n```\n#! import geometry.circle (diameter)\nlemma four_is_diameter\n    ensures main.four == diameter 2\n```","items":[]}
 -- stderr
 -- exit 0
 $ checkers doc . -o OUT  (in tests/doc/path_dependency)
@@ -33,7 +33,8 @@ $ checkers doc . -o OUT  (in tests/doc/path_dependency)
 <h1 id="package-uses_path">Package <code>uses_path</code></h1>
 <p>A package with a path dependency: its code blocks may import the
 dependency's modules, and its own modules that do.</p>
-<pre><code class="language-checkers"><span class="kw">check</span> main.four == <span class="nu">4</span>
+<pre><code class="language-checkers"><span class="kw">lemma</span> dependency_constant
+    <span class="kw">ensures</span> main.four == <span class="nu">4</span>
 </code></pre>
 <h2 id="modules">Modules</h2>
 <table>
@@ -56,7 +57,8 @@ A package with a path dependency: its code blocks may import the
 dependency's modules, and its own modules that do.
 
 ```
-check main.four == 4
+lemma dependency_constant
+    ensures main.four == 4
 ```
 
 ## Modules
@@ -91,7 +93,8 @@ check main.four == 4
 <pre><code class="language-checkers"><span class="kw">fn</span> four -&gt; n : n~<span class="ty">Nat</span>
 </code></pre>
 <p>Twice two.</p>
-<pre><code class="language-checkers"><span class="kw">check</span> main.four == diameter <span class="nu">2</span>
+<pre><code class="language-checkers"><span class="kw">lemma</span> four_is_diameter
+    <span class="kw">ensures</span> main.four == diameter <span class="nu">2</span>
 </code></pre>
 </main>
 </div>
@@ -112,6 +115,7 @@ fn four -> n : n~Nat
 Twice two.
 
 ```
-check main.four == diameter 2
+lemma four_is_diameter
+    ensures main.four == diameter 2
 ```
 

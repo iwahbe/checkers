@@ -47,7 +47,6 @@ impl Persist for Elab {
             operand_types,
             fn_meta,
             cur_fn,
-            in_check,
             calls,
             ghost_dict_uses,
             def_refs,
@@ -126,10 +125,8 @@ impl Persist for Elab {
             guessed,
             ends_everywhere,
             saturated_heads,
-            checks,
+            closed_lemmas,
             tests,
-            check_eq_tys,
-            last_eq_ty,
             resource_vars,
             local_spans,
             binder_spans,
@@ -266,7 +263,6 @@ impl Persist for Elab {
         operand_types.put(w);
         fn_meta.put(w);
         cur_fn.put(w);
-        in_check.put(w);
         calls.put(w);
         ghost_dict_uses.put(w);
         def_refs.put(w);
@@ -344,10 +340,8 @@ impl Persist for Elab {
         guessed.put(w);
         ends_everywhere.put(w);
         saturated_heads.put(w);
-        checks.put(w);
+        closed_lemmas.put(w);
         tests.put(w);
-        check_eq_tys.put(w);
-        last_eq_ty.put(w);
         resource_vars.put(w);
         local_spans.put(w);
         binder_spans.values().cloned().collect::<Vec<(Name, Span)>>().put(w);
@@ -491,7 +485,6 @@ impl Persist for Elab {
         e.operand_types = Persist::get(r)?;
         e.fn_meta = Persist::get(r)?;
         e.cur_fn = Persist::get(r)?;
-        e.in_check = Persist::get(r)?;
         e.calls = Persist::get(r)?;
         e.ghost_dict_uses = Persist::get(r)?;
         e.def_refs = Persist::get(r)?;
@@ -569,10 +562,8 @@ impl Persist for Elab {
         e.guessed = Persist::get(r)?;
         e.ends_everywhere = Persist::get(r)?;
         e.saturated_heads = Persist::get(r)?;
-        e.checks = Persist::get(r)?;
+        e.closed_lemmas = Persist::get(r)?;
         e.tests = Persist::get(r)?;
-        e.check_eq_tys = Persist::get(r)?;
-        e.last_eq_ty = Persist::get(r)?;
         e.resource_vars = Persist::get(r)?;
         e.local_spans = Persist::get(r)?;
         e.binder_spans = Vec::<(Name, Span)>::get(r)?.into_iter().map(|(n, s)| (Rc::as_ptr(&n) as *const u8 as usize, (n, s))).collect();
@@ -699,6 +690,7 @@ persist_struct!(ModuleInfo {
     broken
 });
 persist_struct!(FnMeta { name, span, partial, decreasing, is_fn, member, params, n_implicit, inner, builtin, result });
+persist_struct!(ClosedLemma { module, span, def, pres, tm, sides });
 persist_struct!(CallRec { caller, callee, args, same, span, conds, through });
 persist_struct!(ElemSub { p, cond });
 persist_struct!(ElemPromise { k, j, pred, c, s });

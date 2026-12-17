@@ -1,4 +1,4 @@
-//! Compile-time evaluation as native code (#555, §14): `check` declarations
+//! Compile-time evaluation as native code (#555, §14): closed lemmas
 //! (#532) and the values staging computes (§8.9).
 //!
 //! One in-memory module per program: each closed term becomes a function
@@ -30,7 +30,7 @@ pub struct Evaluator<'g> {
 }
 
 impl<'g> Evaluator<'g> {
-    /// An evaluator for closed terms: `check`s, staging, and the values the
+    /// An evaluator for closed terms: closed lemmas, staging, and the values the
     /// type checker knows at compile time (§8.9).
     pub fn new(g: &'g Globals) -> Evaluator<'g> {
         let module = super::jit_module();
@@ -132,7 +132,7 @@ impl<'g> Evaluator<'g> {
     }
 
     /// In the derived form `debug` has (#126), whatever a type's own
-    /// `Debug` says: what a failed `check` shows.
+    /// `Debug` says: what a false closed lemma shows.
     pub fn show(&mut self, v: W) -> String {
         // A field's type computed from earlier fields is the program's code.
         self.shows_values();
@@ -237,7 +237,7 @@ impl<'g> Evaluator<'g> {
                 }
             }
             // A string as a string literal, as a `Char` is written `c'a'`:
-            // a failed `check` may be in a module that doesn't load
+            // a false closed lemma may be in a module that doesn't load
             // `std.string`, whose `Debug String` writes it the same way.
             Tm::TyConApp(id, _) if Some(*id) == g.well_known.string && w::is_ptr(v) && w::kind(v) == w::K_BYTES => {
                 out.push_str(&string_literal(w::str_of(v)))
@@ -834,7 +834,7 @@ mod tests {
     use std::sync::{Arc, Barrier};
 
     /// A thread that makes the evaluator for program `src`, reaches `made`,
-    /// then at `go` evaluates the program's own `check`s: the ones false.
+    /// then at `go` runs the program's own closed lemmas: the ones false.
     fn checks_of(src: &'static str, made: Arc<Barrier>, go: Arc<Barrier>) -> std::thread::JoinHandle<Vec<String>> {
         std::thread::Builder::new()
             .stack_size(1 << 30)
@@ -846,10 +846,10 @@ mod tests {
                 made.wait();
                 go.wait();
                 let mut out = Vec::new();
-                for (_, span, t) in e.checks.iter().filter(|(m, _, _)| *m == user) {
-                    let v = ev.eval(t).unwrap();
+                for l in e.closed_lemmas.iter().filter(|l| l.module == user) {
+                    let v = ev.eval(&crate::core::zonk_metas(&e.g, 0, &l.tm)).unwrap();
                     if ev.is_false(v) {
-                        out.push(format!("{user}: the check at {}..{} is false", span.start, span.end));
+                        out.push(format!("{user}: the lemma at {}..{} is false", l.span.start, l.span.end));
                     }
                     ev.release(v);
                 }
@@ -864,8 +864,8 @@ mod tests {
     /// constructors and `Debug` instances.
     #[test]
     fn each_program_evaluates_with_its_own_descriptor() {
-        const A: &str = "module a\n\nimport std.string (debug)\n\nrecord Apple\n    n~Int\n\ncheck debug (Apple 1) == \"Apple 1\"\n\ncheck debug \"ab\" == \"\\\"ab\\\"\"\n";
-        const B: &str = "module b\n\nimport std.string (debug)\n\nrecord Berry\n    n~Int\n\nrecord Cherry\n    n~Int\n\ncheck debug (Berry 1) == \"Berry 1\" and debug (Cherry 2) == \"Cherry 2\"\n\ncheck debug \"ab\" == \"\\\"ab\\\"\"\n";
+        const A: &str = "module a\n\nimport std.string (debug)\n\nrecord Apple\n    n~Int\n\nlemma debug_apple\n    ensures debug (Apple 1) == \"Apple 1\"\n\nlemma debug_string\n    ensures debug \"ab\" == \"\\\"ab\\\"\"\n";
+        const B: &str = "module b\n\nimport std.string (debug)\n\nrecord Berry\n    n~Int\n\nrecord Cherry\n    n~Int\n\nlemma debug_records\n    ensures debug (Berry 1) == \"Berry 1\" and debug (Cherry 2) == \"Cherry 2\"\n\nlemma debug_string\n    ensures debug \"ab\" == \"\\\"ab\\\"\"\n";
         let (a_made, b_made, go) = (Arc::new(Barrier::new(2)), Arc::new(Barrier::new(2)), Arc::new(Barrier::new(2)));
         // `a` makes its evaluator, then `b` its own, then both evaluate.
         let a = checks_of(A, a_made.clone(), go.clone());

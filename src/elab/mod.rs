@@ -8,6 +8,7 @@
 mod classes;
 pub use classes::shown_fn;
 pub(crate) use classes::subst_text;
+mod closed;
 mod cowns;
 mod effects;
 pub mod complete;
@@ -217,6 +218,24 @@ impl FnMeta {
     pub fn n_binders(&self) -> usize {
         self.n_implicit + self.inner.len() + self.params.len()
     }
+}
+
+/// A closed lemma whose statement can run (§7.2): decided by running it,
+/// never by the prover.
+#[derive(Clone, Debug)]
+pub struct ClosedLemma {
+    pub module: String,
+    /// Its `ensures`, where what running it finds is reported.
+    pub span: Span,
+    pub def: DefId,
+    /// Its preconditions, in order: closed `Bool` terms run before `tm`.
+    pub pres: Vec<Tm>,
+    /// Its statement: its `let`s around its `ensures`, a closed `Bool` term.
+    pub tm: Tm,
+    /// Where its `ensures` is an `==`: its sides, each under its `let`s,
+    /// and the type compared at, so a false one shows them as values of it
+    /// (a `Char` as `c'a'`).
+    pub sides: Option<(Tm, Tm, Tm)>,
 }
 
 #[derive(Clone, Debug)]
@@ -1240,8 +1259,6 @@ pub struct Elab {
     pub operand_types: Option<(Val, Val)>,
     pub fn_meta: HashMap<DefId, FnMeta>,
     pub cur_fn: Option<DefId>,
-    /// Elaborating a `check` (§5.3: it may not call `partial` code).
-    pub in_check: bool,
     pub calls: Vec<CallRec>,
     /// A use of an instance's dictionary of this module in a proof or a
     /// type, by where it is (its caller and span): the definition used
@@ -1456,16 +1473,11 @@ pub struct Elab {
     /// Heads of saturated calls (recursion through a partial application
     /// can't have its measure checked, E0303).
     pub saturated_heads: HashSet<Span>,
-    /// `check` declarations: module, span, elaborated `Bool` term (#532).
-    pub checks: Vec<(String, Span, Tm)>,
+    /// Closed lemmas whose statements run (§7.2): decided by running them.
+    pub closed_lemmas: Vec<ClosedLemma>,
     /// `test` declarations (§17): module, definition and where its name
     /// is, in order. A test has no name in scope: no code refers to one.
     pub tests: Vec<(String, DefId, Span)>,
-    /// For a `check` that is an `==`: the type of its sides, so a false one
-    /// can show them as values of that type (a `Char` as `c'a'`).
-    pub check_eq_tys: HashMap<Span, Tm>,
-    /// The operand type of the `==` elaborated last (for `check_eq_tys`).
-    pub last_eq_ty: Option<Val>,
     /// Variables that are linear because of their type (#533): (function, name) → (span, type).
     pub resource_vars: HashMap<(DefId, String), (Span, String)>,
     /// Where each named local of a function is bound, for usage messages
@@ -1814,7 +1826,6 @@ impl Elab {
             operand_types: None,
             fn_meta: HashMap::new(),
             cur_fn: None,
-            in_check: false,
             calls: Vec::new(),
             ghost_dict_uses: HashMap::new(),
             def_refs: HashMap::new(),
@@ -1846,10 +1857,8 @@ impl Elab {
             redefined: HashSet::new(),
             decl_sig: HashMap::new(),
             def_class: HashMap::new(),
-            checks: Vec::new(),
+            closed_lemmas: Vec::new(),
             tests: Vec::new(),
-            check_eq_tys: HashMap::new(),
-            last_eq_ty: None,
             specs: HashMap::new(),
             transparent: HashSet::new(),
             con_invs: HashMap::new(),
@@ -2048,6 +2057,15 @@ impl Elab {
     /// more modules, a dependency recorded, a module begun or finished.
     pub fn deps_version(&self) -> (usize, usize) {
         (self.modules.len(), self.deps_changes)
+    }
+
+    /// Take back the diagnostics reported since there were `len`, as if
+    /// they had never been: a later one like them is reported.
+    pub fn forget_diags(&mut self, len: usize) {
+        for (m, d) in self.diags.split_off(len) {
+            let (start, end) = if d.code == "E0204" { (0, 0) } else { (d.span.start, d.span.end) };
+            self.seen.remove(&(m, start, end, d.message));
+        }
     }
 
     pub fn err(&mut self, d: Diagnostic) {
@@ -5188,12 +5206,12 @@ pub fn with_testing<T>(f: impl FnOnce() -> T) -> T {
 
 impl Elab {
     /// Check as far as possible past errors (#599): set aside the obligations
-    /// and `check`s of declarations with errors, and those that mention a
+    /// and closed lemmas of declarations with errors, and those that mention a
     /// definition or type with errors (or one that uses such, transitively).
     /// `extra` adds errors not in `diags`: the checked file's syntax errors.
     /// Where none is reported, code with a type error anyway (an error term,
     /// `Tm::Error`) is a checkers bug: it is set aside the same way, never
-    /// run, and each definition or `check` holding it is returned as an
+    /// run, and each definition or closed lemma holding it is returned as an
     /// internal error, by module, so that the program isn't run either.
     pub fn set_aside_broken(&mut self, extra: &[(String, Span)]) -> Vec<(String, Diagnostic)> {
         let mut errs: Vec<(String, Span)> =
@@ -5212,9 +5230,9 @@ impl Elab {
                     unreported.push((info.module.to_string(), bug(&format!("`{}`", self.named_def(DefId(k as u32))), at.unwrap_or_default())));
                 }
             }
-            for (m, at, t) in &self.checks {
-                if has_error(t) {
-                    unreported.push((m.clone(), bug("this `check`", *at)));
+            for c in &self.closed_lemmas {
+                if has_error(&c.tm) || c.pres.iter().any(has_error) {
+                    unreported.push((c.module.clone(), bug(&format!("lemma `{}`", self.named_def(c.def)), c.span)));
                 }
             }
             if unreported.is_empty() {
@@ -5241,7 +5259,7 @@ impl Elab {
             }
         }
         // Close over uses: a definition whose type or body mentions a broken
-        // one is broken too (for `check`s, which run it, and proofs, which
+        // one is broken too (for closed lemmas, which run it, and proofs, which
         // may unfold it).
         loop {
             let before = defs.len() + tys.len();
@@ -5262,7 +5280,7 @@ impl Elab {
         }
         let inside = |m: &str, at: Span| spans.get(m).is_some_and(|v| v.iter().any(|d| d.start <= at.start && at.start < d.end));
         let g = &self.g;
-        self.checks.retain(|(m, at, t)| !inside(m, *at) && !touches(t, g, &defs, &tys));
+        self.closed_lemmas.retain(|c| !inside(&c.module, c.span) && !defs.contains(&c.def) && !touches(&c.tm, g, &defs, &tys) && !c.pres.iter().any(|t| touches(t, g, &defs, &tys)));
         self.obligations.retain(|o| {
             if inside(&o.module, o.span) {
                 return false;

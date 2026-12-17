@@ -9,5 +9,7 @@ fn fib x -> n : x~Nat
 fn first x y -> r : x~a, y~a
     x
 
-check fib 6 == 13
-check first 1 2 == 1
+lemma fib_of_six
+    ensures fib 6 == 13
+lemma first_of_two
+    ensures first 1 2 == 1

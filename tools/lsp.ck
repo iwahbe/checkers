@@ -2,7 +2,7 @@
 # speaks LSP over standard input and output and runs `ckc check --json` on
 # every change, with the open documents as an overlay; a newer change of the
 # same document kills its check in progress. Diagnostics are published after
-# each of the check's phases (types, `check`s, proofs); hover, go to
+# each of the check's phases (types, closed lemmas, proofs); hover, go to
 # definition, references, highlighting and the outline come from the index
 # of the document's latest check, waiting for it if needed (#622).
 

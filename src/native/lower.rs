@@ -740,7 +740,7 @@ pub struct LamSource {
     pub captured: Vec<usize>,
 }
 
-/// Code with no definition (a `check`, a value staging computes).
+/// Code with no definition (a closed lemma, a value staging computes).
 pub const NO_OWNER: u32 = u32::MAX;
 
 /// Adds to a `Program`.

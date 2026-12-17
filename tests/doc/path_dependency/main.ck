@@ -7,7 +7,8 @@ import geometry.circle (diameter)
 #
 # ```
 # #! import geometry.circle (diameter)
-# check main.four == diameter 2
+# lemma four_is_diameter
+#     ensures main.four == diameter 2
 # ```
 export fn four -> n : n~Nat
     diameter 2

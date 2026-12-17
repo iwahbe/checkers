@@ -1,15 +1,15 @@
-error[E0261]: this `check` stopped with a runtime error
-  --> stack_overflow.ck:10:7
+error[E0261]: lemma `deep_overflows_stack` stopped with a runtime error
+  --> stack_overflow.ck:11:13
    |
-10 | check deep 100000000 == 0
-   |       ^^^^^^^^^^^^^^^^^^^ evaluating this failed
+11 |     ensures deep 100000000 == 0
+   |             ^^^^^^^^^^^^^^^^^^^ evaluating this failed
    = note: runtime error: stack overflow
 
-error[E0260]: this `check` is false
-  --> stack_overflow.ck:11:7
+error[E0260]: lemma `deep_runs_after_overflow` is false
+  --> stack_overflow.ck:13:13
    |
-11 | check deep 3 == 1
-   |       ^^^^^^^^^^^ evaluates to `False`
+13 |     ensures deep 3 == 1
+   |             ^^^^^^^^^^^ evaluates to `False`
    = note: left side:  `0`
    = note: right side: `1`
 

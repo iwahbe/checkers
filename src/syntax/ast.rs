@@ -197,9 +197,6 @@ pub enum DeclKind {
         name: Ident,
         value: Expr,
     },
-    Check {
-        expr: Expr,
-    },
     /// `class Ord a` and what each instance must supply (#615); a class may
     /// take several type parameters (`class Hole s h`, #145).
     Class {
@@ -467,7 +464,6 @@ mod kept {
         Alias { name, params, constraints },
         Lemma { name, params, constraints, decreasing, lets, ensures, proof },
         Const { name, value },
-        Check { expr },
         Class { name, params, context, members },
         Instance { class, tys, context, members }
     });

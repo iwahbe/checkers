@@ -3,7 +3,7 @@
 //!
 //! Every resolved name is a reference from the declaration it is written
 //! in (found by its span) to what it names. Marking from the roots (`main`
-//! and every export; every `check`, lemma, test and instance) over those
+//! and every export; every lemma, test and instance) over those
 //! references finds what is used, mutual recursion that nothing else
 //! reaches included.
 
@@ -40,7 +40,7 @@ pub struct Entry {
     pub span: Span,
     /// Its name and where it is written.
     pub name: Option<(String, Span)>,
-    /// `function`, `lemma`, `constant`, `enum`, `record`, `type`, `class`, `check` or `test`.
+    /// `function`, `lemma`, `constant`, `enum`, `record`, `type`, `class`, `instance` or `test`.
     pub what: &'static str,
     pub sym: Option<Sym>,
     pub export: bool,
@@ -117,7 +117,7 @@ impl Elab {
                 (DeclKind::Enum { .. }, _) => "enum",
                 (DeclKind::Record { .. }, _) => "record",
                 (DeclKind::Alias { .. }, _) => "type",
-                _ => "check",
+                _ => "instance",
             };
             let name = super::decls::decl_name(d).map(|n| (n.name.clone(), n.span));
             // An `internal` declaration is no root (§6 rule 10, §9.7).
@@ -174,7 +174,7 @@ impl Elab {
                     Some(t) => Owner::Node(Target::Ty(*t)),
                     None => Owner::Root,
                 },
-                (_, _) if matches!(e.what, "lemma" | "check" | "test") => Owner::Root,
+                (_, _) if matches!(e.what, "lemma" | "instance" | "test") => Owner::Root,
                 (_, Some(Sym::Def(d))) => Owner::Node(Target::Def(d)),
                 (_, Some(Sym::Ty(t))) => Owner::Node(Target::Ty(t)),
                 _ => Owner::Root,
@@ -207,8 +207,8 @@ impl Elab {
                 edges.entry(owner_at(&r.module, r.span)).or_default().push((r.target, r.kind));
             }
         }
-        // Roots: `main` and every export; and everything `check`s,
-        // lemmas and instances name.
+        // Roots: `main` and every export; and everything lemmas and
+        // instances name.
         let mut live: HashSet<Target> = HashSet::new();
         let mut built: HashSet<ConId> = HashSet::new();
         let mut read: HashSet<(ConId, Rc<str>)> = HashSet::new();
@@ -329,7 +329,7 @@ impl Elab {
         for m in own {
             let text = self.sources.get(m).map(|f| f.text.as_str()).unwrap_or("");
             for e in self.decl_table.get(m).map(|v| v.as_slice()).unwrap_or(&[]) {
-                if !matches!(e.origin, Origin::Written | Origin::ClassRecord) || matches!(e.what, "lemma" | "check" | "test") {
+                if !matches!(e.origin, Origin::Written | Origin::ClassRecord) || matches!(e.what, "lemma" | "instance" | "test") {
                     continue;
                 }
                 let (Some((name, at)), Owner::Node(t)) = (&e.name, node_of(e)) else { continue };

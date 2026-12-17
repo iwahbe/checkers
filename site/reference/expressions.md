@@ -86,10 +86,14 @@ import std.collection.list
 fn inc x -> y : x~Int, y~Int
     x + 1
 
-check (inc . inc) 0 == 2
-check list.map (* 2) [1, 2, 3] == [2, 4, 6]
-check (len $ list.reverse [1, 2]) == 2
-check (10 - 3) * 2 == 14
+lemma composed_increment
+    ensures (inc . inc) 0 == 2
+lemma right_section_doubles
+    ensures list.map (* 2) [1, 2, 3] == [2, 4, 6]
+lemma dollar_applies_len
+    ensures (len $ list.reverse [1, 2]) == 2
+lemma parentheses_group_first
+    ensures (10 - 3) * 2 == 14
 ```
 
 ## `if`
@@ -133,8 +137,10 @@ A lambda is a function value. Its parameters are patterns, so `\(k, v) -> v` tak
 ```checkers
 import std.collection.list
 
-check list.map (\x -> x * x) [1, 2, 3] == [1, 4, 9]
-check list.map (\(k, v) -> k + v) [(1, 2), (3, 4)] == [3, 7]
+lemma lambda_squares
+    ensures list.map (\x -> x * x) [1, 2, 3] == [1, 4, 9]
+lemma lambda_takes_pair_apart
+    ensures list.map (\(k, v) -> k + v) [(1, 2), (3, 4)] == [3, 7]
 ```
 
 A lambda may use the locals around it. Its body extends as far right as possible, and an argument must be an atom (a name, a literal, something in brackets), so a lambda passed to a function is parenthesized, `f (\x -> e)`, or follows `$`, `f $ \x -> e`. A lambda whose body is an indented block is written outside brackets, after `$` or `=`: `let f = \x ->` or `list.map f $ \x ->`, followed by the block.
@@ -170,8 +176,10 @@ fn parse_two a b -> r : a~U8, b~U8, r~Result String Nat
         y <- parse_digit b
         pure (x * 10 + y)
 
-check parse_two '4' '2' == Ok 42
-check parse_two '4' 'x' == Err "not a digit"
+lemma parse_two_digits
+    ensures parse_two '4' '2' == Ok 42
+lemma parse_two_stops_at_err
+    ensures parse_two '4' 'x' == Err "not a digit"
 ```
 
 A resource (an open file, [Actions and capabilities](effects.md#resources)) may be bound by one line and used by a later one only in a `do` block of `Io`, whose lines run the rest of the block exactly once; a `Result e` or `Option` block may stop before the resource is used (E0401).
@@ -236,8 +244,10 @@ instance Hole Page String
     fn hole p x os
         Page ((if contains os Raw then x else html.escape x) :: p.parts)
 
-check page"<p>{"a<b"}</p>{"<br>" | Raw}" == "<p>a&lt;b</p><br>"
-check page"<li>{}</li>" "x" == "<li>x</li>"
+lemma page_escapes_unless_raw
+    ensures page"<p>{"a<b"}</p>{"<br>" | Raw}" == "<p>a&lt;b</p><br>"
+lemma page_hole_parameter
+    ensures page"<li>{}</li>" "x" == "<li>x</li>"
 ```
 
 ```checkers,compile_fail,E0284

@@ -11,19 +11,25 @@ import std.collection.list
 fn total xs -> r : xs~List Int, r~Int
     list.foldl (\acc x -> acc + x) 0 xs
 
-check total [1, 2, 3] == 6
-check total [] == 0
+lemma total_adds
+    ensures total [1, 2, 3] == 6
+lemma total_empty
+    ensures total [] == 0
 
 # Characters, left to right.
 fn digit n c -> r : n~Int, c~Char, r~Int
     n * 10 + c - c'0'
 
-check list.foldl digit 0 "4096" == 4096
-check list.foldl (\acc c -> c :: acc) [] "abc" == [c'c', c'b', c'a']
+lemma foldl_string_digits
+    ensures list.foldl digit 0 "4096" == 4096
+lemma foldl_string_reverses
+    ensures list.foldl (\acc c -> c :: acc) [] "abc" == [c'c', c'b', c'a']
 
 # Arrays and bytes.
-check list.foldl (\acc x -> acc * x) 1 (array.from [2, 3, 7]) == 42
-check list.foldl (\acc b -> acc + b) 0 b"\x01\x02\x03" == 6
+lemma foldl_array_product
+    ensures list.foldl (\acc x -> acc * x) 1 (array.from [2, 3, 7]) == 42
+lemma foldl_bytes_sum
+    ensures list.foldl (\acc b -> acc + b) 0 b"\x01\x02\x03" == 6
 
 # A program's own sequence: the numbers from `from` down to 1.
 export record Countdown
@@ -34,7 +40,8 @@ instance Seq Countdown
     fn uncons c
         if c.from == 0 then None else Some (c.from, Countdown (c.from - 1))
 
-check list.foldl (\acc x -> x :: acc) [] (Countdown 3) == [1, 2, 3]
+lemma foldl_own_seq
+    ensures list.foldl (\acc x -> x :: acc) [] (Countdown 3) == [1, 2, 3]
 
 # Its value on `[]` and on `x :: rest`, at a list and at any `Seq`.
 lemma on_nil f init : f~(Int -> Int -> Int), init~Int

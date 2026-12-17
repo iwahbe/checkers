@@ -44,8 +44,10 @@ fn deeper x -> r : Bundle s, x~s, r~List (Bundle.Item s)
         []     -> []
         p :: _ -> part_items p
 
-check part_items [1, 2] == [1, 2]
-check deeper (Pair [3] [4]) == [3]
+lemma part_items_of_list
+    ensures part_items [1, 2] == [1, 2]
+lemma deeper_through_pair
+    ensures deeper (Pair [3] [4]) == [3]
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do

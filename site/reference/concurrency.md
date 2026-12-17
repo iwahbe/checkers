@@ -160,7 +160,8 @@ fn fib n -> r : n~Nat, r~Nat
 fn both -> r : r~(Nat, Nat)
     par (fib 20, fib 21)
 
-check both == (6765, 10946)
+lemma par_fib_pair
+    ensures both == (6765, 10946)
 ```
 
 ## Ending the program

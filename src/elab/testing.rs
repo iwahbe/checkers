@@ -107,7 +107,7 @@ impl Elab {
                 if inside.is_some() {
                     return Some((d, inside));
                 }
-                if self.alias_preds.get(&d).into_iter().flatten().any(|p| !Self::runs(&p.tm)) {
+                if self.alias_preds.get(&d).into_iter().flatten().any(|p| !Self::forall_free(&p.tm)) {
                     return Some((d, None));
                 }
             }
@@ -149,7 +149,7 @@ impl Elab {
 
     /// Whether `t` is a refinement predicate that can run on a value:
     /// no `forall` (§9.9).
-    pub fn runs(t: &Tm) -> bool {
+    pub fn forall_free(t: &Tm) -> bool {
         let mut todo = vec![t.clone()];
         while let Some(t) = todo.pop() {
             if let Tm::PrimApp(Prim::Forall(_), _, _) = t {
@@ -173,7 +173,7 @@ impl Elab {
             // Refinements: their predicates run on the values made.
             loop {
                 if let Some((d, _)) = self.refined_alias(&v) {
-                    if self.alias_preds.get(&d).into_iter().flatten().any(|p| !Self::runs(&p.tm)) {
+                    if self.alias_preds.get(&d).into_iter().flatten().any(|p| !Self::forall_free(&p.tm)) {
                         return Some((Unmade::Forall(d), through));
                     }
                 }
@@ -339,7 +339,7 @@ impl Elab {
         }
         // Its preconditions run on the inputs made.
         for p in sig.preds.iter().filter(|p| !p.is_post && p.alias.is_none()) {
-            if !Self::runs(&p.tm) {
+            if !Self::forall_free(&p.tm) {
                 self.err(
                     Diagnostic::error("E0378", format!("test `{test}`'s precondition can't run"), p.span)
                         .with_label("`forall` ranges over every value, which no run can check")

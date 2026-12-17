@@ -5,6 +5,9 @@ module literal_hidden_types
 
 import literal_home.names (String, List, Char)
 
-check "ab" == "ab"
-check [1, 2] == [1, 2]
-check c'a' == c'a'
+lemma string_literal
+    ensures "ab" == "ab"
+lemma list_literal
+    ensures [1, 2] == [1, 2]
+lemma char_literal
+    ensures c'a' == c'a'

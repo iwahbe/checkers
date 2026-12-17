@@ -28,8 +28,13 @@ fn level text -> r : text~String, r~Nat
         Heading n _ _ :: _ -> n
         _                  -> 0
 
-check level "# a" == 1
-check level "###### a" == 6
-check level "####### a" == 0
-check level "a\n=" == 1
-check level "a\n-" == 2
+lemma level_one_hash
+    ensures level "# a" == 1
+lemma level_six_hashes
+    ensures level "###### a" == 6
+lemma level_seven_hashes
+    ensures level "####### a" == 0
+lemma level_setext_equals
+    ensures level "a\n=" == 1
+lemma level_setext_dash
+    ensures level "a\n-" == 2

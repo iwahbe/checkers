@@ -5,14 +5,16 @@ use super::token::{Assoc, Kw, Op, TemplatePart, Tok, Token};
 use crate::diag::Diagnostic;
 use crate::source::Span;
 
-pub fn parse(tokens: Vec<Token>) -> (Module, Vec<Diagnostic>) {
-    let (m, diags, _) = parse_with_place(tokens);
+/// Parse the tokens of `text`.
+pub fn parse(tokens: Vec<Token>, text: &str) -> (Module, Vec<Diagnostic>) {
+    let (m, diags, _) = parse_with_place(tokens, text);
     (m, diags)
 }
 
 /// `parse`, and the kind of place the cursor token (#626) is in, if any.
-pub fn parse_with_place(tokens: Vec<Token>) -> (Module, Vec<Diagnostic>, Option<Place>) {
+pub fn parse_with_place(tokens: Vec<Token>, text: &str) -> (Module, Vec<Diagnostic>, Option<Place>) {
     let mut p = Parser {
+        text: text.into(),
         toks: tokens,
         pos: 0,
         diags: Vec::new(),
@@ -79,7 +81,12 @@ pub struct Place {
 struct Failed;
 type PResult<T> = Result<T, Failed>;
 
+/// What a declaration starts with, for the parser's messages.
+const DECLARATION: &str = "a declaration (`fn`, `enum`, `record`, `type`, `lemma`, `let`, `class`, `instance`, `test`)";
+
 struct Parser {
+    /// The source the tokens are of, for messages that quote it.
+    text: std::rc::Rc<str>,
     toks: Vec<Token>,
     pos: usize,
     diags: Vec<Diagnostic>,
@@ -467,12 +474,6 @@ impl Parser {
             Tok::Kw(Kw::Let) => self.const_decl()?,
             Tok::Kw(Kw::Class) => self.class_decl()?,
             Tok::Kw(Kw::Instance) if export == Export::No => self.instance_decl()?,
-            Tok::Kw(Kw::Check) if export == Export::No => {
-                self.bump();
-                let expr = self.expr()?;
-                self.end_line()?;
-                DeclKind::Check { expr }
-            }
             Tok::Kw(Kw::Instance) => {
                 let msg = if keyword == "export" {
                     "an instance is not exported: it is visible wherever its class and type are"
@@ -482,7 +483,19 @@ impl Parser {
                 self.diags.push(Diagnostic::error("E0120", msg, start).with_help(format!("remove `{keyword}`")));
                 self.instance_decl()?
             }
-            _ => return Err(self.error_here("a declaration (`fn`, `enum`, `record`, `type`, `lemma`, `let`, `class`, `instance`, `check`, `test`)")),
+            // A fact checked by running it is a lemma with no parameters.
+            Tok::LName(n) if n == "check" => {
+                let at = self.span();
+                self.bump();
+                let fact = self.expr().ok().and_then(|e| self.text.get(e.span.start as usize..e.span.end as usize).map(str::to_string)).filter(|t| !t.contains('\n'));
+                let help = match fact {
+                    Some(fact) => format!("a fact checked by running it is a lemma with no parameters: `lemma` and a name, then `ensures {fact}` on the next line, indented"),
+                    None => "a fact checked by running it is a lemma with no parameters: `lemma` and a name, then `ensures` and the fact on the next line, indented".into(),
+                };
+                self.diags.push(Diagnostic::error("E0100", "`check` is not a declaration", at).with_label("not a declaration").with_help(help));
+                return Err(Failed);
+            }
+            _ => return Err(self.error_here(DECLARATION)),
         };
         if matches!(export, Export::Abstract) && !matches!(kind, DeclKind::Enum { .. } | DeclKind::Record { .. }) {
             self.diags.push(Diagnostic::error(
@@ -1747,6 +1760,7 @@ impl Parser {
         let last = toks.len();
         toks.push(end);
         let mut p = Parser {
+            text: self.text.clone(),
             toks,
             pos: 0,
             diags: Vec::new(),

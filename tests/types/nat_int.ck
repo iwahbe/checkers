@@ -51,5 +51,7 @@ fn difference a b -> r : a~Nat, b~Nat, r~Int
     let d = a + (-b)
     d
 
-check difference 1 3 == -2
-check difference 3 1 == 2
+lemma difference_negative
+    ensures difference 1 3 == -2
+lemma difference_positive
+    ensures difference 3 1 == 2

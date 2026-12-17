@@ -11,4 +11,5 @@ instance Hold Int
 fn entry -> e : e~Holder Int
     Hold.hold 5
 
-check entry == Holder 5
+lemma default_builds_record
+    ensures entry == Holder 5

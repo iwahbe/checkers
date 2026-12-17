@@ -32,7 +32,8 @@ not shown:
 
 ```
 #! import std.collection.list
-check len [1, 2, 3] == 3
+lemma list_length
+    ensures len [1, 2, 3] == 3
 ```
 
 ```checkers,compile_fail,E0450
@@ -48,7 +49,8 @@ another error than it says, one with an error, and one whose `main` fails.
 ```checkers,compile_fail
 module fine
 
-check 1 + 1 == 2
+lemma one_plus_one
+    ensures 1 + 1 == 2
 ```
 
 ```checkers,compile_fail,E0201
