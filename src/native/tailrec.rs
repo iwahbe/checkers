@@ -23,7 +23,11 @@
 //!   Only built-in operators that are associative for every value, and only
 //!   where accumulating costs no more than the recursion it replaces. The
 //!   other operand must be an atom, already computed before the call, so
-//!   nothing runs in a different order.
+//!   nothing runs in a different order: code between the call and the
+//!   operator computing it (`let c = digit (n % b)` before `f (n / b) ++
+//!   c`) is moved before the call first (`hoist`), after the call's
+//!   arguments, where it doesn't use the call's result and is `Quiet`:
+//!   it can neither fail nor be seen, so moving it changes nothing.
 //!   - `+` and `*` (on `Int` and `Nat`, which have no fixed size;
 //!     commutative, so the call may be on either side): `f.acc xs acc`
 //!     computes `acc ⊕ f xs`, passing `acc ⊕ n` on in tail position.
@@ -37,8 +41,11 @@
 //!     `s`, and only where `s` is shared (taken at its last use, an `s` no
 //!     one else holds gives its cells, and so does the base case's value); a
 //!     string's, bytes' or array's copies both, so `s ++ acc` would copy the
-//!     growing value at each step, and `acc` is a list of the pieces instead,
-//!     appended at the end in one new value, each element copied once.
+//!     growing value at each step, and `acc` is the value so far reversed
+//!     instead, an array no other code sees: each piece written after it
+//!     last first, in place, and at the end the base case's value too and
+//!     the whole reversed in place (`array::push_reversed`). `acc` is taken
+//!     by each step, as `ConcatAfter`'s is.
 //!   - `++` with the call on the right (`s ++ f xs`): `f.acc xs acc`
 //!     computes what `acc` holds `++ f xs`, passing `s` put after `acc` on
 //!     (`BOp::ConcatAfter`, which takes `acc`), and at the base case
@@ -54,14 +61,21 @@ use crate::native::ir::Op;
 
 /// Rewrite the definitions' functions in `funcs[from..]`, adding helpers.
 /// `nil` is the empty list's constructor, which `f.acc` for `++` starts
-/// with; without it, `++` isn't rewritten.
-pub fn program(funcs: &mut Vec<Func>, from: usize, nil: Option<u32>) {
+/// with; without it, `++` isn't rewritten. `proved`: the program's guarded
+/// operations can't fail (no run-time checks are compiled, §13.3).
+pub fn program(funcs: &mut Vec<Func>, from: usize, nil: Option<u32>, proved: bool) {
     let end = funcs.len();
+    let mut quiet = Quiet { proved, funcs: vec![None; end] };
     for i in from..end {
         if !matches!(funcs[i].kind, FnKind::Global) || funcs[i].params.is_empty() || funcs[i].params.len() + 2 > MAX_ARITY {
             continue;
         }
         let me = i as u32;
+        let body = std::mem::replace(&mut funcs[i].body, E::Erased);
+        let mut fresh = Fresh(funcs[i].nvars);
+        let body = hoist(body, me, &mut |e| quiet.code(funcs, e), &mut fresh);
+        funcs[i].body = body;
+        funcs[i].nvars = fresh.0;
         let mut s = Scan::default();
         scan(&funcs[i].body, me, &mut s);
         if s.cons == 0 && s.acc.is_empty() || s.cons > 0 && !s.acc.is_empty() {
@@ -212,6 +226,129 @@ fn new_helper(funcs: &mut Vec<Func>, i: usize, suffix: &str, extra: &[V], body: 
     // Its calls pass what calls of the function would.
     let bounds = f.bounds.clone();
     funcs.push(Func { name, owner, kind: FnKind::Global, params, body, nvars, rets: 1, bounds });
+}
+
+// ── code after the call moved before it ─────────────────────────────────────
+
+/// Which code computes a value and nothing else, and can't fail: moving it
+/// before or after other code changes no result, failure or effect.
+struct Quiet {
+    proved: bool,
+    /// Each function's body's answer, once known (`Some(true)` while it is
+    /// being found: a function of a cycle ends, as every function does, so
+    /// a call back into one being looked at adds nothing).
+    funcs: Vec<Option<bool>>,
+}
+
+impl Quiet {
+    fn code(&mut self, funcs: &[Func], e: &E) -> bool {
+        match e {
+            E::Var(_) | E::Int(_) | E::Str(_) | E::Bytes(_) | E::Static(..) | E::Erased | E::Unit | E::ConFn(_) | E::MkClo { .. } => true,
+            E::Let(_, a, b) => self.code(funcs, a) && self.code(funcs, b),
+            // Counting changes nothing a program sees.
+            E::At(_, b) | E::Dup(_, b) | E::Drop(_, b) => self.code(funcs, b),
+            E::Con { fields: xs, reuse: None, .. } | E::Tuple(xs) => xs.iter().all(|x| self.code(funcs, x)),
+            E::Borrow { op, args, .. } => {
+                let op = match op {
+                    BOp::Prim(p, nat) => match p {
+                        Op::Add | Op::Mul | Op::Neg | Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::Len | Op::Concat | Op::TypeApply => true,
+                        // Guarded: they fail only where a check is compiled.
+                        Op::Sub => !nat || self.proved,
+                        Op::Div | Op::Rem | Op::Index => self.proved,
+                        Op::Par | Op::When => false,
+                    },
+                    BOp::Builtin(sym) => checkers_rt::builtins::PURE.contains(sym),
+                    BOp::Field(_) | BOp::Proj(_) | BOp::ProjRest(_) => true,
+                    BOp::SetField | BOp::ConcatPush | BOp::ConcatAll | BOp::ConcatAfter | BOp::ConcatAfterAll => false,
+                };
+                op && args.iter().all(|x| self.code(funcs, x))
+            }
+            E::Case { arms, lits, default, .. } => {
+                arms.iter().all(|a| self.code(funcs, &a.body))
+                    && lits.iter().all(|(l, b)| self.code(funcs, l) && self.code(funcs, b))
+                    && default.as_deref().is_none_or(|d| self.code(funcs, d))
+            }
+            E::Call { f, args, .. } => args.iter().all(|x| self.code(funcs, x)) && self.func(funcs, *f as usize),
+            _ => false,
+        }
+    }
+
+    fn func(&mut self, funcs: &[Func], f: usize) -> bool {
+        if let Some(known) = self.funcs.get(f).copied().flatten() {
+            return known;
+        }
+        // A function added after this pass began (a helper) or not a
+        // definition's: no answer.
+        if f >= self.funcs.len() || !matches!(funcs[f].kind, FnKind::Global) {
+            return false;
+        }
+        self.funcs[f] = Some(true);
+        let r = self.code(funcs, &funcs[f].body);
+        self.funcs[f] = Some(r);
+        r
+    }
+}
+
+/// `e` with each tail position `let r = f args in let x = c in … r ⊕ x`
+/// (or `x ⊕ r`), `f` being `me`, the code `c` between the call and the
+/// operator computing the other operand before the call instead, where
+/// none of it uses `r` and all of it is `quiet`: `f (n / b) ++ digit (n %
+/// b)` is then `++` on the call and a variable, which `f.acc` accumulates.
+fn hoist(e: E, me: u32, quiet: &mut dyn FnMut(&E) -> bool, fresh: &mut Fresh) -> E {
+    match e {
+        E::Let(r, a, b) => {
+            // The call's own `let`s (its arguments computed) come first.
+            let mut before = Vec::new();
+            let mut call = *a;
+            while let E::Let(y, v, next) = call {
+                before.push((y, v));
+                call = *next;
+            }
+            let mut lets = Vec::new();
+            let mut rest = *b;
+            if is_self(&call, me) {
+                while let E::Let(x, c, next) = rest {
+                    lets.push((x, c));
+                    rest = *next;
+                }
+                let moved = !lets.is_empty() && op_path(r, &call, &rest, me).is_some() && lets.iter().all(|(_, c)| !free_vars(c).contains(&r) && quiet(c));
+                if moved {
+                    // The call's arguments are computed first, as they were,
+                    // then the code moved, then the call: a `/` the arguments
+                    // compute still comes before a `%` of the same operands
+                    // moved after it, so one division gives both.
+                    let E::Call { f, args, tail } = call else { unreachable!() };
+                    let mut binds = Vec::new();
+                    let args = args
+                        .into_iter()
+                        .map(|a| {
+                            if atom(&a) {
+                                return a;
+                            }
+                            let v = fresh.var();
+                            binds.push((v, Box::new(a)));
+                            E::Var(v)
+                        })
+                        .collect();
+                    let e = E::Let(r, Box::new(E::Call { f, args, tail }), Box::new(rest));
+                    let e = lets.into_iter().rev().fold(e, |b, (x, c)| E::Let(x, c, Box::new(b)));
+                    let e = binds.into_iter().rev().fold(e, |b, (y, v)| E::Let(y, v, Box::new(b)));
+                    return before.into_iter().rev().fold(e, |b, (y, v)| E::Let(y, v, Box::new(b)));
+                }
+            }
+            let a = before.into_iter().rev().fold(call, |b, (y, v)| E::Let(y, v, Box::new(b)));
+            let b = lets.into_iter().rev().fold(rest, |b, (x, c)| E::Let(x, c, Box::new(b)));
+            E::Let(r, Box::new(a), Box::new(hoist(b, me, quiet, fresh)))
+        }
+        E::At(o, b) => E::At(o, Box::new(hoist(*b, me, quiet, fresh))),
+        E::Case { scrut, arms, lits, default } => E::Case {
+            scrut,
+            arms: arms.into_iter().map(|a| Arm { body: hoist(a.body, me, quiet, fresh), ..a }).collect(),
+            lits: lits.into_iter().map(|(l, b)| (l, hoist(b, me, quiet, fresh))).collect(),
+            default: default.map(|d| Box::new(hoist(*d, me, quiet, fresh))),
+        },
+        e => e,
+    }
 }
 
 // ── an operator after the call ──────────────────────────────────────────────

@@ -581,15 +581,17 @@ pub enum BOp {
     /// duplicated or dropped (`f.dps` fills it in turn). Only the code
     /// `tailrec` writes fills a cell this way.
     SetField,
-    /// `[s, acc]`: the accumulator of `f.acc` for `f xs ++ s` (§14) with
-    /// the piece `s` in front (`ck_concat_push`; `ck_concat_push_own`
-    /// takes `s` where this is its last use): for a list, `s ++ acc`;
-    /// for a string, bytes or array, a list of the pieces, `s :: acc`. Only
-    /// the code `tailrec` writes accumulates this way.
+    /// `[s, acc]`: the accumulator of `f.acc` for `f xs ++ s` (§14),
+    /// taken, with the piece `s` in front (`ck_concat_push`;
+    /// `ck_concat_push_own` takes `s` where this is its last use), starting
+    /// from the empty list: for a list, `s ++ acc`; for a string, bytes or
+    /// array, the value so far reversed, `s`'s elements written after it
+    /// last first, in place. Only the code `tailrec` writes accumulates
+    /// this way.
     ConcatPush,
-    /// `[x, acc]`: `x ++` what `ConcatPush` accumulated in `acc`
-    /// (`ck_concat_all`, or `ck_concat_all_own` taking `x`), each element
-    /// copied at most once.
+    /// `[x, acc]`: `x ++` what `ConcatPush` accumulated in `acc` (taken;
+    /// `ck_concat_all`, or `ck_concat_all_own` taking `x`), each element
+    /// copied once more at most.
     ConcatAll,
     /// `[acc, s]`: the accumulator of `f.acc` for `s ++ f xs` (§14), taken
     /// (its last use), with the piece `s` after it (`ck_concat_after`),
