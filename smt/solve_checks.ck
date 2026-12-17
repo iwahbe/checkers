@@ -12,11 +12,11 @@
 module solve_checks
 
 import std.bytes
-import std.list
+import std.collection.list
 import smtlib (Query)
-import term (Term, Context, App, Boolean)
-import cert (Step, Linear)
-import solve (Limits, Proved, GaveUp, Incomplete, OutOfWork, Valid)
+import term (Term, Context, App, Boolean, Let, Var, Fun)
+import cert (Step, Linear, Cong, LenConcat)
+import solve (Limits, Proved, GaveUp, Incomplete, OutOfWork, Valid, Quantified)
 
 fn query src -> q : src~Bytes, q~Option Query
     match smtlib.parse src
@@ -82,16 +82,32 @@ check solved (euf b"(assert (= a b))(assert (= b c))" b"(= a c)") 10000 == Prove
 check solved (euf b"(assert (or (= a b) (= a c)))(assert (= b c))" b"(= (f a) (f c))") 10000 == Proved
 # A predicate true at `a` and false at `b`, with `a = b`.
 check solved (euf b"(assert (= a b))(assert (p a))" b"(p b)") 10000 == Proved
+# Two `select` atoms in one class, one true and one false.
+check solved b"(set-logic ALL)(declare-const a (Array Int Bool))(declare-const i Int)(declare-const j Int)(assert (= i j))(assert (select a i))(assert (not (select a j)))(check-sat)" 10000
+      == Proved
 # Satisfiable: `f a = f b` with `a != b`.
 check solved (euf b"(assert (= (f a) (f b)))" b"(= a b)") 10000 == GaveUp Incomplete
 # `=` between `Bool`s stays a connective: `(= (p a) (p b))` and `(p a)`
 # give `(p b)` by the Boolean structure alone.
 check solved (euf b"(assert (= (p a) (p b)))(assert (p a))" b"(p b)") 10000 == Proved
+
+# The rounds the search took.
+fn rounds_in src work -> n : src~Bytes, work~Nat, n~Nat
+    (solve.solve (solve.prepare (context src)) (goal src) (Limits work)).rounds
+
+# An equality true in one round and false in the next: the first round's
+# assignment makes `a = b` (or `a = c`) true, equality rules it out, and
+# the next round's has it false. The e-graph each round starts from has
+# none of the round before's merges.
+let FLIPS = euf b"(assert (or (= a b) (= a c)))(assert (not (= (f a) (f b))))" b"(= (f a) (f c))"
+check solved FLIPS 10000 == Proved and rounds_in FLIPS 10000 == 3
 check learned (euf b"(assert (= (p a) (p b)))(assert (p a))" b"(p b)") 10000 == 0
-# A gap of keeping it a connective: congruence over `Bool` arguments.
-# `p = q` and `f p != f q` contradict, but `(= p q)` is not an equality
-# the e-graph merges, so the search finds no conflict.
+# Congruence over a `Bool` argument: `p = q` and `f p != f q`
+# contradict, as the e-graph is given `(= p q)`. Not an atom's value:
+# where `p` holds, `f p` isn't `f true`.
 check solved b"(set-logic ALL)(declare-sort U 0)(declare-fun f (Bool) U)(declare-const p Bool)(declare-const q Bool)(assert (= p q))(assert (not (= (f p) (f q))))(check-sat)" 10000
+      == Proved
+check solved b"(set-logic ALL)(declare-fun f (Bool) Int)(declare-const p Bool)(assert p)(assert (not (= (f p) (f true))))(check-sat)" 10000
       == GaveUp Incomplete
 # Two constructors in one class are a conflict, through `Distinct`. Two
 # numerals are one for arithmetic (below).
@@ -107,6 +123,15 @@ fn worked src work -> n : src~Bytes, work~Nat, n~Nat
     (solve.solve (solve.prepare (context src)) (goal src) (Limits work)).work
 
 check solved DOUBLED 100000 == Proved
+# A `forall` inside a formula in the goal, a fact or a definition's body:
+# `Unknown Quantified`, whatever else would prove the goal.
+let NESTED_ALL = b"(forall ((x Int)) (= x x))"
+let ALL_IN_GOAL = b"(set-logic ALL)(declare-const q Bool)(assert q)(assert (not (or q " ++ NESTED_ALL ++ b")))(check-sat)"
+let ALL_IN_FACT = b"(set-logic ALL)(declare-const q Bool)(assert q)(assert (or q " ++ NESTED_ALL ++ b"))(assert (not q))(check-sat)"
+let ALL_IN_DEF = b"(set-logic ALL)(declare-const q Bool)(define-fun d () Bool " ++ NESTED_ALL ++ b")(assert q)(assert (not q))(check-sat)"
+check solved ALL_IN_GOAL 100000 == GaveUp Quantified
+check solved ALL_IN_FACT 100000 == GaveUp Quantified
+check solved ALL_IN_DEF 100000 == GaveUp Quantified
 check solved DOUBLED (worked DOUBLED 100000 - 1) == GaveUp OutOfWork
 # The rounds spend work: the transitivity case runs out with too little.
 check solved (euf b"(assert (= a b))(assert (= b c))" b"(= a c)") 30 == GaveUp OutOfWork
@@ -157,13 +182,48 @@ check linear_steps TAUTOLOGY 10000 == 0
 check linear_steps (ints b"(assert (= x y))" b"(<= (f x) (f y))") 10000 == 1
 # An equality between opaque terms assigned false: `Split`.
 check solved (ints b"(assert (<= (f x) (f y)))(assert (<= (f y) (f x)))" b"(= (f x) (f y))") 10000 == Proved
-# Nothing goes from arithmetic to the e-graph: `x <= y` and `y <= x` don't
-# put `f x` and `f y` in one class.
-check solved (ints b"(assert (<= x y))(assert (<= y x))" b"(= (f x) (f y))") 10000 == GaveUp Incomplete
-# A product of two terms, `div` and `mod` are opaque terms.
-check solved (ints b"" b"(>= (* x x) 0)") 10000 == GaveUp Incomplete
-check solved (ints b"" b"(= (div x 1) x)") 10000 == GaveUp Incomplete
-check solved (ints b"" b"(< (mod x 2) 2)") 10000 == GaveUp Incomplete
+# An equality arithmetic implies, given to the e-graph: `IMPLIED`, below.
+# Of a product of two terms, the steps before giving up give that it
+# isn't negative or isn't positive, by its factors' signs, and that it is
+# at least a factor where the other is at least 1 (a square isn't
+# negative: `x` is at least 0 or at most 0), but not its strict sign nor
+# its value. A `div` by a term is an opaque term; of `mod` by a term,
+# the steps give its bounds where the divisor isn't 0, and by a nonzero
+# numeral its range and the quotient's equation.
+check solved (ints b"" b"(>= (* x x) 0)") 10000 == Proved
+check solved (ints b"(assert (<= x 0))(assert (>= y 0))" b"(<= (* x y) 0)") 10000 == Proved
+check solved (ints b"(assert (>= x 2))(assert (>= y 0))" b"(>= (* x y) y)") 10000 == Proved
+check solved (ints b"(assert (>= x 1))(assert (>= y (- 1)))" b"(>= (* x y) y)") 10000 == GaveUp Incomplete
+check solved (ints b"(assert (< x 0))(assert (< y 0))" b"(> (* x y) 0)") 10000 == GaveUp Incomplete
+check solved (ints b"(assert (= x 2))(assert (= y 3))" b"(= (* x y) 6)") 10000 == GaveUp Incomplete
+# Two products make twelve steps: this gives up, `Incomplete`, after
+# 32738 units of work.
+check solved (ints b"" b"(= (* x y) (* y x))") 100000 == GaveUp Incomplete
+check solved (ints b"" b"(< (mod x y) 2)") 10000 == GaveUp Incomplete
+check solved (ints b"(assert (> y 0))" b"(<= (mod x y) (- y 1))") 10000 == Proved
+check solved (ints b"(assert (not (= y 0)))" b"(>= (mod x y) 0)") 10000 == Proved
+check solved (ints b"(assert (< y 0))" b"(< (mod x y) y)") 10000 == GaveUp Incomplete
+# The product `(* y (div x y))` adds its steps to `mod`'s: this gives up,
+# `Incomplete`, after 11663 units of work.
+check solved (ints b"(assert (> y 0))" b"(= x (+ (* y (div x y)) (mod x y)))") 100000 == GaveUp Incomplete
+check solved (ints b"" b"(= (div x 1) x)") 10000 == Proved
+check solved (ints b"" b"(< (mod x 2) 2)") 10000 == Proved
+check solved (ints b"" b"(< (mod x (- 2)) 2)") 10000 == Proved
+check solved (ints b"" b"(< (mod x 2) 1)") 10000 == GaveUp Incomplete
+# By 0, written `0` or `(- 0)`, no step is made (a step by 0 has no
+# clause, which would be `Unsupported`): `div` and `mod` stay opaque.
+check solved (ints b"" b"(< (mod x 0) 2)") 10000 == GaveUp Incomplete
+check solved (ints b"" b"(= (div x 0) 0)") 10000 == GaveUp Incomplete
+check solved (ints b"" b"(< (mod x (- 0)) 2)") 10000 == GaveUp Incomplete
+
+# Running out of work at any point, inside the division steps' walk and
+# their `fresh_of` among them, is `OutOfWork`: a remainder by 2 is 0 or 1
+# (`div_mod_parity`), proved in rounds after the steps are made.
+let PARITY = ints b"" b"(or (= (mod x 2) 0) (= (mod x 2) 1))"
+
+check solved PARITY 100000 == Proved
+check not_out PARITY 0 (worked PARITY 100000) == []
+check worked PARITY 100000 == 3914
 # Without `x = y`, `f x` and `f y` are different terms to arithmetic.
 check solved (ints b"(assert (<= (f x) 0))" b"(< (f y) 1)") 10000 == GaveUp Incomplete
 # A rational solution, no integer one (`x` is 1/2): no integer reasoning
@@ -179,6 +239,23 @@ let WEB = b"(set-logic ALL)(declare-const x1 Int)(declare-const x2 Int)(declare-
 
 check solved WEB 100000 == Proved
 check solved WEB (worked WEB 100000 - 1) == GaveUp OutOfWork
+
+# The work grows with the depth of an opaque term: `x <= 0`-like bounds on
+# `f` applied 4 and 16 times, each proved, the deeper at more work (adding
+# it to the e-graph walks it, `term.size`).
+fn nested n -> b : n~Nat, b~Bytes
+    decreasing n
+    if n == 0 then b"x" else b"(f " ++ nested (n - 1) ++ b")"
+
+fn bounded n -> src : n~Nat, src~Bytes
+    ints (b"(assert (<= " ++ nested n ++ b" 0))") (b"(< " ++ nested n ++ b" 1)")
+
+check solved (bounded 4) 100000 == Proved and solved (bounded 16) 100000 == Proved
+check worked (bounded 4) 100000 < worked (bounded 16) 100000
+
+# A `let`'s size counts what is under it: `(let ((a (g c))) a)` is the
+# `let`, its name, `(g c)` and `a`.
+check term.size (Let [(b"a", App (Fun 0) [App (Fun 1) []])] (Var 0)) == 1 + 1 + 2 + 1
 
 # Running out of work at any point of arithmetic (reading the atoms,
 # `lia`, an explanation, `Split`s) is `OutOfWork`, never `Incomplete`: at
@@ -216,15 +293,15 @@ fn upto i n -> r : i~Nat, n~Nat, i <= n, r~List Nat
 # again each round and told from new ones by their hash (`fresh_of`), in 3
 # rounds whatever the size. The work grows with the square of the size, as
 # the search's does for as many clauses of two literals with no datatype
-# at all: 7770, 22893, 76777, 271635 and 1023172 at 25, 50, 100, 200 and
+# at all: 11269, 29905, 91149, 299777 and 1079619 at 25, 50, 100, 200 and
 # 400 (`check [worked (one_class 25) 10000000, …] == []` shows them). It is
 # charged, so a smaller budget runs out rather than running on: with one
 # unit less than it used, the same query runs out.
 let ONE_CLASS = one_class 200
 
 check solved ONE_CLASS 1000000 == Proved
-check worked ONE_CLASS 1000000 == 271635
-check solved ONE_CLASS 271634 == GaveUp OutOfWork
+check worked ONE_CLASS 1000000 == 299777
+check solved ONE_CLASS 299776 == GaveUp OutOfWork
 
 # Running out of work at any point is `OutOfWork`, never `Incomplete`: a
 # selector of a datatype of two constructors, with no tester, at every
@@ -244,3 +321,266 @@ fn not_out src lim top -> r : src~Bytes, lim~Nat, top~Nat, lim <= top, r~List Na
 
 check solved SELECTOR 1000000 == Proved
 check not_out SELECTOR 0 SELECTOR_WORK == []
+
+# ── What each charge costs, end to end ───────────────────────────────────────
+# The work `solve` reports on queries chosen so that the charge named takes
+# part: each is pinned, so taking the charge out changes it.
+
+# `f` applied 16 times, in a comparison: adding it to the e-graph walks it
+# (`adding_cost`, its size).
+check worked (bounded 16) 100000 == 876
+
+# `(f (let ((a x)) a))`-like terms: `let`s are leaves of the e-graph, each
+# compared with every leaf there is (`adding_cost`).
+fn let_leaf i -> b : i~Nat, b~Bytes
+    b"(f (let ((a" ++ smtlib.numeral i ++ b" x)) a" ++ smtlib.numeral i ++ b"))"
+
+fn summed_leaves n -> b : n~Nat, b~Bytes
+    decreasing n
+    if n <= 1 then let_leaf 1 else b"(+ " ++ let_leaf n ++ b" " ++ summed_leaves (n - 1) ++ b")"
+
+let FIVE_LEAVES = ints (b"(assert (<= " ++ summed_leaves 5 ++ b" 0))") (b"(< " ++ summed_leaves 5 ++ b" 1)")
+
+check solved FIVE_LEAVES 100000 == Proved
+check worked FIVE_LEAVES 100000 == 2768
+
+# An equality assigned false between a `let` leaf's application and `y`:
+# `Split` looks its terms up (`lookup_cost`), and per term the classes
+# before it (`by_class`).
+let SPLIT_LEAF = ints (b"(assert (<= " ++ let_leaf 1 ++ b" y))(assert (<= y " ++ let_leaf 1 ++ b"))") (b"(= " ++ let_leaf 1 ++ b" y)")
+
+check solved SPLIT_LEAF 100000 == Proved
+check worked SPLIT_LEAF 100000 == 1868
+
+# A datatype of six constructors: `Shape x 0`, triggered by its tester,
+# counts them (`step_cost`).
+let SIX = b"(set-logic ALL)(declare-datatypes ((C 0)) (((c0 (v Int)) (c1) (c2) (c3) (c4) (c5))))(declare-const x C)(assert (is-c0 x))(assert (not (= x (c0 (v x)))))(check-sat)"
+
+check solved SIX 100000 == Proved
+check worked SIX 100000 == 162
+
+# The same with a `let` as the subject: looking it up for `Shape`
+# compares it with every leaf (`lookup_cost`).
+let SIX_LEAF = b"(set-logic ALL)(declare-datatypes ((C 0)) (((c0 (v Int)) (c1) (c2) (c3) (c4) (c5))))(declare-const x C)(assert (is-c0 (let ((b x)) b)))(assert (not (= (let ((b x)) b) (c0 (v (let ((b x)) b))))))(check-sat)"
+
+check solved SIX_LEAF 100000 == Proved
+check worked SIX_LEAF 100000 == 241
+
+# A field of sort `Bool`: the equality `SelCon` names is a connective, so
+# its structure is added, its sort found first (`bool_structure`). Once it
+# is merged, `p`, `(flag x)` and `(flag (mk p))` are one class, and each
+# pair of them with different values is a conflict.
+let FLAG = b"(set-logic ALL)(declare-datatypes ((B 0)) (((mk (flag Bool)))))(declare-const x B)(declare-const p Bool)(assert (= x (mk p)))(assert (not (= (flag x) p)))(check-sat)"
+
+check solved FLAG 100000 == Proved
+check worked FLAG 100000 == 1213
+
+# Equalities between selections from terms of a deep sort: finding their
+# sort (`term.sort_cost`: the selector's field instantiated) costs more as
+# the sort grows.
+fn boxes n -> b : n~Nat, b~Bytes
+    decreasing n
+    if n == 0 then b"Int" else b"(Box " ++ boxes (n - 1) ++ b")"
+
+fn boxed n -> src : n~Nat, src~Bytes
+    b"(set-logic ALL)(declare-datatypes ((Box 1)) ((par (A) ((box (unbox A))))))(declare-const p " ++ boxes n ++ b")(declare-const q "
+        ++ boxes n ++ b")(declare-const r " ++ boxes n ++ b")(assert (= (unbox p) (unbox q)))(assert (= (unbox q) (unbox r)))(assert (not (= (unbox p) (unbox r))))(check-sat)"
+
+check solved (boxed 1) 100000 == Proved and solved (boxed 8) 100000 == Proved
+check worked (boxed 1) 100000 == 381 and worked (boxed 8) 100000 == 549
+
+# A predicate true of one application and false of another whose arguments
+# are equal: one class by congruence, their equality explained.
+check worked (euf b"(assert (= a b))(assert (p (f (f (f (f a))))))" b"(p (f (f (f (f b)))))") 100000 == 945
+
+# A long multiplier: `10^30 x <= 5` and `x >= 1`.
+let LONG_MULTIPLIER = ints b"(assert (<= (* 1000000000000000000000000000000 x) 5))" b"(< x 1)"
+
+check solved LONG_MULTIPLIER 100000 == Proved
+check worked LONG_MULTIPLIER 100000 == 492
+
+# ── Small inputs stay cheap ──────────────────────────────────────────────────
+# Each proved within a bound that the size of what is written gives: no
+# charge grows with a power of its numbers' count or squares a number's
+# cost.
+
+# Eight factors 2 of `x`, and Horner's form seven deep: each a word, a few
+# dozen nodes, two rounds (806 and 1202). Horner's form, pinned: 919 at
+# 2c977867, 21 more for telling the input rows apart (`lia.distinct`,
+# #1021), 62 more for #1026's scan of `seq.len` terms, 6 more for telling
+# the literals new since the last arithmetic pass (#996), 186 more for
+# charging `expand`'s walks of the sorts and its clauses (#1119), 8 more
+# for the root literals (#1024): 4 for finding them (the atoms and the
+# clauses, once) and 4 for counting them and the constraints, though the
+# root pass then doesn't run, as the root literals are all of them.
+fn times_two n -> b : n~Nat, b~Bytes
+    decreasing n
+    if n == 0 then b"x" else b"(* 2 " ++ times_two (n - 1) ++ b")"
+
+fn horner n -> b : n~Nat, b~Bytes
+    decreasing n
+    if n == 0 then b"x" else b"(+ (* 10 " ++ horner (n - 1) ++ b") 7)"
+
+fn below b -> src : b~Bytes, src~Bytes
+    ints (b"(assert (<= " ++ b ++ b" 0))") (b"(< " ++ b ++ b" 1)")
+
+check solved (below (times_two 8)) 1000000 == Proved and worked (below (times_two 8)) 1000000 < 1000
+check solved (below (horner 7)) 1000000 == Proved and worked (below (horner 7)) 1000000 == 1264
+
+# A sum of 30 constants, bounded twice (10991): `cert.collect` compares each
+# of the conflict's 60 terms with those collected before it, which is
+# quadratic, and `cert.farkas` runs it twice, when arithmetic checks its
+# conflict and when the step's clause is made (`lia.farkas_cost`, about
+# 4000 each).
+fn sum30 n -> b : n~Nat, b~Bytes
+    decreasing n
+    if n <= 1 then b"x1" else b"(+ x" ++ smtlib.numeral n ++ b" " ++ sum30 (n - 1) ++ b")"
+
+let THIRTY = b"(set-logic ALL)" ++ bytes.concat (list.map (\i -> b"(declare-const x" ++ smtlib.numeral i ++ b" Int)") (upto 1 31))
+             ++ b"(assert (<= " ++ sum30 30 ++ b" 0))(assert (not (< " ++ sum30 30 ++ b" 1)))(check-sat)"
+
+check solved THIRTY 1000000 == Proved and worked THIRTY 1000000 < 12000
+
+# Five `let` leaves (2716), above; and a numeral of 100 digits, six words,
+# so 36 an operation (3108). Of that, 91 is the input rows told apart
+# (`lia.distinct`): two rows weighed by the numeral. The point stands: a
+# row's numbers cost linearly in their words, not squared again.
+let HUNDRED_DIGITS = b"1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+let LONG_BOUND = ints (b"(assert (<= x " ++ HUNDRED_DIGITS ++ b"))") (b"(< x (+ " ++ HUNDRED_DIGITS ++ b" 1))")
+
+check worked FIVE_LEAVES 1000000 < 3000
+check solved LONG_BOUND 1000000 == Proved and worked LONG_BOUND 1000000 == 3116
+
+# A chain of integer equalities (#998): `x0 >= 0`; for `k` in `1..d`,
+# `y_k = 1` and `x_k = x_(k-1) + y_k`, with `x_k >= 0` and `y_k >= 0` if
+# `bounded`; and the goal `x_d >= d`. Eliminating a link's term pairs the rows of two
+# links; a row made twice is kept once (`lia.distinct`), so the rows, and
+# the work, grow with the length, not exponentially. Every assertion is a
+# one-literal clause, so these pin the root pass (`root_first`, #1024):
+# it finds the conflict among the facts and the goal, and the full pass,
+# with the class literals, never runs. With no root literals they would
+# be 8899, 52140, 120882 and 109385, 657930, the full pass's: as before
+# the root pass, plus finding the roots.
+fn chain d bounded -> src : d~Nat, bounded~Bool, src~Bytes
+    b"(set-logic ALL)(declare-const x0 Int)" ++ chain_decls 1 d ++ b"(assert (>= x0 0))" ++ chain_links 1 d bounded
+        ++ b"(assert (not (>= x" ++ smtlib.numeral d ++ b" " ++ smtlib.numeral d ++ b")))(check-sat)"
+
+fn chain_decls k d -> src : k~Nat, d~Nat, k <= d + 1, src~Bytes
+    decreasing d + 1 - k
+    if k <= d
+        let n = smtlib.numeral k
+        b"(declare-const x" ++ n ++ b" Int)(declare-const y" ++ n ++ b" Int)" ++ chain_decls (k + 1) d
+    else
+        b""
+
+fn chain_links k d bounded -> src : k~Nat, d~Nat, k >= 1, k <= d + 1, bounded~Bool, src~Bytes
+    decreasing d + 1 - k
+    if k <= d
+        let n = smtlib.numeral k
+        let m = smtlib.numeral (k - 1)
+        let nonneg = if bounded then b"(assert (>= x" ++ n ++ b" 0))(assert (>= y" ++ n ++ b" 0))" else b""
+        nonneg ++ b"(assert (= y" ++ n ++ b" 1))(assert (= x" ++ n ++ b" (+ x" ++ m ++ b" y" ++ n ++ b")))" ++ chain_links (k + 1) d bounded
+    else
+        b""
+
+check [worked (chain 3 True) 1000000, worked (chain 7 True) 1000000, worked (chain 10 True) 1000000] == [4663, 14431, 24663]
+check [worked (chain 10 False) 1000000, worked (chain 20 False) 1000000] == [20574, 65783]
+check solved (chain 7 True) 1000000 == Proved and solved (chain 10 True) 1000000 == Proved and solved (chain 20 False) 1000000 == Proved
+
+# ── Sequence lengths ─────────────────────────────────────────────────────────
+
+# Running out of work at any point is `OutOfWork`, never `Incomplete`, at
+# every budget below the one each needs: a length through a nested
+# concatenation and an equality, and one the lengths allow.
+let NESTED = b"(set-logic ALL)(declare-const s (Seq Int))(declare-const a (Seq Int))(declare-const b (Seq Int))(assert (= s (seq.++ (seq.++ a b) (seq.unit 1))))(assert (< (seq.len s) (+ (seq.len a) 1)))(assert (not false))(check-sat)"
+let LONGER = b"(set-logic ALL)(declare-const a (Seq Int))(declare-const b (Seq Int))(assert (> (seq.len (seq.++ a b)) (seq.len a)))(assert (not false))(check-sat)"
+
+check solved NESTED 100000 == Proved
+check not_out NESTED 0 (worked NESTED 100000) == []
+check solved LONGER 100000 == GaveUp Incomplete
+check not_out LONGER 0 (worked LONGER 100000) == []
+
+# Their work, pinned: dropping any charge of the length pass (those of
+# the class lookups made before giving up among them), or the walk of
+# the division steps made then, changes it. `LONGER`'s last round also
+# looks for equalities arithmetic implies (`probed`), and finds no pair.
+check worked NESTED 100000 == 8843
+check worked LONGER 100000 == 1959
+
+# The element pass, at a `seq.nth` only inside a comparison (the length
+# pass's walk finds it): `(seq.++ a b)`'s element `i`, inside `a`, is
+# `a`'s, so it isn't less. Running out of work at any point is
+# `OutOfWork`; its work pinned, the element pass's charges with the rest.
+let NTH_BELOW = b"(set-logic ALL)(declare-const a (Seq Int))(declare-const b (Seq Int))(declare-const i Int)(assert (<= 0 i))(assert (< i (seq.len a)))(assert (< (seq.nth (seq.++ a b) i) (seq.nth a i)))(assert (not false))(check-sat)"
+
+check solved NTH_BELOW 100000 == Proved
+check not_out NTH_BELOW 0 (worked NTH_BELOW 100000) == []
+check worked NTH_BELOW 100000 == 2094
+
+# The equalities arithmetic implies, last in a round (`probed`): `x <= y`
+# and `y <= x` make `x` and `y` equal, so `(f x)` and `(f y)` are. Running
+# out of work at any point is `OutOfWork`; its work pinned, the probing's
+# charges with the rest.
+let IMPLIED = ints b"(assert (<= x y))(assert (<= y x))" b"(= (f x) (f y))"
+
+check solved IMPLIED 100000 == Proved
+check not_out IMPLIED 0 (worked IMPLIED 100000) == []
+check worked IMPLIED 100000 == 1250
+
+# The gate after a round equality ruled out (`seq_len_class_after_conflict`):
+# the refutation's steps are in the order the rounds added them, and the
+# congruence of `f`, that round's, comes before the gate's `LenConcat`.
+let AFTER_CONFLICT = b"(set-logic ALL)(declare-fun f ((Seq Int)) Int)(declare-const s (Seq Int))(declare-const a (Seq Int))(declare-const b (Seq Int))(assert (= a b))(assert (= s (seq.++ a b)))(assert (or (< (seq.len s) (seq.len a)) (not (= (f a) (f b)))))(assert (not false))(check-sat)"
+
+fn steps_of src -> r : src~Bytes, r~List Step
+    match (solve.solve (solve.prepare (context src)) (goal src) (Limits 100000)).answer
+        Valid refutation -> refutation.steps
+        _                -> []
+
+# Where the first step `p` holds is among `steps`, counted from `i`.
+fn first_where p steps i -> r : p~(Step -> Bool), steps~List Step, i~Nat, r~Nat
+    match steps
+        []        -> i
+        s :: rest -> if p s then i else first_where p rest (i + 1)
+
+fn is_congruence_of_f s -> r : s~Step, r~Bool
+    match s
+        Cong (Fun 0) _ _ -> True
+        _                -> False
+
+fn is_concat_length s -> r : s~Step, r~Bool
+    match s
+        LenConcat _ -> True
+        _           -> False
+
+check solved AFTER_CONFLICT 100000 == Proved
+check first_where is_congruence_of_f (steps_of AFTER_CONFLICT) 0 < first_where is_concat_length (steps_of AFTER_CONFLICT) 0
+      and first_where is_concat_length (steps_of AFTER_CONFLICT) 0 < len (steps_of AFTER_CONFLICT)
+
+# ── Root literals first (#1024) ──────────────────────────────────────────────
+# `b = a - w` through the goal and `c = a - w - 1` through `c <= t`, which
+# the search assigns false: eliminating `b` and `c` makes `-w >= 1` and the
+# tighter `-w >= 2` of one direction, and `lia.distinct` keeps the second,
+# so the full pass's only conflict goes through the search's literal. Its
+# clause leaves the query open for a third round. The root literals alone
+# (the facts and the goal) have the goal's conflict, and round 2 ends it.
+let THROUGH_GOAL = b"(set-logic ALL)(declare-const w Int)(declare-const t Int)(declare-const a Int)(declare-const b Int)(declare-const c Int)(declare-const p Bool)(assert (>= w 0))(assert (>= t 0))(assert (<= a t))(assert (= b (- a w)))(assert (= c (- a (+ w 1))))(assert (or p (not (<= c t))))(assert (not (<= b t)))(check-sat)"
+
+fn rounds_of src work -> n : src~Bytes, work~Nat, n~Nat
+    (solve.solve (solve.prepare (context src)) (goal src) (Limits work)).rounds
+
+check solved THROUGH_GOAL 100000 == Proved and rounds_of THROUGH_GOAL 100000 == 2
+check worked THROUGH_GOAL 100000 == 2087
+# A root conflict that is a literal and its negation (`contradictory`):
+# the fact `not (x + 1 >= y)` and the `EqGe` of the fact `x + 1 = y`. The
+# search must also pick `x + y < 0` or `x + y < -5`, neither a root, so
+# the root literals are fewer than all and the root pass runs; it finds
+# that conflict (a build where a root pass's conflict ends the round out
+# of work answers this out of work). The conflict's steps are the `EqGe`
+# alone, with no `Linear` step, and round 2 ends it. Without the root
+# pass (`smt` d3424fcc) the full pass reaches the same refutation, in the
+# same rounds and steps, for 1315 units: the work is what fails without it.
+let ROOT_NEGATION = b"(set-logic ALL)(declare-const x Int)(declare-const y Int)(assert (>= x 0))(assert (>= y 0))(assert (or (< (+ x y) 0) (< (+ x y) (- 5))))(assert (= (+ x 1) y))(assert (not (>= (+ x 1) y)))(check-sat)"
+
+check solved ROOT_NEGATION 100000 == Proved and rounds_of ROOT_NEGATION 100000 == 2 and linear_steps ROOT_NEGATION 100000 == 0
+check worked ROOT_NEGATION 100000 == 938

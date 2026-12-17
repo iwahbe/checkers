@@ -1,7 +1,7 @@
 module partial_pre
 
 import std.string
-import std.list
+import std.collection.list
 
 # A function with a precondition can be partially applied (#578): `mid 0`
 # has the type `(b~Nat -> m~Nat, 0 <= b)`, checked where it is passed (#579).

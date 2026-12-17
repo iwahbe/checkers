@@ -1,7 +1,7 @@
 //! Native code (M8, #555, SPEC §14): erasure (`ir`), closure conversion
 //! (`lower`), reference counting (`rc`), Cranelift (`codegen`), run in
-//! memory (`run`; compile-time evaluation, `eval`) or written as an
-//! executable (`build`). The runtime is the `checkers_rt` crate.
+//! memory (compile-time evaluation, `eval`) or written as an executable
+//! (`build`). The runtime is the `checkers_rt` crate.
 
 pub mod codegen;
 pub mod eval;
@@ -9,6 +9,7 @@ pub mod fold;
 pub mod inline;
 pub mod ir;
 pub mod lower;
+pub mod once;
 pub mod rc;
 pub mod spec;
 pub mod tailrec;
@@ -31,7 +32,14 @@ pub(crate) fn descriptor(g: &Globals, p: &lower::Program) -> String {
             .collect();
         let templates: Vec<String> = (0..c.fields.len()).map(|k| field_template(g, crate::core::ConId(i as u32), k, &fns).write()).collect();
         let templates = if templates.is_empty() { "-".to_string() } else { templates.join(";") };
-        d += &format!("con {} {} {} {} {} {templates}\n", c.name, g.arity_con(crate::core::ConId(i as u32)), g.arity_ty(c.ty), shown, c.ty.0);
+        // The fields a value's size counts (§5.3): values kept at run time.
+        let counted: String = (0..c.fields.len())
+            .map(|k| {
+                let ci = crate::core::ConId(i as u32);
+                if g.is_runtime_field(ci, k) && !g.is_type_field(ci, k) { '1' } else { '0' }
+            })
+            .collect();
+        d += &format!("con {} {} {} {} {} {templates} {counted}\n", c.name, g.arity_con(crate::core::ConId(i as u32)), g.arity_ty(c.ty), shown, c.ty.0);
     }
     // Types shown otherwise than by their constructors (#170).
     let wk = &g.well_known;
@@ -41,8 +49,15 @@ pub(crate) fn descriptor(g: &Globals, p: &lower::Program) -> String {
             "list"
         } else if id == wk.array {
             "array"
-        } else if &*t.module == "std.bag" && &*t.name == "Bag" {
+        } else if id == wk.string {
+            "string"
+        } else if id == wk.size {
+            "size"
+        } else if &*t.module == "std.collection.bag" && &*t.name == "Bag" {
             "bag"
+        } else if id == wk.io || id == wk.io_once {
+            // An action is shown as nothing but that (§9.11).
+            "action"
         } else {
             "-"
         };
@@ -51,16 +66,26 @@ pub(crate) fn descriptor(g: &Globals, p: &lower::Program) -> String {
             d += &format!("ty {i} {kind} {}\n", unboxed.as_deref().unwrap_or("-"));
         }
     }
+    // The order a type takes its arguments in, where it isn't their order
+    // (§9.8: a header's dictionary right after what its clause mentions),
+    // so a type constructor applied at run time gets its argument where
+    // the type keeps it.
+    for (i, t) in g.tys.iter().enumerate() {
+        if !t.order.is_empty() {
+            d += &format!("order {i} {}\n", t.order.iter().map(|k| k.to_string()).collect::<Vec<_>>().join(" "));
+        }
+    }
     for n in &p.names {
         d += &format!("def {n}\n");
     }
     // Each type with a hand-written `Debug`: which of the instances'
-    // functions shows it (#126), how many type parameters it takes, and
-    // whether it is the standard library's (`std`), which the derived form
-    // uses too: it is how `String` is shown.
+    // functions shows it (#126), how many of its type's arguments it takes
+    // (its parameters, then its header's dictionaries), whether it is the
+    // standard library's (`std`), which the derived form uses too: it is
+    // how `String` is shown, and how many dictionaries it takes.
     for (k, (t, f)) in g.well_known.debug_insts.iter().enumerate() {
         let from = if g.defs[f.0 as usize].module.starts_with("std.") { "std" } else { "-" };
-        d += &format!("debug {} {k} {} {from}\n", t.0, lower::type_params(g, *f));
+        d += &format!("debug {} {k} {} {from} {}\n", t.0, lower::type_params(g, *f), g.tys[t.0 as usize].dicts);
     }
     let wk = &g.well_known;
     let find = |module: &str, name: &str| {
@@ -132,6 +157,8 @@ fn field_template(g: &Globals, c: crate::core::ConId, k: usize, fns: &[(crate::c
         match d {
             Desc::Known(tag, args) => Template::Con(*tag, args.iter().map(|a| go(a, np)).collect()),
             Desc::Var(l) if *l < np => Template::Param(*l),
+            // One of the type's own header dictionaries (§9.8).
+            Desc::Clause(crate::core::Val::Neutral(crate::core::Head::Var(l), sp)) if sp.is_empty() && *l < np => Template::Param(*l),
             _ => Template::Unknown,
         }
     }
@@ -140,8 +167,38 @@ fn field_template(g: &Globals, c: crate::core::ConId, k: usize, fns: &[(crate::c
 
 /// Closure-convert and reference-count the program, for a machine whose
 /// functions return at most `max_parts` words (`codegen::return_words`).
-fn prepare(g: &Globals, staged: Option<&crate::stage::Staged>, main: DefId, max_parts: usize) -> lower::Program {
-    let mut p = lower::lower(g, staged, main);
+/// `ckc stage` (§8.9): the functions `roots` (of one module), and the
+/// copies made of them, as native code compiles them (`crate::stage`); or
+/// the operations found to fail when they run.
+pub fn stage(g: &Globals, roots: &[DefId]) -> Result<String, Vec<fold::Failed>> {
+    let mut p = lower::Program::new(g);
+    p.fold = !fold::off();
+    p.specs.borrow_mut().for_values = true;
+    p.specs.borrow_mut().labels = true;
+    p.shown = Some(Vec::new());
+    let rs: Vec<u32> = roots.iter().map(|d| d.0).collect();
+    lower::Lowerer::new(g, &mut p).add_defs(&rs);
+    if !p.failed.is_empty() && !g.proved {
+        return Err(p.failed);
+    }
+    Ok(crate::stage::show(g, &p, roots))
+}
+
+/// The operations found to fail when they run (§8.9 *Failures*) in the
+/// code of `roots` and what it reaches, as native code compiles it: for
+/// `ckc check`.
+pub fn failures(g: &Globals, roots: &[DefId]) -> Vec<fold::Failed> {
+    let mut p = lower::Program::new(g);
+    p.fold = !fold::off();
+    p.specs.borrow_mut().for_values = true;
+    let rs: Vec<u32> = roots.iter().map(|d| d.0).collect();
+    lower::Lowerer::new(g, &mut p).add_defs(&rs);
+    p.failed
+}
+
+fn prepare(g: &Globals, main: DefId, max_parts: usize) -> lower::Program {
+    let mut p = lower::lower(g, main);
+    crate::phase::time("once", || once::program(&mut p));
     p.max_parts = max_parts;
     rc_new(g, &mut p);
     p
@@ -159,7 +216,20 @@ fn flags() -> Result<settings::Flags, String> {
     fb.set("is_pic", "true").map_err(|e| e.to_string())?;
     // Cranelift's tail calls rely on frame pointers.
     fb.set("preserve_frame_pointers", "true").map_err(|e| e.to_string())?;
+    fb.set("enable_verifier", verifier()).map_err(|e| e.to_string())?;
     Ok(settings::Flags::new(fb))
+}
+
+/// Whether Cranelift checks the code it is given (its IR verifier): in
+/// this crate's own tests (`CHECKERS_VERIFY_NATIVE=1`, which the golden
+/// tests set), not in users' builds, where it took a third of code
+/// generation's time.
+fn verifier() -> &'static str {
+    if cfg!(test) || std::env::var_os("CHECKERS_VERIFY_NATIVE").is_some() {
+        "true"
+    } else {
+        "false"
+    }
 }
 
 /// The most words a function returns in registers on this machine.
@@ -170,29 +240,27 @@ pub fn host_return_words() -> usize {
 
 /// Reference counting for the functions added since the last call.
 pub(crate) fn rc_new(g: &Globals, p: &mut lower::Program) {
-    let fields_of = |c: u32| g.cons[c as usize].fields.len();
     let from = p.rc_done;
-    tailrec::program(&mut p.funcs, from, g.well_known.nil.map(|c| c.0));
-    unbox::program(p, from);
+    crate::phase::time("tail recursion", || tailrec::program(&mut p.funcs, from, g.well_known.nil.map(|c| c.0)));
+    crate::phase::time("unboxing", || unbox::program(p, from));
+    crate::phase::time("reference counting", || rc_rest(g, p, from));
+}
+
+fn rc_rest(g: &Globals, p: &mut lower::Program, from: usize) {
+    let fields_of = |c: u32| g.cons[c as usize].fields.len();
+    let steps = rc::steps();
     for f in &mut p.funcs[from..] {
         f.body = rc::forward_aliases(std::mem::replace(&mut f.body, lower::E::Erased));
     }
-    rc::infer_borrowed(&p.funcs, from, &mut p.borrowed, &fields_of);
-    let rets: Vec<usize> = p.funcs.iter().map(|f| f.rets).collect();
-    let rets = |f: u32| rets[f as usize];
-    let to = p.funcs.len();
-    for (i, f) in p.funcs[from..].iter_mut().enumerate() {
-        rc::function((from + i) as u32, f, &fields_of, &p.borrowed, &rets);
-    }
-    // A closure's code takes its arguments owned: a function with borrowed
-    // parameters made a closure (as a value, or as `main`) is entered
-    // through one that drops them after the call.
+    // The functions made closures (as values, or as `main`): a closure's
+    // code takes its arguments owned, and a call of it in tail position
+    // stays one (§14), so each of these owns its parameters.
     let mut closures = Vec::new();
     if let Some(lower::DefShape::Fn { func, .. }) = p.defs.get(&p.main) {
         closures.push(*func);
     }
     let mut values = Vec::new();
-    for f in &p.funcs[from..to] {
+    for f in &p.funcs[from..] {
         rc::closures_in(&f.body, &mut values, &mut closures);
     }
     for d in values {
@@ -200,6 +268,14 @@ pub(crate) fn rc_new(g: &Globals, p: &mut lower::Program) {
             closures.push(*func);
         }
     }
+    rc::infer_borrowed(&p.funcs, from, &mut p.borrowed, &fields_of, &closures);
+    let rets: Vec<usize> = p.funcs.iter().map(|f| f.rets).collect();
+    let rets = |f: u32| rets[f as usize];
+    for (i, f) in p.funcs[from..].iter_mut().enumerate() {
+        rc::function((from + i) as u32, f, &fields_of, &p.borrowed, &rets);
+    }
+    // One compiled before, with borrowed parameters, made a closure only
+    // now, is entered through code that drops them after the call.
     for i in closures {
         if let (Some(b), false) = (p.borrowed.get(&i), p.entries.contains_key(&i)) {
             let e = rc::owned_entry(i, &p.funcs[i as usize], b);
@@ -207,13 +283,40 @@ pub(crate) fn rc_new(g: &Globals, p: &mut lower::Program) {
             p.funcs.push(e);
         }
     }
-    if std::env::var_os("CHECKERS_NATIVE_DUMP").is_some() {
-        for (i, f) in p.funcs.iter().enumerate().skip(from) {
+    if std::env::var_os("CHECKERS_RC_STEPS").is_some() {
+        eprintln!("reference counting: {} steps", rc::steps() - steps);
+    }
+    if dumps_any() {
+        for (i, f) in p.funcs.iter().enumerate().skip(from).filter(|(_, f)| dumps(&f.name)) {
+            if let lower::FnKind::Merged { into } = f.kind {
+                eprintln!("ckf_{i} {}: put into ckf_{into}, its one caller", f.name);
+                continue;
+            }
             let rets = if f.rets == 1 { String::new() } else { format!(", {} results", f.rets) };
             eprintln!("ckf_{i} {} ({} params{rets}):\n{}", f.name, f.params.len(), dump(&f.body, 1));
         }
     }
     p.rc_done = p.funcs.len();
+}
+
+/// `CHECKERS_NATIVE_DUMP`: `1` dumps every function; a list of names
+/// separated by commas, the functions of those names (and copies of them).
+fn dump_names() -> &'static Option<Vec<String>> {
+    static NAMES: std::sync::OnceLock<Option<Vec<String>>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| {
+        let v = std::env::var("CHECKERS_NATIVE_DUMP").ok()?;
+        Some(if v == "1" { Vec::new() } else { v.split(',').map(|s| s.trim().to_string()).collect() })
+    })
+}
+
+/// Whether `CHECKERS_NATIVE_DUMP` asks for any dump.
+pub(crate) fn dumps_any() -> bool {
+    dump_names().is_some()
+}
+
+/// Whether `CHECKERS_NATIVE_DUMP` asks for the function named `name`.
+pub(crate) fn dumps(name: &str) -> bool {
+    dump_names().as_ref().is_some_and(|ns| ns.is_empty() || ns.iter().any(|n| n == name))
 }
 
 /// An in-memory module for this machine, with the runtime's symbols.
@@ -235,7 +338,7 @@ fn jit_module_with(instead: &[(&'static str, *const u8)]) -> cranelift_jit::JITM
 fn jit_builder() -> cranelift_jit::JITBuilder {
     // Cranelift's tail calls rely on frame pointers.
     cranelift_jit::JITBuilder::with_flags(
-        &[("opt_level", "speed"), ("preserve_frame_pointers", "true")],
+        &[("opt_level", "speed"), ("preserve_frame_pointers", "true"), ("enable_verifier", verifier())],
         cranelift_module::default_libcall_names(),
     )
     .expect("a JIT for this machine")
@@ -249,7 +352,7 @@ fn shared_invoke() -> checkers_rt::prog::Invoke {
     *INVOKE.get_or_init(|| {
         let g = Globals::default();
         let module = cranelift_jit::JITModule::new(jit_builder());
-        let mut gen = codegen::Gen::new(module, lower::Program::new(&g, None), &g);
+        let mut gen = codegen::Gen::new(module, lower::Program::new(&g), &g);
         gen.define_new();
         gen.m.finalize_definitions().expect("finish the native dispatcher");
         let code = gen.m.get_finalized_function(gen.invoke);
@@ -329,33 +432,39 @@ fn dump(e: &lower::E, d: usize) -> String {
     }
 }
 
-/// Compile in memory and run `main` (`checkers run`): the exit code.
-pub fn run(g: &Globals, staged: Option<&crate::stage::Staged>, main: DefId, args: &[String], threads: usize) -> i32 {
-    run_in(jit_module(), g, staged, main, args, threads)
-}
-
-fn run_in(module: cranelift_jit::JITModule, g: &Globals, staged: Option<&crate::stage::Staged>, main: DefId, args: &[String], threads: usize) -> i32 {
-    let p = prepare(g, staged, main, host_return_words());
+/// Compile `main` in `module` (in memory) and run it: the exit code. Only
+/// this crate's tests run a whole program in memory; `ckc` writes programs
+/// out (`build`). `name`: the program's file, for `CHECKERS_PHASE_TIME`.
+#[cfg(test)]
+fn run_in(module: cranelift_jit::JITModule, g: &Globals, main: DefId, args: &[Vec<u8>], threads: usize, name: &str) -> Result<i32, Vec<fold::Failed>> {
+    let p = prepare(g, main, host_return_words());
+    // An operation found to fail when it runs is an error (§8.9), in a
+    // program that relies on an `admit`: the program doesn't run. In one
+    // that relies on none, it is in code that never runs.
+    if !p.failed.is_empty() && !g.proved {
+        return Err(p.failed);
+    }
     // The check (§8.9): a compiler bug, and the program doesn't run.
     if !p.residual.is_empty() {
         for r in &p.residual {
             eprintln!("{r}");
         }
-        return 101;
+        return Ok(101);
     }
     let desc = descriptor(g, &p);
     let mut gen = codegen::Gen::importing_invoke(module, p, g);
-    gen.define_new();
+    crate::phase::time("code generation", || gen.define_new());
     let main_clo = gen.main_closure();
     let debug = gen.debug_table();
     let mut module = gen.m;
-    module.finalize_definitions().expect("finish native code");
+    crate::phase::time("code generation", || module.finalize_definitions().expect("finish native code"));
     let debug = match debug {
         Some(codegen::Placed::Word(x)) => x,
         Some(codegen::Placed::Data(d, o)) => module.get_finalized_data(d).0 as u64 + o as u64,
         None => 0,
     };
     let (clo, _) = module.get_finalized_data(main_clo);
+    crate::phase::report(name);
     let invoke = shared_invoke();
     let main_w = clo as u64;
     let owner = main.0;
@@ -369,33 +478,78 @@ fn run_in(module: cranelift_jit::JITModule, g: &Globals, staged: Option<&crate::
         .unwrap_or(70);
     // The code must outlive every thread that runs it.
     std::mem::forget(module);
-    code
+    Ok(code)
+}
+
+/// Why a program isn't built: operations found to fail when they run
+/// (§8.9), or another error.
+pub enum Stopped {
+    Failed(Vec<fold::Failed>),
+    Error(String),
+}
+
+impl From<String> for Stopped {
+    fn from(e: String) -> Stopped {
+        Stopped::Error(e)
+    }
+}
+
+impl std::fmt::Display for Stopped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Stopped::Failed(fs) => write!(f, "operations that fail when they run: {fs:?}"),
+            Stopped::Error(e) => f.write_str(e),
+        }
+    }
 }
 
 /// The program as an object file for `isa`, with a C `main`.
+/// With `code`, the functions whose code the program's last build kept
+/// there aren't compiled again (`code_cache`), and this build's is kept.
 pub fn object(
     g: &Globals,
-    staged: Option<&crate::stage::Staged>,
     main: DefId,
     isa: std::sync::Arc<dyn cranelift_codegen::isa::TargetIsa>,
-) -> Result<Vec<u8>, String> {
-    let p = prepare(g, staged, main, codegen::return_words(&*isa));
+    code: Option<crate::code_cache::Place>,
+) -> Result<Vec<u8>, Stopped> {
+    let p = prepare(g, main, codegen::return_words(&*isa));
+    if !p.failed.is_empty() && !g.proved {
+        return Err(Stopped::Failed(p.failed));
+    }
     if !p.residual.is_empty() {
-        return Err(p.residual.join("\n"));
+        return Err(Stopped::Error(p.residual.join("\n")));
     }
     let desc = descriptor(g, &p);
+    // What code depends on besides its own text: the machine and
+    // Cranelift's settings.
+    let code = code.map(|mut c| {
+        c.header += &format!("machine {}\n{}", isa.triple(), isa.flags());
+        for f in isa.isa_flags() {
+            c.header += &format!("{f}\n");
+        }
+        crate::code_cache::Pack::open(c)
+    });
     let ob = cranelift_object::ObjectBuilder::new(isa, "checkers_program", cranelift_module::default_libcall_names())
         .map_err(|e| e.to_string())?;
     let module = cranelift_object::ObjectModule::new(ob);
     let mut gen = codegen::Gen::new(module, p, g);
-    gen.define_new();
-    gen.define_c_main(&desc);
-    gen.m.finish().emit().map_err(|e| e.to_string())
+    gen.code = code;
+    crate::phase::time("code generation", || {
+        gen.define_new();
+        gen.define_c_main(&desc);
+    });
+    if std::env::var_os("CHECKERS_COMPILED").is_some() {
+        eprintln!("functions compiled: {} of {}", gen.compiled.0, gen.compiled.1);
+    }
+    if let Some(pack) = gen.code.take() {
+        crate::phase::time("keeping code", || pack.save());
+    }
+    Ok(crate::phase::time("object file", || gen.m.finish().emit().map_err(|e| e.to_string()))?)
 }
 
 /// Write an executable (`checkers build`).
-pub fn build(g: &Globals, staged: Option<&crate::stage::Staged>, main: DefId, out: &std::path::Path) -> Result<(), String> {
-    let bytes = object(g, staged, main, host_isa()?)?;
+pub fn build(g: &Globals, main: DefId, out: &std::path::Path, code: Option<crate::code_cache::Place>) -> Result<(), Stopped> {
+    let bytes = object(g, main, host_isa()?, code)?;
     let dir = std::env::temp_dir().join(format!("checkers-build-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let obj = dir.join("program.o");
@@ -403,18 +557,29 @@ pub fn build(g: &Globals, staged: Option<&crate::stage::Staged>, main: DefId, ou
     let lib = runtime_library().ok_or_else(|| {
         "the runtime library (libcheckers_rt.a) was not found next to `ckc`; set CHECKERS_RT_LIB to its path".to_string()
     })?;
-    let status = std::process::Command::new(std::env::var("CC").unwrap_or_else(|_| "cc".into()))
-        .arg("-o")
-        .arg(out)
-        .arg(&obj)
-        .arg(&lib)
-        .args(SYSTEM_LIBS)
-        .status()
-        .map_err(|e| format!("running the C compiler to link: {e}"))?;
+    // Linked beside `out`, then renamed: `out` may be running, or written
+    // by another build at once (two `checkers run`s of one program).
+    let name = out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let linked = out.with_file_name(format!(".{name}.{}", crate::known_cache::unique()));
+    let status = crate::phase::time("linking", || {
+        std::process::Command::new(std::env::var("CC").unwrap_or_else(|_| "cc".into()))
+            .arg("-o")
+            .arg(&linked)
+            .arg(&obj)
+            .arg(&lib)
+            .args(SYSTEM_LIBS)
+            .status()
+    })
+    .map_err(|e| format!("running the C compiler to link: {e}"))?;
     let _ = std::fs::remove_dir_all(&dir);
     if !status.success() {
-        return Err(format!("linking failed ({status})"));
+        let _ = std::fs::remove_file(&linked);
+        return Err(format!("linking failed ({status})").into());
     }
+    std::fs::rename(&linked, out).map_err(|e| {
+        let _ = std::fs::remove_file(&linked);
+        format!("cannot write `{}`: {e}", out.display())
+    })?;
     Ok(())
 }
 
@@ -428,7 +593,7 @@ const SYSTEM_LIBS: &[&str] = &[];
 /// The runtime library to link executables with: `CHECKERS_RT_LIB`, or the
 /// newest `libcheckers_rt*.a` next to the running `checkers` (an installed
 /// copy) or in `deps/` beside it (built by Cargo, during development).
-fn runtime_library() -> Option<std::path::PathBuf> {
+pub(crate) fn runtime_library() -> Option<std::path::PathBuf> {
     if let Some(p) = std::env::var_os("CHECKERS_RT_LIB") {
         return Some(p.into());
     }
@@ -477,7 +642,7 @@ mod tests {
         use checkers_rt::word as w;
         for offset in [10, 100] {
             let g = Globals::default();
-            let mut p = lower::Program::new(&g, None);
+            let mut p = lower::Program::new(&g);
             for n in 0..=lower::MAX_ARITY {
                 p.funcs.push(lower::Func {
                     name: format!("arity_{n}"),
@@ -511,9 +676,9 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         let dir = std::path::Path::new(&path).parent().unwrap().to_path_buf();
         crate::with_big_stack(move || {
-            let (e, main, staged, report) = crate::ready_to_run(name, &text, &dir, false).map_err(|r| r.report).unwrap();
+            let (e, main, report) = crate::ready_to_run(name, &text, &dir, false).map_err(|r| r.report).unwrap();
             assert_eq!(report, "");
-            f(&prepare(&e.g, Some(&staged), main, host_return_words()));
+            f(&prepare(&e.g, main, host_return_words()));
         })
     }
 
@@ -577,7 +742,8 @@ mod tests {
 
     /// A call is specialized on an argument known only once other code is
     /// folded, as on a literal (§8.9, tests/run/late_specialized.ck): both
-    /// of `main`'s calls of `scale` call a copy taking only `x`.
+    /// of `main`'s calls of `scale`, in the lines of its `do` block, call a
+    /// copy taking only `x`.
     #[test]
     fn late_known_arguments_are_specialized_on() {
         fn calls(e: &lower::E, out: &mut Vec<u32>) {
@@ -607,9 +773,20 @@ mod tests {
             }
         }
         funcs_of("late_specialized.ck", |p| {
+            // `main`'s calls, and those of the copies of `Io`'s `bind` its
+            // `do` block calls: its lines.
             let main = p.funcs.iter().find(|f| f.name == "main").expect("main");
             let mut out = Vec::new();
             calls(&main.body, &mut out);
+            let mut seen = std::collections::HashSet::new();
+            let mut k = 0;
+            while k < out.len() {
+                let g = out[k];
+                if p.funcs[g as usize].name == "Monad Io.bind" && seen.insert(g) {
+                    calls(&p.funcs[g as usize].body, &mut out);
+                }
+                k += 1;
+            }
             let scale: Vec<usize> = out.iter().map(|f| &p.funcs[*f as usize]).filter(|f| f.name == "scale").map(|f| f.params.len()).collect();
             assert_eq!(scale, [1, 1], "{}", dump(&main.body, 0));
             let copies: std::collections::HashSet<u32> = out.iter().copied().filter(|f| p.funcs[*f as usize].name == "scale").collect();
@@ -617,11 +794,11 @@ mod tests {
         })
     }
 
-    /// Recursion on a known value makes one copy, not one per step
-    /// (tests/run/known_recursion.ck): `down 3 x`'s copy calls the general
-    /// `down` with `2`.
+    /// In a development build, recursion on a known value makes one copy,
+    /// not one per step (§8.9 *Unrolling*, tests/run/known_recursion.ck):
+    /// `down 3 x`'s copy calls the general `down` with `2`.
     #[test]
-    fn recursion_on_a_known_value_makes_one_copy() {
+    fn recursion_on_a_known_value_makes_one_copy_in_development() {
         funcs_of("known_recursion.ck", |p| {
             let specs = p.specs.borrow();
             let down: Vec<usize> = specs.copies.iter().filter(|c| p.names[c.of.0 as usize] == "down").map(copy_params).collect();
@@ -684,13 +861,13 @@ mod tests {
             let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/run/unboxed_wide.ck");
             let text = std::fs::read_to_string(path).unwrap();
             let dir = std::path::Path::new(path).parent().unwrap();
-            let (e, main, staged, report) = crate::ready_to_run("unboxed_wide.ck", &text, dir, false).map_err(|r| r.report).unwrap();
+            let (e, main, report) = crate::ready_to_run("unboxed_wide.ck", &text, dir, false).map_err(|r| r.report).unwrap();
             assert_eq!(report, "");
             for (triple, n) in MACHINES {
-                let p = prepare(&e.g, Some(&staged), main, n);
+                let p = prepare(&e.g, main, n);
                 let widest = p.funcs.iter().map(|f| f.rets).max().unwrap();
                 assert_eq!(widest, n, "{triple}: the widest result");
-                object(&e.g, Some(&staged), main, isa(triple)).unwrap_or_else(|m| panic!("{triple}: {m}"));
+                object(&e.g, main, isa(triple), None).unwrap_or_else(|m| panic!("{triple}: {m}"));
             }
         })
     }
@@ -707,12 +884,12 @@ mod tests {
         let path = format!("{}/tests/run/{name}.ck", env!("CARGO_MANIFEST_DIR"));
         let text = std::fs::read_to_string(&path).unwrap();
         let dir = std::path::Path::new(&path).parent().unwrap();
-        let (mut e, main, staged, report) = crate::ready_to_run(&format!("{name}.ck"), &text, dir, false).map_err(|r| r.report).unwrap();
+        let (mut e, main, report) = crate::ready_to_run(&format!("{name}.ck"), &text, dir, false).map_err(|r| r.report).unwrap();
         assert_eq!(report, "");
         assert!(e.g.proved, "`{name}` relies on an `admit`");
         e.g.proved = proved;
         let isa = isa(triple);
-        let p = prepare(&e.g, Some(&staged), main, codegen::return_words(&*isa));
+        let p = prepare(&e.g, main, codegen::return_words(&*isa));
         let ob = cranelift_object::ObjectBuilder::new(isa, "test", cranelift_module::default_libcall_names()).unwrap();
         let mut gen = codegen::Gen::new(cranelift_object::ObjectModule::new(ob), p, &e.g);
         gen.disasm = Some(Vec::new());
@@ -755,20 +932,68 @@ mod tests {
     }
 
     /// An operation computed when compiling whose value is a function is
-    /// static data (§8.9, tests/run/folded_function.ck): `pick`'s arms are
-    /// lambdas' closures laid out in the program, so its code is that of
-    /// `by_hand`, which returns constants; `pick_partial`'s, a function
-    /// given an argument, are laid out the same way, so its code is that of
-    /// `by_hand_partial`. The code names the data it loads: equal values
-    /// are the same object.
+    /// static data (§8.9, tests/run/folded_function.ck): the arms of `pick`
+    /// and `pick_partial` are closures laid out in the program, as the
+    /// constants `by_hand` and `by_hand_partial` return are, a lambda's and
+    /// a function given an argument. No function of the program builds a
+    /// closure or a partial application when it runs.
     #[test]
     fn functions_computed_when_compiling_are_static() {
-        crate::with_big_stack(|| {
-            for (triple, _) in MACHINES {
-                let code = machine_code("folded_function", triple);
-                assert_eq!(code_of(&code, "pick"), code_of(&code, "by_hand"), "{triple}");
-                assert_eq!(code_of(&code, "pick_partial"), code_of(&code, "by_hand_partial"), "{triple}");
+        fn builds(e: &lower::E) -> bool {
+            use lower::E;
+            match e {
+                E::MkClo { .. } => true,
+                E::Apply { f, args, .. } => matches!(**f, E::Global(_)) || builds(f) || args.iter().any(builds),
+                E::Dup(_, b) | E::Drop(_, b) | E::DropReuse(_, _, _, b) | E::At(_, b) => builds(b),
+                E::Borrow { args, .. } | E::Tuple(args) | E::Par(args) | E::Multi(args) | E::Call { args, .. } => args.iter().any(builds),
+                E::Let(_, a, b) | E::LetMulti(_, a, b) => builds(a) || builds(b),
+                E::Con { fields, .. } => fields.iter().any(builds),
+                E::Case { arms, lits, default, .. } => arms.iter().any(|a| builds(&a.body)) || lits.iter().any(|(_, b)| builds(b)) || default.iter().any(|d| builds(d)),
+                _ => false,
             }
+        }
+        funcs_of("folded_function.ck", |p| {
+            let names = ["main", "pick", "pick_partial", "by_hand", "by_hand_partial"];
+            for f in p.funcs.iter().filter(|f| names.contains(&f.name.as_str())) {
+                assert!(!builds(&f.body), "`{}` builds a closure:\n{}", f.name, dump(&f.body, 0));
+            }
+        })
+    }
+
+    /// Actions chained by a `bind` written in the program
+    /// (tests/run/monadic_bind.ck) compile to direct calls: no function of
+    /// the program builds a closure or calls one, and `walk`, binding once
+    /// per step, calls itself in tail position: a loop.
+    #[test]
+    fn monadic_binds_are_direct_calls() {
+        fn applies(e: &lower::E) -> bool {
+            use lower::E;
+            match e {
+                E::MkClo { .. } | E::Apply { .. } => true,
+                E::Dup(_, b) | E::Drop(_, b) | E::DropReuse(_, _, _, b) | E::At(_, b) => applies(b),
+                E::Borrow { args, .. } | E::Tuple(args) | E::Par(args) | E::Multi(args) | E::Call { args, .. } => args.iter().any(applies),
+                E::Let(_, a, b) | E::LetMulti(_, a, b) => applies(a) || applies(b),
+                E::Con { fields, .. } => fields.iter().any(applies),
+                E::Case { arms, lits, default, .. } => arms.iter().any(|a| applies(&a.body)) || lits.iter().any(|(_, b)| applies(b)) || default.iter().any(|d| applies(d)),
+                _ => false,
+            }
+        }
+        fn tail_calls(e: &lower::E, f: u32) -> bool {
+            use lower::E;
+            match e {
+                E::Call { f: g, tail, .. } => *tail && *g == f,
+                E::Dup(_, b) | E::Drop(_, b) | E::DropReuse(_, _, _, b) | E::At(_, b) | E::Let(_, _, b) | E::LetMulti(_, _, b) => tail_calls(b, f),
+                E::Case { arms, lits, default, .. } => arms.iter().any(|a| tail_calls(&a.body, f)) || lits.iter().any(|(_, b)| tail_calls(b, f)) || default.iter().any(|d| tail_calls(d, f)),
+                _ => false,
+            }
+        }
+        funcs_of("monadic_bind.ck", |p| {
+            let names = ["main", "pure", "bind", "step", "by_lambdas", "add", "step_add", "by_names", "by_actions", "walk"];
+            for f in p.funcs.iter().filter(|f| names.contains(&f.name.as_str())) {
+                assert!(!applies(&f.body), "`{}` builds or calls a closure:\n{}", f.name, dump(&f.body, 0));
+            }
+            let walk: Vec<usize> = (0..p.funcs.len()).filter(|i| p.funcs[*i].name == "walk").collect();
+            assert!(walk.iter().any(|i| tail_calls(&p.funcs[*i].body, *i as u32)), "no `walk` calls itself: {walk:?}");
         })
     }
 
@@ -833,6 +1058,36 @@ mod tests {
         })
     }
 
+    /// A chain of five `bind`s (tests/run/bind_chain.ck) is one function,
+    /// each continuation's copy of `bind` put into the copy before it, the
+    /// one caller: the same machine code as the same steps written one
+    /// after the other, so it does the same work.
+    #[test]
+    fn bind_chains_compile_as_the_direct_style() {
+        crate::with_big_stack(|| {
+            for (triple, _) in MACHINES {
+                let code = machine_code("bind_chain", triple);
+                assert_eq!(code_of(&code, "bind"), code_of(&code, "direct"), "{triple}");
+            }
+        })
+    }
+
+    /// A function called from one place is put there with its parameters'
+    /// bounds (tests/run/merged_bounds.ck): `sum_bytes`, put into `picked`,
+    /// adds the `U8`s `picked` reads from fields as it did as a function of
+    /// its own, with no overflow path (`ckw_add`), though fields' types
+    /// give no bounds.
+    #[test]
+    fn merged_functions_keep_their_bounds() {
+        crate::with_big_stack(|| {
+            for (triple, _) in MACHINES {
+                let code = machine_code("merged_bounds", triple);
+                let c = code_of(&code, "picked");
+                assert!(!c.contains("ckw_add"), "{triple}: `picked` has an overflow path:\n{c}");
+            }
+        })
+    }
+
     /// A loop over bytes (tests/run/loop_code.ck, `walk`) calls the runtime
     /// only where a value isn't what its code expects: an argument that
     /// isn't an array (`ck_len`), an index that isn't a small integer
@@ -857,8 +1112,8 @@ mod tests {
 
     /// A value known at compile time compiles as the same value written as
     /// a literal (tests/run/known_bounds.ck): as a bound, `a < math.pow 2
-    /// 32` as `a < 4294967296`, `a < LIMIT` as `a < 1000`, and a sealed
-    /// function's value (`std.array.count`, the program's own
+    /// 32` as `a < 4294967296`, `a < LIMIT` as `a < 1000`, and a std or
+    /// sealed function's value (`count` of an array, the program's own
     /// `limits.power_of_two`) as `256`, and so is a value computed by a
     /// function of the same module (`own_size`); in code, `LIMIT` as `1000`.
     #[test]
@@ -904,8 +1159,8 @@ mod tests {
                 let path = format!("{}/tests/run/{name}.ck", env!("CARGO_MANIFEST_DIR"));
                 let text = std::fs::read_to_string(&path).unwrap();
                 let dir = std::path::Path::new(&path).parent().unwrap().to_path_buf();
-                let (e, main, staged, _) = crate::ready_to_run(&format!("{name}.ck"), &text, &dir, false).map_err(|r| r.report).unwrap();
-                let p = super::prepare(&e.g, Some(&staged), main, super::host_return_words());
+                let (e, main, _) = crate::ready_to_run(&format!("{name}.ck"), &text, &dir, false).map_err(|r| r.report).unwrap();
+                let p = super::prepare(&e.g, main, super::host_return_words());
                 // A definition's constant (not the closed code a program
                 // runs once at start, its `Debug` instances' table).
                 let cafs: Vec<&str> = p
@@ -950,10 +1205,10 @@ mod tests {
                 let path = format!("{}/tests/run/{name}", env!("CARGO_MANIFEST_DIR"));
                 let text = std::fs::read_to_string(&path).unwrap();
                 let dir = std::path::Path::new(&path).parent().unwrap();
-                let (e, main, staged, report) = crate::ready_to_run(name, &text, dir, false).map_err(|r| r.report).unwrap();
+                let (e, main, report) = crate::ready_to_run(name, &text, dir, false).map_err(|r| r.report).unwrap();
                 assert_eq!(report, "");
                 for (triple, _) in MACHINES {
-                    object(&e.g, Some(&staged), main, isa(triple)).unwrap_or_else(|m| panic!("{name}, {triple}: {m}"));
+                    object(&e.g, main, isa(triple), None).unwrap_or_else(|m| panic!("{name}, {triple}: {m}"));
                 }
             }
         })
@@ -1017,7 +1272,7 @@ mod tests {
             let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/run/wide_int_inline.ck");
             let text = std::fs::read_to_string(path).unwrap();
             let dir = std::path::Path::new(path).parent().unwrap();
-            let (e, main, staged, report) = crate::ready_to_run("wide_int_inline.ck", &text, dir, false).map_err(|r| r.report).unwrap();
+            let (e, main, report) = crate::ready_to_run("wide_int_inline.ck", &text, dir, false).map_err(|r| r.report).unwrap();
             assert_eq!(report, "");
             let counting: [(&'static str, *const u8); 10] = [
                 ("ck_add", add as *const u8),
@@ -1031,8 +1286,8 @@ mod tests {
                 ("ck_eq", eq as *const u8),
                 ("ck_ne", ne as *const u8),
             ];
-            let code = run_in(jit_module_with(&counting), &e.g, Some(&staged), main, &[], 1);
-            assert_eq!(code, 0);
+            let code = run_in(jit_module_with(&counting), &e.g, main, &[], 1, "");
+            assert_eq!(code.ok(), Some(0));
             assert_eq!(ARITHMETIC.load(std::sync::atomic::Ordering::Relaxed), 0, "calls of the runtime's arithmetic");
         })
     }

@@ -1,0 +1,9 @@
+-- stdout
+Ok 6
+Err "big"
+Some 2
+None
+[2, 3, 3, 4]
+Ok 8
+-- stderr
+-- exit 0

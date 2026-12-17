@@ -27,10 +27,11 @@
 # every input, so the corpus scripts and golden tests pass it.) Without it a
 # call of a definition is not determined. The summary says how many of the
 # queries that hold have definitions, how many a `lambda`, how many of
-# those without one a store at an index sort the normal forms can't store
-# at, in a definition, a fact or the goal, and how many of the rest a
-# definition that computes with an array: each of which `model.refutes`
-# refuses.
+# those without one a `forall` inside a formula (which holds there only
+# where it isn't reached), how many of those without either a store at an
+# index sort the normal forms can't store at, in a definition, a fact or
+# the goal, and how many of the rest a definition that computes with an
+# array: each of which `model.refutes` refuses.
 #
 # Each query is counted once, in the first of these that applies:
 #
@@ -65,16 +66,17 @@
 module models
 
 import std.files
+import std.io (Io)
 import std.files (Fs, Entry)
 import std.proc
 import std.system (Proc)
 import std.terminal (Term)
 import std.string
 import std.bytes
-import std.list
+import std.collection.list
 import smtlib (Query, SExpr, Leaf, Node, Symbol)
 import term (Name, Context, Command, DefineFuns, Def, Axiom, Head, Fun, Prim, Sel, ConstArr, Div, Mod, SeqNth, Select, Store, MapAdd, Recursive, Plain, App)
-import model (Value, Truth, Unknown, NotGiven, LambdaNotGiven, OutOfFuel, NotTerminating, WrongSort, IllSorted)
+import model (Value, Truth, Unknown, NotGiven, LambdaNotGiven, Quantified, OutOfFuel, NotTerminating, WrongSort, IllSorted)
 import answer (Verdict, Sat, Unsat, GaveUp, Other)
 import z3model
 import printed
@@ -87,32 +89,32 @@ let FUEL = answer.FUEL
 enum Outcome
     NoValues
     # Z3 answered `unsat` or `unknown` (`v`): there is no model to check.
-    Answered v                      : v~Bytes
+    Answered v                                 : v~Bytes
     # A file that is neither a query nor an answer, in a directory given.
-    Stray what                      : what~Bytes
+    Stray what                                 : what~Bytes
     # The query introduces a name with `!`, as Z3's own names are: its
     # answer is not read.
     BangUnread
-    QueryUnread why                 : why~Bytes
-    AnswerUnread why                : why~Bytes
+    QueryUnread why                            : why~Bytes
+    AnswerUnread why                           : why~Bytes
     Unpatterned
     Patterned
-    Fails what                      : what~Bytes
-    Holds defs lambda stores arrays : defs~Bool, lambda~Bool, stores~Bool, arrays~Bool
-    Undetermined kind why           : kind~Bytes, why~Bytes
+    Fails what                                 : what~Bytes
+    Holds defs lambda quantified stores arrays : defs~Bool, lambda~Bool, quantified~Bool, stores~Bool, arrays~Bool
+    Undetermined kind why                      : kind~Bytes, why~Bytes
     # `--z3`: Z3 run now doesn't answer `sat` (it answered `v`).
-    NowAnswers v                    : v~Bytes
+    NowAnswers v                               : v~Bytes
     # `--z3`: the program can't be run (`why`).
-    NotRun why                      : why~Bytes
+    NotRun why                                 : why~Bytes
     # `--z3`: Z3's `(get-model)` output doesn't read, or holds a form this
     # reader doesn't know.
-    ModelUnread why                 : why~Bytes
+    ModelUnread why                            : why~Bytes
     # `refutes` disagrees with the assertions checked one by one: a bug in
     # this command or in `smt.model`.
     Disagrees
 
 # `c` with every definition marked terminating.
-export fn marked c -> r : c~Context, r~Result Context Bytes
+export fn marked c -> r : c~Context, r~Result Bytes Context
     match term.context (list.map mark (term.commands c))
         Ok d  -> Ok d
         Err _ -> Err b"the context with its definitions marked doesn't check"
@@ -150,6 +152,7 @@ fn reason c u kind -> r : c~Context, u~Unknown, kind~Bool, r~Bytes
         NotGiven (ConstArr _)  -> printed.NO_NORMAL_FORM
         NotGiven _             -> b"something Z3 didn't print"
         LambdaNotGiven         -> b"a `lambda`, which has no normal form"
+        Quantified             -> b"a `forall` inside a formula, which evaluation doesn't decide"
         OutOfFuel              -> b"evaluation needed more levels than it may go down"
         NotTerminating         -> b"a definition, not taken as terminating (`--terminating` takes it so)"
         WrongSort              -> b"a value Z3 printed isn't of its term's sort"
@@ -162,7 +165,7 @@ enum Came
     Wrong
     Open u : u~Unknown
 
-fn came r want -> k : r~Result Value Unknown, want~Bool, k~Came
+fn came r want -> k : r~Result Unknown Value, want~Bool, k~Came
     match r
         Ok (Truth b) -> if b == want then Right else Wrong
         Ok _         -> Open IllSorted
@@ -208,7 +211,7 @@ fn check_query t src z3 -> o : t~Bool, src~Bytes, z3~Bytes, o~Outcome
                                     Ok pairs -> check_in t q pairs
 
 # `q`'s context, with every definition marked terminating if `t`.
-fn context_for t q -> r : t~Bool, q~Query, r~Result Context Bytes
+fn context_for t q -> r : t~Bool, q~Query, r~Result Bytes Context
     if t then marked q.context else Ok q.context
 
 fn check_in t q pairs -> o : t~Bool, q~Query, pairs~List (term.Term, Value), o~Outcome
@@ -227,7 +230,7 @@ fn values_reason c asked pairs u kind -> r : c~Context, asked~List term.Term, pa
                                              kind~Bool, r~Bytes
     match u
         NotGiven (Fun f) ->
-            if list.contains asked (App (Fun f) []) and not (list.contains (list.map (\(t, _) -> t) pairs) (App (Fun f) []))
+            if contains asked (App (Fun f) []) and not (contains (list.map (\(t, _) -> t) pairs) (App (Fun f) []))
                 if kind then printed.NO_NORMAL_FORM else b"Z3 printed `" ++ name_of (term.signature c) f ++ b"`: " ++ printed.NO_NORMAL_FORM
             else
                 reason c u kind
@@ -266,16 +269,19 @@ fn check_with terminating q make printed_own why -> o : terminating~Bool, q~Quer
                                     let (kind, detail) = why c u
                                     Undetermined kind detail
                                 None   ->
-                                    let stores = not lambda and stores_refused c m q.goal
-                                    Holds (term.defs c != []) lambda stores (not lambda and not stores and not (model.defs_array_free c))
+                                    let quantified = not lambda and not (model.without_forall c q.goal)
+                                    let stores = not lambda and not quantified and stores_refused c m q.goal
+                                    let arrays = not lambda and not quantified and not stores and not (model.defs_array_free c)
+                                    Holds (term.defs c != []) lambda quantified stores arrays
                         # `refutes` takes a model where every assertion holds, unless
-                        # there is a `lambda`, an unmarked definition, a store the
+                        # there is a `lambda`, a `forall` inside a formula (which can
+                        # hold only where it isn't reached), an unmarked definition, a store the
                         # normal forms have no store for, in a definition, a fact or
                         # the goal, or a definition that computes with an array.
                         let refutable =
                             match verdict
-                                Holds _ False False False -> model.defs_run c
-                                _                         -> False
+                                Holds _ False False False False -> model.defs_run c
+                                _                               -> False
                         if refutable != model.refutes c q.goal m then Disagrees else verdict
 
 # The first of the printed values of the query's own constants and named
@@ -318,106 +324,132 @@ fn z3_reason full c u -> r : full~z3model.Full, c~Context, u~Unknown, r~(Bytes, 
 
 # Ask `z3` (`z3 -in`, as `main compare` runs it) the query `src` with
 # `(get-model)` after it, and check the query's assertions in that model.
-fn ask t z3 p src -> o : t~Bool, z3~String, p~Proc, src~Bytes, o~Outcome
+fn ask t z3 p src -> o : t~Bool, z3~String, p~Proc, src~Bytes, o~Io Outcome
     match smtlib.parse src
-        Err e -> QueryUnread (smtlib.describe src e)
+        Err e -> pure (QueryUnread (smtlib.describe src e))
         Ok q  ->
-            match proc.run z3 ["-in"] (src ++ b"(get-model)\n") p
-                Err e   -> NotRun (string.bytes z3 ++ b": " ++ string.bytes (files.describe e))
-                Ok said ->
-                    let out = if q.core then answer.without_core_error said.stdout src else said.stdout
-                    match answer.verdict out
-                        Sat ->
-                            match smtlib.read out
-                                Err e -> ModelUnread (smtlib.describe out e)
-                                Ok es ->
-                                    if z3model.bang q.context
-                                        BangUnread
-                                    else
-                                        match smtlib.read src
-                                            Err e  -> QueryUnread (smtlib.describe src e)
-                                            Ok qes ->
-                                                match whole_model t q qes es
-                                                    Err w    -> ModelUnread w
-                                                    Ok whole ->
-                                                        let make = \c -> z3model.model_of c whole FUEL
-                                                        check_with t q make (z3model.own_values q.context whole) (\c u -> z3_reason whole c u)
-                        v   -> NowAnswers (verdict_text v)
+            do
+                ran <- proc.run (string.bytes z3) [b"-in"] (src ++ b"(get-model)\n") p
+                pure $ match ran
+                    Err e   -> NotRun (string.bytes z3 ++ b": " ++ string.bytes (files.describe e))
+                    Ok said ->
+                        let out = if q.core then answer.without_core_error said.stdout src else said.stdout
+                        match answer.verdict out
+                            Sat ->
+                                match smtlib.read out
+                                    Err e -> ModelUnread (smtlib.describe out e)
+                                    Ok es ->
+                                        if z3model.bang q.context
+                                            BangUnread
+                                        else
+                                            match smtlib.read src
+                                                Err e  -> QueryUnread (smtlib.describe src e)
+                                                Ok qes ->
+                                                    match whole_model t q qes es
+                                                        Err w    -> ModelUnread w
+                                                        Ok whole ->
+                                                            let make = \c -> z3model.model_of c whole FUEL
+                                                            check_with t q make (z3model.own_values q.context whole) (\c u -> z3_reason whole c u)
+                            v   -> NowAnswers (verdict_text v)
 
 # ── The corpus ───────────────────────────────────────────────────────────────
 
 # Whether `name` ends with `suffix`.
-fn ends_with name suffix -> r : name~String, suffix~Bytes, r~Bool
-    let b = string.bytes name
-    len b > len suffix and bytes.matches_at b (len b - len suffix) suffix
+fn ends_with name suffix -> r : name~Bytes, suffix~Bytes, r~Bool
+    len name > len suffix and bytes.matches_at name (len name - len suffix) suffix
 
 # `name` without its last `k` bytes.
-fn stem name k -> r : name~String, k~Nat, r~String
-    let b = string.bytes name
-    match string.from_utf8 (if len b >= k then bytes.slice b 0 (len b - k) else b)
+fn stem name k -> r : name~Bytes, k~Nat, r~Bytes
+    if len name >= k then bytes.slice name 0 (len name - k) else name
+
+# A path as text: itself if it is UTF-8, else its bytes as `debug` shows them.
+fn shown path -> r : path~Bytes, r~String
+    match string.from_utf8 path
         Some s -> s
-        None   -> name
+        None   -> string.debug path
 
 # Every file in `dirs`, accounted for: each query with its answer (checked
 # if Z3 answered `sat`), and anything else listed; `None` if a directory or
 # file can't be read.
-fn in_dirs how dirs io fs -> r : how~(Bytes -> Bytes -> Outcome), dirs~List String, io~Term, fs~Fs, r~Option (List (Bytes, Outcome))
+fn in_dirs how dirs io fs -> r : how~(Bytes -> Bytes -> Io Outcome), dirs~List String, io~Term, fs~Fs,
+                                 r~Io (Option (List (Bytes, Outcome)))
     match dirs
-        []          -> Some []
+        []          -> pure (Some [])
         dir :: rest ->
-            match files.list dir fs
-                Err e ->
-                    let _ = terminal.eprint_line ("error: " ++ dir ++ ": " ++ files.describe e) io
-                    None
-                Ok es ->
-                    let names = list.map (\e -> e.name) es
-                    match (each how dir names es io fs, in_dirs how rest io fs)
-                        (Some xs, Some ys) -> Some (xs ++ ys)
-                        _                  -> None
+            do
+                listed <- files.list (string.bytes dir) fs
+                match listed
+                    Err e ->
+                        do
+                            terminal.eprint_line ("error: " ++ dir ++ ": " ++ files.describe e) io
+                            pure None
+                    Ok es ->
+                        let names = list.map (\e -> e.name) es
+                        do
+                            here <- each how (string.bytes dir) names es io fs
+                            more <- in_dirs how rest io fs
+                            match (here, more)
+                                (Some xs, Some ys) -> pure (Some (xs ++ ys))
+                                _                  -> pure None
 
-fn each how dir names es io fs -> r : how~(Bytes -> Bytes -> Outcome), dir~String, names~List String, es~List Entry, io~Term,
-                                      fs~Fs, r~Option (List (Bytes, Outcome))
+fn each how dir names es io fs -> r : how~(Bytes -> Bytes -> Io Outcome), dir~Bytes, names~List Bytes, es~List Entry,
+                                      io~Term, fs~Fs, r~Io (Option (List (Bytes, Outcome)))
     match es
-        []        -> Some []
+        []        -> pure (Some [])
         e :: rest ->
-            let base = \k -> (if ends_with dir b"/" then dir else dir ++ "/") ++ stem e.name k
-            let here =
-                if e.dir
-                    Some (Some (string.bytes (dir ++ "/" ++ e.name), Stray b"a directory"))
-                else if ends_with e.name b".z3"
-                    if list.contains names (stem e.name 3 ++ ".smt2")
-                        match pair how (base 3) io fs
-                            Some o -> Some (Some (string.bytes (base 3), o))
-                            None   -> None
+            let base = \k -> (if ends_with dir b"/" then dir else dir ++ b"/") ++ stem e.name k
+            do
+                here <-
+                    if e.dir
+                        pure (Some (Some (dir ++ b"/" ++ e.name, Stray b"a directory")))
+                    else if ends_with e.name b".z3"
+                        if contains names (stem e.name 3 ++ b".smt2")
+                            do
+                                paired <- pair how (base 3) io fs
+                                match paired
+                                    Some o -> pure (Some (Some (base 3, o)))
+                                    None   -> pure None
+                        else
+                            pure (Some (Some (base 3, QueryUnread b"no such file, beside its answer")))
+                    else if ends_with e.name b".smt2"
+                        if contains names (stem e.name 5 ++ b".z3")
+                            pure (Some None)
+                        else
+                            pure (Some (Some (base 5, AnswerUnread b"no such file, beside its query")))
                     else
-                        Some (Some (string.bytes (base 3), QueryUnread b"no such file, beside its answer"))
-                else if ends_with e.name b".smt2"
-                    if list.contains names (stem e.name 5 ++ ".z3") then Some None else Some (Some (string.bytes (base 5), AnswerUnread b"no such file, beside its query"))
-                else
-                    Some (Some (string.bytes (dir ++ "/" ++ e.name), Stray b"neither a query (`.smt2`) nor an answer (`.z3`)"))
-            match (here, each how dir names rest io fs)
-                (Some (Some x), Some more) -> Some (x :: more)
-                (Some None, Some more)     -> Some more
-                _                          -> None
+                        pure (Some (Some (dir ++ b"/" ++ e.name, Stray b"neither a query (`.smt2`) nor an answer (`.z3`)")))
+                later <- each how dir names rest io fs
+                match (here, later)
+                    (Some (Some x), Some more) -> pure (Some (x :: more))
+                    (Some None, Some more)     -> pure (Some more)
+                    _                          -> pure None
 
 # The query `base.smt2` and its answer `base.z3`: checked if Z3 answered
 # `sat`.
-fn pair how base io fs -> r : how~(Bytes -> Bytes -> Outcome), base~String, io~Term, fs~Fs, r~Option Outcome
-    let z3_path = base ++ ".z3"
-    let query_path = base ++ ".smt2"
-    match (files.read z3_path fs, files.read query_path fs)
-        (Err err, _)    ->
-            let _ = terminal.eprint_line ("error: " ++ z3_path ++ ": " ++ files.describe err) io
-            None
-        (_, Err err)    ->
-            let _ = terminal.eprint_line ("error: " ++ query_path ++ ": " ++ files.describe err) io
-            None
-        (Ok z3, Ok src) ->
-            match answer.verdict z3
-                Sat    -> Some (how src z3)
-                Unsat  -> Some (Answered b"unsat")
-                GaveUp -> Some (Answered b"unknown")
-                Other  -> Some (AnswerUnread b"its first line after the comments is not exactly `sat`, `unsat` or `unknown`")
+fn pair how base io fs -> r : how~(Bytes -> Bytes -> Io Outcome), base~Bytes, io~Term, fs~Fs, r~Io (Option Outcome)
+    let z3_path = base ++ b".z3"
+    let query_path = base ++ b".smt2"
+    do
+        answer_read <- files.read z3_path fs
+        query_read <- files.read query_path fs
+        match (answer_read, query_read)
+            (Err err, _)    ->
+                do
+                    terminal.eprint_line ("error: " ++ shown z3_path ++ ": " ++ files.describe err) io
+                    pure None
+            (_, Err err)    ->
+                do
+                    terminal.eprint_line ("error: " ++ shown query_path ++ ": " ++ files.describe err) io
+                    pure None
+            (Ok z3, Ok src) ->
+                match answer.verdict z3
+                    Sat    ->
+                        do
+                            o <- how src z3
+                            pure (Some o)
+                    Unsat  -> pure (Some (Answered b"unsat"))
+                    GaveUp -> pure (Some (Answered b"unknown"))
+                    Other  -> pure (Some (AnswerUnread b"its first line after the comments is not exactly `sat`, `unsat` or `unknown`"))
 
 fn count p xs -> n : p~(Outcome -> Bool), xs~List (Bytes, Outcome), n~Nat
     match xs
@@ -512,28 +544,33 @@ fn is_fails o -> r : o~Outcome, r~Bool
 
 fn is_holds o -> r : o~Outcome, r~Bool
     match o
-        Holds _ _ _ _ -> True
-        _             -> False
+        Holds _ _ _ _ _ -> True
+        _               -> False
 
 fn is_holds_defs o -> r : o~Outcome, r~Bool
     match o
-        Holds True _ _ _ -> True
-        _                -> False
+        Holds True _ _ _ _ -> True
+        _                  -> False
 
 fn is_holds_lambda o -> r : o~Outcome, r~Bool
     match o
-        Holds _ True _ _ -> True
-        _                -> False
+        Holds _ True _ _ _ -> True
+        _                  -> False
+
+fn is_holds_forall o -> r : o~Outcome, r~Bool
+    match o
+        Holds _ _ True _ _ -> True
+        _                  -> False
 
 fn is_holds_stores o -> r : o~Outcome, r~Bool
     match o
-        Holds _ _ True _ -> True
-        _                -> False
+        Holds _ _ _ True _ -> True
+        _                  -> False
 
 fn is_holds_arrays o -> r : o~Outcome, r~Bool
     match o
-        Holds _ _ _ True -> True
-        _                -> False
+        Holds _ _ _ _ True -> True
+        _                  -> False
 
 fn is_open o -> r : o~Outcome, r~Bool
     match o
@@ -556,9 +593,9 @@ fn defs_how terminating -> r : terminating~Bool, r~Bytes
     if terminating then b"taken as terminating" else b"none called"
 
 # The report on `xs`: the queries listed, then the counts.
-export fn report terminating xs -> r : terminating~Bool, xs~List (Bytes, Outcome), r~Bytes
+fn report terminating xs -> r : terminating~Bool, xs~List (Bytes, Outcome), r~Bytes
     let n = \p -> count p xs
-    listed xs ++ terms_line terminating ++ smtlib.numeral (list.length xs) ++ b" queries and other files\n"
+    listed xs ++ terms_line terminating ++ smtlib.numeral (len xs) ++ b" queries and other files\n"
         ++ line (n is_stray) b"neither a query nor an answer (listed above)"
         ++ line (n (is_answered b"unsat")) b"answered `unsat`: no model to check (nothing after `unsat` is read)"
         ++ line (n (is_answered b"unknown")) b"answered `unknown`: no model to check (nothing after `unknown` is read)"
@@ -572,10 +609,12 @@ export fn report terminating xs -> r : terminating~Bool, xs~List (Bytes, Outcome
         ++ line (n is_holds) b"where every assertion holds"
         ++ b"      (" ++ smtlib.numeral (n is_holds_defs) ++ b" of them with definitions, " ++ defs_how terminating ++ b")\n"
         ++ b"      (" ++ smtlib.numeral (n is_holds_lambda) ++ b" of them with a `lambda`, which `refutes` refuses)\n"
+        ++ b"      (" ++ smtlib.numeral (n is_holds_forall)
+        ++ b" of them without a `lambda`, with a `forall` inside a formula, which `refutes` refuses)\n"
         ++ b"      (" ++ smtlib.numeral (n is_holds_stores)
-        ++ b" of them without a `lambda`, with a store at an index sort the normal forms can't store at, in a definition, a fact or the goal, which `refutes` refuses)\n"
+        ++ b" of them without either, with a store at an index sort the normal forms can't store at, in a definition, a fact or the goal, which `refutes` refuses)\n"
         ++ b"      (" ++ smtlib.numeral (n is_holds_arrays)
-        ++ b" of them without either, with a definition that computes with an array, which `refutes` refuses)\n"
+        ++ b" of them without any of these, with a definition that computes with an array, which `refutes` refuses)\n"
         ++ line (n is_open) b"not determined by what Z3 printed, by the first reason:"
         ++ reason_lines (reasons xs [])
         ++ line (n is_disagrees) b"where `refutes` disagrees (listed above)"
@@ -584,7 +623,7 @@ export fn report terminating xs -> r : terminating~Bool, xs~List (Bytes, Outcome
 # models are asked of PROGRAM run now; without, they are the values
 # recorded in the corpus. With `--terminating`, every definition is taken
 # as terminating.
-export fn run args io fs p -> ok : args~List String, io~Term, fs~Fs, p~Proc, ok~Bool
+export fn run args io fs p -> ok : args~List String, io~Term, fs~Fs, p~Proc, ok~Io Bool
     let (t, rest) =
         match args
             "--terminating" :: more -> (True, more)
@@ -592,21 +631,25 @@ export fn run args io fs p -> ok : args~List String, io~Term, fs~Fs, p~Proc, ok~
     let how =
         match rest
             "--z3" :: prog :: _ -> \src _ -> ask t prog p src
-            _                   -> \src z3 -> check_query t src z3
+            _                   -> \src z3 -> pure (check_query t src z3)
     let dirs =
         match rest
             "--z3" :: _ :: more -> more
             _                   -> rest
     if dirs == []
-        let _ = terminal.eprint_line "error: `models` takes at least one directory: main models [--terminating] [--z3 PROGRAM] DIR…" io
-        False
+        do
+            terminal.eprint_line "error: `models` takes at least one directory: main models [--terminating] [--z3 PROGRAM] DIR…" io
+            pure False
     else
-        match in_dirs how dirs io fs
-            None    -> False
-            Some xs ->
-                let _ = terminal.write_bytes (report t xs) io
-                count is_unread xs == 0 and count is_stray xs == 0 and count is_fails xs == 0 and count is_disagrees xs == 0
-                    and count is_now_answers xs == 0 and count is_bang xs == 0
+        do
+            found <- in_dirs how dirs io fs
+            match found
+                None    -> pure False
+                Some xs ->
+                    do
+                        terminal.write_bytes (report t xs) io
+                        pure (count is_unread xs == 0 and count is_stray xs == 0 and count is_fails xs == 0
+                              and count is_disagrees xs == 0 and count is_now_answers xs == 0 and count is_bang xs == 0)
 
 # ── One query ────────────────────────────────────────────────────────────────
 
@@ -671,8 +714,9 @@ fn name_of sig f -> r : sig~term.Sig, f~Nat, r~Bytes
 
 # Whether `refutes` refuses for a store the normal forms can't make: in a
 # definition (`model.defs_store_normal`), a fact or the goal
-# (`model.buildable`). `buildable` refuses a `lambda` too, so this says
-# something about stores only where there is none.
+# (`model.buildable`). `buildable` refuses a `lambda` and a `forall` inside
+# a formula too, so this says something about stores only where there is
+# neither (`refutes_text` and the summary ask about both first).
 fn stores_refused c m goal -> r : c~Context, m~model.Model, goal~term.Term, r~Bool
     not (model.defs_store_normal c m and model.buildable c m goal and list.all (\t -> model.buildable c m t) (term.facts c))
 
@@ -694,6 +738,8 @@ fn refutes_text c goal m -> r : c~Context, goal~term.Term, m~model.Model, r~Byte
         b"no (a `forall`)"
     else if not (model.without_lambda c goal)
         b"no (a `lambda`)"
+    else if not (model.without_forall c goal)
+        b"no (a `forall` inside a formula)"
     else if not (model.defs_run c)
         b"no (recursive definitions not taken as terminating)"
     else if stores_refused c m goal
@@ -749,17 +795,19 @@ fn model_items q es -> r : q~Query, es~List (SExpr src), r~Option (Option (SExpr
 # must be what that model gives its term, wherever the model determines
 # it, the query's definitions run as their bodies (marked terminating if
 # `t`).
-fn whole_model t q qes es -> r : t~Bool, q~Query, qes~List (SExpr qsrc), es~List (SExpr src), r~Result z3model.Full Bytes
+fn whole_model t q qes es -> r : t~Bool, q~Query, qes~List (SExpr qsrc), es~List (SExpr src), r~Result Bytes z3model.Full
     match model_items q es
         None               -> Err AFTER_SAT
         Some (vals, items) ->
-            let whole = try z3model.full q.context items
-            match (q.values, vals)
-                (Some ts, Some v) ->
-                    let c = try context_for t q
-                    let ps = try answer.values_list c ts (answer.asked qes) v whole.universes False
-                    if answer.given_by c ps (z3model.model_of c whole FUEL) then Ok whole else Err NOT_GIVEN_BY
-                _                 -> Ok whole
+            do
+                whole <- z3model.full q.context items
+                match (q.values, vals)
+                    (Some ts, Some v) ->
+                        do
+                            c <- context_for t q
+                            ps <- answer.values_list c ts (answer.asked qes) v whole.universes False
+                            if answer.given_by c ps (z3model.model_of c whole FUEL) then Ok whole else Err NOT_GIVEN_BY
+                    _                 -> Ok whole
 
 # The model an answer gives, a line saying which kind it is, and why a
 # term isn't determined in it: what `(get-model)` printed, if the answer
@@ -768,7 +816,7 @@ fn whole_model t q qes es -> r : t~Bool, q~Query, qes~List (SExpr qsrc), es~List
 # there is no model: the assertions are evaluated with nothing given (a
 # closed term still has its value), and `refutes` isn't asked.
 fn model_maker t q src z3 -> r : t~Bool, q~Query, src~Bytes, z3~Bytes,
-                                 r~Result (Bytes, (Context -> model.Model), List (Name, term.Term, Option Value), (Context -> Unknown -> Bytes)) Bytes
+                                 r~Result Bytes (Bytes, (Context -> model.Model), List (Name, term.Term, Option Value), (Context -> Unknown -> Bytes))
     let plain = \c u -> reason c u False
     let v = answer.verdict z3
     if v != Sat
@@ -792,10 +840,11 @@ fn model_maker t q src z3 -> r : t~Bool, q~Query, src~Bytes, z3~Bytes,
                                     detail
                                 Ok (b"model: (get-model)\n", \c -> z3model.model_of c whole FUEL, z3model.own_values q.context whole, why)
                     (None, Some ts, _)                      ->
-                        let c = try context_for t q
-                        match answer.printed c ts (answer.asked qes) es
-                            Err why -> Err (UNREAD ++ why)
-                            Ok ps   -> Ok (b"model: (get-value …)\n", \c -> answer.model_of c [] ps FUEL, [], \c u -> values_reason c ts ps u False)
+                        do
+                            c <- context_for t q
+                            match answer.printed c ts (answer.asked qes) es
+                                Err why -> Err (UNREAD ++ why)
+                                Ok ps   -> Ok (b"model: (get-value …)\n", \c -> answer.model_of c [] ps FUEL, [], \c u -> values_reason c ts ps u False)
                     (None, None, [Leaf (Symbol w False) _]) ->
                         if w == b"sat" then Ok (b"", \c -> answer.empty_model (term.signature c) FUEL, [], plain) else Err (UNREAD ++ AFTER_SAT)
                     _                                       -> Err (UNREAD ++ AFTER_SAT)

@@ -6,6 +6,7 @@ module render
 # `render` or to the code it compiles to.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.string (format)
 import std.decimal
@@ -22,10 +23,11 @@ fn lengths k acc -> n : k~Nat, acc~Nat, n~Nat
         let d = decimal.scaled (if k % 2 == 0 then m else 0 - m) (k % 37 - 12)
         lengths (k - 1) (acc + len (utf8.encode (decimal.render d)))
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term } = sys
     # Given through `blackbox`, so the work is done when the program runs,
     # not when it is compiled.
     let n = lengths (blackbox 1000000) 0
-    terminal.print_line format"bytes {n}" term
-    Success
+    do
+        terminal.print_line format"bytes {n}" term
+        pure Success

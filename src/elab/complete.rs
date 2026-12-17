@@ -142,7 +142,7 @@ pub fn keywords(p: &Place) -> Vec<&'static str> {
     let mut k: Vec<&'static str> = Vec::new();
     match &p.kind {
         PlaceKind::Top { first } => {
-            k.push("export");
+            k.extend(["export", "internal"]);
             k.extend(DECLS);
             if *first {
                 k.push("import");
@@ -154,7 +154,7 @@ pub fn keywords(p: &Place) -> Vec<&'static str> {
             if p.proof {
                 k.extend(["auto", "admit"]);
             } else {
-                k.extend(["when", "try", "par"]);
+                k.extend(["when", "do", "par"]);
             }
             if *first {
                 k.push("decreasing");
@@ -165,12 +165,12 @@ pub fn keywords(p: &Place) -> Vec<&'static str> {
             if p.proof {
                 k.extend(["have", "auto", "admit"]);
             } else {
-                k.extend(["try", "par"]);
+                k.extend(["do", "par"]);
             }
         }
         PlaceKind::Cond => k.extend(["forall", "if", "match"]),
         PlaceKind::Type { start: true, field: true } => k.push("ghost"),
-        PlaceKind::Type { start: true, field: false } => k.extend(["ghost", "own", "comptime"]),
+        PlaceKind::Type { start: true, field: false } => k.extend(["ghost", "own"]),
         PlaceKind::LemmaBody => k.extend(["let", "ensures"]),
         PlaceKind::Proof => k.push("proof"),
         PlaceKind::Else => k.push("else"),
@@ -230,7 +230,7 @@ impl Elab {
                     }
                 }
                 Some(Member::Module(m)) => {
-                    self.exports(m, &info, &mut out);
+                    self.exports(module, m, &info, &mut out);
                 }
                 Some(Member::Class(t)) => {
                     if let Some(cd) = self.class_defs.get(t) {
@@ -278,10 +278,10 @@ impl Elab {
                     out.push(Candidate { label: name, class: "constructor", detail: Some(self.hover_of(&u)), doc: self.doc_of(&u), group, fits: false });
                 }
             }
-            PlaceKind::Import(prefix) => self.import_paths(prefix, &mut out),
+            PlaceKind::Import(prefix) => self.import_paths(module, prefix, &mut out),
             PlaceKind::ImportItem(path) => {
-                // The module's exports (lemmas too: `import std.list (perm_middle)`).
-                self.exports(&path.join("."), &info, &mut out);
+                // The module's exports (lemmas too: `import std.collection.list (perm_middle)`).
+                self.exports(module, &path.join("."), &info, &mut out);
             }
             _ => {}
         }
@@ -345,13 +345,19 @@ impl Elab {
         }
     }
 
-    /// What `module` exports: its values, then the types no value shares a
-    /// name with.
-    fn exports(&self, module: &str, info: &CompInfo, out: &mut Vec<Candidate>) {
+    /// What module `from` sees of `module`: its exports, its re-exports (§6
+    /// rule 12), and its `internal` ones in its package (§6 rule 10); its
+    /// values, then the types no value shares a name with.
+    fn exports(&self, from: &str, module: &str, info: &CompInfo, out: &mut Vec<Candidate>) {
         let Some(mi) = self.modules.get(module) else { return };
-        let values = mi.exported_values.iter().map(|n| (n, mi.values[n]));
-        let types = mi.exported_types.iter().filter(|n| !mi.exported_values.contains(*n)).map(|n| (n, mi.types[n]));
-        for (n, s) in values.chain(types) {
+        let all_values = mi.values.iter().chain(&mi.reexported_values);
+        let mut values: Vec<(&String, Sym)> = all_values.filter(|(n, _)| self.sees(from, module, n, false)).map(|(n, s)| (n, *s)).collect();
+        let all_types = mi.types.iter().chain(&mi.reexported_types);
+        let mut types: Vec<(&String, Sym)> =
+            all_types.filter(|(n, _)| self.sees(from, module, n, true) && !self.sees(from, module, n, false)).map(|(n, s)| (n, *s)).collect();
+        values.sort_by_key(|v| v.0);
+        types.sort_by_key(|v| v.0);
+        for (n, s) in values.into_iter().chain(types) {
             if let Some(c) = self.global(n, s, 2, true, info) {
                 out.push(c);
             }
@@ -415,11 +421,12 @@ impl Elab {
         crate::doc_comment(&f.text, span.start as usize)
     }
 
-    /// Module paths after `import` and the parts before the cursor.
-    fn import_paths(&self, prefix: &[String], out: &mut Vec<Candidate>) {
+    /// Module paths after `import` and the parts before the cursor, in
+    /// `module`: the standard library's it may import (§6 rule 11).
+    fn import_paths(&self, module: &str, prefix: &[String], out: &mut Vec<Candidate>) {
         let mut names: Vec<String> = Vec::new();
         if prefix.first().map(|s| s.as_str()) == Some("std") || prefix.is_empty() {
-            for m in stdlib::modules() {
+            for m in stdlib::modules_for(&self.package_of(module)) {
                 let parts: Vec<&str> = m.split('.').collect();
                 if parts.len() > prefix.len() && parts[..prefix.len()].iter().zip(prefix).all(|(a, b)| a == b) {
                     names.push(parts[prefix.len()].to_string());

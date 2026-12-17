@@ -44,8 +44,8 @@ These words are reserved and can't be used as names:
 module  import  as  export  abstract  transparent
 fn  enum  record  type  let  class  instance
 lemma  ensures  proof  have  auto  admit  check  forall
-match  if  then  else  try  and  or  implies
-decreasing  partial  ghost  own  comptime
+match  if  then  else  do  and  or  implies
+decreasing  partial  ghost  own
 when  using  par
 ```
 
@@ -101,12 +101,12 @@ page "{x}"              # `page` applied to the string `{x}`
 
 ```text
 +  -  *  /  %  ++  ::  ==  !=  <  <=  >  >=  $  .
-->  =  ~  :  ,  |  \  (  )  [  ]  {  }
+->  <-  =  ~  :  ,  |  \  (  )  [  ]  {  }
 ```
 
 `and`, `or` and `implies` are operators written as keywords. Each operator's meaning and precedence is in [Expressions](expressions.md#operators).
 
-The lexer takes the longest token it can, so `->`, `<=` and `++` are single tokens; `x<-1` is `x < -1`.
+The lexer takes the longest token it can, so `->`, `<-`, `<=` and `++` are single tokens: `x<-1` is a bind in a [`do` block](expressions.md#do-blocks), and `x < -1` a comparison.
 
 ## Glued and spaced `.`, `[` and `-`
 
@@ -120,7 +120,7 @@ Whether `.` and `[` have a space before them changes what they mean:
 A glued `.` or `[` follows a name, a `)` or a `]`. It binds tighter than function application, so `Some p.x` is `Some (p.x)` and `f xs[0]` is `f (xs[0])`.
 
 ```checkers
-import std.list
+import std.collection.list
 
 record Point
     x~Int
@@ -130,7 +130,7 @@ fn inc n -> m : n~Int, m~Int
     n + 1
 
 check (inc . inc) 1 == 3
-check list.length [1, 2, 3] == 3
+check len [1, 2, 3] == 3
 check b"abc"[1] == 'b'
 check (Point 1 2).y == 2
 ```

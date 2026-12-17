@@ -1,0 +1,12 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-const |#fuel#0| Int)
+(assert (>= |#fuel#0| 0))
+(assert (>= |#fuel#0| 0))
+(assert (= (= |#fuel#0| 0) true))
+(assert (not false))
+(check-sat)
+(get-value (|#fuel#0|))
+;; reachable?

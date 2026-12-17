@@ -1,0 +1,15 @@
+error[E0225]: `Digit` depends on itself: `Digit` → `small` → `Digit`
+ --> instance_cycle.ck:6:8
+  |
+6 | record Digit
+  |        ^^^^^
+  = help: a type, signature or constant can't need its own value; break the chain (recursion between function bodies is fine)
+
+error[E0225]: `Level` depends on itself: `Level` → `LIMIT` → `Level`
+  --> instance_cycle.ck:19:8
+   |
+19 | record Level
+   |        ^^^^^
+   = help: a type, signature or constant can't need its own value; break the chain (recursion between function bodies is fine)
+
+instance_cycle.ck: 2 errors, 0 warnings

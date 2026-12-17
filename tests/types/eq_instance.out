@@ -1,19 +1,19 @@
-error[E0264]: the instance `Same (List a)` compares values of type `a` with `==` (through `Same (List a).eq`), so `a` can't be `Int -> Int`: it is a function type
-  --> eq_instance.ck:19:5
+error[E0284]: no instance of `Eq` for `Int -> Int`: it is a function type
+  --> eq_instance.ck:20:5
    |
-19 |     Same.eq [f] [f]
-   |     ^^^^^^^ `a` is `Int -> Int` here
+20 |     Same.eq [f] [f]
+   |     ^^^^^^^ needs `Eq (Int -> Int)`, for `instance Same (List a)`
 
-error[E0264]: `generic` compares values of type `a` with `==` (through `Same (Option a).eq`), so `a` can't be `Int -> Int`: it is a function type
-  --> eq_instance.ck:25:5
+error[E0284]: no instance of `Eq` for `Int -> Int`: it is a function type
+  --> eq_instance.ck:26:5
    |
-25 |     generic f
-   |     ^^^^^^^ `a` is `Int -> Int` here
+26 |     generic f
+   |     ^^^^^^^ needs `Eq (Int -> Int)`
 
-error[E0264]: the instance `Same (List a)` compares values of type `a` with `==` (through `Same (List a).eq`), so `a` can't be `Int -> Int`: it is a function type
-  --> eq_instance.ck:32:5
+error[E0284]: no instance of `Eq` for `Int -> Int`: it is a function type
+  --> eq_instance.ck:33:5
    |
-32 |     by_clause [f]
-   |     ^^^^^^^^^ `a` is `Int -> Int` here
+33 |     by_clause [f]
+   |     ^^^^^^^^^ needs `Eq (Int -> Int)`, for `instance Same (List a)`
 
 eq_instance.ck: 3 errors, 0 warnings

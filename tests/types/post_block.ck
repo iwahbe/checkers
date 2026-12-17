@@ -6,5 +6,5 @@ export fn pick o -> r : o~Option Nat, r~Nat,
                         match o
                             None   -> r == 0
                             Some n -> r == n
-                            # Not part of the postcondition.
+    # Not part of the postcondition.
     1

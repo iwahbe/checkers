@@ -1,0 +1,3 @@
+;; work 565
+sat
+((|#c#0| (|#std.core.Some| (|#ck.syntax.Tok| |#ck.syntax.Name| (seq.unit 2) 0 7719 false))))

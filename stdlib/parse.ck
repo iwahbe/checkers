@@ -1,6 +1,10 @@
 # parse.ck — values read from the front of a sequence of tokens.
 module std.parse
 
+import std.core (Bool, Eq, Int, Option, Result, Unit, size)
+import std.seq (Seq)
+import std.collection.list (List)
+
 # An element of a sequence, read as a token of type `t`: `token x Int`.
 # A type of tokens has an instance that reads its own values as they are.
 export class Token x t
@@ -14,8 +18,8 @@ instance Token Int Int
 
 # Whether `rest` is what is left of `xs` after taking some elements off its
 # front: `xs` itself, or what is left of its rest.
-export transparent fn suffix rest xs -> b : Seq s, rest~s, xs~s, b~Bool
-    decreasing Seq.size xs
+export transparent fn suffix rest xs -> b : Seq s, Eq s, rest~s, xs~s, b~Bool
+    decreasing size xs
     match xs
         []        -> rest == xs
         _ :: tail -> rest == xs or suffix rest tail
@@ -38,7 +42,7 @@ export lemma suffix_trans a b c : Seq s, a~s, b~s, c~s, suffix a b, suffix b c
 
 # What is left is no longer than what it was left of.
 export lemma suffix_size rest xs : Seq s, rest~s, xs~s, suffix rest xs
-    ensures Seq.size rest <= Seq.size xs
+    ensures size rest <= size xs
     proof
         match xs
             []        -> auto
@@ -46,13 +50,13 @@ export lemma suffix_size rest xs : Seq s, rest~s, xs~s, suffix rest xs
 
 # Whether parsing `xs` gave `r` and read at least one element: what is left
 # is a suffix of `xs`, and shorter. A failure says nothing.
-export transparent fn consumed r xs -> b : Seq s, r~Result (a, s) e, xs~s, b~Bool
+export transparent fn consumed r xs -> b : Seq s, Eq s, r~Result e (a, s), xs~s, b~Bool
     match r
-        Ok (_, rest) -> suffix rest xs and Seq.size rest < Seq.size xs
+        Ok (_, rest) -> suffix rest xs and size rest < size xs
         Err _        -> True
 
 # Whether what is left after `r` is a suffix of `xs`, maybe all of it.
-export transparent fn within r xs -> b : Seq s, r~Result (a, s) e, xs~s, b~Bool
+export transparent fn within r xs -> b : Seq s, Eq s, r~Result e (a, s), xs~s, b~Bool
     match r
         Ok (_, rest) -> suffix rest xs
         Err _        -> True
@@ -67,11 +71,11 @@ export class Parsable a t
     # token. A type that may take none (an optional field) reports that as
     # an error.
     fn parse xs a t -> r : Seq s, Token (Seq.Elem s) t, xs~s, a~ghost Type, t~ghost Type,
-                           r~Result (a, s) Error, consumed r xs
+                           r~Result Error (a, s), consumed r xs
 
 # ── Combinators ──────────────────────────────────────────────────────────────
 #
-# A parser here is a function from a sequence to a `Result (a, s) e` that
+# A parser here is a function from a sequence to a `Result e (a, s)` that
 # reads at least one element when it succeeds (`consumed`). Each combinator
 # says, in its parameters' types, how much input it gives each parser: no
 # more than it was given (`<=`), or less (`<`). That lets a recursive rule
@@ -79,13 +83,13 @@ export class Parsable a t
 
 # One element for which `f` is true, or `Err e`.
 export fn satisfy f e xs -> r : Seq s, f~(Seq.Elem s -> Bool), e~err, xs~s,
-                                r~Result (Seq.Elem s, s) err, consumed r xs
+                                r~Result err (Seq.Elem s, s), consumed r xs
     match xs
         x :: rest -> if f x then Ok (x, rest) else Err e
         []        -> Err e
 
 # Nothing, if `xs` is empty; else `Err e`.
-export fn at_end e xs -> r : Seq s, e~err, xs~s, r~Result (Unit, s) err, within r xs
+export fn at_end e xs -> r : Seq s, e~err, xs~s, r~Result err (Unit, s), within r xs
     match xs
         []     ->
             have suffix_refl xs
@@ -94,16 +98,16 @@ export fn at_end e xs -> r : Seq s, e~err, xs~s, r~Result (Unit, s) err, within 
 
 # `p`, with `f` applied to what it reads.
 export fn map f p xs -> r : Seq s, f~(a -> b),
-                            p~(ys~s -> pr~Result (a, s) e, Seq.size ys <= Seq.size xs, consumed pr ys), xs~s,
-                            r~Result (b, s) e, consumed r xs
+                            p~(ys~s -> pr~Result e (a, s), size ys <= size xs, consumed pr ys), xs~s,
+                            r~Result e (b, s), consumed r xs
     match p xs
         Ok (v, rest) -> Ok (f v, rest)
         Err x        -> Err x
 
 # `p`, then `q` on what is left: both values.
-export fn both p q xs -> r : Seq s, p~(ys~s -> pr~Result (a, s) e, Seq.size ys <= Seq.size xs, consumed pr ys),
-                             q~(ys~s -> qr~Result (b, s) e, Seq.size ys < Seq.size xs, within qr ys), xs~s,
-                             r~Result ((a, b), s) e, consumed r xs
+export fn both p q xs -> r : Seq s, p~(ys~s -> pr~Result e (a, s), size ys <= size xs, consumed pr ys),
+                             q~(ys~s -> qr~Result e (b, s), size ys < size xs, within qr ys), xs~s,
+                             r~Result e ((a, b), s), consumed r xs
     match p xs
         Err x       -> Err x
         Ok (u, mid) ->
@@ -115,16 +119,16 @@ export fn both p q xs -> r : Seq s, p~(ys~s -> pr~Result (a, s) e, Seq.size ys <
                     Ok ((u, v), rest)
 
 # `p`, or else `q` from the same place.
-export fn or_else p q xs -> r : Seq s, p~(ys~s -> pr~Result (a, s) e, Seq.size ys <= Seq.size xs, consumed pr ys),
-                                q~(ys~s -> qr~Result (a, s) e, Seq.size ys <= Seq.size xs, consumed qr ys), xs~s,
-                                r~Result (a, s) e, consumed r xs
+export fn or_else p q xs -> r : Seq s, p~(ys~s -> pr~Result e (a, s), size ys <= size xs, consumed pr ys),
+                                q~(ys~s -> qr~Result e (a, s), size ys <= size xs, consumed qr ys), xs~s,
+                                r~Result e (a, s), consumed r xs
     match p xs
         Ok v  -> Ok v
         Err _ -> q xs
 
 # `p` if it applies; never fails, and may read nothing.
-export fn optional p xs -> r : Seq s, p~(ys~s -> pr~Result (a, s) e, Seq.size ys <= Seq.size xs, consumed pr ys),
-                               xs~s, r~Result (Option a, s) e, within r xs
+export fn optional p xs -> r : Seq s, p~(ys~s -> pr~Result e (a, s), size ys <= size xs, consumed pr ys),
+                               xs~s, r~Result e (Option a, s), within r xs
     match p xs
         Ok (v, rest) -> Ok (Some v, rest)
         Err _        ->
@@ -132,9 +136,9 @@ export fn optional p xs -> r : Seq s, p~(ys~s -> pr~Result (a, s) e, Seq.size ys
             Ok (None, xs)
 
 # `p` as many times as it applies, maybe none; never fails.
-export fn many p xs -> r : Seq s, p~(ys~s -> pr~Result (a, s) e, Seq.size ys <= Seq.size xs, consumed pr ys),
-                           xs~s, r~Result (List a, s) e, within r xs
-    decreasing Seq.size xs
+export fn many p xs -> r : Seq s, p~(ys~s -> pr~Result e (a, s), size ys <= size xs, consumed pr ys),
+                           xs~s, r~Result e (List a, s), within r xs
+    decreasing size xs
     match p xs
         Err _       ->
             have suffix_refl xs
@@ -147,8 +151,8 @@ export fn many p xs -> r : Seq s, p~(ys~s -> pr~Result (a, s) e, Seq.size ys <= 
                 Err x         -> Err x
 
 # `p` at least once.
-export fn many1 p xs -> r : Seq s, p~(ys~s -> pr~Result (a, s) e, Seq.size ys <= Seq.size xs, consumed pr ys),
-                            xs~s, r~Result (List a, s) e, consumed r xs
+export fn many1 p xs -> r : Seq s, p~(ys~s -> pr~Result e (a, s), size ys <= size xs, consumed pr ys),
+                            xs~s, r~Result e (List a, s), consumed r xs
     match p xs
         Err x       -> Err x
         Ok (v, mid) ->
@@ -160,9 +164,9 @@ export fn many1 p xs -> r : Seq s, p~(ys~s -> pr~Result (a, s) e, Seq.size ys <=
                 Err x         -> Err x
 
 # `p` once, then `p` after each `sep`, keeping only `p`'s values: `1, 2, 3`.
-export fn sep_by1 p sep xs -> r : Seq s, p~(ys~s -> pr~Result (a, s) e, Seq.size ys <= Seq.size xs, consumed pr ys),
-                                  sep~(ys~s -> qr~Result (b, s) e, Seq.size ys < Seq.size xs, consumed qr ys), xs~s,
-                                  r~Result (List a, s) e, consumed r xs
+export fn sep_by1 p sep xs -> r : Seq s, p~(ys~s -> pr~Result e (a, s), size ys <= size xs, consumed pr ys),
+                                  sep~(ys~s -> qr~Result e (b, s), size ys < size xs, consumed qr ys), xs~s,
+                                  r~Result e (List a, s), consumed r xs
     match p xs
         Err x       -> Err x
         Ok (v, mid) ->
@@ -174,10 +178,10 @@ export fn sep_by1 p sep xs -> r : Seq s, p~(ys~s -> pr~Result (a, s) e, Seq.size
                 Err x         -> Err x
 
 # Each `sep p` at the front of `xs`, until there is none.
-fn sep_rest p sep xs -> r : Seq s, p~(ys~s -> pr~Result (a, s) e, Seq.size ys < Seq.size xs, consumed pr ys),
-                            sep~(ys~s -> qr~Result (b, s) e, Seq.size ys <= Seq.size xs, consumed qr ys), xs~s,
-                            r~Result (List a, s) e, within r xs
-    decreasing Seq.size xs
+fn sep_rest p sep xs -> r : Seq s, p~(ys~s -> pr~Result e (a, s), size ys < size xs, consumed pr ys),
+                            sep~(ys~s -> qr~Result e (b, s), size ys <= size xs, consumed qr ys), xs~s,
+                            r~Result e (List a, s), within r xs
+    decreasing size xs
     match sep xs
         Err _       ->
             have suffix_refl xs
@@ -198,9 +202,9 @@ fn sep_rest p sep xs -> r : Seq s, p~(ys~s -> pr~Result (a, s) e, Seq.size ys < 
 # `p`, then any number of `sep p`, combined from the left with `f`: with `+`
 # as `sep`, `1 + 2 + 3` is `f (f 1 2) 3`.
 export fn chain_left p sep f xs -> r : Seq s,
-                                       p~(ys~s -> pr~Result (a, s) e, Seq.size ys <= Seq.size xs, consumed pr ys),
-                                       sep~(ys~s -> qr~Result (b, s) e, Seq.size ys < Seq.size xs, consumed qr ys),
-                                       f~(a -> a -> a), xs~s, r~Result (a, s) e, consumed r xs
+                                       p~(ys~s -> pr~Result e (a, s), size ys <= size xs, consumed pr ys),
+                                       sep~(ys~s -> qr~Result e (b, s), size ys < size xs, consumed qr ys),
+                                       f~(a -> a -> a), xs~s, r~Result e (a, s), consumed r xs
     match p xs
         Err x       -> Err x
         Ok (v, mid) ->
@@ -213,10 +217,10 @@ export fn chain_left p sep f xs -> r : Seq s,
 
 # After `acc`: each `sep p` folded into it, until there is none.
 fn chain_rest p sep f acc xs -> r : Seq s,
-                                    p~(ys~s -> pr~Result (a, s) e, Seq.size ys < Seq.size xs, consumed pr ys),
-                                    sep~(ys~s -> qr~Result (b, s) e, Seq.size ys <= Seq.size xs, consumed qr ys),
-                                    f~(a -> a -> a), acc~a, xs~s, r~Result (a, s) e, within r xs
-    decreasing Seq.size xs
+                                    p~(ys~s -> pr~Result e (a, s), size ys < size xs, consumed pr ys),
+                                    sep~(ys~s -> qr~Result e (b, s), size ys <= size xs, consumed qr ys),
+                                    f~(a -> a -> a), acc~a, xs~s, r~Result e (a, s), within r xs
+    decreasing size xs
     match sep xs
         Err _       ->
             have suffix_refl xs
@@ -235,8 +239,8 @@ fn chain_rest p sep f acc xs -> r : Seq s,
                         Err x        -> Err x
 
 # `p`, which must read all of `xs`; `Err left` if anything is left.
-export fn complete p left xs -> r : Seq s, p~(ys~s -> pr~Result (a, s) e, Seq.size ys <= Seq.size xs, consumed pr ys),
-                                    left~e, xs~s, r~Result a e
+export fn complete p left xs -> r : Seq s, p~(ys~s -> pr~Result e (a, s), size ys <= size xs, consumed pr ys),
+                                    left~e, xs~s, r~Result e a
     match p xs
         Err x        -> Err x
         Ok (v, rest) ->
@@ -249,19 +253,19 @@ export fn complete p left xs -> r : Seq s, p~(ys~s -> pr~Result (a, s) e, Seq.si
 # term may contain a whole sum again, and the grammar still ends: each
 # `self` call is on what is left after the opening bracket.
 export fn fix body xs -> r : Seq s, xs~s,
-                             body~(zs~s -> (self~(ys~s -> sr~Result (a, s) e, Seq.size ys < Seq.size zs,
+                             body~(zs~s -> (self~(ys~s -> sr~Result e (a, s), size ys < size zs,
                                                   consumed sr ys)
-                                            -> br~Result (a, s) e, consumed br zs)),
-                             r~Result (a, s) e, consumed r xs
-    decreasing Seq.size xs
+                                            -> br~Result e (a, s), consumed br zs)),
+                             r~Result e (a, s), consumed r xs
+    decreasing size xs
     body xs (\ys -> fix body ys)
 
 # `fix body` is `body` given the rule itself as `self`: what a proof about
 # a grammar made with `fix` unfolds it by.
 export lemma fix_unfold body xs : Seq s, xs~s,
-                                  body~(zs~s -> (self~(ys~s -> sr~Result (a, s) e, Seq.size ys < Seq.size zs,
+                                  body~(zs~s -> (self~(ys~s -> sr~Result e (a, s), size ys < size zs,
                                                        consumed sr ys)
-                                                 -> br~Result (a, s) e, consumed br zs))
+                                                 -> br~Result e (a, s), consumed br zs))
     ensures fix body xs == body xs (\ys -> fix body ys)
     proof
         auto

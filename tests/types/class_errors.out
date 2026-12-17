@@ -29,8 +29,11 @@ error[E0282]: `instance Ord Int` must be in the package of `Ord` or of the type
 error[E0283]: `instance Show Name` overlaps another instance
   --> class_errors.ck:37:1
    |
+29 | instance Show Name
+   | ------------------ `Show Name` is declared here
+...
 37 | instance Show Name
-   | ^^^^^^^^^^^^^^^^^^ `Show Name` is already declared on line 29
+   | ^^^^^^^^^^^^^^^^^^ overlaps `Show Name`
    = help: a type has one instance of each class; give the other order through a wrapper type, or `sort_as`/`sort_by`
 
 error[E0365]: `show` takes 1 parameter in class `Show`, but 2 here
@@ -60,7 +63,7 @@ error[E0301]: `Show Nest.show` uses `instance Show Nest` itself, so it can't be 
    |                     ^^^^^^^^^ the class's function at this instance's own type
    = help: inside the instance, call its own `show` (on a smaller part of a parameter), which is checked like any recursion
 
-error[E0287]: a dictionary of class `Ord` is built only by an instance
+error[E0287]: class `Ord` isn't a value: only an instance gives its functions
   --> class_errors.ck:68:5
    |
 68 |     Ord (\x y -> True)

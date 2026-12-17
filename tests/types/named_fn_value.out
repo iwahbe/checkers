@@ -3,7 +3,8 @@ error[E0450]: cannot prove `r > 20`, the postcondition of `either`
    |
 20 | fn either c x -> r : c~Bool, x~Int, r~Int, r > 20
    |                                            ^^^^^^ promised here
-   = note: for the value returned on line 21: `(if c then small else big) x`
+21 |     (if c then small else big) x
+   |     ---------------------------- the value returned
    = note: `big` is sealed in `named_fn_value.lib`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 

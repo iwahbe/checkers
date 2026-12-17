@@ -258,9 +258,10 @@ fn equal_step(a: W, b: W) -> Result<Step, &'static str> {
             }
             (Some(Obj::IoErr(x)), Some(Obj::IoErr(y))) => x == y,
             (Some(Obj::File(_)), _) => return Err("files"),
-            (Some(Obj::Fs(_)), _) => return Err("capabilities"),
+            (Some(Obj::Fs(_) | Obj::Proc(_)), _) => return Err("capabilities"),
             (Some(Obj::Cown(_) | Obj::Future(_)), _) => return Err("cowns and futures"),
             (Some(Obj::Child(_) | Obj::Killer(_)), _) => return Err("process handles"),
+            (Some(Obj::Listener(_) | Obj::Conn(_) | Obj::Stopper(_)), _) => return Err("sockets"),
             _ => false,
         },
         _ => false,
@@ -408,7 +409,7 @@ fn order_step(a: W, b: W) -> Result<Cmp, &'static str> {
 }
 
 fn is_cap(w: W) -> bool {
-    w & 7 == 4 && w != UNIT || matches!(obj(w), Some(Obj::Fs(_)))
+    w & 7 == 4 && w != UNIT || matches!(obj(w), Some(Obj::Fs(_) | Obj::Proc(_)))
 }
 
 fn is_fn(w: W) -> bool {
@@ -524,6 +525,12 @@ fn concat_own(a: W, b: W) -> W {
     let r = ck_concat(a, b);
     drop_w(a);
     r
+}
+
+/// A string's length: its characters (borrowed).
+#[no_mangle]
+pub extern "C" fn ck_chars(a: W) -> W {
+    nat(str_of(a).chars().count())
 }
 
 #[no_mangle]
@@ -740,12 +747,23 @@ impl<'a> Shower<'a> {
         }
     }
 
-    /// `(a, b, c)`: a tuple's components, the type of each by `ty`.
-    fn tuple(&mut self, w: W, ty: impl Fn(usize) -> TyRef<'a>) {
+    /// `(a, b, c)`: a tuple's first `parts` components, the type of each by
+    /// `ty`. With fewer parts than the value has words, the last part is
+    /// the rest of them (as `ck_tuple_rest` gives it): a last component
+    /// whose value is a tuple is laid out in place (§14), whatever its type,
+    /// so `(1, Pair (2, 3))` is the words of `(1, 2, 3)`.
+    fn tuple(&mut self, w: W, parts: usize, ty: impl Fn(usize) -> TyRef<'a>) {
+        let n = nfields(w);
         self.out.push('(');
         self.todo.push(Show::Text(")"));
-        for i in (0..nfields(w)).rev() {
-            self.todo.push(Show::Val(slot(w, i), 0, ty(i)));
+        for i in (0..parts).rev() {
+            if i + 1 == parts && parts < n {
+                let rest = ck_tuple_rest(w, i as W);
+                self.todo.push(Show::Release(rest));
+                self.todo.push(Show::Val(rest, 0, ty(i)));
+            } else {
+                self.todo.push(Show::Val(slot(w, i), 0, ty(i)));
+            }
             if i > 0 {
                 self.todo.push(Show::Text(", "));
             }
@@ -783,20 +801,61 @@ impl<'a> Shower<'a> {
             if !is_kind(w, K_TUPLE) {
                 return false;
             }
-            self.tuple(w, |i| ty.arg(i));
+            // The type's components, flat as the value is (a last one of a
+            // tuple type is its components, as for `(a, (b, c))`); the last
+            // of them is the rest of the value's words if the type says
+            // what that component is.
+            let n = nfields(w);
+            let mut parts: Vec<TyRef<'a>> = Vec::new();
+            let mut last = ty.clone();
+            loop {
+                let m = last.with(|t| match t {
+                    Ty::Con { args, .. } => args.len(),
+                    _ => 0,
+                });
+                if m < 2 {
+                    parts.push(last);
+                    break;
+                }
+                parts.extend((0..m - 1).map(|i| last.arg(i)));
+                let next = last.arg(m - 1);
+                if next.id() != Some(crate::desc::TUPLE) || parts.len() >= n {
+                    parts.push(next);
+                    break;
+                }
+                last = next;
+            }
+            if parts.len() >= n || parts.last().is_some_and(|t| t.id().is_none()) {
+                self.tuple(w, n, |i| parts.get(i).cloned().unwrap_or(TyRef::Borrowed(&crate::desc::UNKNOWN)));
+            } else {
+                self.tuple(w, parts.len(), |i| parts[i].clone());
+            }
             return true;
         }
         let other = crate::prog::TyInfo::default();
         let info = pg.tys.get(id as usize).unwrap_or(&other);
         if (self.hand || info.std_debug) && info.debug.is_some() {
-            if let Some((f, n)) = crate::prog::debug_fn_of_type(id) {
-                let targs = ty.with(|t| (0..n).map(|i| t.arg(i).to_word()).collect());
+            // Its type's arguments: types as their words, its header's
+            // dictionaries as themselves, which a descriptor built where the
+            // type was written holds (§9.8); without them, the derived form.
+            let given = |n: usize, dicts: usize| ty.with(|t| (n.saturating_sub(dicts)..n).all(|i| matches!(t.arg(i), Ty::Value(_))));
+            if let Some((f, n, _)) = crate::prog::debug_fn_of_type(id).filter(|(_, n, d)| given(*n, *d)) {
+                let targs = ty.with(|t| (0..n).map(|i| t.arg(i).to_arg()).collect());
                 let s = custom(f, targs, w, p);
                 self.out.push_str(&s);
                 return true;
             }
         }
         match info.kind {
+            TyKind::Action => {
+                self.out.push_str("<action>");
+                return true;
+            }
+            // A size only compares (§5.3).
+            TyKind::Size => {
+                self.out.push_str("<size>");
+                return true;
+            }
             TyKind::List if is_list(w) => {
                 self.out.push('[');
                 self.todo.push(Show::Text("]"));
@@ -927,7 +986,7 @@ impl<'a> Shower<'a> {
                 return;
             }
             K_TUPLE => {
-                self.tuple(w, |_| TyRef::Borrowed(&crate::desc::UNKNOWN));
+                self.tuple(w, nfields(w), |_| TyRef::Borrowed(&crate::desc::UNKNOWN));
                 return;
             }
             K_CLO | K_PAP => "<function>".into(),
@@ -942,8 +1001,12 @@ impl<'a> Shower<'a> {
                 Some(Obj::File(_)) => "<File>".into(),
                 Some(Obj::Child(_)) => "<Child>".into(),
                 Some(Obj::Killer(_)) => "<Killer>".into(),
+                Some(Obj::Listener(_)) => "<Listener>".into(),
+                Some(Obj::Conn(_)) => "<Conn>".into(),
+                Some(Obj::Stopper(_)) => "<Stopper>".into(),
                 Some(Obj::IoErr(m)) => format!("<IoError: {m}>"),
                 Some(Obj::Fs(_)) => "<Fs>".into(),
+                Some(Obj::Proc(_)) => "<Proc>".into(),
                 Some(Obj::Cown(_)) => "<Cown>".into(),
                 Some(Obj::Future(_)) => "<Future>".into(),
                 None => "<?>".into(),
@@ -962,7 +1025,7 @@ fn is_list(w: W) -> bool {
 
 /// What a hand-written `debug` gives, in argument position in parentheses
 /// if it has a space outside brackets and quotes. `targs` (owned) are its
-/// type parameters' words.
+/// type's arguments: its parameters' words, then its header's dictionaries.
 fn custom(f: W, targs: Vec<W>, w: W, p: u8) -> String {
     let mut args = targs;
     args.push(dup(w));

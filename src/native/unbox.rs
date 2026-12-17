@@ -158,7 +158,7 @@ fn static_shape(s: &Static, id: u32, depth: usize) -> Shape {
         SNode::Obj { kind, tag, fields } if *kind == w::K_CON => {
             Shape::Con(vec![(*tag as u32, fields.iter().map(|x| static_shape(s, *x, depth + 1)).collect())])
         }
-        SNode::Obj { fields, .. } => tuple_shape(fields.iter().map(|x| static_shape(s, *x, depth + 1)).collect()),
+        SNode::Obj { kind, fields, .. } if *kind == w::K_TUPLE => tuple_shape(fields.iter().map(|x| static_shape(s, *x, depth + 1)).collect()),
         _ => Shape::Boxed,
     }
 }

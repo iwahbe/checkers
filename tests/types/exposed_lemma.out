@@ -1,0 +1,31 @@
+error[E0374]: `by_ensures` is exported, but its statement names `double`, which is private to `exposed_lemma`
+  --> exposed_lemma.ck:13:13
+   |
+ 5 | fn double x -> r : x~Int, r~Int
+   |    ------ declared here, without `export`
+...
+13 |     ensures double x == x + x
+   |             ^^^^^^ private
+   = help: export `double` (its body stays sealed), or make `by_ensures` private
+
+error[E0374]: `by_param` is exported, but its statement names `Pair`, which is private to `exposed_lemma`
+  --> exposed_lemma.ck:15:29
+   |
+ 8 | record Pair
+   |        ---- declared here, without `export`
+...
+15 | export lemma by_param p : p~Pair
+   |                             ^^^^ private
+   = help: export `Pair` (`export abstract record Pair` keeps its fields private), or make `by_param` private
+
+error[E0374]: `by_pre` is exported, but its statement names `double`, which is private to `exposed_lemma`
+  --> exposed_lemma.ck:18:32
+   |
+ 5 | fn double x -> r : x~Int, r~Int
+   |    ------ declared here, without `export`
+...
+18 | export lemma by_pre x : x~Int, double x > 0
+   |                                ^^^^^^ private
+   = help: export `double` (its body stays sealed), or make `by_pre` private
+
+exposed_lemma.ck: 3 errors, 0 warnings

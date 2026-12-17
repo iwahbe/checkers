@@ -1,0 +1,12 @@
+; A unit in the class of a part: `b`, a part of the measured `(seq.++ c b)`,
+; is `(seq.unit x)`, so the concatenation's length is `c`'s and 1. No
+; `(seq.len b)` is written: `LenConcat`'s atoms bring it, the round after
+; walks it, and `b`'s class is looked in before giving up.
+(set-logic ALL)
+(declare-const b (Seq Int))
+(declare-const c (Seq Int))
+(declare-const x Int)
+(assert (= b (seq.unit x)))
+(assert (not (= (seq.len (seq.++ c b)) (+ (seq.len c) 1))))
+(assert (not false))
+(check-sat)

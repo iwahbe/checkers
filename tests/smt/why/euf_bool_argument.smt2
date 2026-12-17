@@ -1,3 +1,5 @@
+; Congruence through a `Bool` argument by an equality of `Bool`s:
+; `p = q`, so `(f p)` is `(f q)`.
 (set-logic ALL)
 (declare-sort U 0)
 (declare-fun f (Bool) U)

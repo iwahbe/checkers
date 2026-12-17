@@ -4,13 +4,13 @@
 # (pruning). It was E0201 "expected `_`, found `Option ?a`".
 module match_unknown
 
-fn first r -> o : r~Result (List Int) String, o~Option Int
+fn first r -> o : r~Result String (List Int), o~Option Int
     let x = match r
         Ok (l :: _) -> Some l
         _           -> None
     x
 
-fn nested r -> o : r~Result (List (List Int)) String, o~Option Int
+fn nested r -> o : r~Result String (List (List Int)), o~Option Int
     let x = match r
         Ok (l :: _) ->
             match l

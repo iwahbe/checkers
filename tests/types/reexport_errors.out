@@ -1,0 +1,60 @@
+error[E0374]: `radius` is re-exported, but its signature names `Radius`, which is `internal` to the package
+ --> tests/types/reexport_errors/radii.ck:3:34
+  |
+3 | export import reexport_errors.a (radius, grow)
+  |                                  ^^^^^^ re-exported to every importer
+ ::: tests/types/reexport_errors/a.ck:9:17
+  |
+9 | internal record Radius
+  |                 ------ declared `internal` here
+  = help: re-export `Radius` too (`export import reexport_errors.a (Radius)`), or export it
+
+error[E0374]: `grow` is re-exported, but its signature names `Radius`, which is `internal` to the package
+ --> tests/types/reexport_errors/radii.ck:3:42
+  |
+3 | export import reexport_errors.a (radius, grow)
+  |                                          ^^^^ re-exported to every importer
+ ::: tests/types/reexport_errors/a.ck:9:17
+  |
+9 | internal record Radius
+  |                 ------ declared `internal` here
+  = help: re-export `Radius` too (`export import reexport_errors.a (Radius)`), or export it
+
+error[E0221]: module `reexport_errors.a` has no export named `hidden`
+ --> reexport_errors.ck:8:40
+  |
+8 | export import reexport_errors.a (same, hidden)
+  |                                        ^^^^^^
+  = help: `reexport_errors.a` keeps `hidden` private; mark it `internal` there to use it here
+
+error[E0299]: two re-exports are both called `same`
+ --> reexport_errors.ck:9:34
+  |
+8 | export import reexport_errors.a (same, hidden)
+  |                                  ---- `same` is re-exported here
+9 | export import reexport_errors.b (same)
+  |                                  ^^^^ `b.same` is re-exported here too
+  = note: `same` here is from module `reexport_errors.a`, imported unqualified; `b.same` is from module `reexport_errors.b`
+  = help: re-export one of them; import the other without `export`, and use it through its module's name
+
+error[E0299]: two re-exports are both called `same`
+  --> reexport_errors.ck:10:15
+   |
+ 8 | export import reexport_errors.a (same, hidden)
+   |                                  ---- `same` is re-exported here
+ 9 | export import reexport_errors.b (same)
+10 | export import reexport_errors.b
+   |               ^^^^^^^^^^^^^^^^^ `b.same` is re-exported here too
+   = note: `same` here is from module `reexport_errors.a`, imported unqualified; `b.same` is from module `reexport_errors.b`
+   = help: re-export one of them; import the other without `export`, and use it through its module's name
+
+error[E0350]: `same` is defined twice in this module
+  --> reexport_errors.ck:14:11
+   |
+ 8 | export import reexport_errors.a (same, hidden)
+   |                                  ---- `same` is re-exported here
+...
+14 | export fn same -> n : n~Nat
+   |           ^^^^
+
+reexport_errors.ck: 6 errors, 0 warnings

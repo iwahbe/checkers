@@ -217,7 +217,9 @@ pub enum SNode {
     Big(num_bigint::BigInt),
     /// Bytes, or a string's bytes (a `K_BYTES` object).
     Bytes(Arc<[u8]>),
-    /// A constructor (`K_CON`, its tag) or a tuple (`K_TUPLE`): its fields.
+    /// A constructor (`K_CON`, its tag), a tuple (`K_TUPLE`) or a partial
+    /// application (`K_PAP`: the function, then the arguments given): its
+    /// fields.
     Obj { kind: u64, tag: u64, fields: Box<[u32]> },
     /// An array (`K_ARRAY`) laid out by `layout`, a word per element or
     /// packed (each element then a number or `Bool`'s word).
@@ -249,6 +251,50 @@ impl SNode {
 impl Static {
     pub fn node(&self, id: u32) -> &SNode {
         &self.nodes[id as usize]
+    }
+
+    /// The integer at `id`, if it is one.
+    pub fn int(&self, id: u32) -> Option<num_bigint::BigInt> {
+        use checkers_rt::word as w;
+        match self.node(id) {
+            SNode::Word(x) if w::is_int(*x) => Some(num_bigint::BigInt::from(w::int_of(*x))),
+            SNode::Big(n) => Some(n.clone()),
+            _ => None,
+        }
+    }
+
+    /// The integers of the tuple at `id`, if it is a tuple of them.
+    pub fn ints(&self, id: u32) -> Option<Vec<num_bigint::BigInt>> {
+        match self.node(id) {
+            SNode::Obj { kind, fields, .. } if *kind == checkers_rt::word::K_TUPLE => fields.iter().map(|f| self.int(*f)).collect(),
+            _ => None,
+        }
+    }
+
+    /// How large the value at `id` is (`spec::magnitude`): an integer's
+    /// distance from zero, bytes' length, and any other value's nodes, as a
+    /// tree (a part shared counts each time), the same however the value
+    /// is laid out.
+    pub fn magnitude(&self, id: u32) -> num_bigint::BigInt {
+        use num_traits::Signed;
+        // Parts before the nodes holding them (`Static` adds them so), so
+        // one pass over the nodes up to `id` counts each.
+        let mut sizes: Vec<num_bigint::BigInt> = Vec::with_capacity(id as usize + 1);
+        for x in 0..=id {
+            let n = if let Some(n) = self.int(x) {
+                n.abs()
+            } else if let SNode::Bytes(b) = self.node(x) {
+                num_bigint::BigInt::from(b.len())
+            } else {
+                let parts = self.node(x).parts();
+                if parts.iter().any(|p| *p > x) {
+                    return num_bigint::BigInt::from(self.nodes.len());
+                }
+                parts.iter().fold(num_bigint::BigInt::from(1), |a, p| a + &sizes[*p as usize])
+            };
+            sizes.push(n);
+        }
+        sizes.pop().unwrap_or_default()
     }
 
     /// The definitions whose functions the value at `id` holds, or whose
@@ -529,9 +575,11 @@ pub enum BOp {
     Proj(usize),
     /// A tuple's component `i` and the rest after it (#673).
     ProjRest(usize),
-    /// `[cell, i, x]`: store `x` (one more reference) in field `i` (an
-    /// integer word) of a new constructor cell whose field `i` is empty;
-    /// `()`. Only the code `tailrec` writes fills a cell this way.
+    /// `[cell, i, x]`: store `x` in field `i` (an integer word) of a new
+    /// constructor cell whose field `i` is empty, taking `x`'s reference;
+    /// `x`, held by the field: the variable bound to it is borrowed, never
+    /// duplicated or dropped (`f.dps` fills it in turn). Only the code
+    /// `tailrec` writes fills a cell this way.
     SetField,
     /// `[s, acc]`: the accumulator of `f.acc` for `f xs ++ s` (§14) with
     /// the piece `s` in front (`ck_concat_push`): for a list, `s ++ acc`;
@@ -574,6 +622,9 @@ pub enum FnKind {
     ConWrap { con: u32, np: usize, erased: Vec<bool> },
     /// Computes a constant's value (once).
     Caf,
+    /// A definition's function whose body was put in place of its one
+    /// call, in function `into` (`once`): nothing calls it.
+    Merged { into: u32 },
 }
 
 #[derive(Clone)]
@@ -615,17 +666,26 @@ pub struct Program {
     pub defs: HashMap<u32, DefShape>,
     /// Constructor wrapper functions, by constructor.
     pub con_wraps: HashMap<u32, u32>,
-    /// All definition names (including staged ones), for error messages.
+    /// All definition names, for error messages.
     pub names: Vec<String>,
     /// `main`, when the program has one.
     pub main: u32,
     /// The code computing the hand-written `Debug` instances' functions, a
     /// list in the order of `Globals::well_known.debug_insts` (#126).
     pub debug: Option<u32>,
-    /// Which definitions are recursive, for `inline`.
-    pub recursive: HashMap<u32, bool>,
+    /// The definitions each definition's code reaches, for `inline`.
+    pub reach: HashMap<u32, Arc<std::collections::HashSet<u32>>>,
     /// Each definition's code after `inline`, as far as computed.
     pub inlined: HashMap<u32, Arc<Ir>>,
+    /// The code of each copy put in place of a call (`spec::runs_in_place`)
+    /// so far: its small functions inlined, as in another definition's code,
+    /// so the functions of its recursion stay calls, which get copies.
+    pub in_place: HashMap<u32, Arc<Ir>>,
+    /// Each definition's code as `in_place`'s inlining rewrites it.
+    pub in_place_inlined: HashMap<u32, Arc<Ir>>,
+    /// Each function's code folded with no copies made, for whether a
+    /// copy of it pays (`Lowerer::pays`).
+    pub general_folded: HashMap<u32, Arc<Ir>>,
     /// Definitions given a function and not lowered yet.
     pub wanted: Vec<u32>,
     /// Functions' copies specialized to known instances' dictionaries
@@ -652,6 +712,12 @@ pub struct Program {
     /// Whether each lambda's function keeps its source (`lambdas`): for
     /// code whose values are read back (compile-time evaluation, §8.9).
     pub keep_lambdas: bool,
+    /// The operations folding found to fail when they run (§8.9
+    /// *Failures*), each once: errors of the program.
+    pub failed: Vec<crate::native::fold::Failed>,
+    /// Each definition's and copy's code as lowered, inlined and folded, in
+    /// the order lowered: for `ckc stage`, when asked for.
+    pub shown: Option<Vec<(u32, Arc<Ir>)>>,
     /// Each lambda's function and its source, where kept.
     pub lambdas: HashMap<u32, LamSource>,
     /// The function made for each lambda's code known when compiling,
@@ -678,10 +744,11 @@ pub const NO_OWNER: u32 = u32::MAX;
 /// Adds to a `Program`.
 pub struct Lowerer<'a, 'g: 'a> {
     g: &'g Globals,
-    staged: Option<&'a crate::stage::Staged>,
     p: &'a mut Program,
     /// Folds the program's code (`Program::fold`), made when first needed.
     folder: Option<crate::native::fold::Folder<'a>>,
+    /// Folds `decreasing` measures (`spec::ends`), made when first needed.
+    measures: Option<crate::native::fold::Folder<'a>>,
     // Per function being lowered:
     next: u32,
     owner: u32,
@@ -719,14 +786,15 @@ pub(crate) fn under_lams(ir: &Ir, n: usize) -> &Ir {
 }
 
 impl Program {
-    pub fn new(g: &Globals, staged: Option<&crate::stage::Staged>) -> Program {
-        let mut names: Vec<String> = g.defs.iter().map(|d| d.name.to_string()).collect();
-        if let Some(s) = staged {
-            names.extend(s.extra.iter().map(|e| e.0.clone()));
-        }
+    pub fn new(g: &Globals) -> Program {
+        let names: Vec<String> = g.defs.iter().map(|d| d.name.to_string()).collect();
         let base = names.len() as u32;
         Program {
-            specs: std::cell::RefCell::new(crate::native::spec::Specs::new(base, g.hidden.borrow().iter().map(|d| d.0).collect())),
+            specs: std::cell::RefCell::new({
+                let mut s = crate::native::spec::Specs::new(base, g.hidden.borrow().iter().map(|d| d.0).collect());
+                s.limited = !g.release.get();
+                s
+            }),
             funcs: Vec::new(),
             rc_done: 0,
             code: HashMap::new(),
@@ -735,8 +803,11 @@ impl Program {
             names,
             main: NO_OWNER,
             debug: None,
-            recursive: HashMap::new(),
+            reach: HashMap::new(),
             inlined: HashMap::new(),
+            in_place: HashMap::new(),
+            in_place_inlined: HashMap::new(),
+            general_folded: HashMap::new(),
             wanted: Vec::new(),
             workers: HashMap::new(),
             borrowed: HashMap::new(),
@@ -746,17 +817,21 @@ impl Program {
             residual: Vec::new(),
             keep_lambdas: false,
             lambdas: HashMap::new(),
+            shown: None,
+            failed: Vec::new(),
             lam_fns: HashMap::new(),
             closed_fns: HashMap::new(),
         }
     }
 }
 
-/// How many type parameters function `d` takes before its other arguments.
+/// How many implicit parameters function `d` takes before its other
+/// arguments: a type's own `debug` takes its type's parameters, the
+/// header's dictionaries last (§9.8), as its descriptor holds them.
 pub fn type_params(g: &Globals, d: DefId) -> usize {
     let mut n = 0;
     let mut ty = &g.defs[d.0 as usize].ty;
-    while let Tm::Pi(_, Mult::Zero, crate::core::Icit::Impl, _, b, _) = ty {
+    while let Tm::Pi(_, _, crate::core::Icit::Impl, _, b, _) = ty {
         n += 1;
         ty = b;
     }
@@ -787,21 +862,21 @@ pub fn debug_table(g: &Globals) -> Option<Tm> {
 }
 
 /// The whole program reachable from `main`.
-pub fn lower(g: &Globals, staged: Option<&crate::stage::Staged>, main: DefId) -> Program {
-    let mut p = Program::new(g, staged);
+pub fn lower(g: &Globals, main: DefId) -> Program {
+    let mut p = Program::new(g);
     p.fold = !crate::native::fold::off();
     p.specs.borrow_mut().for_values = true;
-    Lowerer::new(g, staged, &mut p).add_defs(&[main.0]);
+    Lowerer::new(g, &mut p).add_defs(&[main.0]);
     p.main = main.0;
     if let Some(ir) = show_table(g) {
-        p.debug = Some(Lowerer::new(g, staged, &mut p).add_closed_ir(&ir));
+        p.debug = Some(Lowerer::new(g, &mut p).add_closed_ir(&ir));
     }
     p
 }
 
 impl<'a, 'g> Lowerer<'a, 'g> {
-    pub fn new(g: &'g Globals, staged: Option<&'a crate::stage::Staged>, p: &'a mut Program) -> Self {
-        Lowerer { g, staged, p, folder: None, next: 0, owner: 0 }
+    pub fn new(g: &'g Globals, p: &'a mut Program) -> Self {
+        Lowerer { g, p, folder: None, measures: None, next: 0, owner: 0 }
     }
 
     /// Lower `roots` and every definition they reach that isn't lowered yet.
@@ -820,11 +895,15 @@ impl<'a, 'g> Lowerer<'a, 'g> {
     /// reach that isn't erased yet; their functions are made when code
     /// refers to them.
     fn erase(&mut self, roots: &[u32]) {
+        crate::phase::time("erasure", || self.erase_now(roots))
+    }
+
+    fn erase_now(&mut self, roots: &[u32]) {
         let g = self.g;
-        let staged = self.staged;
-        let ndefs = g.defs.len() + staged.map_or(0, |s| s.extra.len());
+        let ndefs = g.defs.len();
         // Compile every new reachable definition.
         let mut referenced = BTreeSet::new();
+        let mut erased = Vec::new();
         let mut todo: Vec<u32> = roots.to_vec();
         while let Some(d) = todo.pop() {
             if self.p.code.contains_key(&d) || self.p.defs.contains_key(&d) {
@@ -832,30 +911,32 @@ impl<'a, 'g> Lowerer<'a, 'g> {
             }
             // A specialized copy (`spec`): its body, compiled as code of
             // the function it copies.
-            let copy = self.p.specs.borrow().copy(d).map(|c| (c.owner, c.body.clone(), c.depth));
-            let (owner, body, depth) = match copy {
+            let copy = self.p.specs.borrow().copy(d).map(|c| (c.owner, c.body.clone()));
+            let (owner, body) = match copy {
                 // One made where a call is folded: erased code already.
-                Some((_, crate::native::spec::Body::Folded { code, .. }, _)) => {
+                Some((_, crate::native::spec::Body::Folded { code, .. })) => {
                     let mut gs = Vec::new();
                     globals_in(&code, &mut gs);
                     todo.extend(gs.iter().map(|x| x.0));
                     self.p.code.insert(d, code);
+                    erased.push(d);
                     continue;
                 }
-                Some((owner, crate::native::spec::Body::Term(body), depth)) => (owner, Some(body), depth),
-                None if (d as usize) < ndefs => (Some(DefId(d)), crate::native::ir::body_of(g, staged, DefId(d)), 0),
+                Some((owner, crate::native::spec::Body::Term(body))) => (owner, Some(body)),
+                None if (d as usize) < ndefs => (Some(DefId(d)), crate::native::ir::body_of(g, DefId(d))),
                 None => continue,
             };
             let Some(body) = body else {
                 referenced.insert(d);
                 continue;
             };
-            let spec = crate::native::spec::SpecCx { table: &self.p.specs, staged, depth };
+            let spec = crate::native::spec::SpecCx { table: &self.p.specs, here: Some(d) };
             let c = Compiler::specializing(g, owner, spec).compile(&body);
             let mut gs = Vec::new();
             globals_in(&c, &mut gs);
             todo.extend(gs.iter().map(|x| x.0));
             self.p.code.insert(d, c);
+            erased.push(d);
         }
         // Builtins (and anything else without a body).
         for d in referenced {
@@ -866,7 +947,7 @@ impl<'a, 'g> Lowerer<'a, 'g> {
             let full = format!("{}.{}", info.module, info.name);
             let shape = match checkers_rt::builtins::symbol(&full) {
                 Some(sym) => {
-                    // Kept: what isn't erased, and for `std.array`'s builtins,
+                    // Kept: what isn't erased, and for `std.collection.array`'s builtins,
                     // the type parameters, as layouts (#624).
                     let types = checkers_rt::builtins::keeps_types(&full);
                     let mut keep = Vec::new();
@@ -878,12 +959,38 @@ impl<'a, 'g> Lowerer<'a, 'g> {
                         v = crate::core::apply_closure(g, &c, crate::core::Val::var(k));
                         k += 1;
                     }
+                    // A builtin with effects returns an action, a function
+                    // of the world (§8): it takes the world too.
+                    if matches!(crate::core::force(g, v), crate::core::Val::TyCon(t, _) if Some(t) == g.well_known.io) {
+                        keep.push(true);
+                    }
                     let wrap = self.wrapper(&full, d, FnKind::BuiltinWrap { sym, keep: keep.clone() }, keep.len());
                     DefShape::Builtin { sym, keep, wrap }
                 }
                 None => DefShape::Missing(full),
             };
             self.p.defs.insert(d, shape);
+        }
+        // A function whose body computes nothing but a function takes that
+        // function's parameters too (`inline::eta`); taking more makes
+        // calls of other such functions partial applications, so this is
+        // done again until none takes more. In a program's code only: code
+        // run when compiling computes values the compiler shows, and a
+        // call with all the parameters written is shown as the function
+        // it gives, not as a partial application (§9.11).
+        while self.p.specs.borrow().for_values {
+            let more: Vec<(u32, Arc<Ir>)> = {
+                let (code, defs) = (&self.p.code, &self.p.defs);
+                let arity = |f: u32| match code.get(&f) {
+                    Some(c) => Some(lams(c).0).filter(|n| *n > 0),
+                    None => builtin_arity(defs, f),
+                };
+                erased.iter().filter_map(|d| crate::native::inline::eta(&code[d], &arity).map(|c| (*d, Arc::new(c)))).collect()
+            };
+            if more.is_empty() {
+                break;
+            }
+            self.p.code.extend(more);
         }
     }
 
@@ -921,24 +1028,29 @@ impl<'a, 'g> Lowerer<'a, 'g> {
     fn lower_wanted(&mut self) {
         while let Some(d) = self.p.wanted.pop() {
             let ir = self.inline_def(d);
-            let (func, n) = match self.p.defs[&d] {
-                DefShape::Fn { func, arity } => (func, arity),
-                DefShape::Caf { func } => (func, 0),
-                _ => continue,
-            };
-            self.owner = self.p.specs.borrow().owner(d).map_or(NO_OWNER, |o| o.0);
-            self.next = 0;
-            let body = under_lams(&ir, n);
-            let params: Vec<V> = (0..n).map(|_| self.fresh()).collect();
-            let bounds = self.param_bounds(d, &params);
-            let mut ctx: Vec<V> = params.clone();
-            let body = self.expr(body, &mut ctx, true);
-            let f = &mut self.p.funcs[func as usize];
-            f.params = params;
-            f.body = body;
-            f.nvars = self.next;
-            f.bounds = bounds;
+            crate::phase::time("closure conversion", || self.lower_one(d, &ir));
         }
+    }
+
+    /// Closure-convert definition `d`'s code `ir` into its function.
+    fn lower_one(&mut self, d: u32, ir: &Ir) {
+        let (func, n) = match self.p.defs[&d] {
+            DefShape::Fn { func, arity } => (func, arity),
+            DefShape::Caf { func } => (func, 0),
+            _ => return,
+        };
+        self.owner = self.p.specs.borrow().owner(d).map_or(NO_OWNER, |o| o.0);
+        self.next = 0;
+        let body = under_lams(ir, n);
+        let params: Vec<V> = (0..n).map(|_| self.fresh()).collect();
+        let bounds = self.param_bounds(d, &params);
+        let mut ctx: Vec<V> = params.clone();
+        let body = self.expr(body, &mut ctx, true);
+        let f = &mut self.p.funcs[func as usize];
+        f.params = params;
+        f.body = body;
+        f.nvars = self.next;
+        f.bounds = bounds;
     }
 
     /// The bounds of the parameters of definition `d`'s code (or of the
@@ -959,7 +1071,7 @@ impl<'a, 'g> Lowerer<'a, 'g> {
     /// A closed term as a function of no arguments (a `Caf` computed
     /// afresh each time it runs): its index.
     pub fn add_closed(&mut self, t: &Tm) -> u32 {
-        let spec = crate::native::spec::SpecCx { table: &self.p.specs, staged: self.staged, depth: 0 };
+        let spec = crate::native::spec::SpecCx { table: &self.p.specs, here: None };
         let ir = Compiler::specializing(self.g, None, spec).compile(t);
         self.add_closed_ir(&ir)
     }
@@ -982,6 +1094,25 @@ impl<'a, 'g> Lowerer<'a, 'g> {
         f.nvars = self.next;
         self.lower_wanted();
         func
+    }
+}
+
+/// How many arguments definition `d`, a builtin, takes, if it is a
+/// function.
+fn builtin_arity(defs: &HashMap<u32, DefShape>, d: u32) -> Option<usize> {
+    match defs.get(&d) {
+        Some(DefShape::Builtin { keep, .. }) => Some(keep.len()).filter(|n| *n > 0),
+        _ => None,
+    }
+}
+
+/// How many arguments definition `d`'s native function takes, if it is a
+/// function: its code's lambdas, as `Lowerer::shape` counts them, or a
+/// builtin's parameters.
+fn code_arity(code: &HashMap<u32, Arc<Ir>>, defs: &HashMap<u32, DefShape>, d: u32) -> Option<usize> {
+    match code.get(&d) {
+        Some(c) => Some(lams(c).0).filter(|n| *n > 0),
+        None => builtin_arity(defs, d),
     }
 }
 
@@ -1008,15 +1139,19 @@ pub fn show_table(g: &Globals) -> Option<Ir> {
 impl Lowerer<'_, '_> {
     /// `ir`, the code of `owner`, with small functions inlined (`inline`).
     fn inline(&mut self, ir: &Ir, owner: Option<DefId>) -> Ir {
-        let ir = self.inliner(|i| i.program(ir, owner));
+        let ir = crate::phase::time("inlining", || self.inliner(|i| i.program(ir, owner)));
         self.float_in(&ir)
     }
 
     /// Definition `d`'s code, with small functions inlined (`inline`).
-    fn inline_def(&mut self, d: u32) -> Ir {
-        let ir = self.inliner(|i| i.definition(d)).expect("a definition with code");
-        let ir = self.fold(d, ir);
-        self.float_in(&ir)
+    fn inline_def(&mut self, d: u32) -> Arc<Ir> {
+        let ir = crate::phase::time("inlining", || self.inliner(|i| i.definition(d))).expect("a definition with code");
+        let ir = crate::phase::time("folding", || self.fold(d, ir));
+        let ir = Arc::new(self.float_in(&ir));
+        if let Some(shown) = &mut self.p.shown {
+            shown.push((d, ir.clone()));
+        }
+        ir
     }
 
     /// Definition `d`'s code folded (§8.9), if the program's code is; with
@@ -1029,32 +1164,88 @@ impl Lowerer<'_, '_> {
             }
             return ir;
         }
-        let (g, staged) = (self.g, self.staged);
-        let folder = self.folder.get_or_insert_with(|| crate::native::fold::Folder::new(g, staged));
+        let g = self.g;
+        let owner = self.p.specs.borrow().owner(d);
+        let folder = self.folder.get_or_insert_with(|| crate::native::fold::Folder::new(g));
+        // A measure is folded by a folder of its own: this one is folding.
+        let measures = self.measures.get_or_insert_with(|| crate::native::fold::Folder::new(g));
         // A call passing static data that folding found gets its copy
         // (`spec::specialize_folded`), whose code is added here and folded
         // when it is lowered in turn.
-        let (here, depth) = {
-            let specs = self.p.specs.borrow();
-            (specs.origin(d), specs.copy(d).map_or(0, |c| c.depth))
-        };
+        // A call that gets no copy may run the code of the copy it calls in
+        // its place (`spec::runs_in_place`): that code with small functions
+        // inlined, as it is lowered.
         let mut made = Vec::new();
         let out = {
-            let (code, specs) = (&self.p.code, &self.p.specs);
-            let mut copy = |h: u32, args: &[Arc<Ir>]| {
-                let r = crate::native::spec::specialize_folded(g, specs, code, here, depth, h, args, &|a| crate::native::fold::is_static(g, a), &crate::native::fold::key);
-                made.extend(r.as_ref().map(|(c, _)| c.0));
-                r
+            let p = &mut *self.p;
+            let (code, specs, defs) = (&p.code, &p.specs, &p.defs);
+            let (reach, done, in_place) = (&mut p.reach, &mut p.in_place_inlined, &mut p.in_place);
+            let arity = |d: u32| code_arity(code, defs, d);
+            let mut measure = |ir: Arc<Ir>| {
+                let out = measures.fold_def(&ir, specs, &mut |_, _, _| None, &arity);
+                crate::native::spec::nats(&out)
             };
-            folder.fold_def(&ir, specs, &mut copy)
+            let mut copy = |h: u32, args: &[Arc<Ir>], active: &[u32]| {
+                use crate::native::fold::Copied;
+                if let Some((c, rest)) = crate::native::spec::specialize_folded(g, specs, code, d, h, args, &|a| crate::native::fold::is_static(g, a), &crate::native::fold::key, &mut measure) {
+                    made.push(c.0);
+                    return Some(Copied::Copy(c, rest));
+                }
+                let data = args.iter().any(|a| !matches!(**a, Ir::Erased) && crate::native::fold::is_static(g, a));
+                if !data || !crate::native::spec::runs_in_place(specs, d, h, active) {
+                    return None;
+                }
+                let t = specs.borrow();
+                if let Some(body) = in_place.get(&h) {
+                    return Some(Copied::InPlace(body.clone(), t.owner(h)));
+                }
+                let (owner, origin) = (|d: u32| t.owner(d), |d: u32| t.origin(d));
+                let arity = |d: u32| builtin_arity(defs, d);
+                let mut i = crate::native::inline::Inliner { code, reach: &mut *reach, done: &mut *done, owner: &owner, arity: &arity, origin: &origin, active: Vec::new(), cycles: false };
+                let body = Arc::new(i.program(code.get(&h)?, t.owner(h)));
+                in_place.insert(h, body.clone());
+                Some(Copied::InPlace(body, t.owner(h)))
+            };
+            folder.fold_def_of(owner, &ir, specs, &mut copy, &arity)
         };
+        // A release build unrolls only where it pays, and only a linear
+        // recursion (§8.9 *Unrolling*): a copy made at a step of recursion
+        // whose values change nothing folding does (`pays`) is the call of
+        // the general function; a step of a recursion that some path
+        // through this code steps twice calls the general function.
+        let release = {
+            let t = self.p.specs.borrow();
+            t.for_values && !t.limited && !t.frozen
+        };
+        let mut out = out;
+        if release {
+            let at_step = self.p.specs.borrow().made_at_step(d);
+            let rewritten = if at_step && !self.pays(d, &out) {
+                Some(crate::native::spec::unfolded(&Ir::Global(DefId(d)), &self.p.specs.borrow()))
+            } else {
+                crate::native::spec::linear_only(&out, d, &self.p.specs.borrow())
+            };
+            if let Some(r) = rewritten {
+                out = Arc::new(r);
+                // The copies the code no longer calls aren't compiled; the
+                // general functions it calls now are.
+                let mut gs = Vec::new();
+                globals_in(&out, &mut gs);
+                made = gs.into_iter().map(|g| g.0).collect();
+            }
+        }
         if !made.is_empty() {
             self.erase(&made);
         }
         let folder = self.folder.as_mut().expect("made above");
         let kept = std::mem::take(&mut folder.kept);
+        for f in std::mem::take(&mut folder.failed) {
+            if !self.p.failed.contains(&f) {
+                self.p.failed.push(f);
+            }
+        }
         let name = self.p.names[self.p.specs.borrow().origin(d) as usize].clone();
-        if std::env::var_os("CHECKERS_NATIVE_DUMP").is_some() {
+        if crate::native::dumps(&name) {
             for (node, why) in &kept {
                 eprintln!("kept in {name}: {}: {}", crate::native::fold::describe(g, Some(&self.p.specs.borrow()), node), why.why());
             }
@@ -1065,10 +1256,42 @@ impl Lowerer<'_, '_> {
         out
     }
 
+    /// Whether copy `d`, made where a call was folded, pays (§8.9
+    /// *Unrolling*): its folded code `out` differs from the code of the
+    /// function it copies, folded with nothing known and then given the
+    /// values put in. That is, knowing the values computed an operation,
+    /// decided a `match`, or resolved a call. Calls of copies count as the
+    /// calls they replace (`spec::unfolded`), in both.
+    fn pays(&mut self, d: u32, out: &Ir) -> bool {
+        let Some(crate::native::spec::Copy { body: crate::native::spec::Body::Folded { from, put, .. }, .. }) = self.p.specs.borrow().copy(d).cloned() else {
+            return true;
+        };
+        let general = match self.p.general_folded.get(&from) {
+            Some(c) => c.clone(),
+            None => {
+                let Some(ir) = self.inliner(|i| i.definition(from)) else { return true };
+                let g = self.g;
+                let measures = self.measures.get_or_insert_with(|| crate::native::fold::Folder::new(g));
+                let (code, specs, defs) = (&self.p.code, &self.p.specs, &self.p.defs);
+                let arity = |d: u32| code_arity(code, defs, d);
+                let c = measures.fold_def(&ir, specs, &mut |_, _, _| None, &arity);
+                self.p.general_folded.insert(from, c.clone());
+                c
+            }
+        };
+        if lams(&general).0 < put.len() {
+            return true;
+        }
+        let specs = self.p.specs.borrow();
+        let show = |ir: &Ir| crate::native::ir::show_code(self.g, &crate::native::spec::unfolded(ir, &specs), &mut Vec::new(), 0);
+        show(&crate::native::spec::put_in_code(&general, &put)) != show(out)
+    }
+
     fn check_residual(&mut self, d: u32, ir: &Ir, kept: &[(Arc<Ir>, crate::native::fold::Kept)]) {
         let name = self.p.names[self.p.specs.borrow().origin(d) as usize].clone();
         let mut found = Vec::new();
-        crate::native::fold::residuals(self.g, ir, kept, &mut found);
+        let (code, defs) = (&self.p.code, &self.p.defs);
+        crate::native::fold::residuals(self.g, ir, kept, &|d| code_arity(code, defs, d), &mut found);
         let what: Vec<String> = found.iter().map(|node| crate::native::fold::describe(self.g, Some(&self.p.specs.borrow()), node)).collect();
         for w in what {
             self.p.residual.push(format!("internal error: `{name}` leaves {w} to run, though every value it needs is known when compiling"));
@@ -1079,7 +1302,10 @@ impl Lowerer<'_, '_> {
         let p = &mut *self.p;
         let specs = p.specs.borrow();
         let owner = |d: u32| specs.owner(d);
-        f(&mut crate::native::inline::Inliner { code: &p.code, recursive: &mut p.recursive, done: &mut p.inlined, owner: &owner })
+        let origin = |d: u32| specs.origin(d);
+        let defs = &p.defs;
+        let arity = |d: u32| builtin_arity(defs, d);
+        f(&mut crate::native::inline::Inliner { code: &p.code, reach: &mut p.reach, done: &mut p.inlined, owner: &owner, arity: &arity, origin: &origin, active: Vec::new(), cycles: true })
     }
 
     fn float_in(&self, ir: &Ir) -> Ir {
@@ -1087,7 +1313,7 @@ impl Lowerer<'_, '_> {
         let pure_call = |d: DefId, n: usize| {
             matches!(defs.get(&d.0), Some(DefShape::Builtin { sym, keep, .. }) if keep.len() == n && checkers_rt::builtins::PURE.contains(sym))
         };
-        crate::native::inline::float_in(ir, &pure_call)
+        crate::phase::time("inlining", || crate::native::inline::float_in(ir, &pure_call))
     }
 
     /// Whether definition `d`'s value is its function, whose closure is
@@ -1249,7 +1475,7 @@ impl Lowerer<'_, '_> {
                 let e = E::Con { con: c.0, fields: xs.iter().map(|x| self.expr(x, ctx, false)).collect(), reuse: None };
                 Static::fold(e, &|d| self.is_function(d))
             }
-            Ir::Prim(op, args, nat) => {
+            Ir::Prim(op, args, nat, _) => {
                 let es: Vec<E> = args.iter().map(|a| self.expr(a, ctx, false)).collect();
                 match op {
                     Op::Par => {
@@ -1379,7 +1605,7 @@ impl Lowerer<'_, '_> {
     /// The function to call for `d` in the code being lowered
     /// (`spec::report`), erased if it isn't yet.
     fn report(&mut self, d: DefId) -> DefId {
-        let spec = crate::native::spec::SpecCx { table: &self.p.specs, staged: self.staged, depth: 0 };
+        let spec = crate::native::spec::SpecCx { table: &self.p.specs, here: None };
         let r = crate::native::spec::report(self.g, spec, self.owner_def(), d);
         self.erase(&[r.0]);
         r

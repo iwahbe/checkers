@@ -34,7 +34,8 @@ error[E0450]: cannot prove `r.value == 0 and lo <= hi`, the postcondition of `by
    |
 37 | fn by_postcondition lo hi -> r : lo~Nat, hi~Nat, r~Ordered lo hi, r.value == 0 and lo <= hi
    |                                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^ promised here
-   = note: for the value returned on line 38: `Ordered 0`
+38 |     Ordered 0
+   |     --------- the value returned
    = note: counterexample: lo = 1, hi = 0
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 

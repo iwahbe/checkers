@@ -12,8 +12,8 @@
 
 module term
 
-import std.array
-import std.list
+import std.collection.array
+import std.collection.list
 
 # ── Names ────────────────────────────────────────────────────────────────────
 
@@ -85,6 +85,7 @@ export enum Op
     Add
     Sub
     Neg
+    Abs
     Mul
     Div
     Mod
@@ -119,38 +120,117 @@ export enum Head
 # indices): binders bind left to right, so the last variable a `let`,
 # `forall` or definition binds is `Var 0`. A `let` binds all its names at
 # once; a `lambda` binds one variable and is an array from it.
+#
+# `All vars body patterns` is `forall vars, body` inside a formula, where a
+# `forall` isn't an `Axiom` of its own: under `not`, as `=>`'s premise, a
+# side of `=` or a part of a fact (`(=> (forall …) A)`, `(= A (forall
+# …))`). It is a `Bool`, true where `body` is true at every value of the
+# variables' sorts; `patterns` are only for E-matching, as an `Axiom`'s
+# are. Nothing here decides one: a model gives it no value
+# (`model.value`), and `solve` answers a problem holding one `Unknown`.
 export enum Term
-    Var i           : i~Nat
-    App head args   : head~Head, args~List Term
-    Let binds body  : binds~List (Name, Term), body~Term
-    Lam name s body : name~Name, s~Sort, body~Term
+    Var i                  : i~Nat
+    App head args          : head~Head, args~List Term
+    Let binds body         : binds~List (Name, Term), body~Term
+    Lam name s body        : name~Name, s~Sort, body~Term
+    All vars body patterns : vars~List (Name, Sort), body~Term, patterns~List (List Term)
 
-# How many nodes `t` has: applications, leaves, and a `let`'s or a
-# `lambda`'s with what is under them, a numeral counted by its words of 63
-# bits. What a walk of it costs (finding its sort, comparing it, hashing
-# it, adding it to an e-graph), for the solver's work.
+# What a walk of `t` costs (finding its sort, comparing it, hashing it,
+# adding it to an e-graph), for the solver's work: a unit per node, and
+# what a node holds besides: a `let`'s names and a `lambda`'s name and
+# sort, a head's sorts (a constructor's, a constant array's, an empty
+# sequence's), and a numeral what an operation on it costs
+# (`number_cost`: counting its words divides once a word, each division as
+# long as the numeral).
 export fn size t -> n : t~Term, n~Nat
     match t
-        App (Num k) [] -> numeral_words k
-        App _ args     -> 1 + sizes args
-        Let binds body -> 1 + bound_sizes binds + size body
-        Lam _ _ body   -> 1 + size body
-        Var _          -> 1
+        App (Num k) []  -> number_cost k
+        App h args      -> 1 + head_size h + sizes args
+        Let binds body  -> 1 + bound_sizes binds + size body
+        Lam name s body -> 1 + len name + sort_size s + size body
+        All vs body ps  -> 1 + vars_size vs + size body + patterns_size ps
+        Var _           -> 1
 
 export fn sizes ts -> n : ts~List Term, n~Nat
     match ts
         []        -> 0
         t :: rest -> size t + sizes rest
 
-# How many words of 63 bits `k` takes (1 for 0).
-fn numeral_words k -> n : k~Nat, n~Nat
+fn patterns_size ps -> n : ps~List (List Term), n~Nat
+    match ps
+        []        -> 0
+        p :: rest -> 1 + sizes p + patterns_size rest
+
+# A binder list's names and sorts.
+fn vars_size vs -> n : vs~List (Name, Sort), n~Nat
+    match vs
+        []             -> 0
+        (x, s) :: rest -> len x + sort_size s + vars_size rest
+
+fn head_size h -> n : h~Head, n~Nat
+    match h
+        Con _ _ args -> sort_sizes args
+        ConstArr s   -> sort_size s
+        EmptySeq s   -> sort_size s
+        _            -> 0
+
+# How many nodes sort `s` has.
+fn sort_size s -> n : s~Sort, n~Nat
+    match s
+        Seq e       -> 1 + sort_size e
+        Arr i v     -> 1 + sort_size i + sort_size v
+        Data _ args -> 1 + sort_sizes args
+        Unin _ args -> 1 + sort_sizes args
+        _           -> 1
+
+fn sort_sizes ss -> n : ss~List Sort, n~Nat
+    match ss
+        []        -> 0
+        s :: rest -> sort_size s + sort_sizes rest
+
+# The solver's one model of what numbers cost (`Int` is unbounded): an
+# operation on a number of `w` words of 63 bits costs `w²` (`words_cost`),
+# as a bound up to a constant factor. That bounds the word operations of
+# multiplying or dividing two numbers of `w` words (schoolbook), and of their
+# greatest common divisor (Euclid's algorithm on `w`-word numbers takes
+# `O(w²)` word operations in all); adding and comparing take `w`. Below
+# 2^63, where the runtime keeps a number as an immediate (63 bits, signed),
+# a unit.
+export fn words_cost w -> n : w~Nat, n~Nat
+    w * w
+
+# What an operation on `k` costs (`words_cost` of its words).
+export fn number_cost k -> n : k~Nat, n~Nat
+    words_cost (numeral_words k)
+
+let WORD = 9223372036854775808
+
+# How many words of 63 bits `k` takes (1 for 0). Counting them divides by
+# 2^63 once a word, each division as long as `k`: `number_cost k`.
+export fn numeral_words k -> n : k~Nat, n~Nat, n >= 1
     decreasing k
-    if k < 9223372036854775808 then 1 else 1 + numeral_words (k / 9223372036854775808)
+    if k < WORD then 1 else 1 + numeral_words (k / WORD)
+
+# How many bits `k` takes (1 for 0): 63 a word but the last, and the last
+# word's own. Counting them costs `number_cost k` and at most 63 halvings
+# of a word.
+export fn numeral_bits k -> n : k~Nat, n~Nat, n >= 1
+    decreasing k
+    if k < WORD then word_bits k else 63 + numeral_bits (k / WORD)
+
+fn word_bits k -> n : k~Nat, n~Nat, n >= 1
+    decreasing k
+    if k < 2 then 1 else 1 + word_bits (k / 2)
+
+# How many words of 63 bits `b` bits take (1 for none).
+export fn bits_words b -> n : b~Nat, n~Nat, n >= 1
+    decreasing b
+    if b <= 63 then 1 else 1 + bits_words (b - 63)
 
 fn bound_sizes bs -> n : bs~List (Name, Term), n~Nat
     match bs
-        []             -> 0
-        (_, t) :: rest -> size t + bound_sizes rest
+        []                -> 0
+        (name, t) :: rest -> len name + size t + bound_sizes rest
 
 # ── Definitions and axioms ───────────────────────────────────────────────────
 
@@ -231,7 +311,7 @@ export record Sig
     values~Array Witness
 
 export fn empty_sig -> s : s~Sig
-    Sig (array.from_list []) (array.from_list []) (array.from_list []) (array.from_list [])
+    Sig (array.from []) (array.from []) (array.from []) (array.from [])
 
 # The function a definition declares.
 export fn def_fun d -> f : d~Def, f~FunDecl
@@ -243,10 +323,10 @@ fn def_funs ds -> fs : ds~List Def, fs~List FunDecl
 # The signature after `c`.
 export fn extend sig c -> r : sig~Sig, c~Command, r~Sig
     match c
-        DeclareSort d       -> Sig (sig.sorts ++ array.from_list [d]) sig.datatypes sig.funs sig.values
-        DeclareDatatypes ds -> Sig sig.sorts (sig.datatypes ++ array.from_list ds) sig.funs (sig.values ++ array.from_list (group_values sig ds))
-        DeclareFun f        -> Sig sig.sorts sig.datatypes (sig.funs ++ array.from_list [f]) sig.values
-        DefineFuns _ ds     -> Sig sig.sorts sig.datatypes (sig.funs ++ array.from_list (def_funs ds)) sig.values
+        DeclareSort d       -> Sig (sig.sorts ++ array.from [d]) sig.datatypes sig.funs sig.values
+        DeclareDatatypes ds -> Sig sig.sorts (sig.datatypes ++ array.from ds) sig.funs (sig.values ++ array.from (group_values sig ds))
+        DeclareFun f        -> Sig sig.sorts sig.datatypes (sig.funs ++ array.from [f]) sig.values
+        DefineFuns _ ds     -> Sig sig.sorts sig.datatypes (sig.funs ++ array.from (def_funs ds)) sig.values
         Assume _ _          -> sig
         Assert _ _          -> sig
 
@@ -301,9 +381,9 @@ export transparent fn sort_ok sig np s -> r : sig~Sig, np~Nat, s~Sort, r~Bool
         Seq e       -> sort_ok sig np e
         Arr i v     -> sort_ok sig np i and sort_ok sig np v
         Data d args ->
-            d < len sig.datatypes and list.length args == list.length sig.datatypes[d].params
+            d < len sig.datatypes and len args == len sig.datatypes[d].params
                 and sorts_ok sig np args
-        Unin u args -> u < len sig.sorts and list.length args == sig.sorts[u].arity and sorts_ok sig np args
+        Unin u args -> u < len sig.sorts and len args == sig.sorts[u].arity and sorts_ok sig np args
         Param k     -> k < np
 
 export transparent fn sorts_ok sig np ss -> r : sig~Sig, np~Nat, ss~List Sort, r~Bool
@@ -311,15 +391,28 @@ export transparent fn sorts_ok sig np ss -> r : sig~Sig, np~Nat, ss~List Sort, r
         []        -> True
         s :: rest -> sort_ok sig np s and sorts_ok sig np rest
 
-fn check_sort sig np s -> r : sig~Sig, np~Nat, s~Sort, r~Result Unit Problem
+fn check_sort sig np s -> r : sig~Sig, np~Nat, s~Sort, r~Result Problem Unit
     if sort_ok sig np s then Ok () else Err (BadSort s)
 
-fn check_sorts sig np ss -> r : sig~Sig, np~Nat, ss~List Sort, r~Result Unit Problem
+fn check_sorts sig np ss -> r : sig~Sig, np~Nat, ss~List Sort, r~Result Problem Unit
     match ss
         []        -> Ok ()
         s :: rest ->
-            let _ = try check_sort sig np s
-            check_sorts sig np rest
+            do
+                check_sort sig np s
+                check_sorts sig np rest
+
+# The `k`-th element of `xs` (from 0), if it has one: what is left after
+# the first `k`, if `k` is within the length, then its first. `std` has no
+# such total access (`drop` requires `k <= len xs`): #1437.
+export transparent fn element k xs -> r : k~Nat, xs~List a, r~Option a
+    if k <= len xs then list.head (drop k xs) else None
+
+# The element after a list's first is its rest's element one before.
+export lemma element_cons x xs k : x~a, xs~List a, k~Nat
+    ensures element (k + 1) (x :: xs) == element k xs
+    proof
+        auto
 
 # `s` with each `Param k` replaced by the `k`-th of `args`.
 export fn instantiate args s -> r : args~List Sort, s~Sort, r~Sort
@@ -331,7 +424,7 @@ export fn instantiate args s -> r : args~List Sort, s~Sort, r~Sort
         Data d ss -> Data d (list.map (instantiate args) ss)
         Unin u ss -> Unin u (list.map (instantiate args) ss)
         Param k   ->
-            match list.head (list.drop k args)
+            match element k args
                 Some a -> a
                 None   -> Param k
 
@@ -339,7 +432,7 @@ export fn instantiate args s -> r : args~List Sort, s~Sort, r~Sort
 
 # The `k`-th constructor of the `d`-th datatype, if there is one.
 export transparent fn ctor sig d k -> r : sig~Sig, d~Nat, k~Nat, r~Option Ctor
-    if d < len sig.datatypes then list.head (list.drop k sig.datatypes[d].ctors) else None
+    if d < len sig.datatypes then element k sig.datatypes[d].ctors else None
 
 export transparent fn field_sorts fs -> r : fs~List Field, r~List Sort
     match fs
@@ -347,7 +440,7 @@ export transparent fn field_sorts fs -> r : fs~List Field, r~List Sort
         f :: rest -> f.sort :: field_sorts rest
 
 # The sort a head gives when applied to arguments of sorts `found`.
-export fn apply_sort sig h found -> r : sig~Sig, h~Head, found~List Sort, r~Result Sort Problem
+export fn apply_sort sig h found -> r : sig~Sig, h~Head, found~List Sort, r~Result Problem Sort
     let bad = Err (BadApply h found)
     match h
         Fun f        ->
@@ -364,7 +457,7 @@ export fn apply_sort sig h found -> r : sig~Sig, h~Head, found~List Sort, r~Resu
         Sel d k j    ->
             match (ctor sig d k, found)
                 (Some c, [Data e args]) if e == d ->
-                    match list.head (list.drop j c.fields)
+                    match element j c.fields
                         Some f -> Ok (instantiate args f.sort)
                         None   -> bad
                 _ -> bad
@@ -387,8 +480,8 @@ export fn apply_sort sig h found -> r : sig~Sig, h~Head, found~List Sort, r~Resu
 export transparent fn prim_sort op found -> r : op~Op, found~List Sort, r~Option Sort
     match op
         Not        -> if found == [Bool] then Some Bool else None
-        And        -> if list.length found >= 2 and list.all (\s -> s == Bool) found then Some Bool else None
-        Or         -> if list.length found >= 2 and list.all (\s -> s == Bool) found then Some Bool else None
+        And        -> if len found >= 2 and list.all (\s -> s == Bool) found then Some Bool else None
+        Or         -> if len found >= 2 and list.all (\s -> s == Bool) found then Some Bool else None
         Implies    -> if found == [Bool, Bool] then Some Bool else None
         Ite        ->
             match found
@@ -404,6 +497,7 @@ export transparent fn prim_sort op found -> r : op~Op, found~List Sort, r~Option
         Div        -> int2 found Int
         Mod        -> int2 found Int
         Neg        -> if found == [Int] then Some Int else None
+        Abs        -> if found == [Int] then Some Int else None
         Lt         -> int2 found Bool
         Le         -> int2 found Bool
         Gt         -> int2 found Bool
@@ -446,46 +540,206 @@ export transparent fn int2 found r -> s : found~List Sort, r~Sort, s~Option Sort
 
 # The sort of `t` in `sig`, where `env` gives the sorts of the bound
 # variables (`Var 0` first).
-export fn sort_of sig env t -> r : sig~Sig, env~List Sort, t~Term, r~Result Sort Problem
+export fn sort_of sig env t -> r : sig~Sig, env~List Sort, t~Term, r~Result Problem Sort
     match t
         Var i          ->
-            match list.head (list.drop i env)
+            match element i env
                 Some s -> Ok s
                 None   -> Err (Unbound i)
         App h args     ->
-            let found = try sorts_of sig env args
-            apply_sort sig h found
+            do
+                found <- sorts_of sig env args
+                apply_sort sig h found
         Let binds body ->
             if binds == []
                 Err EmptyLet
             else
-                let ss = try bound_sorts sig env binds
-                sort_of sig (list.reverse ss ++ env) body
+                do
+                    ss <- bound_sorts sig env binds
+                    sort_of sig (list.reverse ss ++ env) body
         Lam _ s body   ->
-            let _ = try check_sort sig 0 s
-            let b = try sort_of sig (s :: env) body
-            Ok (Arr s b)
+            do
+                check_sort sig 0 s
+                b <- sort_of sig (s :: env) body
+                Ok (Arr s b)
+        All vs body ps ->
+            do
+                check_sorts sig 0 (var_sorts vs)
+                let inner = binder_env vs ++ env
+                b <- sort_of sig inner body
+                if b != Bool
+                    Err (Expected Bool b)
+                else
+                    do
+                        check_patterns sig inner ps
+                        Ok Bool
 
-export fn sorts_of sig env ts -> r : sig~Sig, env~List Sort, ts~List Term, r~Result (List Sort) Problem
+export fn sorts_of sig env ts -> r : sig~Sig, env~List Sort, ts~List Term, r~Result Problem (List Sort)
     match ts
         []        -> Ok []
         t :: rest ->
-            let s = try sort_of sig env t
-            let ss = try sorts_of sig env rest
-            Ok (s :: ss)
+            do
+                s <- sort_of sig env t
+                ss <- sorts_of sig env rest
+                Ok (s :: ss)
 
-fn bound_sorts sig env bs -> r : sig~Sig, env~List Sort, bs~List (Name, Term), r~Result (List Sort) Problem
+fn bound_sorts sig env bs -> r : sig~Sig, env~List Sort, bs~List (Name, Term), r~Result Problem (List Sort)
     match bs
         []             -> Ok []
         (_, t) :: rest ->
-            let s = try sort_of sig env t
-            let ss = try bound_sorts sig env rest
-            Ok (s :: ss)
+            do
+                s <- sort_of sig env t
+                ss <- bound_sorts sig env rest
+                Ok (s :: ss)
+
+# What `sort_of sig env t` costs, as a bound up to a constant factor: a
+# unit per node, and per application what `apply_sort` looks at, compares
+# and builds (`apply_cost`); a variable's index (finding it in `env`), a
+# `let`'s bindings (extending `env`), a `lambda`'s sort (checking it). Found
+# by finding the sorts as `sort_of` does, which costs no more than this.
+export fn sort_cost sig env t -> n : sig~Sig, env~List Sort, t~Term, n~Nat
+    (sorted sig env t).cost
+
+# A term's sort (`sort_of`'s, `sorted` says) with what finding it cost
+# (`sort_cost`'s, which is defined as this).
+export record Sorted
+    sort~Result Problem Sort
+    cost~Nat
+
+record SortedAll
+    sorts~Result Problem (List Sort)
+    cost~Nat
+
+export fn sorted sig env t -> r : sig~Sig, env~List Sort, t~Term, r~Sorted, r.sort == sort_of sig env t
+    match t
+        Var i          ->
+            match element i env
+                Some s -> Sorted (Ok s) (1 + i)
+                None   -> Sorted (Err (Unbound i)) (1 + i)
+        App h args     ->
+            let ss = sorted_all sig env args
+            match ss.sorts
+                Ok found -> Sorted (apply_sort sig h found) (1 + ss.cost + apply_cost sig h found)
+                Err e    -> Sorted (Err e) (1 + ss.cost)
+        Let binds body ->
+            if binds == []
+                Sorted (Err EmptyLet) 1
+            else
+                let bs = sorted_binds sig env binds
+                match bs.sorts
+                    Ok ss ->
+                        let b = sorted sig (list.reverse ss ++ env) body
+                        Sorted b.sort (1 + len binds + bs.cost + b.cost)
+                    Err e -> Sorted (Err e) (1 + bs.cost)
+        Lam _ s body   ->
+            let checking = 1 + sort_size s
+            match check_sort sig 0 s
+                Ok _  ->
+                    let b = sorted sig (s :: env) body
+                    match b.sort
+                        Ok bs -> Sorted (Ok (Arr s bs)) (checking + b.cost)
+                        Err e -> Sorted (Err e) (checking + b.cost)
+                Err e -> Sorted (Err e) checking
+        All vs body ps ->
+            let checking = 1 + vars_size vs
+            match check_sorts sig 0 (var_sorts vs)
+                Ok _  ->
+                    let inner = binder_env vs ++ env
+                    let b = sorted sig inner body
+                    match b.sort
+                        Ok bs ->
+                            if bs != Bool
+                                Sorted (Err (Expected Bool bs)) (checking + b.cost)
+                            else
+                                let p = sorted_patterns sig inner ps
+                                match p.ok
+                                    Ok _  -> Sorted (Ok Bool) (checking + b.cost + p.cost)
+                                    Err e -> Sorted (Err e) (checking + b.cost + p.cost)
+                        Err e -> Sorted (Err e) (checking + b.cost)
+                Err e -> Sorted (Err e) checking
+
+fn sorted_all sig env ts -> r : sig~Sig, env~List Sort, ts~List Term, r~SortedAll, r.sorts == sorts_of sig env ts
+    match ts
+        []        -> SortedAll (Ok []) 0
+        t :: rest ->
+            let a = sorted sig env t
+            match a.sort
+                Ok s  ->
+                    let more = sorted_all sig env rest
+                    match more.sorts
+                        Ok ss -> SortedAll (Ok (s :: ss)) (a.cost + more.cost)
+                        Err e -> SortedAll (Err e) (a.cost + more.cost)
+                Err e -> SortedAll (Err e) a.cost
+
+record Checked
+    ok~Result Problem Unit
+    cost~Nat
+
+fn sorted_patterns sig env ps -> r : sig~Sig, env~List Sort, ps~List (List Term), r~Checked, r.ok == check_patterns sig env ps
+    match ps
+        []        -> Checked (Ok ()) 0
+        p :: rest ->
+            if p == []
+                Checked (Err NoPattern) 1
+            else
+                let a = sorted_all sig env p
+                match a.sorts
+                    Ok _  ->
+                        let more = sorted_patterns sig env rest
+                        Checked more.ok (1 + a.cost + more.cost)
+                    Err e -> Checked (Err e) (1 + a.cost)
+
+fn sorted_binds sig env bs -> r : sig~Sig, env~List Sort, bs~List (Name, Term), r~SortedAll,
+                                  r.sorts == bound_sorts sig env bs
+    match bs
+        []             -> SortedAll (Ok []) 0
+        (_, t) :: rest ->
+            let a = sorted sig env t
+            match a.sort
+                Ok s  ->
+                    let more = sorted_binds sig env rest
+                    match more.sorts
+                        Ok ss -> SortedAll (Ok (s :: ss)) (a.cost + more.cost)
+                        Err e -> SortedAll (Err e) (a.cost + more.cost)
+                Err e -> SortedAll (Err e) a.cost
+
+# What `apply_sort sig h found` costs: a unit; the sorts `found` (compared
+# with those the head wants); for a constructor, finding it (`k`), checking
+# its sort's arguments, and its fields' sorts instantiated with them (each
+# field's size times the arguments'); for a selector, finding it and its
+# field's sort instantiated; for a constant array or an empty sequence,
+# checking its sort.
+export fn apply_cost sig h found -> n : sig~Sig, h~Head, found~List Sort, n~Nat
+    let compared = sort_sizes found
+    match h
+        Con d k args ->
+            let fields = match ctor sig d k
+                Some c -> field_sizes c.fields
+                None   -> 0
+            1 + k + compared + sort_sizes args + fields * (1 + sort_sizes args)
+        Is _ k       -> 1 + k + compared
+        Sel d k j    ->
+            let field = match ctor sig d k
+                Some c ->
+                    match element j c.fields
+                        Some f -> sort_size f.sort
+                        None   -> 0
+                None   -> 0
+            1 + k + j + compared + field * (1 + compared)
+        ConstArr s   -> 1 + 2 * sort_size s + compared
+        EmptySeq s   -> 1 + sort_size s + compared
+        _            -> 1 + compared
+
+fn field_sizes fs -> n : fs~List Field, n~Nat
+    match fs
+        []        -> 0
+        f :: rest -> 1 + sort_size f.sort + field_sizes rest
 
 # Whether `t` has sort `want` in `sig` and `env`.
-export fn check_term sig env t want -> r : sig~Sig, env~List Sort, t~Term, want~Sort, r~Result Unit Problem
-    let s = try sort_of sig env t
-    if s == want then Ok () else Err (Expected want s)
+export fn check_term sig env t want -> r : sig~Sig, env~List Sort, t~Term, want~Sort, r~Result Problem Unit
+    do
+        s <- sort_of sig env t
+        if s == want then Ok () else Err (Expected want s)
 
 # ── Well-formed commands ─────────────────────────────────────────────────────
 
@@ -498,39 +752,43 @@ export transparent fn var_sorts vs -> r : vs~List (Name, Sort), r~List Sort
 export fn binder_env vs -> r : vs~List (Name, Sort), r~List Sort
     list.reverse (var_sorts vs)
 
-fn check_ctors sig np cs -> r : sig~Sig, np~Nat, cs~List Ctor, r~Result Unit Problem
+fn check_ctors sig np cs -> r : sig~Sig, np~Nat, cs~List Ctor, r~Result Problem Unit
     match cs
         []        -> Ok ()
         c :: rest ->
-            let _ = try check_sorts sig np (field_sorts c.fields)
-            check_ctors sig np rest
+            do
+                check_sorts sig np (field_sorts c.fields)
+                check_ctors sig np rest
 
-fn check_datatypes sig ds -> r : sig~Sig, ds~List Datatype, r~Result Unit Problem
+fn check_datatypes sig ds -> r : sig~Sig, ds~List Datatype, r~Result Problem Unit
     match ds
         []        -> Ok ()
         d :: rest ->
             if d.ctors == []
                 Err (NoCtors d)
             else
-                let _ = try check_ctors sig (list.length d.params) d.ctors
-                check_datatypes sig rest
+                do
+                    check_ctors sig (len d.params) d.ctors
+                    check_datatypes sig rest
 
-fn check_sigs sig ds -> r : sig~Sig, ds~List Def, r~Result Unit Problem
+fn check_sigs sig ds -> r : sig~Sig, ds~List Def, r~Result Problem Unit
     match ds
         []        -> Ok ()
         d :: rest ->
-            let _ = try check_sorts sig 0 (var_sorts d.params)
-            let _ = try check_sort sig 0 d.result
-            check_sigs sig rest
+            do
+                check_sorts sig 0 (var_sorts d.params)
+                check_sort sig 0 d.result
+                check_sigs sig rest
 
 # Each body checked where it may be: in `big`, which declares the
 # definitions too, or in `sig`, which doesn't, for a `Plain` one.
-fn check_bodies sig big ds -> r : sig~Sig, big~Sig, ds~List Def, r~Result Unit Problem
+fn check_bodies sig big ds -> r : sig~Sig, big~Sig, ds~List Def, r~Result Problem Unit
     match ds
         []        -> Ok ()
         d :: rest ->
-            let _ = try check_term (body_sig sig big d) (binder_env d.params) d.body d.result
-            check_bodies sig big rest
+            do
+                check_term (body_sig sig big d) (binder_env d.params) d.body d.result
+                check_bodies sig big rest
 
 # Where `d`'s body is checked: `big`, or `sig` if it is `Plain`.
 fn body_sig sig big d -> r : sig~Sig, big~Sig, d~Def, r~Sig
@@ -538,15 +796,16 @@ fn body_sig sig big d -> r : sig~Sig, big~Sig, d~Def, r~Sig
         Recursive -> big
         Plain     -> sig
 
-fn check_patterns sig env ps -> r : sig~Sig, env~List Sort, ps~List (List Term), r~Result Unit Problem
+fn check_patterns sig env ps -> r : sig~Sig, env~List Sort, ps~List (List Term), r~Result Problem Unit
     match ps
         []        -> Ok ()
         p :: rest ->
             if p == []
                 Err NoPattern
             else
-                let _ = try sorts_of sig env p
-                check_patterns sig env rest
+                do
+                    sorts_of sig env p
+                    check_patterns sig env rest
 
 # ── Datatypes with values ────────────────────────────────────────────────────
 # Every sort must have a value (SMT-LIB 2.6, §5.3: a structure's domains are
@@ -630,12 +889,12 @@ export fn fits sig first np w s -> r : sig~Sig, first~Nat, np~Nat, w~Witness, s~
         (WCon k fs, Data d args) ->
             match ctor sig d k
                 Some c ->
-                    list.length args == list.length sig.datatypes[d].params
+                    len args == len sig.datatypes[d].params
                         and fits_all sig first np fs (list.map (instantiate args) (field_sorts c.fields))
                 None   -> False
         (WOf e ws, Data d args)  ->
             e == d and e < first and e < len sig.datatypes
-                and list.length args == list.length sig.datatypes[e].params and fits_all sig first np ws args
+                and len args == len sig.datatypes[e].params and fits_all sig first np ws args
         _                        -> False
 
 export fn fits_all sig first np ws ss -> r : sig~Sig, first~Nat, np~Nat, ws~List Witness, ss~List Sort, r~Bool
@@ -664,7 +923,7 @@ fn pick f xs -> r : f~(a -> Option b), xs~List a, r~Picked a b
 # Every element goes one way or the other: when something is picked, fewer
 # are left.
 lemma pick_length f xs : f~(a -> Option b), xs~List a
-    ensures list.length (pick f xs).got + list.length (pick f xs).left == list.length xs
+    ensures len (pick f xs).got + len (pick f xs).left == len xs
     proof
         match xs
             []        -> auto
@@ -693,7 +952,7 @@ fn subst w args -> r : w~Witness, args~List Witness, r~Witness
     match w
         WConst v  -> WConst (subst v args)
         WParam j  ->
-            match list.head (list.drop j args)
+            match element j args
                 Some a -> a
                 None   -> WParam j
         WCon k fs -> WCon k (subst_all fs args)
@@ -718,7 +977,7 @@ fn witness stored first found bits s -> r : stored~Array Witness, first~Nat, fou
                 Some w -> Some (WConst w)
                 None   -> None
         Param k     ->
-            match list.head (list.drop k bits)
+            match element k bits
                 Some True -> Some (WParam k)
                 _         -> None
         Data e args ->
@@ -788,8 +1047,8 @@ fn sweep sig first found todo -> r : sig~Sig, first~Nat, found~List (Shape, Witn
                     Picked p.got (x :: p.left)
 
 lemma sweep_length sig first found todo : sig~Sig, first~Nat, found~List (Shape, Witness), todo~List Shape
-    ensures list.length (sweep sig first found todo).got + list.length (sweep sig first found todo).left
-        == list.length todo
+    ensures len (sweep sig first found todo).got + len (sweep sig first found todo).left
+        == len todo
     proof
         match todo
             []        -> auto
@@ -802,13 +1061,13 @@ lemma sweep_length sig first found todo : sig~Sig, first~Nat, found~List (Shape,
 # finds none. A pass that finds one leaves fewer (`sweep_length`).
 fn fixed sig first found todo -> r : sig~Sig, first~Nat, found~List (Shape, Witness), todo~List Shape,
                                      r~List (Shape, Witness)
-    decreasing list.length todo
+    decreasing len todo
     let next = sweep sig first found todo
     have sweep_length sig first found todo
     match next.got
         []        -> found
         x :: more ->
-            have list.length next.got == 1 + list.length more
+            have len next.got == 1 + len more
             fixed sig first (found ++ next.got) next.left
 
 # ── The shapes to search ─────────────────────────────────────────────────────
@@ -833,7 +1092,7 @@ fn choices opens k n -> r : opens~List Nat, k~Nat, n~Nat, r~List (List Bool)
     else
         let rest = choices opens (k + 1) (n - 1)
         let with_true = list.map (\c -> True :: c) rest
-        if list.contains opens k then with_true ++ list.map (\c -> False :: c) rest else with_true
+        if contains opens k then with_true ++ list.map (\c -> False :: c) rest else with_true
 
 # Whether `s` might be without a value: it mentions a datatype of the group
 # (numbered `first` or after), or a parameter at a place of `x` in `opens`.
@@ -881,7 +1140,7 @@ fn opened_by sig first opens xs -> r : sig~Sig, first~Nat, opens~(Nat -> Nat -> 
         x :: rest -> all_opened_in first opens x (fields_of sig x) ++ opened_by sig first opens rest
 
 fn place_in ps pl -> r : ps~List Place, pl~Place, r~Option Unit
-    if list.contains ps pl then Some () else None
+    if contains ps pl then Some () else None
 
 # The places where an argument might be without a value: the least fixed
 # point, starting from none (every parameter of the group's datatypes has
@@ -891,14 +1150,14 @@ fn place_in ps pl -> r : ps~List Place, pl~Place, r~Option Unit
 # fewer than all its parameters having values.
 fn opens_fixed sig first group known owners rest -> r : sig~Sig, first~Nat, group~List Nat, known~Known,
                                                         owners~List Nat, rest~List Place, r~Known
-    decreasing list.length rest
+    decreasing len rest
     let opened = opened_by sig first (place_set known) (group ++ owners)
     let next = pick (place_in opened) rest
     have pick_length (place_in opened) rest
     match next.got
         []        -> known
         x :: more ->
-            have list.length next.got == 1 + list.length more
+            have len next.got == 1 + len more
             let found = list.keys next.got
             opens_fixed sig first group (add_places known found) (owners ++ list.keys found) next.left
 
@@ -920,7 +1179,7 @@ fn shapes_of sig opens es -> r : sig~Sig, opens~Known, es~List Nat, r~List Shape
     match es
         []        -> []
         e :: rest ->
-            let n = if e < len sig.datatypes then list.length sig.datatypes[e].params else 0
+            let n = if e < len sig.datatypes then len sig.datatypes[e].params else 0
             list.map (\b -> (e, b)) (choices (opens_of opens e) 0 n) ++ shapes_of sig opens rest
 
 # ── Arrays' indices ──────────────────────────────────────────────────────────
@@ -934,7 +1193,7 @@ type Place = pl~(Nat, Nat)
 type Known = k~Array (List Nat)
 
 fn known_has known e k -> r : known~Known, e~Nat, k~Nat, r~Bool
-    e < len known and list.contains known[e] k
+    e < len known and contains known[e] k
 
 fn known_add known pl -> r : known~Known, pl~Place, r~Known
     let (e, k) = pl
@@ -954,8 +1213,8 @@ fn sweep_places test known todo -> r : test~(Known -> Place -> Bool), known~Know
                 Picked p.got (x :: p.left)
 
 lemma sweep_places_length test known todo : test~(Known -> Place -> Bool), known~Known, todo~List Place
-    ensures list.length (sweep_places test known todo).got + list.length (sweep_places test known todo).left
-        == list.length todo
+    ensures len (sweep_places test known todo).got + len (sweep_places test known todo).left
+        == len todo
     proof
         match todo
             []        -> auto
@@ -972,13 +1231,13 @@ fn add_places known ps -> r : known~Known, ps~List Place, r~Known
 
 # The least fixed point of `test` over `rest`: passes until one finds none.
 fn places_fixed test known rest -> r : test~(Known -> Place -> Bool), known~Known, rest~List Place, r~Known
-    decreasing list.length rest
+    decreasing len rest
     let next = sweep_places test known rest
     have sweep_places_length test known rest
     match next.got
         []        -> known
         x :: more ->
-            have list.length next.got == 1 + list.length more
+            have len next.got == 1 + len more
             places_fixed test (add_places known (list.keys next.got)) next.left
 
 fn no_places sig -> r : sig~Sig, r~Known
@@ -1031,7 +1290,7 @@ fn group_in_index used index group s inside -> r : used~(Nat -> Nat -> Bool), in
         Int         -> False
         Seq e       -> group_in_index used index group e inside
         Arr i v     -> group_in_index used index group i True or group_in_index used index group v inside
-        Data e args -> (inside and list.contains group e) or group_args used index group e args 0 inside
+        Data e args -> (inside and contains group e) or group_args used index group e args 0 inside
         Unin _ _    -> False
         Param _     -> False
 
@@ -1047,7 +1306,7 @@ fn all_places sig es -> r : sig~Sig, es~List Nat, r~List Place
     match es
         []        -> []
         e :: rest ->
-            let n = if e < len sig.datatypes then list.length sig.datatypes[e].params else 0
+            let n = if e < len sig.datatypes then len sig.datatypes[e].params else 0
             list.map (\k -> (e, k)) (upto n 0) ++ all_places sig rest
 
 fn place_set known -> f : known~Known, f~(Nat -> Nat -> Bool)
@@ -1083,7 +1342,7 @@ fn index_places sig used places -> r : sig~Sig, used~Known, places~List Place, r
 # The first of `ds` (numbered from `first`) with a datatype of its group in
 # an array's index in a field, over every datatype of `sig`.
 fn in_index_check sig first ds -> r : sig~Sig, first~Nat, ds~List Datatype, r~Option Datatype
-    let group = upto (list.length ds) first
+    let group = upto (len ds) first
     let places = all_places sig (upto (len sig.datatypes) 0)
     let used = used_places sig places
     let index = index_places sig used places
@@ -1116,8 +1375,8 @@ export fn params_of count i -> r : count~Nat, i~Nat, r~List Sort
 # having values; `WTrue` (which fits no datatype) where none was found.
 export fn group_values sig ds -> r : sig~Sig, ds~List Datatype, r~List Witness
     let first = len sig.datatypes
-    let big = Sig sig.sorts (sig.datatypes ++ array.from_list ds) sig.funs sig.values
-    let group = upto (list.length ds) first
+    let big = Sig sig.sorts (sig.datatypes ++ array.from ds) sig.funs sig.values
+    let group = upto (len ds) first
     let opens = open_places big first group
     let reach = group ++ owners opens first (upto first 0)
     let found = fixed big first [] (shapes_of big opens (list.reverse reach))
@@ -1129,7 +1388,7 @@ fn each_value stored first found ds i -> r : stored~Array Witness, first~Nat, fo
         []        -> []
         d :: rest ->
             let w =
-                match found_in found (first + i) (trues (list.length d.params))
+                match found_in found (first + i) (trues (len d.params))
                     Some x -> x
                     None   -> WTrue
             w :: each_value stored first found rest (i + 1)
@@ -1137,7 +1396,7 @@ fn each_value stored first found ds i -> r : stored~Array Witness, first~Nat, fo
 # Whether `ds`, the datatypes of `sig` numbered from `first` (`sig` is the
 # signature after them), each have a value and are in no array's index in
 # their group's fields. Acceptance rests on `fits` of the kept witness.
-fn check_values sig first ds -> r : sig~Sig, first~Nat, ds~List Datatype, r~Result Unit Problem
+fn check_values sig first ds -> r : sig~Sig, first~Nat, ds~List Datatype, r~Result Problem Unit
     match in_index_check sig first ds
         Some d -> Err (NotCovariant d)
         None   ->
@@ -1152,7 +1411,7 @@ fn first_unfit sig first ds i -> r : sig~Sig, first~Nat, ds~List Datatype, i~Nat
     match ds
         []        -> None
         d :: rest ->
-            let n = list.length d.params
+            let n = len d.params
             let e = first + i
             let ok = e < len sig.values and fits sig first n sig.values[e] (Data e (params_of n 0))
             if ok then first_unfit sig first rest (i + 1) else Some d
@@ -1205,7 +1464,7 @@ fn found_round first count known ds -> r : first~Nat, count~Nat, known~Array Boo
     match ds
         []        -> []
         d :: rest ->
-            let np = list.length d.params
+            let np = len d.params
             some_founded first count np known d.ctors :: found_round first count known rest
 
 # Rounds until nothing changes; at most one per datatype, as each round
@@ -1213,7 +1472,7 @@ fn found_round first count known ds -> r : first~Nat, count~Nat, known~Array Boo
 fn found_rounds first count known ds left -> r : first~Nat, count~Nat, known~List Bool, ds~List Datatype, left~Nat,
                                                  r~List Bool
     decreasing left
-    let next = found_round first count (array.from_list known) ds
+    let next = found_round first count (array.from known) ds
     if left == 0 or next == known then next else found_rounds first count next ds (left - 1)
 
 fn first_false ds known -> r : ds~List Datatype, known~List Bool, r~Option Datatype
@@ -1224,18 +1483,18 @@ fn first_false ds known -> r : ds~List Datatype, known~List Bool, r~Option Datat
 # The first datatype of `ds`, numbered from `first`, that Z3 refuses as not
 # well-founded.
 fn unfounded first ds -> r : first~Nat, ds~List Datatype, r~Option Datatype
-    let count = list.length ds
+    let count = len ds
     let none = list.map (\_ -> False) ds
     first_false ds (found_rounds first count none ds count)
 
 # An error unless every `Plain` definition of `ds` is alone, in a command
 # written `define-fun`.
-fn check_alone single ds -> r : single~Bool, ds~List Def, r~Result Unit Problem
+fn check_alone single ds -> r : single~Bool, ds~List Def, r~Result Problem Unit
     match ds
         [_] if single -> Ok ()
         _ -> no_plain ds
 
-fn no_plain ds -> r : ds~List Def, r~Result Unit Problem
+fn no_plain ds -> r : ds~List Def, r~Result Problem Unit
     match ds
         []        -> Ok ()
         d :: rest ->
@@ -1244,36 +1503,41 @@ fn no_plain ds -> r : ds~List Def, r~Result Unit Problem
                 Recursive -> no_plain rest
 
 # Whether `c` is well-formed after the commands that gave `sig`.
-export fn check_command sig c -> r : sig~Sig, c~Command, r~Result Unit Problem
+export fn check_command sig c -> r : sig~Sig, c~Command, r~Result Problem Unit
     match c
         DeclareSort _        -> Ok ()
         DeclareDatatypes ds  ->
-            let _ = try check_datatypes (extend sig c) ds
-            check_values (extend sig c) (len sig.datatypes) ds
+            do
+                check_datatypes (extend sig c) ds
+                check_values (extend sig c) (len sig.datatypes) ds
         DeclareFun f         ->
             match f.kind
                 Constant if f.params != [] -> Err (ConstantParams f)
                 _ ->
-                    let _ = try check_sorts sig 0 f.params
-                    check_sort sig 0 f.result
+                    do
+                        check_sorts sig 0 f.params
+                        check_sort sig 0 f.result
         DefineFuns single ds ->
-            let _ = try check_alone single ds
-            let _ = try check_sigs sig ds
-            check_bodies sig (extend sig c) ds
+            do
+                check_alone single ds
+                check_sigs sig ds
+                check_bodies sig (extend sig c) ds
         Assume a _           ->
-            let _ = try check_sorts sig 0 (var_sorts a.vars)
-            let env = binder_env a.vars
-            let _ = try check_term sig env a.body Bool
-            check_patterns sig env a.patterns
+            do
+                check_sorts sig 0 (var_sorts a.vars)
+                let env = binder_env a.vars
+                check_term sig env a.body Bool
+                check_patterns sig env a.patterns
         Assert t _           -> check_term sig [] t Bool
 
 # Whether each of `cs` is well-formed after `sig` and the commands before it.
-export fn check_all sig cs -> r : sig~Sig, cs~List Command, r~Result Unit Problem
+export fn check_all sig cs -> r : sig~Sig, cs~List Command, r~Result Problem Unit
     match cs
         []        -> Ok ()
         c :: rest ->
-            let _ = try check_command sig c
-            check_all (extend sig c) rest
+            do
+                check_command sig c
+                check_all (extend sig c) rest
 
 # ── Names of assertions ──────────────────────────────────────────────────────
 
@@ -1287,7 +1551,7 @@ export transparent fn command_name cmd -> r : cmd~Command, r~Option Name
 # Whether `cmd`'s name, if it has one, isn't one of `seen`.
 export transparent fn name_fresh seen cmd -> r : seen~List Name, cmd~Command, r~Bool
     match command_name cmd
-        Some n -> not (list.contains seen n)
+        Some n -> not (contains seen n)
         None   -> True
 
 # `seen` with `cmd`'s name, if it has one, in front.
@@ -1310,9 +1574,9 @@ export transparent fn names_after seen cs -> r : seen~List Name, cs~List Command
         c :: rest -> names_after (with_name seen c) rest
 
 # Whether `cmd`'s name is new after the names `seen`, and if not, why.
-fn check_name seen cmd -> r : seen~List Name, cmd~Command, r~Result Unit Problem, (r == Ok ()) == name_fresh seen cmd
+fn check_name seen cmd -> r : seen~List Name, cmd~Command, r~Result Problem Unit, (r == Ok ()) == name_fresh seen cmd
     match command_name cmd
-        Some n -> if list.contains seen n then Err (NamedTwice n) else Ok ()
+        Some n -> if contains seen n then Err (NamedTwice n) else Ok ()
         None   -> Ok ()
 
 # Names given one command after another are new if they are new in the
@@ -1384,30 +1648,32 @@ lemma extend_append sig xs ys : sig~Sig, xs~List Command, ys~List Command
 # its name, if it has one, is new.
 # Appending copies the commands, so `context` of n commands takes time
 # quadratic in n; `prepare` (#86) will want better.
-export fn add c cmd -> r : c~Context, cmd~Command, r~Result Context Problem, added c cmd r
-    let _ = try check_command c.sig cmd
-    let _ = try check_name (names_after [] c.commands) cmd
-    have check_append empty_sig c.commands [cmd]
-    have extend_append empty_sig c.commands [cmd]
-    have fresh_append [] c.commands [cmd]
-    Ok (Context (c.commands ++ [cmd]) (extend c.sig cmd))
+export fn add c cmd -> r : c~Context, cmd~Command, r~Result Problem Context, added c cmd r
+    do
+        check_command c.sig cmd
+        check_name (names_after [] c.commands) cmd
+        have check_append empty_sig c.commands [cmd]
+        have extend_append empty_sig c.commands [cmd]
+        have fresh_append [] c.commands [cmd]
+        Ok (Context (c.commands ++ [cmd]) (extend c.sig cmd))
 
 # Whether `r` is `c` with `cmd` after its commands, if it is a context.
-export transparent fn added c cmd r -> b : c~Context, cmd~Command, r~Result Context Problem, b~Bool
+export transparent fn added c cmd r -> b : c~Context, cmd~Command, r~Result Problem Context, b~Bool
     match r
         Ok d  -> commands d == commands c ++ [cmd]
         Err _ -> True
 
 # The context of `cmds`, if each is well-formed after those before it.
-export fn context cmds -> r : cmds~List Command, r~Result Context Problem
+export fn context cmds -> r : cmds~List Command, r~Result Problem Context
     add_all empty cmds
 
-fn add_all c cmds -> r : c~Context, cmds~List Command, r~Result Context Problem
+fn add_all c cmds -> r : c~Context, cmds~List Command, r~Result Problem Context
     match cmds
         []          -> Ok c
         cmd :: rest ->
-            let d = try add c cmd
-            add_all d rest
+            do
+                d <- add c cmd
+                add_all d rest
 
 # ── Facts ────────────────────────────────────────────────────────────────────
 
@@ -1416,7 +1682,7 @@ export fn fact_ok c t -> r : c~Context, t~Term, r~Bool
     check_term c.sig [] t Bool == Ok ()
 
 # Whether `t` can be a fact of `c`, and if not, why.
-export fn check_fact c t -> r : c~Context, t~Term, r~Result Unit Problem, (r == Ok ()) == fact_ok c t
+export fn check_fact c t -> r : c~Context, t~Term, r~Result Problem Unit, (r == Ok ()) == fact_ok c t
     check_term c.sig [] t Bool
 
 # Whether each of `ts` can be a fact of `c`.
@@ -1433,7 +1699,7 @@ export fn terms_ok c ts -> r : c~Context, ts~List Term, r~Bool
 
 # Whether each of `ts` is a term of `c` without free variables, and if
 # not, why.
-export fn check_terms c ts -> r : c~Context, ts~List Term, r~Result Unit Problem, (r == Ok ()) == terms_ok c ts
+export fn check_terms c ts -> r : c~Context, ts~List Term, r~Result Problem Unit, (r == Ok ()) == terms_ok c ts
     match sorts_of c.sig [] ts
         Ok _  -> Ok ()
         Err p -> Err p
@@ -1496,7 +1762,7 @@ fn defs_in n cs -> r : n~Nat, cs~List Command, r~List (Nat, Def)
     match cs
         []                      -> []
         DeclareFun _ :: rest    -> defs_in (n + 1) rest
-        DefineFuns _ ds :: rest -> numbered n ds ++ defs_in (n + list.length ds) rest
+        DefineFuns _ ds :: rest -> numbered n ds ++ defs_in (n + len ds) rest
         _ :: rest               -> defs_in n rest
 
 fn numbered n ds -> r : n~Nat, ds~List Def, r~List (Nat, Def)
@@ -1522,7 +1788,7 @@ lemma rising_lower m n ks : m~Nat, n~Nat, ks~List Nat, m <= n, rising n ks
     ensures rising m ks
 
 lemma rising_above n ks x : n~Nat, ks~List Nat, x~Nat, rising n ks, x < n
-    ensures not (list.contains ks x)
+    ensures not (contains ks x)
     proof
         match ks
             []        -> auto
@@ -1537,7 +1803,7 @@ lemma rising_unique n ks : n~Nat, ks~List Nat, rising n ks
                 have rising_above (k + 1) rest k
                 have rising_unique (k + 1) rest
 
-lemma numbered_rising n ds rest : n~Nat, ds~List Def, rest~List (Nat, Def), rising (n + list.length ds) (list.keys rest)
+lemma numbered_rising n ds rest : n~Nat, ds~List Def, rest~List (Nat, Def), rising (n + len ds) (list.keys rest)
     ensures rising n (list.keys (numbered n ds ++ rest))
     proof
         match ds
@@ -1553,8 +1819,8 @@ lemma defs_in_rising n cs : n~Nat, cs~List Command
                 have defs_in_rising (n + 1) rest
                 have rising_lower n (n + 1) (list.keys (defs_in (n + 1) rest))
             DefineFuns _ ds :: rest ->
-                have defs_in_rising (n + list.length ds) rest
-                have numbered_rising n ds (defs_in (n + list.length ds) rest)
+                have defs_in_rising (n + len ds) rest
+                have numbered_rising n ds (defs_in (n + len ds) rest)
             _ :: rest               -> have defs_in_rising n rest
 
 # ── Weakening ────────────────────────────────────────────────────────────────
@@ -1629,6 +1895,16 @@ lemma sort_of_grow sig a b c w env t s : sig~Sig, a~Array SortDecl, b~Array Data
                 match sort_of sig (v :: env) body
                     Ok bs -> have sort_of_grow sig a b c w (v :: env) body bs
                     Err _ -> auto
+            All vs body ps ->
+                let inner = binder_env vs ++ env
+                match (check_sorts sig 0 (var_sorts vs), sort_of sig inner body)
+                    (Ok _, Ok bs) ->
+                        have check_sorts_ok sig 0 (var_sorts vs)
+                        have sorts_ok_grow sig a b c w 0 (var_sorts vs)
+                        have sorts_ok_checked (grow sig a b c w) 0 (var_sorts vs)
+                        have sort_of_grow sig a b c w inner body bs
+                        have check_patterns_grow sig a b c w inner ps
+                    _             -> auto
 
 lemma sorts_of_grow sig a b c w env ts ss : sig~Sig, a~Array SortDecl, b~Array Datatype, c~Array FunDecl, w~Array Witness,
                                             env~List Sort, ts~List Term, ss~List Sort, sorts_of sig env ts == Ok ss
@@ -1642,6 +1918,28 @@ lemma sorts_of_grow sig a b c w env ts ss : sig~Sig, a~Array SortDecl, b~Array D
                         have sort_of_grow sig a b c w env t s
                         have sorts_of_grow sig a b c w env rest more
                     _               -> auto
+
+lemma check_patterns_grow sig a b c w env ps : sig~Sig, a~Array SortDecl, b~Array Datatype, c~Array FunDecl,
+                                               w~Array Witness, env~List Sort, ps~List (List Term),
+                                               check_patterns sig env ps == Ok ()
+    ensures check_patterns (grow sig a b c w) env ps == Ok ()
+    proof
+        match ps
+            []        -> auto
+            p :: rest ->
+                match sorts_of sig env p
+                    Ok ss ->
+                        have sorts_of_grow sig a b c w env p ss
+                        have check_patterns_grow sig a b c w env rest
+                    Err _ -> auto
+
+# `check_sorts` accepts the sorts `sorts_ok` says are sorts.
+lemma sorts_ok_checked sig np ss : sig~Sig, np~Nat, ss~List Sort, sorts_ok sig np ss
+    ensures check_sorts sig np ss == Ok ()
+    proof
+        match ss
+            []        -> auto
+            _ :: rest -> have sorts_ok_checked sig np rest
 
 lemma bound_grow sig a b c w env bs ss : sig~Sig, a~Array SortDecl, b~Array Datatype, c~Array FunDecl, w~Array Witness,
                                          env~List Sort, bs~List (Name, Term), ss~List Sort, bound_sorts sig env bs == Ok ss
@@ -1660,27 +1958,27 @@ lemma bound_grow sig a b c w env bs ss : sig~Sig, a~Array SortDecl, b~Array Data
 lemma sort_of_extend sig cmd env t s : sig~Sig, cmd~Command, env~List Sort, t~Term, s~Sort, sort_of sig env t == Ok s
     ensures sort_of (extend sig cmd) env t == Ok s
     proof
-        let no_sorts = array.from_list []
-        let no_dts = array.from_list []
-        let no_funs = array.from_list []
-        let no_vals = array.from_list []
+        let no_sorts = array.from []
+        let no_dts = array.from []
+        let no_funs = array.from []
+        let no_vals = array.from []
         have sig.sorts ++ no_sorts == sig.sorts
         have sig.datatypes ++ no_dts == sig.datatypes
         have sig.funs ++ no_funs == sig.funs
         have sig.values ++ no_vals == sig.values
         match cmd
             DeclareSort d       ->
-                have extend sig cmd == grow sig (array.from_list [d]) no_dts no_funs no_vals
-                have sort_of_grow sig (array.from_list [d]) no_dts no_funs no_vals env t s
+                have extend sig cmd == grow sig (array.from [d]) no_dts no_funs no_vals
+                have sort_of_grow sig (array.from [d]) no_dts no_funs no_vals env t s
             DeclareDatatypes ds ->
-                have extend sig cmd == grow sig no_sorts (array.from_list ds) no_funs (array.from_list (group_values sig ds))
-                have sort_of_grow sig no_sorts (array.from_list ds) no_funs (array.from_list (group_values sig ds)) env t s
+                have extend sig cmd == grow sig no_sorts (array.from ds) no_funs (array.from (group_values sig ds))
+                have sort_of_grow sig no_sorts (array.from ds) no_funs (array.from (group_values sig ds)) env t s
             DeclareFun f        ->
-                have extend sig cmd == grow sig no_sorts no_dts (array.from_list [f]) no_vals
-                have sort_of_grow sig no_sorts no_dts (array.from_list [f]) no_vals env t s
+                have extend sig cmd == grow sig no_sorts no_dts (array.from [f]) no_vals
+                have sort_of_grow sig no_sorts no_dts (array.from [f]) no_vals env t s
             DefineFuns _ ds     ->
-                have extend sig cmd == grow sig no_sorts no_dts (array.from_list (def_funs ds)) no_vals
-                have sort_of_grow sig no_sorts no_dts (array.from_list (def_funs ds)) no_vals env t s
+                have extend sig cmd == grow sig no_sorts no_dts (array.from (def_funs ds)) no_vals
+                have sort_of_grow sig no_sorts no_dts (array.from (def_funs ds)) no_vals env t s
             _                   -> auto
 
 # A term keeps its sort when commands declare more.
@@ -1764,7 +2062,7 @@ lemma axioms_ok_sig c xs : c~Context, xs~List Axiom, axioms_in_sig c.sig xs
             _ :: rest -> have axioms_ok_sig c rest
 
 # Each axiom of a list of well-sorted ones is well-sorted.
-export lemma axiom_listed c xs a : c~Context, xs~List Axiom, a~Axiom, axioms_ok c xs, list.contains xs a
+export lemma axiom_listed c xs a : c~Context, xs~List Axiom, a~Axiom, axioms_ok c xs, contains xs a
     ensures axiom_ok c a
     proof
         match xs
@@ -1838,22 +2136,23 @@ fn starts_at fs n xs -> r : fs~Array FunDecl, n~Nat, xs~List FunDecl, r~Bool
         x :: rest -> n < len fs and fs[n] == x and starts_at fs (n + 1) rest
 
 # Putting `x` in front moves every element up by one.
-lemma starts_at_cons x xs k ys : x~FunDecl, xs~List FunDecl, k~Nat, ys~List FunDecl, starts_at (array.from_list xs) k ys
-    ensures starts_at (array.from_list (x :: xs)) (k + 1) ys
+lemma starts_at_cons x xs k ys : x~FunDecl, xs~List FunDecl, k~Nat, ys~List FunDecl, starts_at (array.from xs) k ys
+    ensures starts_at (array.from (x :: xs)) (k + 1) ys
     proof
         match ys
             []        -> auto
             _ :: rest ->
-                have array.from_list_cons x xs (k + 1)
+                have array.len_from xs
+                have array.from_cons x xs (k + 1)
                 have starts_at_cons x xs (k + 1) rest
 
 lemma starts_at_from_list xs : xs~List FunDecl
-    ensures starts_at (array.from_list xs) 0 xs
+    ensures starts_at (array.from xs) 0 xs
     proof
         match xs
             []        -> auto
             x :: rest ->
-                have array.from_list_cons x rest 0
+                have array.from_cons x rest 0
                 have starts_at_from_list rest
                 have starts_at_cons x rest 0 rest
 
@@ -1886,9 +2185,10 @@ lemma numbered_in_sig small cmd n ds : small~Sig, cmd~Command, n~Nat, ds~List De
 
 # How many functions a definition or a declaration adds.
 lemma funs_define sig single ds : sig~Sig, single~Bool, ds~List Def
-    ensures len (extend sig (DefineFuns single ds)).funs == len sig.funs + list.length ds
+    ensures len (extend sig (DefineFuns single ds)).funs == len sig.funs + len ds
     proof
-        have list.length_map def_fun ds
+        have list.len_map def_fun ds
+        have array.len_from (def_funs ds)
 
 lemma funs_declare sig f : sig~Sig, f~FunDecl
     ensures len (extend sig (DeclareFun f)).funs == len sig.funs + 1
@@ -1909,10 +2209,10 @@ lemma defs_checked sig cmds : sig~Sig, cmds~List Command, check_all sig cmds == 
                         have funs_define sig single ds
                         have check_bodies sig big ds == Ok ()
                         have starts_at_from_list (def_funs ds)
-                        have starts_at_append sig.funs (array.from_list (def_funs ds)) 0 (def_funs ds)
+                        have starts_at_append sig.funs (array.from (def_funs ds)) 0 (def_funs ds)
                         have numbered_in_sig sig cmd (len sig.funs) ds
                         have defs_in_sig_extend_all big rest (numbered (len sig.funs) ds)
-                        let later = defs_in (len sig.funs + list.length ds) rest
+                        let later = defs_in (len sig.funs + len ds) rest
                         have defs_in_sig_append (extend_all big rest) (numbered (len sig.funs) ds) later
                     DeclareFun f         -> have funs_declare sig f
                     _                    -> have len (extend sig cmd).funs == len sig.funs
@@ -1950,7 +2250,7 @@ export lemma instantiate_def args s : args~List Sort, s~Sort
             Data d ss -> Data d (list.map (instantiate args) ss)
             Unin u ss -> Unin u (list.map (instantiate args) ss)
             Param k   ->
-                match list.head (list.drop k args)
+                match element k args
                     Some a -> a
                     None   -> Param k
 
@@ -1966,12 +2266,12 @@ export lemma fits_def sig first np w s : sig~Sig, first~Nat, np~Nat, w~Witness, 
             (WCon k fs, Data d args) ->
                 match ctor sig d k
                     Some c ->
-                        list.length args == list.length sig.datatypes[d].params
+                        len args == len sig.datatypes[d].params
                             and fits_all sig first np fs (list.map (instantiate args) (field_sorts c.fields))
                     None   -> False
             (WOf e ws, Data d args)  ->
                 e == d and e < first and e < len sig.datatypes
-                    and list.length args == list.length sig.datatypes[e].params and fits_all sig first np ws args
+                    and len args == len sig.datatypes[e].params and fits_all sig first np ws args
             _                        -> False
 
 export lemma fits_all_def sig first np ws ss : sig~Sig, first~Nat, np~Nat, ws~List Witness, ss~List Sort
@@ -1985,13 +2285,13 @@ export lemma fits_all_def sig first np ws ss : sig~Sig, first~Nat, np~Nat, ws~Li
 export lemma datatype_ok_def sig e : sig~Sig, e~Nat
     ensures datatype_ok sig e
         == (e < len sig.datatypes and e < len sig.values
-            and ctors_ok sig (list.length sig.datatypes[e].params) sig.datatypes[e].ctors
-            and fits sig e (list.length sig.datatypes[e].params) sig.values[e]
-            (Data e (params_of (list.length sig.datatypes[e].params) 0)))
+            and ctors_ok sig (len sig.datatypes[e].params) sig.datatypes[e].ctors
+            and fits sig e (len sig.datatypes[e].params) sig.values[e]
+            (Data e (params_of (len sig.datatypes[e].params) 0)))
 
 # The `k`-th element of `xs` mapped is the `k`-th element of `xs`, mapped.
-export lemma nth_map f xs k a : f~(b -> c), xs~List b, k~Nat, a~b, list.head (list.drop k xs) == Some a
-    ensures list.head (list.drop k (list.map f xs)) == Some (f a)
+export lemma nth_map f xs k a : f~(b -> c), xs~List b, k~Nat, a~b, element k xs == Some a
+    ensures element k (list.map f xs) == Some (f a)
     proof
         match xs
             []        -> auto
@@ -1999,8 +2299,8 @@ export lemma nth_map f xs k a : f~(b -> c), xs~List b, k~Nat, a~b, list.head (li
 
 # Dropping `i` from a list whose `i`-th element is `a` leaves `a`, then
 # the rest.
-export lemma drop_nth xs i a : xs~List b, i~Nat, a~b, list.head (list.drop i xs) == Some a
-    ensures list.drop i xs == a :: list.drop (i + 1) xs
+export lemma drop_nth xs i a : xs~List b, i~Nat, a~b, element i xs == Some a
+    ensures drop i xs == a :: drop (i + 1) xs
     proof
         match xs
             []        -> auto
@@ -2008,14 +2308,14 @@ export lemma drop_nth xs i a : xs~List b, i~Nat, a~b, list.head (list.drop i xs)
 
 # A datatype's parameters from `i` on, instantiated with `args`, are
 # `args` from `i` on.
-export lemma instantiate_params args count i : args~List Sort, count~Nat, i~Nat, i + count == list.length args
-    ensures list.map (instantiate args) (params_of count i) == list.drop i args
+export lemma instantiate_params args count i : args~List Sort, count~Nat, i~Nat, i + count == len args
+    ensures list.map (instantiate args) (params_of count i) == drop i args
     proof
         decreasing count
         if count == 0
             auto
         else
-            match list.head (list.drop i args)
+            match element i args
                 Some a ->
                     have drop_nth args i a
                     have instantiate_params args (count - 1) (i + 1)
@@ -2023,7 +2323,7 @@ export lemma instantiate_params args count i : args~List Sort, count~Nat, i~Nat,
 # Instantiating twice is instantiating once with the instantiated
 # arguments, for a sort whose parameters are below `targs`' length.
 export lemma instantiate_twice sig targs args s : sig~Sig, targs~List Sort, args~List Sort, s~Sort,
-                                                  sort_ok sig (list.length targs) s
+                                                  sort_ok sig (len targs) s
     ensures instantiate args (instantiate targs s) == instantiate (list.map (instantiate args) targs) s
     proof
         match s
@@ -2034,12 +2334,12 @@ export lemma instantiate_twice sig targs args s : sig~Sig, targs~List Sort, args
             Data _ ss -> have instantiate_twice_all sig targs args ss
             Unin _ ss -> have instantiate_twice_all sig targs args ss
             Param k   ->
-                match list.head (list.drop k targs)
+                match element k targs
                     Some a -> have nth_map (instantiate args) targs k a
             _         -> auto
 
 export lemma instantiate_twice_all sig targs args ss : sig~Sig, targs~List Sort, args~List Sort, ss~List Sort,
-                                                       sorts_ok sig (list.length targs) ss
+                                                       sorts_ok sig (len targs) ss
     ensures list.map (instantiate args) (list.map (instantiate targs) ss)
         == list.map (instantiate (list.map (instantiate args) targs)) ss
     proof
@@ -2052,7 +2352,7 @@ export lemma instantiate_twice_all sig targs args ss : sig~Sig, targs~List Sort,
 # A constructor of a list that `ctors_ok` accepts has fields of sorts
 # with parameters below `np`.
 export lemma ctor_fields_ok sig np cs k c : sig~Sig, np~Nat, cs~List Ctor, k~Nat, c~Ctor, ctors_ok sig np cs,
-                                            list.head (list.drop k cs) == Some c
+                                            element k cs == Some c
     ensures sorts_ok sig np (field_sorts c.fields)
     proof
         match cs
@@ -2066,7 +2366,7 @@ export lemma ctor_fields_ok sig np cs k c : sig~Sig, np~Nat, cs~List Ctor, k~Nat
 # witness fits its sort with every datatype before it accepted.
 export fn datatype_ok sig e -> r : sig~Sig, e~Nat, r~Bool
     if e < len sig.datatypes and e < len sig.values
-        let n = list.length sig.datatypes[e].params
+        let n = len sig.datatypes[e].params
         ctors_ok sig n sig.datatypes[e].ctors and fits sig e n sig.values[e] (Data e (params_of n 0))
     else
         False
@@ -2127,18 +2427,18 @@ lemma datatype_ok_grow sig a b c w e : sig~Sig, a~Array SortDecl, b~Array Dataty
                                        datatype_ok sig e
     ensures datatype_ok (grow sig a b c w) e
     proof
-        let n = list.length sig.datatypes[e].params
+        let n = len sig.datatypes[e].params
         have ctors_grow sig a b c w n sig.datatypes[e].ctors
         have fits_grow sig a b c w e n sig.values[e] (Data e (params_of n 0))
 
 # The `i`-th of datatypes that `datatypes_ok` holds of has well-formed
 # constructors.
-lemma datatypes_ok_at sig ds i : sig~Sig, ds~List Datatype, datatypes_ok sig ds, i~Nat, i < list.length ds
-    ensures ctors_ok sig (list.length (array.from_list ds)[i].params) (array.from_list ds)[i].ctors
+lemma datatypes_ok_at sig ds i : sig~Sig, ds~List Datatype, datatypes_ok sig ds, i~Nat, i < len ds
+    ensures ctors_ok sig (len (array.from ds)[i].params) (array.from ds)[i].ctors
     proof
         match ds
             d :: rest ->
-                have array.from_list_cons d rest i
+                have array.from_cons d rest i
                 if i > 0 then have datatypes_ok_at sig rest (i - 1) else auto
             []        -> auto
 
@@ -2149,19 +2449,19 @@ fn kept_fits sig first n e -> r : sig~Sig, first~Nat, n~Nat, e~Nat, r~Bool
 
 # What `first_unfit` finding none says of the `k`-th datatype after `j`.
 lemma first_unfit_at sig first ds j k : sig~Sig, first~Nat, ds~List Datatype, j~Nat, first_unfit sig first ds j == None,
-                                        k~Nat, k < list.length ds
-    ensures kept_fits sig first (list.length (array.from_list ds)[k].params) (first + j + k)
+                                        k~Nat, k < len ds
+    ensures kept_fits sig first (len (array.from ds)[k].params) (first + j + k)
     proof
         match ds
             d :: rest ->
-                have array.from_list_cons d rest k
+                have array.from_cons d rest k
                 if k > 0 then have first_unfit_at sig first rest (j + 1) (k - 1) else auto
             []        -> auto
 
 # Each datatype a checked `declare-datatypes` adds is as accepting it made
 # it.
 lemma declared_ok sig ds k : sig~Sig, ds~List Datatype, check_command sig (DeclareDatatypes ds) == Ok (), k~Nat,
-                             k < list.length ds
+                             k < len ds
     ensures datatype_ok (extend sig (DeclareDatatypes ds)) (len sig.datatypes + k)
     proof
         let big = extend sig (DeclareDatatypes ds)
@@ -2172,13 +2472,13 @@ lemma declared_ok sig ds k : sig~Sig, ds~List Datatype, check_command sig (Decla
         have check_datatypes_ok big ds
         have datatypes_ok_at big ds k
         have first_unfit_at big first ds 0 k
-        have big.datatypes == sig.datatypes ++ array.from_list ds
+        have big.datatypes == sig.datatypes ++ array.from ds
         have first + k < len big.datatypes
-        have big.datatypes[first + k] == (array.from_list ds)[k]
-        let n = list.length (array.from_list ds)[k].params
+        have big.datatypes[first + k] == (array.from ds)[k]
+        let n = len (array.from ds)[k].params
         have fits_later big first (first + k) n big.values[first + k] (Data (first + k) (params_of n 0))
         have kept_fits big (first + k) n (first + k)
-        have list.length big.datatypes[first + k].params == n
+        have len big.datatypes[first + k].params == n
         have ctors_ok big n big.datatypes[first + k].ctors
         have first + k < len big.values
         have fits big (first + k) n big.values[first + k] (Data (first + k) (params_of n 0))
@@ -2188,20 +2488,21 @@ lemma extend_ok sig cmd : sig~Sig, cmd~Command, check_command sig cmd == Ok (),
                           before: forall x : x~Nat, x < len sig.datatypes implies datatype_ok sig x
     ensures forall y : y~Nat, y < len (extend sig cmd).datatypes implies datatype_ok (extend sig cmd) y
     proof
-        let no_sorts = array.from_list []
-        let no_dts = array.from_list []
-        let no_funs = array.from_list []
-        let no_vals = array.from_list []
-        have sig.sorts ++ no_sorts == sig.sorts
-        have sig.datatypes ++ no_dts == sig.datatypes
-        have sig.funs ++ no_funs == sig.funs
-        have sig.values ++ no_vals == sig.values
+        let no_sorts = array.concat []
+        let no_dts = array.concat []
+        let no_funs = array.concat []
+        let no_vals = array.concat []
+        have array.concat_nil sig.sorts
+        have array.concat_nil sig.datatypes
+        have array.concat_nil sig.funs
+        have array.concat_nil sig.values
         match cmd
             DeclareDatatypes ds ->
-                let dts = array.from_list ds
-                let vals = array.from_list (group_values sig ds)
+                let dts = array.from ds
+                let vals = array.from (group_values sig ds)
                 have extend sig cmd == grow sig no_sorts dts no_funs vals
-                have len dts == list.length ds
+                have array.len_from ds
+                have len dts == len ds
                 if y < len sig.datatypes
                     have before y
                     have datatype_ok_grow sig no_sorts dts no_funs vals y
@@ -2209,16 +2510,16 @@ lemma extend_ok sig cmd : sig~Sig, cmd~Command, check_command sig cmd == Ok (),
                     have declared_ok sig ds (y - len sig.datatypes)
             DeclareSort d       ->
                 have before y
-                have extend sig cmd == grow sig (array.from_list [d]) no_dts no_funs no_vals
-                have datatype_ok_grow sig (array.from_list [d]) no_dts no_funs no_vals y
+                have extend sig cmd == grow sig (array.from [d]) no_dts no_funs no_vals
+                have datatype_ok_grow sig (array.from [d]) no_dts no_funs no_vals y
             DeclareFun f        ->
                 have before y
-                have extend sig cmd == grow sig no_sorts no_dts (array.from_list [f]) no_vals
-                have datatype_ok_grow sig no_sorts no_dts (array.from_list [f]) no_vals y
+                have extend sig cmd == grow sig no_sorts no_dts (array.from [f]) no_vals
+                have datatype_ok_grow sig no_sorts no_dts (array.from [f]) no_vals y
             DefineFuns _ ds     ->
                 have before y
-                have extend sig cmd == grow sig no_sorts no_dts (array.from_list (def_funs ds)) no_vals
-                have datatype_ok_grow sig no_sorts no_dts (array.from_list (def_funs ds)) no_vals y
+                have extend sig cmd == grow sig no_sorts no_dts (array.from (def_funs ds)) no_vals
+                have datatype_ok_grow sig no_sorts no_dts (array.from (def_funs ds)) no_vals y
             _                   -> have before y
 
 lemma kept_all sig cmds e : sig~Sig, cmds~List Command, check_all sig cmds == Ok (),
@@ -2274,7 +2575,7 @@ lemma checked_index_free sig cmds : sig~Sig, cmds~List Command, check_all sig cm
 # its own fields: what makes a `lambda` over such an index satisfiable
 # with extensionality (`T = mk (Array T Bool)` has no model).
 export lemma index_rule_holds c : c~Context
-    ensures index_free empty_sig c.commands
+    ensures index_free empty_sig (commands c)
     proof
         have checked_index_free empty_sig c.commands
 
@@ -2289,8 +2590,9 @@ export transparent fn scoped n t -> r : n~Nat, t~Term, r~Bool
     match t
         Var i          -> i < n
         App _ args     -> all_scoped n args
-        Let binds body -> binds_scoped n binds and scoped (n + list.length binds) body
+        Let binds body -> binds_scoped n binds and scoped (n + len binds) body
         Lam _ _ body   -> scoped (n + 1) body
+        All vs body ps -> scoped (n + len vs) body and patterns_scoped (n + len vs) ps
 
 export transparent fn all_scoped n ts -> r : n~Nat, ts~List Term, r~Bool
     match ts
@@ -2315,7 +2617,7 @@ export transparent fn head_ok sig h -> r : sig~Sig, h~Head, r~Bool
         Is d k       -> ctor sig d k != None
         Sel d k j    ->
             match ctor sig d k
-                Some c -> list.head (list.drop j c.fields) != None
+                Some c -> element j c.fields != None
                 None   -> False
         ConstArr s   -> sort_ok sig 0 s
         EmptySeq s   -> sort_ok sig 0 s
@@ -2328,6 +2630,7 @@ export transparent fn heads_ok sig t -> r : sig~Sig, t~Term, r~Bool
         App h args     -> head_ok sig h and all_heads_ok sig args
         Let binds body -> binds_heads_ok sig binds and heads_ok sig body
         Lam _ s body   -> sort_ok sig 0 s and heads_ok sig body
+        All vs body ps -> sorts_ok sig 0 (var_sorts vs) and heads_ok sig body and patterns_heads_ok sig ps
 
 export transparent fn all_heads_ok sig ts -> r : sig~Sig, ts~List Term, r~Bool
     match ts
@@ -2352,14 +2655,14 @@ export transparent fn ctors_ok sig np cs -> r : sig~Sig, np~Nat, cs~List Ctor, r
 export transparent fn datatypes_ok sig ds -> r : sig~Sig, ds~List Datatype, r~Bool
     match ds
         []        -> True
-        d :: rest -> ctors_ok sig (list.length d.params) d.ctors and datatypes_ok sig rest
+        d :: rest -> ctors_ok sig (len d.params) d.ctors and datatypes_ok sig rest
 
 export transparent fn defs_ok sig ds -> r : sig~Sig, ds~List Def, r~Bool
     match ds
         []        -> True
         d :: rest ->
             sorts_ok sig 0 (var_sorts d.params) and sort_ok sig 0 d.result and heads_ok sig d.body
-                and scoped (list.length d.params) d.body and defs_ok sig rest
+                and scoped (len d.params) d.body and defs_ok sig rest
 
 # Whether everything `cmd` names is declared in `sig`.
 export transparent fn command_ok sig cmd -> r : sig~Sig, cmd~Command, r~Bool
@@ -2370,7 +2673,7 @@ export transparent fn command_ok sig cmd -> r : sig~Sig, cmd~Command, r~Bool
         DefineFuns _ ds     -> defs_ok sig ds
         Assume a _          ->
             sorts_ok sig 0 (var_sorts a.vars) and heads_ok sig a.body and patterns_heads_ok sig a.patterns
-                and scoped (list.length a.vars) a.body and patterns_scoped (list.length a.vars) a.patterns
+                and scoped (len a.vars) a.body and patterns_scoped (len a.vars) a.patterns
         Assert t _          -> heads_ok sig t and scoped 0 t
 
 export transparent fn commands_ok sig cmds -> r : sig~Sig, cmds~List Command, r~Bool
@@ -2404,6 +2707,14 @@ lemma sort_of_heads sig env t s : sig~Sig, env~List Sort, t~Term, s~Sort, sort_o
                 match sort_of sig (v :: env) body
                     Ok b  -> have sort_of_heads sig (v :: env) body b
                     Err _ -> auto
+            All vs body ps ->
+                let inner = binder_env vs ++ env
+                match (check_sorts sig 0 (var_sorts vs), sort_of sig inner body)
+                    (Ok _, Ok bs) ->
+                        have check_sorts_ok sig 0 (var_sorts vs)
+                        have sort_of_heads sig inner body bs
+                        have check_patterns_ok sig inner ps
+                    _             -> auto
 
 lemma sorts_of_heads sig env ts ss : sig~Sig, env~List Sort, ts~List Term, ss~List Sort, sorts_of sig env ts == Ok ss
     ensures all_heads_ok sig ts
@@ -2431,7 +2742,7 @@ lemma bound_heads sig env bs ss : sig~Sig, env~List Sort, bs~List (Name, Term), 
                     _               -> auto
 
 lemma sort_of_scoped sig env t s : sig~Sig, env~List Sort, t~Term, s~Sort, sort_of sig env t == Ok s
-    ensures scoped (list.length env) t
+    ensures scoped (len env) t
     proof
         match t
             Var i          -> have list.head_drop i env
@@ -2443,17 +2754,26 @@ lemma sort_of_scoped sig env t s : sig~Sig, env~List Sort, t~Term, s~Sort, sort_
                 match bound_sorts sig env binds
                     Ok ss ->
                         have bound_scoped sig env binds ss
-                        have list.length_reverse ss
-                        have list.length_append (list.reverse ss) env
+                        have len (list.reverse ss) == len ss
+                        have list.len_append (list.reverse ss) env
                         have sort_of_scoped sig (list.reverse ss ++ env) body s
                     Err _ -> auto
             Lam _ v body   ->
                 match sort_of sig (v :: env) body
                     Ok b  -> have sort_of_scoped sig (v :: env) body b
                     Err _ -> auto
+            All vs body ps ->
+                let inner = binder_env vs ++ env
+                match (check_sorts sig 0 (var_sorts vs), sort_of sig inner body)
+                    (Ok _, Ok bs) ->
+                        have binder_env_length vs
+                        have list.len_append (binder_env vs) env
+                        have sort_of_scoped sig inner body bs
+                        have check_patterns_scoped sig inner ps
+                    _             -> auto
 
 lemma sorts_of_scoped sig env ts ss : sig~Sig, env~List Sort, ts~List Term, ss~List Sort, sorts_of sig env ts == Ok ss
-    ensures all_scoped (list.length env) ts
+    ensures all_scoped (len env) ts
     proof
         match ts
             []        -> auto
@@ -2466,7 +2786,7 @@ lemma sorts_of_scoped sig env ts ss : sig~Sig, env~List Sort, ts~List Term, ss~L
 
 lemma bound_scoped sig env bs ss : sig~Sig, env~List Sort, bs~List (Name, Term), ss~List Sort,
                                    bound_sorts sig env bs == Ok ss
-    ensures binds_scoped (list.length env) bs and list.length ss == list.length bs
+    ensures binds_scoped (len env) bs and len ss == len bs
     proof
         match bs
             []             -> auto
@@ -2478,7 +2798,7 @@ lemma bound_scoped sig env bs ss : sig~Sig, env~List Sort, bs~List (Name, Term),
                     _               -> auto
 
 lemma check_term_scoped sig env t want : sig~Sig, env~List Sort, t~Term, want~Sort, check_term sig env t want == Ok ()
-    ensures scoped (list.length env) t
+    ensures scoped (len env) t
     proof
         match sort_of sig env t
             Ok s  -> have sort_of_scoped sig env t s
@@ -2486,7 +2806,7 @@ lemma check_term_scoped sig env t want : sig~Sig, env~List Sort, t~Term, want~So
 
 lemma check_patterns_scoped sig env ps : sig~Sig, env~List Sort, ps~List (List Term),
                                          check_patterns sig env ps == Ok ()
-    ensures patterns_scoped (list.length env) ps
+    ensures patterns_scoped (len env) ps
     proof
         match ps
             []        -> auto
@@ -2499,13 +2819,13 @@ lemma check_patterns_scoped sig env ps : sig~Sig, env~List Sort, ps~List (List T
 
 # A binder list's body has a variable for each binder.
 lemma binder_env_length vs : vs~List (Name, Sort)
-    ensures list.length (binder_env vs) == list.length vs
+    ensures len (binder_env vs) == len vs
     proof
         have var_sorts_length vs
-        have list.length_reverse (var_sorts vs)
+        have len (list.reverse (var_sorts vs)) == len (var_sorts vs)
 
 export lemma var_sorts_length vs : vs~List (Name, Sort)
-    ensures list.length (var_sorts vs) == list.length vs
+    ensures len (var_sorts vs) == len vs
     proof
         match vs
             []        -> auto
@@ -2538,6 +2858,10 @@ lemma heads_grow sig a b c w t : sig~Sig, a~Array SortDecl, b~Array Datatype, c~
             Lam _ v body   ->
                 have sort_ok_grow sig a b c w 0 v
                 have heads_grow sig a b c w body
+            All vs body ps ->
+                have sorts_ok_grow sig a b c w 0 (var_sorts vs)
+                have heads_grow sig a b c w body
+                have patterns_heads_grow sig a b c w ps
 
 lemma all_heads_grow sig a b c w ts : sig~Sig, a~Array SortDecl, b~Array Datatype, c~Array FunDecl, w~Array Witness, ts~List Term,
                                       all_heads_ok sig ts
@@ -2586,7 +2910,7 @@ lemma datatypes_grow sig a b c w ds : sig~Sig, a~Array SortDecl, b~Array Datatyp
         match ds
             []        -> auto
             d :: rest ->
-                have ctors_grow sig a b c w (list.length d.params) d.ctors
+                have ctors_grow sig a b c w (len d.params) d.ctors
                 have datatypes_grow sig a b c w rest
 
 lemma defs_grow sig a b c w ds : sig~Sig, a~Array SortDecl, b~Array Datatype, c~Array FunDecl, w~Array Witness, ds~List Def,
@@ -2621,27 +2945,27 @@ lemma command_grow sig a b c w cmd : sig~Sig, a~Array SortDecl, b~Array Datatype
 lemma command_extend sig cmd x : sig~Sig, cmd~Command, x~Command, command_ok sig x
     ensures command_ok (extend sig cmd) x
     proof
-        let no_sorts = array.from_list []
-        let no_dts = array.from_list []
-        let no_funs = array.from_list []
-        let no_vals = array.from_list []
+        let no_sorts = array.from []
+        let no_dts = array.from []
+        let no_funs = array.from []
+        let no_vals = array.from []
         have sig.sorts ++ no_sorts == sig.sorts
         have sig.datatypes ++ no_dts == sig.datatypes
         have sig.funs ++ no_funs == sig.funs
         have sig.values ++ no_vals == sig.values
         match cmd
             DeclareSort d       ->
-                have extend sig cmd == grow sig (array.from_list [d]) no_dts no_funs no_vals
-                have command_grow sig (array.from_list [d]) no_dts no_funs no_vals x
+                have extend sig cmd == grow sig (array.from [d]) no_dts no_funs no_vals
+                have command_grow sig (array.from [d]) no_dts no_funs no_vals x
             DeclareDatatypes ds ->
-                have extend sig cmd == grow sig no_sorts (array.from_list ds) no_funs (array.from_list (group_values sig ds))
-                have command_grow sig no_sorts (array.from_list ds) no_funs (array.from_list (group_values sig ds)) x
+                have extend sig cmd == grow sig no_sorts (array.from ds) no_funs (array.from (group_values sig ds))
+                have command_grow sig no_sorts (array.from ds) no_funs (array.from (group_values sig ds)) x
             DeclareFun f        ->
-                have extend sig cmd == grow sig no_sorts no_dts (array.from_list [f]) no_vals
-                have command_grow sig no_sorts no_dts (array.from_list [f]) no_vals x
+                have extend sig cmd == grow sig no_sorts no_dts (array.from [f]) no_vals
+                have command_grow sig no_sorts no_dts (array.from [f]) no_vals x
             DefineFuns _ ds     ->
-                have extend sig cmd == grow sig no_sorts no_dts (array.from_list (def_funs ds)) no_vals
-                have command_grow sig no_sorts no_dts (array.from_list (def_funs ds)) no_vals x
+                have extend sig cmd == grow sig no_sorts no_dts (array.from (def_funs ds)) no_vals
+                have command_grow sig no_sorts no_dts (array.from (def_funs ds)) no_vals x
             _                   -> auto
 
 lemma command_extend_all sig cmds x : sig~Sig, cmds~List Command, x~Command, command_ok sig x
@@ -2682,7 +3006,7 @@ lemma check_datatypes_ok sig ds : sig~Sig, ds~List Datatype, check_datatypes sig
         match ds
             []        -> auto
             d :: rest ->
-                have check_ctors_ok sig (list.length d.params) d.ctors
+                have check_ctors_ok sig (len d.params) d.ctors
                 have check_datatypes_ok sig rest
 
 # `defs_ok` for definitions whose signatures were checked in `sig` and
@@ -2723,10 +3047,10 @@ lemma check_patterns_ok sig env ps : sig~Sig, env~List Sort, ps~List (List Term)
 lemma checked_command_ok sig cmd : sig~Sig, cmd~Command, check_command sig cmd == Ok ()
     ensures command_ok (extend sig cmd) cmd
     proof
-        let no_sorts = array.from_list []
-        let no_dts = array.from_list []
-        let no_funs = array.from_list []
-        let no_vals = array.from_list []
+        let no_sorts = array.from []
+        let no_dts = array.from []
+        let no_funs = array.from []
+        let no_vals = array.from []
         have sig.sorts ++ no_sorts == sig.sorts
         have sig.datatypes ++ no_dts == sig.datatypes
         match cmd
@@ -2738,12 +3062,12 @@ lemma checked_command_ok sig cmd : sig~Sig, cmd~Command, check_command sig cmd =
                 have check_sort sig 0 f.result == Ok ()
                 have command_extend sig cmd cmd
                 have sorts_ok sig 0 f.params
-                have extend sig cmd == grow sig no_sorts no_dts (array.from_list [f]) no_vals
-                have sorts_ok_grow sig no_sorts no_dts (array.from_list [f]) no_vals 0 f.params
-                have sort_ok_grow sig no_sorts no_dts (array.from_list [f]) no_vals 0 f.result
+                have extend sig cmd == grow sig no_sorts no_dts (array.from [f]) no_vals
+                have sorts_ok_grow sig no_sorts no_dts (array.from [f]) no_vals 0 f.params
+                have sort_ok_grow sig no_sorts no_dts (array.from [f]) no_vals 0 f.result
             DefineFuns _ ds     ->
-                have extend sig cmd == grow sig no_sorts no_dts (array.from_list (def_funs ds)) no_vals
-                have check_defs_ok sig (extend sig cmd) no_sorts no_dts (array.from_list (def_funs ds)) no_vals ds
+                have extend sig cmd == grow sig no_sorts no_dts (array.from (def_funs ds)) no_vals
+                have check_defs_ok sig (extend sig cmd) no_sorts no_dts (array.from (def_funs ds)) no_vals ds
             Assume x _          ->
                 have check_sorts_ok sig 0 (var_sorts x.vars)
                 have check_term_heads sig (binder_env x.vars) x.body Bool
@@ -2799,6 +3123,51 @@ export transparent fn funs_below n t -> r : n~Nat, t~Term, r~Bool
         App h args     -> head_below n h and all_funs_below n args
         Let binds body -> binds_funs_below n binds and funs_below n body
         Lam _ _ body   -> funs_below n body
+        All _ body ps  -> funs_below n body and patterns_funs_below n ps
+
+# Whether `t` has no `forall` (`All`) in it: such a term has a value in a
+# model that answers every read (`model.total_has_value`).
+export transparent fn quantifier_free t -> r : t~Term, r~Bool
+    match t
+        Var _          -> True
+        App _ args     -> all_quantifier_free args
+        Let binds body -> binds_quantifier_free binds and quantifier_free body
+        Lam _ _ body   -> quantifier_free body
+        All _ _ _      -> False
+
+export transparent fn all_quantifier_free ts -> r : ts~List Term, r~Bool
+    match ts
+        []        -> True
+        t :: rest -> quantifier_free t and all_quantifier_free rest
+
+export transparent fn binds_quantifier_free bs -> r : bs~List (Name, Term), r~Bool
+    match bs
+        []             -> True
+        (_, t) :: rest -> quantifier_free t and binds_quantifier_free rest
+
+export transparent fn patterns_quantifier_free ps -> r : ps~List (List Term), r~Bool
+    match ps
+        []        -> True
+        p :: rest -> all_quantifier_free p and patterns_quantifier_free rest
+
+# Whether no command of `c` has a `forall` inside a formula (`All`): not a
+# fact, an axiom's body or patterns, nor a definition's body.
+export transparent fn context_quantifier_free c -> r : c~Context, r~Bool
+    commands_quantifier_free c.commands
+
+export transparent fn commands_quantifier_free cs -> r : cs~List Command, r~Bool
+    match cs
+        []                      -> True
+        Assert t _ :: rest      -> quantifier_free t and commands_quantifier_free rest
+        Assume a _ :: rest      ->
+            quantifier_free a.body and patterns_quantifier_free a.patterns and commands_quantifier_free rest
+        DefineFuns _ ds :: rest -> defs_quantifier_free ds and commands_quantifier_free rest
+        _ :: rest               -> commands_quantifier_free rest
+
+export transparent fn defs_quantifier_free ds -> r : ds~List Def, r~Bool
+    match ds
+        []        -> True
+        d :: rest -> quantifier_free d.body and defs_quantifier_free rest
 
 export transparent fn head_below n h -> r : n~Nat, h~Head, r~Bool
     match h
@@ -2809,6 +3178,11 @@ export transparent fn all_funs_below n ts -> r : n~Nat, ts~List Term, r~Bool
     match ts
         []        -> True
         t :: rest -> funs_below n t and all_funs_below n rest
+
+export transparent fn patterns_funs_below n ps -> r : n~Nat, ps~List (List Term), r~Bool
+    match ps
+        []        -> True
+        p :: rest -> all_funs_below n p and patterns_funs_below n rest
 
 export transparent fn binds_funs_below n bs -> r : n~Nat, bs~List (Name, Term), r~Bool
     match bs
@@ -2832,6 +3206,18 @@ lemma heads_below sig n t : sig~Sig, n~Nat, len sig.funs <= n, t~Term, heads_ok 
                 have binds_heads_below sig n binds
                 have heads_below sig n body
             Lam _ _ body   -> have heads_below sig n body
+            All _ body ps  ->
+                have heads_below sig n body
+                have patterns_heads_below sig n ps
+
+lemma patterns_heads_below sig n ps : sig~Sig, n~Nat, len sig.funs <= n, ps~List (List Term), patterns_heads_ok sig ps
+    ensures patterns_funs_below n ps
+    proof
+        match ps
+            []        -> auto
+            p :: rest ->
+                have all_heads_below sig n p
+                have patterns_heads_below sig n rest
 
 lemma all_heads_below sig n ts : sig~Sig, n~Nat, len sig.funs <= n, ts~List Term, all_heads_ok sig ts
     ensures all_funs_below n ts
@@ -2884,10 +3270,11 @@ lemma checked_plains sig cmds : sig~Sig, cmds~List Command, check_all sig cmds =
                 have checked_plains (extend sig cmd) rest
                 match cmd
                     DefineFuns _ ds ->
-                        have list.length_map def_fun ds
-                        have len (extend sig cmd).funs == len sig.funs + list.length ds
+                        have list.len_map def_fun ds
+                        have array.len_from (def_funs ds)
+                        have len (extend sig cmd).funs == len sig.funs + len ds
                         have numbered_plains sig (extend sig cmd) (len sig.funs) ds
-                        have plains_append (numbered (len sig.funs) ds) (defs_in (len sig.funs + list.length ds) rest)
+                        have plains_append (numbered (len sig.funs) ds) (defs_in (len sig.funs + len ds) rest)
                     DeclareFun _    -> have len (extend sig cmd).funs == len sig.funs + 1
                     _               -> have (extend sig cmd).funs == sig.funs
 
@@ -2923,26 +3310,27 @@ lemma agrees_append pre xs i : pre~Array FunDecl, xs~Array FunDecl, i~Nat, i <= 
             auto
 
 lemma agrees_tail funs base x xs i : funs~Array FunDecl, base~Nat, x~FunDecl, xs~List FunDecl, i~Nat,
-                                     i <= list.length xs, agrees funs base (array.from_list (x :: xs)) (i + 1)
-    ensures agrees funs (base + 1) (array.from_list xs) i
+                                     i <= len xs, agrees funs base (array.from (x :: xs)) (i + 1)
+    ensures agrees funs (base + 1) (array.from xs) i
     proof
-        decreasing list.length xs - i
-        if i < list.length xs
-            have array.from_list_cons x xs (i + 1)
-            have agrees funs base (array.from_list (x :: xs)) (i + 2)
+        decreasing len xs - i
+        have array.len_from xs
+        if i < len xs
+            have array.from_cons x xs (i + 1)
+            have agrees funs base (array.from (x :: xs)) (i + 2)
             have agrees_tail funs base x xs (i + 1)
         else
             auto
 
 lemma numbered_declared funs base ds : funs~Array FunDecl, base~Nat, ds~List Def,
-                                       agrees funs base (array.from_list (def_funs ds)) 0
+                                       agrees funs base (array.from (def_funs ds)) 0
     ensures defs_declared funs (numbered base ds)
     proof
         match ds
             []        -> auto
             d :: rest ->
                 have def_funs ds == def_fun d :: def_funs rest
-                have array.from_list_cons (def_fun d) (def_funs rest) 0
+                have array.from_cons (def_fun d) (def_funs rest) 0
                 have agrees_tail funs base (def_fun d) (def_funs rest) 0
                 have numbered_declared funs (base + 1) rest
 
@@ -2967,8 +3355,8 @@ lemma declared_extend sig cmd ds : sig~Sig, cmd~Command, ds~List (Nat, Def), def
     ensures defs_declared (extend sig cmd).funs ds
     proof
         match cmd
-            DeclareFun f    -> have declared_grow sig.funs (array.from_list [f]) ds
-            DefineFuns _ fs -> have declared_grow sig.funs (array.from_list (def_funs fs)) ds
+            DeclareFun f    -> have declared_grow sig.funs (array.from [f]) ds
+            DefineFuns _ fs -> have declared_grow sig.funs (array.from (def_funs fs)) ds
             _               -> have (extend sig cmd).funs == sig.funs
 
 lemma declared_extend_all sig cmds ds : sig~Sig, cmds~List Command, ds~List (Nat, Def), defs_declared sig.funs ds
@@ -2989,14 +3377,16 @@ lemma defs_in_declared sig cmds : sig~Sig, cmds~List Command
                 have defs_in_declared (extend sig cmd) rest
                 match cmd
                     DefineFuns _ ds ->
-                        let more = array.from_list (def_funs ds)
+                        let more = array.from (def_funs ds)
                         have (extend sig cmd).funs == sig.funs ++ more
-                        have list.length_map def_fun ds
+                        have list.len_map def_fun ds
+                        have array.len_from (def_funs ds)
+                        have len (extend sig cmd).funs == len sig.funs + len ds
                         have agrees_append sig.funs more 0
                         have numbered_declared (extend sig cmd).funs (len sig.funs) ds
                         have declared_extend_all (extend sig cmd) rest (numbered (len sig.funs) ds)
                         let all = (extend_all (extend sig cmd) rest).funs
-                        have declared_append all (numbered (len sig.funs) ds) (defs_in (len sig.funs + list.length ds) rest)
+                        have declared_append all (numbered (len sig.funs) ds) (defs_in (len sig.funs + len ds) rest)
                     DeclareFun _    -> have len (extend sig cmd).funs == len sig.funs + 1
                     _               -> have (extend sig cmd).funs == sig.funs
 
@@ -3077,7 +3467,7 @@ lemma bound_sorts_terms sig env binds : sig~Sig, env~List Sort, binds~List (Name
 
 export lemma sort_of_var sig env i : sig~Sig, env~List Sort, i~Nat
     ensures sort_of sig env (Var i)
-        == match list.head (list.drop i env)
+        == match element i env
             Some s -> Ok s
             None   -> Err (Unbound i)
 
@@ -3144,7 +3534,7 @@ export lemma apply_sel sig d k j found : sig~Sig, d~Nat, k~Nat, j~Nat, found~Lis
         == match (ctor sig d k, found)
             (Some c, [Data e args]) ->
                 if e == d
-                    match list.head (list.drop j c.fields)
+                    match element j c.fields
                         Some f -> Ok (instantiate args f.sort)
                         None   -> Err (BadApply (Sel d k j) found)
                 else
@@ -3192,7 +3582,7 @@ lemma param_sorts ps : ps~List (Name, Sort)
 # The functions `starts_at` places from `n` are those of definitions whose
 # sorts are sorts of `sig`.
 lemma defined_ok sig fs n ds f : sig~Sig, fs~Array FunDecl, n~Nat, ds~List Def, f~Nat, defs_ok sig ds,
-                                 starts_at fs n (def_funs ds), n <= f, f < n + list.length ds
+                                 starts_at fs n (def_funs ds), n <= f, f < n + len ds
     ensures sorts_ok sig 0 fs[f].params and sort_ok sig 0 fs[f].result
     proof
         match ds
@@ -3206,30 +3596,30 @@ lemma fun_ok_extend sig cmd f : sig~Sig, cmd~Command, f~Nat, check_command sig c
     ensures fun_ok (extend sig cmd) f
     proof
         have before f
-        let none_s = array.from_list []
-        let none_d = array.from_list []
-        let none_f = array.from_list []
-        let none_w = array.from_list []
+        let none_s = array.from []
+        let none_d = array.from []
+        let none_f = array.from []
+        let none_w = array.from []
         if f < len sig.funs
             match cmd
                 DeclareSort d       ->
                     # `grow` appends an empty array of functions, which `extend` leaves alone.
-                    have extend sig cmd == grow sig (array.from_list [d]) none_d none_f none_w
-                    have sorts_ok_grow sig (array.from_list [d]) none_d none_f none_w 0 sig.funs[f].params
-                    have sort_ok_grow sig (array.from_list [d]) none_d none_f none_w 0 sig.funs[f].result
+                    have extend sig cmd == grow sig (array.from [d]) none_d none_f none_w
+                    have sorts_ok_grow sig (array.from [d]) none_d none_f none_w 0 sig.funs[f].params
+                    have sort_ok_grow sig (array.from [d]) none_d none_f none_w 0 sig.funs[f].result
                 DeclareDatatypes ds ->
-                    let b = array.from_list ds
-                    let w = array.from_list (group_values sig ds)
+                    let b = array.from ds
+                    let w = array.from (group_values sig ds)
                     # `grow` appends an empty array of functions, which `extend` leaves alone.
                     have extend sig cmd == grow sig none_s b none_f w
                     have sorts_ok_grow sig none_s b none_f w 0 sig.funs[f].params
                     have sort_ok_grow sig none_s b none_f w 0 sig.funs[f].result
                 DeclareFun d        ->
-                    let fs = array.from_list [d]
+                    let fs = array.from [d]
                     have sorts_ok_grow sig none_s none_d fs none_w 0 sig.funs[f].params
                     have sort_ok_grow sig none_s none_d fs none_w 0 sig.funs[f].result
                 DefineFuns _ ds     ->
-                    let fs = array.from_list (def_funs ds)
+                    let fs = array.from (def_funs ds)
                     have sorts_ok_grow sig none_s none_d fs none_w 0 sig.funs[f].params
                     have sort_ok_grow sig none_s none_d fs none_w 0 sig.funs[f].result
                 _                   -> auto
@@ -3238,11 +3628,11 @@ lemma fun_ok_extend sig cmd f : sig~Sig, cmd~Command, f~Nat, check_command sig c
             match cmd
                 DeclareFun d    ->
                     have funs_declare sig d
-                    have array.from_list_cons d [] 0
+                    have array.from_cons d [] 0
                 DefineFuns s ds ->
-                    let fs = array.from_list (def_funs ds)
+                    let fs = array.from (def_funs ds)
                     have funs_define sig s ds
-                    have list.length_map def_fun ds
+                    have list.len_map def_fun ds
                     have starts_at_from_list (def_funs ds)
                     have starts_at_append sig.funs fs 0 (def_funs ds)
                     if f < len (extend sig cmd).funs then have defined_ok (extend sig cmd) (extend sig cmd).funs (len sig.funs) ds f else auto
@@ -3272,21 +3662,23 @@ export lemma funs_well_sorted c : c~Context
         have funs_ok_after empty_sig c.commands f
 
 lemma sorts_ok_nth sig np ss i : sig~Sig, np~Nat, ss~List Sort, i~Nat, sorts_ok sig np ss
-    ensures match list.head (list.drop i ss)
+    ensures match element i ss
         Some s -> sort_ok sig np s
         None   -> True
     proof
         match ss
             []        -> auto
-            _ :: rest ->
+            x :: rest ->
                 match i
                     0 -> auto
-                    _ -> have sorts_ok_nth sig np rest (i - 1)
+                    _ ->
+                        have element_cons x rest (i - 1)
+                        have sorts_ok_nth sig np rest (i - 1)
 
 # A sort whose parameters are below `np` is a sort without parameters once
 # they are `np` sorts.
 export lemma instantiate_ok sig np args s : sig~Sig, np~Nat, args~List Sort, s~Sort, sort_ok sig np s,
-                                            list.length args == np, sorts_ok sig 0 args
+                                            len args == np, sorts_ok sig 0 args
     ensures sort_ok sig 0 (instantiate args s)
     proof
         match s
@@ -3296,15 +3688,15 @@ export lemma instantiate_ok sig np args s : sig~Sig, np~Nat, args~List Sort, s~S
                 have instantiate_ok sig np args v
             Data _ ss ->
                 have instantiates_ok sig np args ss
-                have list.length_map (instantiate args) ss
+                have list.len_map (instantiate args) ss
             Unin _ ss ->
                 have instantiates_ok sig np args ss
-                have list.length_map (instantiate args) ss
+                have list.len_map (instantiate args) ss
             Param k   -> have sorts_ok_nth sig 0 args k
             _         -> auto
 
 export lemma instantiates_ok sig np args ss : sig~Sig, np~Nat, args~List Sort, ss~List Sort, sorts_ok sig np ss,
-                                              list.length args == np, sorts_ok sig 0 args
+                                              len args == np, sorts_ok sig 0 args
     ensures sorts_ok sig 0 (list.map (instantiate args) ss)
     proof
         match ss
@@ -3314,7 +3706,7 @@ export lemma instantiates_ok sig np args ss : sig~Sig, np~Nat, args~List Sort, s
                 have instantiates_ok sig np args rest
 
 lemma ctors_ok_nth sig np cs k : sig~Sig, np~Nat, cs~List Ctor, k~Nat, ctors_ok sig np cs
-    ensures match list.head (list.drop k cs)
+    ensures match element k cs
         Some c -> sorts_ok sig np (field_sorts c.fields)
         None   -> True
     proof
@@ -3326,7 +3718,7 @@ lemma ctors_ok_nth sig np cs k : sig~Sig, np~Nat, cs~List Ctor, k~Nat, ctors_ok 
                     _ -> have ctors_ok_nth sig np rest (k - 1)
 
 lemma fields_ok_nth sig np fs j : sig~Sig, np~Nat, fs~List Field, j~Nat, sorts_ok sig np (field_sorts fs)
-    ensures match list.head (list.drop j fs)
+    ensures match element j fs
         Some f -> sort_ok sig np f.sort
         None   -> True
     proof
@@ -3341,7 +3733,7 @@ export lemma sorts_ok_reverse_append sig ss env : sig~Sig, ss~List Sort, env~Lis
     ensures sorts_ok sig 0 (list.reverse ss ++ env)
     proof
         match ss
-            []        -> have list.length_reverse ss
+            []        -> have len (list.reverse ss) == len ss
             s :: rest ->
                 have list.reverse_cons_append rest s env
                 have sorts_ok_reverse_append sig rest (s :: env)
@@ -3359,10 +3751,10 @@ lemma apply_ok c h found s : c~Context, h~Head, found~List Sort, s~Sort, sorts_o
                 match (ctor sig d k, found)
                     (Some kc, [Data _ args]) ->
                         have datatypes_hold c d
-                        have ctors_ok_nth sig (list.length sig.datatypes[d].params) sig.datatypes[d].ctors k
-                        have fields_ok_nth sig (list.length sig.datatypes[d].params) kc.fields j
-                        match list.head (list.drop j kc.fields)
-                            Some fd -> have instantiate_ok sig (list.length sig.datatypes[d].params) args fd.sort
+                        have ctors_ok_nth sig (len sig.datatypes[d].params) sig.datatypes[d].ctors k
+                        have fields_ok_nth sig (len sig.datatypes[d].params) kc.fields j
+                        match element j kc.fields
+                            Some fd -> have instantiate_ok sig (len sig.datatypes[d].params) args fd.sort
                             None    -> auto
                     _                        -> auto
             _         -> auto
@@ -3393,6 +3785,7 @@ export lemma sort_of_ok c env t s : c~Context, env~List Sort, t~Term, s~Sort, so
                 match sort_of sig (v :: env) body
                     Ok b  -> have sort_of_ok c (v :: env) body b
                     Err _ -> auto
+            All _ _ _      -> auto
 
 export lemma sorts_of_ok c env ts ss : c~Context, env~List Sort, ts~List Term, ss~List Sort, sorts_ok (signature c) 0 env,
                                        sorts_of (signature c) env ts == Ok ss
@@ -3452,7 +3845,7 @@ export lemma def_fun_params d : d~Def
     proof
         have param_sorts d.params
 
-lemma defs_ok_in_contains c ds n d : c~Context, ds~List (Nat, Def), n~Nat, d~Def, defs_ok_in c ds, list.contains ds (n, d)
+lemma defs_ok_in_contains c ds n d : c~Context, ds~List (Nat, Def), n~Nat, d~Def, defs_ok_in c ds, contains ds (n, d)
     ensures def_ok c n d
     proof
         match ds
@@ -3460,7 +3853,7 @@ lemma defs_ok_in_contains c ds n d : c~Context, ds~List (Nat, Def), n~Nat, d~Def
             _ :: rest -> if list.head ds == Some (n, d) then auto else have defs_ok_in_contains c rest n d
 
 # Every definition of a context is one in that sense.
-export lemma def_of_context c n d : c~Context, n~Nat, d~Def, list.contains (defs c) (n, d)
+export lemma def_of_context c n d : c~Context, n~Nat, d~Def, contains (defs c) (n, d)
     ensures def_ok c n d
     proof
         have defs_well_sorted c
@@ -3502,12 +3895,13 @@ export transparent fn instance_at j rargs t -> r : j~Nat, rargs~List Term, t~Ter
             if i < j
                 t
             else
-                match list.head (list.drop (i - j) rargs)
+                match element (i - j) rargs
                     Some a -> a
-                    None   -> Var (i - list.length rargs)
+                    None   -> Var (i - len rargs)
         App h args     -> App h (instances_at j rargs args)
-        Let binds body -> Let (binds_at j rargs binds) (instance_at (j + list.length binds) rargs body)
+        Let binds body -> Let (binds_at j rargs binds) (instance_at (j + len binds) rargs body)
         Lam x s body   -> Lam x s (instance_at (j + 1) rargs body)
+        All vs body ps -> All vs (instance_at (j + len vs) rargs body) (patterns_at (j + len vs) rargs ps)
 
 export transparent fn instances_at j rargs ts -> r : j~Nat, rargs~List Term, ts~List Term, r~List Term
     match ts
@@ -3519,6 +3913,11 @@ export transparent fn binds_at j rargs bs -> r : j~Nat, rargs~List Term, bs~List
         []             -> []
         (n, t) :: rest -> (n, instance_at j rargs t) :: binds_at j rargs rest
 
+export transparent fn patterns_at j rargs ps -> r : j~Nat, rargs~List Term, ps~List (List Term), r~List (List Term)
+    match ps
+        []        -> []
+        p :: rest -> instances_at j rargs p :: patterns_at j rargs rest
+
 # The definition of the `n`-th function: the first in `ds`.
 export transparent fn definition ds n -> r : ds~List (Nat, Def), n~Nat, r~Option Def
     match ds
@@ -3527,20 +3926,22 @@ export transparent fn definition ds n -> r : ds~List (Nat, Def), n~Nat, r~Option
 
 # The first definition is one of them.
 export lemma definition_listed ds n d : ds~List (Nat, Def), n~Nat, d~Def, definition ds n == Some d
-    ensures list.contains ds (n, d)
+    ensures contains ds (n, d)
     proof
         match ds
             []             -> auto
             (g, e) :: rest -> if g == n then auto else have definition_listed rest n d
 
-# How many variables, applications, `let`s and `lambda`s `t` has: a
-# measure for inductions over terms through a `let`'s bound terms.
+# How many variables, applications, `let`s, `lambda`s and `forall`s `t`
+# has, not counting a `forall`'s patterns: a measure for inductions over
+# terms through a `let`'s bound terms.
 export transparent fn measure t -> n : t~Term, n~Nat
     match t
         Var _          -> 1
         App _ args     -> 1 + measures args
         Let binds body -> 1 + binds_measure binds + measure body
         Lam _ _ body   -> 1 + measure body
+        All _ body _   -> 1 + measure body
 
 export transparent fn measures ts -> n : ts~List Term, n~Nat
     match ts
@@ -3561,7 +3962,8 @@ export lemma bind_terms_measure bs : bs~List (Name, Term)
 
 # A term's sort in an environment is its sort in a longer one: the
 # variables it uses are the environment's first.
-export lemma sort_weaken sig e1 e2 t s : sig~Sig, e1~List Sort, e2~List Sort, t~Term, s~Sort, sort_of sig e1 t == Ok s
+export lemma sort_weaken sig e1 e2 t s : sig~Sig, e1~List Sort, e2~List Sort, t~Term, s~Sort, quantifier_free t,
+                                         sort_of sig e1 t == Ok s
     ensures sort_of sig (e1 ++ e2) t == Ok s
     proof
         decreasing (measure t, 0)
@@ -3579,6 +3981,7 @@ export lemma sort_weaken sig e1 e2 t s : sig~Sig, e1~List Sort, e2~List Sort, t~
             Let binds body ->
                 have sort_of_let sig e1 binds body
                 have sort_of_let sig (e1 ++ e2) binds body
+                have binds_quantifier_free_terms binds
                 match sorts_of sig e1 (bind_terms binds)
                     Ok ss ->
                         have bind_terms_measure binds
@@ -3590,9 +3993,10 @@ export lemma sort_weaken sig e1 e2 t s : sig~Sig, e1~List Sort, e2~List Sort, t~
                 have sort_of_lam sig (e1 ++ e2) x u body
                 match sort_of sig (u :: e1) body
                     Ok b -> have sort_weaken sig (u :: e1) e2 body b
+            All _ _ _      -> auto
 
 export lemma sorts_weaken sig e1 e2 ts ss : sig~Sig, e1~List Sort, e2~List Sort, ts~List Term, ss~List Sort,
-                                            sorts_of sig e1 ts == Ok ss
+                                            all_quantifier_free ts, sorts_of sig e1 ts == Ok ss
     ensures sorts_of sig (e1 ++ e2) ts == Ok ss
     proof
         decreasing (measures ts, 1)
@@ -3608,19 +4012,9 @@ export lemma sorts_weaken sig e1 e2 ts ss : sig~Sig, e1~List Sort, e2~List Sort,
                         have sort_weaken sig e1 e2 t s
                         have sorts_weaken sig e1 e2 rest sr
 
-# Dropping past the first list drops the rest from the second. Local
-# because `std.list` states `drop` into an append only within the first list
-# (#896).
-export lemma drop_past n xs ys : n~Nat, xs~List a, ys~List a, n >= list.length xs
-    ensures list.drop n (xs ++ ys) == list.drop (n - list.length xs) ys
-    proof
-        match xs
-            []        -> auto
-            _ :: rest -> have drop_past (n - 1) rest ys
-
 # As many sorts as terms.
 export lemma sorts_length sig env ts ss : sig~Sig, env~List Sort, ts~List Term, ss~List Sort, sorts_of sig env ts == Ok ss
-    ensures list.length ss == list.length ts
+    ensures len ss == len ts
     proof
         match ts
             []        -> have sorts_of_nil sig env
@@ -3631,7 +4025,7 @@ export lemma sorts_length sig env ts ss : sig~Sig, env~List Sort, ts~List Term, 
 
 # The `i`-th term has the `i`-th sort.
 export lemma sorts_nth sig env ts ss i : sig~Sig, env~List Sort, ts~List Term, ss~List Sort, i~Nat, sorts_of sig env ts == Ok ss
-    ensures match (list.head (list.drop i ts), list.head (list.drop i ss))
+    ensures match (element i ts, element i ss)
         (Some t, Some s) -> sort_of sig env t == Ok s
         (None, None)     -> True
         _                -> False
@@ -3654,8 +4048,9 @@ export lemma bind_terms_at j rargs bs : j~Nat, rargs~List Term, bs~List (Name, T
 # Putting closed arguments of sorts `ps` in for the variables past `e`
 # keeps a term's sort.
 export lemma instance_at_sort sig e ps rargs t s : sig~Sig, e~List Sort, ps~List Sort, rargs~List Term, t~Term, s~Sort,
+                                                   quantifier_free t, all_quantifier_free rargs,
                                                    sorts_of sig [] rargs == Ok ps, sort_of sig (e ++ ps) t == Ok s
-    ensures sort_of sig e (instance_at (list.length e) rargs t) == Ok s
+    ensures sort_of sig e (instance_at (len e) rargs t) == Ok s
     proof
         decreasing (measure t, 0)
         have sorts_length sig [] rargs ps
@@ -3663,44 +4058,49 @@ export lemma instance_at_sort sig e ps rargs t s : sig~Sig, e~List Sort, ps~List
             Var i          ->
                 have sort_of_var sig (e ++ ps) i
                 have sort_of_var sig e i
-                have list.head_drop i e
-                if i < list.length e
+                have list.len_append e ps
+                if i < len e
+                    have list.head_drop i e
                     have list.drop_append_within i e ps
                 else
-                    have drop_past i e ps
-                    have sorts_nth sig [] rargs ps (i - list.length e)
-                    match list.head (list.drop (i - list.length e) rargs)
-                        Some a -> have sort_weaken sig [] e a s
+                    have list.drop_append_past i e ps
+                    have sorts_nth sig [] rargs ps (i - len e)
+                    match element (i - len e) rargs
+                        Some a ->
+                            have quantifier_free_element rargs (i - len e) a
+                            have sort_weaken sig [] e a s
             App h args     ->
                 have sort_of_app sig (e ++ ps) h args
-                have sort_of_app sig e h (instances_at (list.length e) rargs args)
+                have sort_of_app sig e h (instances_at (len e) rargs args)
                 match sorts_of sig (e ++ ps) args
                     Ok ss -> have instances_at_sorts sig e ps rargs args ss
             Let binds body ->
                 have sort_of_let sig (e ++ ps) binds body
-                have sort_of_let sig e (binds_at (list.length e) rargs binds) (instance_at (list.length e + list.length binds) rargs body)
-                have bind_terms_at (list.length e) rargs binds
+                have sort_of_let sig e (binds_at (len e) rargs binds) (instance_at (len e + len binds) rargs body)
+                have bind_terms_at (len e) rargs binds
                 have bind_terms_measure binds
+                have binds_quantifier_free_terms binds
                 match sorts_of sig (e ++ ps) (bind_terms binds)
                     Ok ss ->
                         have instances_at_sorts sig e ps rargs (bind_terms binds) ss
                         have sorts_length sig (e ++ ps) (bind_terms binds) ss
                         have bind_terms_length binds
-                        have binds_at_length (list.length e) rargs binds
+                        have binds_at_length (len e) rargs binds
                         have list.append_assoc (list.reverse ss) e ps
-                        have list.length_reverse ss
-                        have list.length_append (list.reverse ss) e
+                        have list.len_append (list.reverse ss) e
                         have instance_at_sort sig (list.reverse ss ++ e) ps rargs body s
             Lam x u body   ->
                 have sort_of_lam sig (e ++ ps) x u body
-                have sort_of_lam sig e x u (instance_at (list.length e + 1) rargs body)
+                have sort_of_lam sig e x u (instance_at (len e + 1) rargs body)
                 match sort_of sig (u :: (e ++ ps)) body
                     Ok b -> have instance_at_sort sig (u :: e) ps rargs body b
+            All _ _ _      -> auto
 
 export lemma instances_at_sorts sig e ps rargs ts ss : sig~Sig, e~List Sort, ps~List Sort, rargs~List Term, ts~List Term,
-                                                       ss~List Sort, sorts_of sig [] rargs == Ok ps,
+                                                       ss~List Sort, all_quantifier_free ts, all_quantifier_free rargs,
+                                                       sorts_of sig [] rargs == Ok ps,
                                                        sorts_of sig (e ++ ps) ts == Ok ss
-    ensures sorts_of sig e (instances_at (list.length e) rargs ts) == Ok ss
+    ensures sorts_of sig e (instances_at (len e) rargs ts) == Ok ss
     proof
         decreasing (measures ts, 1)
         match ts
@@ -3709,21 +4109,21 @@ export lemma instances_at_sorts sig e ps rargs ts ss : sig~Sig, e~List Sort, ps~
                 have sorts_of_nil sig e
             t :: rest ->
                 have sorts_of_cons sig (e ++ ps) t rest
-                have sorts_of_cons sig e (instance_at (list.length e) rargs t) (instances_at (list.length e) rargs rest)
+                have sorts_of_cons sig e (instance_at (len e) rargs t) (instances_at (len e) rargs rest)
                 match (sort_of sig (e ++ ps) t, sorts_of sig (e ++ ps) rest)
                     (Ok s, Ok sr) ->
                         have instance_at_sort sig e ps rargs t s
                         have instances_at_sorts sig e ps rargs rest sr
 
 export lemma bind_terms_length bs : bs~List (Name, Term)
-    ensures list.length (bind_terms bs) == list.length bs
+    ensures len (bind_terms bs) == len bs
     proof
         match bs
             []        -> auto
             _ :: rest -> have bind_terms_length rest
 
 export lemma binds_at_length j rargs bs : j~Nat, rargs~List Term, bs~List (Name, Term)
-    ensures list.length (binds_at j rargs bs) == list.length bs and (binds_at j rargs bs == []) == (bs == [])
+    ensures len (binds_at j rargs bs) == len bs and (binds_at j rargs bs == []) == (bs == [])
     proof
         match bs
             []        -> auto
@@ -3762,10 +4162,51 @@ export lemma sorts_append sig env xs ys sx sy : sig~Sig, env~List Sort, xs~List 
 # An instance at closed arguments of their parameters' sorts has the
 # body's sort.
 export lemma instance_sort sig params body args s : sig~Sig, params~List (Name, Sort), body~Term, args~List Term, s~Sort,
+                                                    quantifier_free body, all_quantifier_free args,
                                                     sort_of sig (binder_env params) body == Ok s,
                                                     sorts_of sig [] args == Ok (var_sorts params)
     ensures sort_of sig [] (instance_of body args) == Ok s
     proof
         have binder_env_def params
         have sorts_reverse sig [] args (var_sorts params)
+        have all_quantifier_free_reverse args
         have instance_at_sort sig [] (binder_env params) (list.reverse args) body s
+
+# The element of a list without a `forall` has none.
+export lemma quantifier_free_element ts k t : ts~List Term, k~Nat, t~Term, all_quantifier_free ts, element k ts == Some t
+    ensures quantifier_free t
+    proof
+        match ts
+            []        -> auto
+            u :: rest ->
+                if k == 0
+                    auto
+                else
+                    have element_cons u rest (k - 1)
+                    have quantifier_free_element rest (k - 1) t
+
+# A `let` has a `forall` exactly where one of its terms has.
+export lemma binds_quantifier_free_terms bs : bs~List (Name, Term)
+    ensures binds_quantifier_free bs == all_quantifier_free (bind_terms bs)
+    proof
+        match bs
+            []        -> auto
+            _ :: rest -> have binds_quantifier_free_terms rest
+
+export lemma all_quantifier_free_append xs ys : xs~List Term, ys~List Term
+    ensures all_quantifier_free (xs ++ ys) == (all_quantifier_free xs and all_quantifier_free ys)
+    proof
+        match xs
+            []        -> auto
+            _ :: rest -> have all_quantifier_free_append rest ys
+
+export lemma all_quantifier_free_reverse ts : ts~List Term
+    ensures all_quantifier_free (list.reverse ts) == all_quantifier_free ts
+    proof
+        match ts
+            []        -> auto
+            t :: rest ->
+                have all_quantifier_free_reverse rest
+                have list.reverse_cons_append rest t []
+                have list.append_nil (list.reverse (t :: rest))
+                have all_quantifier_free_append (list.reverse rest) [t]

@@ -4,7 +4,7 @@ module markdown_definitions
 
 import std.markdown (Definition)
 import std.markdown
-import std.list
+import std.collection.list
 
 fn labels text -> r : text~String, r~List String
     list.map (\d -> d.label) (markdown.parse text).definitions

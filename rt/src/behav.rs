@@ -289,8 +289,11 @@ fn schedule(b: Beh) {
 fn run_in_place(b: &mut Beh) {
     match b {
         Beh::When(cells, f) => {
-            let contents: Vec<W> = cells.iter().map(|c| std::mem::replace(&mut *c.v.lock().unwrap(), ERASED)).collect();
-            let r = apply(std::mem::replace(f, ERASED), contents);
+            // The body, given the contents, is an action: run on the world,
+            // it gives the new contents.
+            let mut args: Vec<W> = cells.iter().map(|c| std::mem::replace(&mut *c.v.lock().unwrap(), ERASED)).collect();
+            args.push(WORLD);
+            let r = apply(std::mem::replace(f, ERASED), args);
             store_when(cells, r);
         }
         Beh::Fork(fut, f, args) => {
@@ -375,10 +378,10 @@ pub fn start_main(main: W, args: Vec<W>) -> W {
     new_obj(Obj::Future(fut))
 }
 
-/// `future.fork sched f` (#658): a behaviour running `f ()`.
-pub(crate) fn ck_fork(f: W) -> W {
+/// `future.fork sched act` (#658): a behaviour running the action `act`.
+pub(crate) fn ck_fork(act: W) -> W {
     let fut = new_cell(UNSET);
-    schedule(Beh::Fork(fut.clone(), dup(f), vec![UNIT]));
+    schedule(Beh::Fork(fut.clone(), dup(act), vec![WORLD]));
     new_obj(Obj::Future(fut))
 }
 

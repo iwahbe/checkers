@@ -1,14 +1,14 @@
 # Literate pages
 
-Links name symbols: [std.list.sort], [`list.sort`] through the hidden import
+Links name symbols: [std.collection.list.sort], [`list.sort`] through the hidden import
 below, [Option] and [Some] from the prelude, and [`Error.pos`], a field.
-[std.list.merge_by] isn't exported, [nothing.here] isn't anything, and
+[std.collection.list.merge_by] isn't exported, [nothing.here] isn't anything, and
 [x, y] and [0] are only text. A definition wins: [sort].
 
 [sort]: https://example.com/sort
 
 ```checkers
-#! import std.list
+#! import std.collection.list
 #! import std.json (Error)
 ```
 
@@ -18,19 +18,21 @@ A block with `main` runs, and its output follows it:
 module hello
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line "hello from a block" sys.term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        terminal.print_line "hello from a block" sys.term
+        pure Success
 ```
 
 A block without a `module` line gets a hidden one; `#!` lines are compiled but
 not shown:
 
 ```
-#! import std.list
-check list.length [1, 2, 3] == 3
+#! import std.collection.list
+check len [1, 2, 3] == 3
 ```
 
 ```checkers,compile_fail,E0450
@@ -67,23 +69,28 @@ fn f x -> y : x~Nat, y~Nat
 module failing
 
 import std.system (System, ExitCode)
+import std.io (Io)
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    Failure 3
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    pure (Failure 3)
 ```
 
 ```checkers,no_run
 module waits
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    match terminal.read_line sys.term
-        Ok (Some l) ->
-            terminal.write_bytes l sys.term
-            Success
-        _           -> Failure 1
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        line <- terminal.read_line sys.term
+        match line
+            Ok (Some l) ->
+                do
+                    terminal.write_bytes l sys.term
+                    pure Success
+            _           -> pure (Failure 1)
 ```
 
 ```checkers,ignore

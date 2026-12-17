@@ -1,6 +1,6 @@
 # Checkers
 
-A functional, immutable language with dependent types, a built-in theorem prover, sealed module interfaces, and race-free concurrency (cowns and `when`). Source files end in `.ck`.
+A functional, immutable language with dependent types, a built-in theorem prover, sealed module interfaces, effects as actions (`Io`) built with capabilities, and race-free concurrency (cowns and `when`). Source files end in `.ck`.
 
 The site, with a tour and the standard library's documentation: <https://iwahbe.github.io/checkers/> (built from `site/` by `checkers site`, SPEC §15.6).
 
@@ -33,13 +33,13 @@ Types are written only as constraints (`i~Nat, i <= len src`); the compiler prov
 | M3 Prover: pre/postconditions, refinements, invariants, lemmas, Z3, trust ledger (since removed) | done: `examples/sort.ck` (insertion sort) and `wc.ck` verify |
 | M4 Modules: files, sealing, exported lemmas, multi-module proofs | done: [`resort.ck`](examples/resort.ck) uses `sort` through its exported lemma only |
 | M5 Well-founded recursion, lexicographic `decreasing` | done: merge sort in [`parallel.ck`](examples/parallel.ck); [`json.ck`](stdlib/json.ck) (now `std.json`) verifies, trusting axioms about decimal numbers, characters and strings (its two `admit`s were proven in M18) |
-| M6 Staging: `comptime` parameters, compile-time expansion, `checkers stage` | done: [`format.ck`](examples/format.ck), a typed `fmt` whose format string is parsed at compile time |
+| M6 Staging: compile-time evaluation of what is known, unrolling, `ckc stage` | done: [`format.ck`](examples/format.ck), a typed `fmt` whose format string is parsed at compile time |
 | M7 Multi-threaded behaviours (Verona scheduling), `par` on threads, cown invariants, actors | done: [`log.ck`](examples/log.ck) proves its cown invariant and runs; `checkers run --threads N`; stress tests in `tests/stress/` |
 | M8 Native code: Cranelift, closure conversion, reference counting with reuse, tail calls, `checkers build`, lock-free scheduler | done: [`wc.ck`](examples/wc.ck) 45× faster than the interpreter, which is now removed: `check` and staging run native code too |
 | M10 Refined function types | done |
 | M11 `checkers`, the build tool in Checkers, and `checkers fmt` | done: [`tools/`](tools) |
 | M12 Faster checking: Z3 answer cache, work limits | done |
-| M13 The standard library as the package `std`, read from [`stdlib/`](stdlib) at each check: `import std.list` | done |
+| M13 The standard library as the package `std`, read from [`stdlib/`](stdlib) at each check: `import std.collection.list` | done |
 | M14 Packages: `checkers.json`, `checkers.lock`, git and path dependencies, minimal version selection | done |
 | M15 Streams and processes: `File` for every file, `proc.run`/`spawn`/`wait` | done |
 | M16 Blocking operations free the thread | done (Linux x86-64; macOS ARM64) |
@@ -54,10 +54,10 @@ Runs on Linux (x86-64) and macOS (Apple silicon). Z3 is built from source and li
 
 ```sh
 cargo build --release
-target/release/ckc run examples/wc.ck FILE         # type-check, then run `main`
 target/release/ckc check examples/sort.ck           # type-check, run the `check`s, prove
 target/release/ckc parse examples/json.ck           # print the syntax tree
 target/release/ckc build tools/checkers.ck -o target/release/checkers
+target/release/checkers run examples/wc.ck FILE     # build (kept in .checkers/), then run `main`
 target/release/checkers fmt examples                # format; `checkers check …` etc. run `ckc`
 cd my_package && checkers run                        # with checkers.json: fetch dependencies, then run main.ck
 ```
@@ -69,9 +69,10 @@ cd my_package && checkers run                        # with checkers.json: fetch
 ```sh
 cargo test                                    # unit + golden tests
 UPDATE_GOLDEN=1 cargo test --test golden      # accept new golden output (review the diff!)
+cargo test --test golden -- types/fun_eq      # the golden cases whose names contain it (--list: every case)
 ```
 
-Golden tests live in `tests/parse/` (syntax tree), `tests/check/` (parse diagnostics) and `tests/types/` (type-checker contract: accepted and rejected programs): each `NAME.ck` has a `NAME.out`. `tests/run/NAME.args` runs a program (first line) with arguments (other lines) and stdin `NAME.in`; `NAME.out` holds its stdout, stderr and exit code (SPEC §13.6). Every file in `examples/` must check with no diagnostics.
+Golden tests live in `tests/parse/` (syntax tree), `tests/check/` (parse diagnostics) and `tests/types/` (type-checker contract: accepted and rejected programs): each `NAME.ck` has a `NAME.out`. `tests/run/NAME.args` runs a program (first line) with arguments (other lines) and stdin `NAME.in`, built with `ckc build` and run with `CHECKERS_THREADS=1`; `NAME.out` holds the build's output and the program's stdout, stderr and exit code (SPEC §13.6). Tests of the compiler use `ckc` directly; tests of the tools written in Checkers (`tests/fmt/`, `tests/tool/`, `tests/doc/`, `tests/lsp/`) use `checkers` (SPEC §12). Every file in `examples/` must check with no diagnostics.
 
 ## CI and releases
 

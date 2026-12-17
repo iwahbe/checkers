@@ -31,6 +31,7 @@ impl fmt::Display for Span {
 }
 
 /// A source file with precomputed line starts for span → line/column lookup.
+#[derive(Debug)]
 pub struct SourceFile {
     pub name: String,
     pub text: String,
@@ -93,4 +94,11 @@ impl SourceFile {
     pub fn slice(&self, span: Span) -> &str {
         &self.text[span.start as usize..span.end as usize]
     }
+}
+
+mod kept {
+    use super::*;
+    use crate::persist_struct;
+    persist_struct!(Span { start, end });
+    persist_struct!(SourceFile { name, text, line_starts });
 }

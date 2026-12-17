@@ -1,0 +1,9 @@
+error[E0364]: `instance Wrap Bool` doesn't give `wrap`
+  --> default_at_type_default.ck:13:1
+   |
+13 | instance Wrap Bool
+   | ^^^^^^^^^^^^^^^^^^ `wrap` missing
+   = note: the class's `wrap` is for its default `Box`, and this instance gives `Box`
+   = help: add `fn wrap x` and its body
+
+default_at_type_default.ck: 1 error, 0 warnings

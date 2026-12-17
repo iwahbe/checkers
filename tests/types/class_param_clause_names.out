@@ -1,0 +1,8 @@
+error[E0206]: class `Chain` has no function or lemma `point`
+  --> class_param_clause_names.ck:13:11
+   |
+13 |     Chain.point x
+   |           ^^^^^
+   = help: `point` is `Point`'s, which `Chain` holds: write `Point.point`
+
+class_param_clause_names.ck: 1 error, 0 warnings

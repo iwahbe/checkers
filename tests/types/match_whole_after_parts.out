@@ -1,0 +1,15 @@
+error[E0401]: `ks` holds a resource (`List (own (Unit -> Unit))`), so it must be used exactly once, but `twice` may use it more than once
+  --> match_whole_after_parts.ck:24:10
+   |
+24 | fn twice ks -> r : ks~List (own (Unit -> Unit)), r~Unit
+   |          ^^
+   = help: a value holding a function of type `own (…)` is used up by its use, as the function is by its call
+
+error[E0404]: this drops a resource of type `own (Unit -> Unit)`
+  --> match_whole_after_parts.ck:35:9
+   |
+35 |         _   -> ()
+   |         ^ a resource must be used exactly once
+   = help: bind it to a name, then call it or pass it on
+
+match_whole_after_parts.ck: 2 errors, 0 warnings

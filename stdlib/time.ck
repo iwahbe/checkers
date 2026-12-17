@@ -1,6 +1,11 @@
 # time.ck — readings of a monotonic clock, and durations (SPEC §8.2).
 module std.time
 
+import std.core (Add, Bool, Eq, Nat, Ord)
+import std.collection.list (List)
+import std.string (String)
+import std.monad (bind, pure)
+import std.io (Io)
 import std.math
 import std.system (Clock)
 import std.string (Display, display, Digits)
@@ -17,8 +22,14 @@ export record Duration
     ns~Nat
 
 # What the clock reads now. Readings never go backwards.
-export fn now c -> t : c~Clock, t~Instant
-    Reading (monotonic c)
+export fn now c -> t : c~Clock, t~Io Instant
+    bind (monotonic c) (\n -> pure (Reading n))
+
+# The reading in nanoseconds, for the runtime (`std.net`'s deadlines): to
+# the standard library only, as the clock's numbers mean nothing elsewhere.
+internal fn nanos t -> n : t~Instant, n~Nat
+    match t
+        Reading n -> n
 
 # The time from `earlier` to `later`: zero if `earlier` is after `later`.
 export fn since later earlier -> d : later~Instant, earlier~Instant, d~Duration
@@ -41,17 +52,20 @@ export fn secs n -> d : n~Nat, d~Duration
     Duration (n * 1000000000)
 
 # Waits for `d` at least. A behaviour that sleeps holds no thread.
-export fn sleep c d : c~Clock, d~Duration
+export fn sleep c d -> r : c~Clock, d~Duration, r~Io ()
     sleep_ns c d.ns
 
 # The monotonic clock, in nanoseconds since some time before the program
 # started: `CLOCK_BOOTTIME` on Linux, `CLOCK_MONOTONIC_RAW` on macOS.
-fn monotonic c -> n : c~Clock, n~Nat
+fn monotonic c -> n : c~Clock, n~Io Nat
     __builtin
 
 # Waits for `n` nanoseconds at least, by that clock.
-fn sleep_ns c n : c~Clock, n~Nat
+fn sleep_ns c n -> r : c~Clock, n~Nat, r~Io ()
     __builtin
+
+# Two readings compare with `==`.
+instance Eq Instant
 
 # Earlier readings first.
 instance Ord Instant

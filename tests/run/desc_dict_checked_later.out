@@ -1,0 +1,4 @@
+-- stdout
+Wrap "s" 1 Wrap "s" 1
+-- stderr
+-- exit 0

@@ -42,11 +42,16 @@
 # entities does (`replaceCodePoint`, after HTML's table for the C1 controls).
 module std.markdown
 
-import std.array
+import std.core (Bool, Char, Nat, Option, fmap, not)
+import std.seq (at_least, drop, len, take)
+import std.collection.list (List)
+import std.collection.array (Bytes)
+import std.string (String)
+import std.collection.array
 import std.bytes
 import std.char
 import std.html
-import std.list
+import std.collection.list
 import std.math
 import std.string
 import std.utf8
@@ -647,11 +652,11 @@ fn where_of r -> w : r~Raw, w~Where
         RHtml _ w      -> w
 
 fn depth opens -> d : opens~List Open, d~Nat
-    sub (list.length opens) 1
+    sub (len opens) 1
 
 # The open block at depth `d`.
 fn open_at opens d -> r : opens~List Open, d~Nat, r~Option Open
-    list.head (list.drop (sub (list.length opens) (d + 1)) opens)
+    list.head (drop (sub (len opens) (d + 1)) opens)
 
 fn kind_at opens d -> r : opens~List Open, d~Nat, r~Kind
     match open_at opens d
@@ -809,7 +814,7 @@ fn finish o last stop -> r : o~Open, last~Nat, stop~Nat, r~Raw
                 []        -> RCode True b"" [] w
         KIndented      ->
             let kept = list.reverse (drop_blank o.segs)
-            let n = list.length kept
+            let n = len kept
             match list.head (drop_blank o.segs)
                 Some s -> RCode False b"" kept (Where o.first (o.first + sub n 1) o.start (s.at + sub (len s.text) (s.pad + 1)))
                 None   -> RCode False b"" kept w
@@ -935,7 +940,7 @@ enum Walk
 fn walk src path d tip ln -> r : src~Bytes, path~List Open, d~Nat, tip~Nat, ln~Ln, r~Walk
     match path
         o :: rest ->
-            let has_child = d < tip or not (list.length o.children == 0)
+            let has_child = d < tip or not (len o.children == 0)
             match continues src o.kind has_child ln
                 Matched l2 -> walk src rest (d + 1) tip l2
                 Failed     -> WAt (sub d 1) ln
@@ -946,7 +951,7 @@ fn walk src path d tip ln -> r : src~Bytes, path~List Open, d~Nat, tip~Nat, ln~L
 
 # What a line starts, read from `ln`: a container block, whose start takes
 # at least a byte of the line, or a leaf block.
-enum Start ln : ln~ghost Ln
+enum Start ln : ln~Ln
     NoStart
     Container s : s~S, s.ln.stop == ln.stop, ln.offset < s.ln.offset
     Leaf s      : s~S
@@ -1081,7 +1086,7 @@ fn setext_heading src s level -> r : src~Bytes, s~S, level~Level, r~Start s.ln
                 let segs = list.reverse o.segs
                 let heading_segs = drop_bytes segs refs
                 let ref_segs = take_bytes segs refs
-                let ref_lines = list.length ref_segs
+                let ref_lines = len ref_segs
                 let before = if refs > 0
                     close (Open KPara o.first o.start (list.reverse ref_segs) [] :: rest) (o.first + sub ref_lines 1) (seg_end ref_segs o.start)
                 else
@@ -1255,7 +1260,11 @@ fn has_close_tag line i : line~Bytes, i~Nat
 # Read one line into the open blocks.
 fn incorporate src s -> r : src~Bytes, s~S, r~S
     let tip = depth s.opens
-    match walk src (list.drop 1 (list.reverse s.opens)) 1 tip s.ln
+    # The open blocks inside the document, outermost first.
+    let nested = match list.reverse s.opens
+        _ :: rest -> rest
+        []        -> []
+    match walk src nested 1 tip s.ln
         WDone ln -> with_opens (with_ln s ln) (close s.opens s.line ln.stop)
         WAt m ln ->
             let s2 = starts src (S s.opens s.line s.prev ln m m (m == tip))
@@ -1316,7 +1325,7 @@ record Def
 
 # Something read from `src` starting at `start`, and where it stopped. It
 # takes at least a byte, so reading one after another ends.
-record Parsed a src start : a~Type, src~ghost Bytes, start~ghost Nat
+record Parsed a src start : a~Type, src~Bytes, start~Nat
     value~a
     stop~Nat, start < stop, stop <= len src
 
@@ -1369,7 +1378,7 @@ fn strip_definitions bs acc -> r : bs~List Raw, acc~List (Def, Span), r~(List Ra
                 (found, used) ->
                     let acc2 = add_definitions segs found acc
                     let left = drop_bytes segs used
-                    let lines = sub (list.length segs) (list.length left)
+                    let lines = sub (len segs) (len left)
                     match strip_definitions rest acc2
                         (others, acc3) ->
                             if blank_bytes (bytes.concat (list.map (\g -> g.text) left))
@@ -1731,8 +1740,10 @@ fn inline_link b j -> r : b~Bytes, j~Nat, r~Option (Target, Nat)
 # The link or image the bracket `br` starts: its text is the tokens after
 # the bracket's; earlier brackets can't start links in a link.
 fn make_link cx ip br t ref e -> r : cx~Cx, ip~IP, br~Bracket, t~Target, ref~Option String, e~Nat, r~IP
-    let inner = list.take (sub ip.n (br.tok + 1)) ip.toks
-    let before = list.drop (sub ip.n br.tok) ip.toks
+    let k = sub ip.n (br.tok + 1)
+    let inner = if at_least k ip.toks then take k ip.toks else ip.toks
+    let j = sub ip.n br.tok
+    let before = if at_least j ip.toks then drop j ip.toks else []
     let content = emphasis cx (list.reverse inner)
     let s = span cx br.start e
     let x = if br.image then Image t content ref s else Link t content ref s
@@ -1826,7 +1837,7 @@ fn delim_total toks -> r : toks~List Tok, r~Nat
 # Each step moves a token from `right` to `left`, or uses up some of a run
 # in `right`.
 fn match_runs cx left right -> r : cx~Cx, left~List Tok, right~List Tok, r~List Tok
-    decreasing list.length right + delim_total right
+    decreasing len right + delim_total right
     match right
         []        -> left
         t :: rest ->
@@ -1835,8 +1846,8 @@ fn match_runs cx left right -> r : cx~Cx, left~List Tok, right~List Tok, r~List 
                     match opener left d 0
                         Some (k, o) ->
                             let use = if d.count >= 2 and o.count >= 2 then 2 else 1
-                            let inner = list.reverse (list.take k left)
-                            let before = list.drop (k + 1) left
+                            let inner = list.reverse (take k left)
+                            let before = drop (k + 1) left
                             let s = span cx (o.start + sub o.count use) (d.start + use)
                             let content = as_inlines cx inner
                             let x = if use == 1 then Emph content s else Strong content s
@@ -1856,7 +1867,10 @@ fn match_runs cx left right -> r : cx~Cx, left~List Tok, right~List Tok, r~List 
 
 # The nearest run in `left` (last first) that can open emphasis closed by
 # `d`: how many tokens come after it, and the run.
-fn opener left d k -> r : left~List Tok, d~Delim, k~Nat, r~Option (Nat, Delim)
+fn opener left d k -> r : left~List Tok, d~Delim, k~Nat, r~Option (Nat, Delim),
+                          match r
+                              Some (j, _) -> j < k + len left
+                              None        -> True
     match left
         TDelim o :: rest ->
             let odd = (d.can_open or o.can_close) and d.orig % 3 != 0 and (o.orig + d.orig) % 3 == 0

@@ -1,0 +1,8 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-datatypes ((|#std.collection.list.List| 1)) ((par (|#T0|) ((|#std.collection.list.Nil|) (|#std.collection.list.Cons| (|#std.collection.list.Cons.0| |#T0|) (|#std.collection.list.Cons.1| (|#std.collection.list.List| |#T0|)))))))
+(define-funs-rec ((|#refined_fn_generic_pre.nonempty<Int>| ((p1 (|#std.collection.list.List| Int))) Bool)) ((ite (|is-#std.collection.list.Nil| p1) false true)))
+(assert (not (|#refined_fn_generic_pre.nonempty<Int>| (as |#std.collection.list.Nil| (|#std.collection.list.List| Int)))))
+(check-sat)

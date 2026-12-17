@@ -1,0 +1,29 @@
+error[E0263]: `!=` can't compare `u`: class `Same`'s `by_default` lets `u` be any type, a function type included, so its instances can't compare values of it
+  --> eq_instance_own_type_var.ck:17:9
+   |
+17 |         x != y
+   |         ^^^^^^ has type `u`
+   = help: add `Eq u` to `by_default`'s signature in class `Same`
+
+error[E0263]: `==` can't compare `u`: class `Same`'s `same` lets `u` be any type, a function type included, so its instances can't compare values of it
+  --> eq_instance_own_type_var.ck:21:9
+   |
+21 |         x == y
+   |         ^^^^^^ has type `u`
+   = help: add `Eq u` to `same`'s signature in class `Same`
+
+error[E0263]: `==` can't compare `List u`: it contains `u`, and class `Same`'s `in_list` lets `u` be any type, a function type included, so its instances can't compare values of it
+  --> eq_instance_own_type_var.ck:23:9
+   |
+23 |         xs == xs
+   |         ^^^^^^^^ has type `List u`
+   = help: add `Eq u` to `in_list`'s signature in class `Same`
+
+error[E0284]: no instance of `Eq` for `u`
+  --> eq_instance_own_type_var.ck:25:9
+   |
+25 |         alike x y
+   |         ^^^^^ `u` is a type parameter
+   = help: add `Eq u` to `by_call`'s signature in class `Same`
+
+eq_instance_own_type_var.ck: 4 errors, 0 warnings

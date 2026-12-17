@@ -12,7 +12,7 @@ export abstract record Map k +v : k~Type, v~Type
     root~Tree k v
     size~Nat, size == count root
 
-export record Error src : src~ghost Bytes
+export record Error src : src~Bytes
     pos~Nat, pos <= len src
 
 type Small = n~Nat, n < 10

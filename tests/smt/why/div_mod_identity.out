@@ -1,0 +1,4 @@
+-- stdout
+valid: 16 steps, 0 learned, 5 rounds
+-- stderr
+-- exit 0

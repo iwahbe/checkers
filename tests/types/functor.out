@@ -41,10 +41,10 @@ error[E0201]: type mismatch: expected `?f ?a`, found `Int`
    = note: `?f` and `?a` are `fmap`'s type parameters `f` and `a`; `Int` isn't a type constructor applied to a type
 
 error[E0354]: `Rose` occurs in field `kids` as an argument of `f`, a parameter, which may use it in a negative position
-  --> functor.ck:80:1
+  --> functor.ck:81:32
    |
-80 | enum Rose f a : f~(Type -> Type), a~Type
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+81 |     Node x kids : x~a, kids~f (Rose f a)
+   |                                ^^^^
    = help: a recursive type may appear only directly or as an argument of a type that holds only values of it, like `List`; `f` could be any type constructor, so nothing is known of how it uses its argument
 
 functor.ck: 7 errors, 0 warnings

@@ -1,0 +1,8 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-datatypes ((|#std.collection.list.List| 1)) ((par (|#T0|) ((|#std.collection.list.Nil|) (|#std.collection.list.Cons| (|#std.collection.list.Cons.0| |#T0|) (|#std.collection.list.Cons.1| (|#std.collection.list.List| |#T0|)))))))
+(define-funs-rec ((|#class_alias_messages.Conv Bool Int.conv| ((p0 Bool) (p1 (|#std.collection.list.List| Int))) Int)) ((- 1)))
+(assert (not (>= (|#class_alias_messages.Conv Bool Int.conv| true (as |#std.collection.list.Nil| (|#std.collection.list.List| Int))) 0)))
+(check-sat)

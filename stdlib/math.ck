@@ -1,6 +1,10 @@
 # math.ck — order and integer arithmetic.
 module std.math
 
+import std.core (Int, Nat, Ord)
+import std.collection.list (List)
+import std.string (String)
+
 # The smaller of `x` and `y` in their type's order: `x` if `x <= y`,
 # else `y`.
 export transparent fn min x y -> r : Ord a, x~a, y~a, r~a

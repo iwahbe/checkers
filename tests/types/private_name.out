@@ -3,35 +3,35 @@ error[E0221]: module `private.shapes` has no export named `perimeter`
   |
 8 | import private.shapes (area, perimeter, Size)
   |                              ^^^^^^^^^
-  = help: `private.shapes` declares `perimeter` but doesn't export it; mark it `export` there to use it here
+  = help: `private.shapes` keeps `perimeter` private; mark it `internal` there to use it here
 
 error[E0204]: unknown name `perimeter`
   --> private_name.ck:12:7
    |
 12 | check perimeter 2 3 == 10
    |       ^^^^^^^^^ not found
-   = help: `private.shapes` declares `perimeter` but doesn't export it; mark it `export` there to use it here
+   = help: `private.shapes` keeps `perimeter` private; mark it `internal` there to use it here
 
 error[E0206]: module `private.shapes` has no export named `perimeter`
   --> private_name.ck:13:9
    |
 13 | check s.perimeter 2 3 == 10
    |         ^^^^^^^^^
-   = help: `private.shapes` declares `perimeter` but doesn't export it; mark it `export` there to use it here
+   = help: `private.shapes` keeps `perimeter` private; mark it `internal` there to use it here
 
 error[E0206]: module `private.shapes` has no export named `Corner`
   --> private_name.ck:15:22
    |
 15 | fn corner -> c : c~s.Corner
    |                      ^^^^^^
-   = help: `private.shapes` declares `Corner` but doesn't export it; mark it `export` there to use it here
+   = help: `private.shapes` keeps `Corner` private; mark it `internal` there to use it here
 
 error[E0206]: module `private.shapes` has no export named `Corner`
   --> private_name.ck:16:7
    |
 16 |     s.Corner 0 0
    |       ^^^^^^
-   = help: `private.shapes` declares `Corner` but doesn't export it; mark it `export` there to use it here
+   = help: `private.shapes` keeps `Corner` private; mark it `internal` there to use it here
 
 error[E0204]: unknown name `Measured`
   --> private_name.ck:19:5
@@ -52,13 +52,13 @@ error[E0206]: module `private.shapes` has no export named `Square`
    |
 24 | check s.Square 2 == s.Square 2
    |         ^^^^^^
-   = help: `private.shapes` declares `Shape` but doesn't export it; mark it `export` there to use its constructor `Square` here
+   = help: `private.shapes` keeps `Shape` private; mark it `internal` there to use its constructor `Square` here
 
 error[E0206]: module `private.shapes` has no export named `Square`
   --> private_name.ck:24:23
    |
 24 | check s.Square 2 == s.Square 2
    |                       ^^^^^^
-   = help: `private.shapes` declares `Shape` but doesn't export it; mark it `export` there to use its constructor `Square` here
+   = help: `private.shapes` keeps `Shape` private; mark it `internal` there to use its constructor `Square` here
 
 private_name.ck: 9 errors, 0 warnings

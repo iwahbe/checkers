@@ -1,0 +1,33 @@
+error[E0450]: cannot prove lemma `whole`
+  --> bag_counterexample.ck:12:13
+   |
+12 |     ensures bag.count 1 b == 0
+   |             ^^^^^^^^^^^^^^^^^^ `bag.count 1 b == 0`
+   = note: counterexample: b = <Bag {1}>
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `inner`
+  --> bag_counterexample.ck:15:13
+   |
+15 |     ensures bag.count 1 h.b == 0
+   |             ^^^^^^^^^^^^^^^^^^^^ `bag.count 1 h.b == 0`
+   = note: counterexample: h = Holder <Bag {1}>
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `several`
+  --> bag_counterexample.ck:18:13
+   |
+18 |     ensures bag.count 2 b + bag.count 1 b <= 3
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `bag.count 2 b + bag.count 1 b <= 3`
+   = note: counterexample: b = <Bag {1, 2, 2, 2}>
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `by_constructor`
+  --> bag_counterexample.ck:25:13
+   |
+25 |     ensures bag.count Green b == 0 or bag.count Red b == 0
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `bag.count Green b == 0 or bag.count Red b == 0`
+   = note: counterexample: b = <Bag {Red, Green}>
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+bag_counterexample.ck: 4 errors, 0 warnings

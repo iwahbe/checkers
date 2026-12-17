@@ -5,9 +5,11 @@ module folded
 # A function called with a known argument is copied for it, and the copy
 # computes with it: `scale 3 x` calls a copy of `scale` that is `by_hand`'s
 # code. Each function is too big to be inlined, and is called with values
-# given through `blackbox`, known only when the program runs.
+# given through `blackbox`, known only when the program runs, from two
+# places, so it stays a function of its own.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.string (debug)
 import std.terminal (Term)
 import std.math
@@ -33,9 +35,14 @@ fn by_hand x -> r : x~Int, r~Int
 fn line n sys : n~Int, sys~System
     terminal.print_line (debug n) sys.term
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    line (under (blackbox 5)) sys
-    line (under_number (blackbox 4000000)) sys
-    line (by_call (blackbox 10)) sys
-    line (by_hand (blackbox 10)) sys
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        line (under (blackbox 5)) sys
+        line (under (blackbox 4000000)) sys
+        line (under_number (blackbox 5)) sys
+        line (under_number (blackbox 4000000)) sys
+        line (by_call (blackbox 10)) sys
+        line (by_call (blackbox (-3))) sys
+        line (by_hand (blackbox 10)) sys
+        line (by_hand (blackbox (-3))) sys
+        pure Success

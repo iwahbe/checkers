@@ -3,9 +3,10 @@
 module resource_instance
 
 import std.files (File)
+import std.io (Io)
 
 class Sink a
-    fn sink x -> u : x~own a, u~Unit
+    fn sink x -> u : x~own a, u~Io Unit
 
 instance Sink File
     fn sink f
@@ -13,21 +14,22 @@ instance Sink File
 
 # Generic code takes a resource only as `own` (#533): so does a class's
 # function that generic code passes it to.
-fn drain x : x~own a, Sink a
+fn drain x -> u : x~own a, Sink a, u~Io Unit
     Sink.sink x
 
-fn closed f : f~File
+fn closed f -> u : f~File, u~Io Unit
     drain f
 
 # A class function must take its parameter as `own` to be given at a
 # resource type.
 class Named a
-    fn name x -> s : x~a, s~String
+    fn name x -> s : x~a, s~Io String
 
 instance Named File
     fn name f
-        close f
-        "file"
+        do
+            close f
+            pure "file"
 
 class Pair a
     fn twice x -> p : x~own a, p~(a, a)
@@ -45,6 +47,7 @@ instance Forget File
         ()
 
 # Close `f`, whatever closing gives.
-fn close f : f~File
-    let _ = files.close f
-    ()
+fn close f -> r : f~File, r~Io Unit
+    do
+        files.close f
+        pure ()

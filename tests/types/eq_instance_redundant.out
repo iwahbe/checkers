@@ -1,0 +1,15 @@
+warning[W025]: `instance Eq` for `Point` is redundant: `Point`'s fields are visible wherever it is, so `Eq` is found from them
+  --> eq_instance_redundant.ck:10:1
+   |
+10 | instance Eq Point
+   | ^^^^^^^^^^^^^^^^^ this instance can go
+   = help: remove the instance
+
+warning[W025]: `instance Eq` for `Shape` is redundant: `Shape`'s fields are visible wherever it is, so `Eq` is found from them
+  --> eq_instance_redundant.ck:16:1
+   |
+16 | instance Eq Shape
+   | ^^^^^^^^^^^^^^^^^ this instance can go
+   = help: remove the instance
+
+eq_instance_redundant.ck: 0 errors, 2 warnings

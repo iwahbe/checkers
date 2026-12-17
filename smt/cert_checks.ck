@@ -12,11 +12,13 @@
 
 module cert_checks
 
-import std.list
+import std.collection.list
 import smtlib (Query)
 import term (Sort, Term, Context, Var, App, Prim, Num, Boolean, Fun, Con, Is, Sel, Eq, Lam)
 import cert (Refutation, Lit, Fact, NotGoal, Structure, Resolve, Refl, Symm, Trans, Cong, Linear, EqLe, EqGe, Split)
-import cert (SelCon, IsCon, Distinct, Inject, Shape, Unfold, IteThen, IteElse, LenNonneg, LenUnit, LenConcat)
+import cert (SelCon, IsCon, Distinct, Inject, Shape, LenNonneg, LenUnit, LenConcat, NthUnit, NthLeft, DivMod, ModNonneg, ModBelow, ModNonnegBy, ModBelowPos, ModBelowNeg,
+             MulNonneg, MulNonpos, MulMixed, MulMixedRev, MulAtLeastRight, MulAtLeastLeft,
+             IteThen, IteElse, Define, Unfold)
 import model (Model, Value, Truth, Element, ArrayElem, Countable, Constructed)
 import solve (Limits, Proved, GaveUp, Incomplete)
 
@@ -24,6 +26,12 @@ fn query src -> q : src~Bytes, q~Option Query
     match smtlib.parse src
         Ok x  -> Some x
         Err _ -> None
+
+# Whether `src` reads as a query.
+fn parses src -> r : src~Bytes, r~Bool
+    match query src
+        Some _ -> True
+        None   -> False
 
 fn context src -> c : src~Bytes, c~Context
     match query src
@@ -49,6 +57,29 @@ let PQ = App (Prim term.And) [P, Q]
 let GOOD = [Fact 0, NotGoal, Structure PQ 2, Resolve [] [0, 2, 1]]
 
 check checks AND GOOD
+# `checks` accepts nothing for a context with a `forall` inside a formula,
+# though the steps are right (`accepted`) and use no such term: in a fact
+# they don't cite, an axiom, a definition's body, under a `let` or a
+# `lambda`, or the goal.
+let ALL_X = b"(forall ((x Int)) (= x x))"
+fn with_fact t -> src : t~Bytes, src~Bytes
+    b"(set-logic ALL)(declare-const p Bool)(declare-const q Bool)(assert (and p q))(assert " ++ t ++ b")(assert (not q))(check-sat)"
+let UNCITED = with_fact (b"(or p " ++ ALL_X ++ b")")
+let UNDER_LET = with_fact (b"(let ((z q)) (or z " ++ ALL_X ++ b"))")
+let UNDER_LAMBDA = with_fact (b"(= (select (lambda ((y Int)) " ++ ALL_X ++ b") 0) p)")
+let IN_AXIOM = with_fact (b"(forall ((y Int)) (or p " ++ ALL_X ++ b"))")
+let IN_DEFINITION = b"(set-logic ALL)(declare-const p Bool)(declare-const q Bool)(define-fun d () Bool " ++ ALL_X
+    ++ b")(assert (and p q))(assert (not q))(check-sat)"
+check accepted UNCITED GOOD and not (checks UNCITED GOOD)
+check accepted UNDER_LET GOOD and not (checks UNDER_LET GOOD)
+check accepted UNDER_LAMBDA GOOD and not (checks UNDER_LAMBDA GOOD)
+check accepted IN_AXIOM GOOD and not (checks IN_AXIOM GOOD)
+check accepted IN_DEFINITION GOOD and not (checks IN_DEFINITION GOOD)
+# In the goal `(or q (forall …))`: `(and p q)` gives `q`, so the goal.
+let IN_GOAL = b"(set-logic ALL)(declare-const p Bool)(declare-const q Bool)(assert (and p q))(assert (not (or q " ++ ALL_X
+    ++ b")))(check-sat)"
+let IN_GOAL_STEPS = [Fact 0, NotGoal, Structure PQ 2, Structure (goal IN_GOAL) 1, Resolve [] [0, 2, 3, 1]]
+check accepted IN_GOAL IN_GOAL_STEPS and not (checks IN_GOAL IN_GOAL_STEPS)
 # The hints out of order: clause 2 has two literals open first.
 check not (checks AND [Fact 0, NotGoal, Structure PQ 2, Resolve [] [2, 0, 1]])
 # A clause number past those added.
@@ -177,7 +208,7 @@ check not (checks UNDER_ITE [Fact 0, NotGoal, Cong (Prim term.Ite) [P_ITE, A, C]
 # nor is the goal false in it.
 check model.holds_all (context UNDER_F) all_one (term.facts (context UNDER_F))
 check not (model.has_value (context UNDER_F) all_one (cert.eq FAC FBC))
-check list.contains (cert.terms (context UNDER_F) (goal UNDER_F) (Refutation UNDER_F_STEPS)) (cert.eq FAC FBC)
+check contains (cert.terms (context UNDER_F) (goal UNDER_F) (Refutation UNDER_F_STEPS)) (cert.eq FAC FBC)
 check not (model.fails (context UNDER_F) all_one (goal UNDER_F))
 
 # A model where the shared argument `c` has no value: the conclusion has
@@ -463,7 +494,7 @@ let NIL_BOOL = App (Con 0 0 [term.Bool]) []
 let P_NIL = App (Con 0 1 [term.Bool]) [App (Fun 1) [], NIL_BOOL]
 let MK_Y = App (Con 1 0 []) [App (Fun 0) []]
 
-check query TWO_SORTS != None
+check parses TWO_SORTS
 check cert.step_clause (context TWO_SORTS) (goal TWO_SORTS) (Distinct NIL INT_NIL) == Some [Lit False (cert.eq NIL INT_NIL)]
 check cert.run (context TWO_SORTS) (goal TWO_SORTS) [] [Distinct NIL INT_NIL] != None
 check cert.step_clause (context TWO_SORTS) (goal TWO_SORTS) (Distinct NIL P_NIL) == Some [Lit False (cert.eq NIL P_NIL)]
@@ -587,7 +618,7 @@ let LEN_BODY_NIL = App (Prim term.Ite) [IS_NIL_NIL, ZERO, App (Prim term.Add) [A
 let LEN_STEPS = [NotGoal, Unfold 0 [NIL], IteThen LEN_BODY_NIL, IsCon NIL 0, Trans LEN_NIL LEN_BODY_NIL ZERO,
                  Resolve [] [0, 1, 3, 2, 4]]
 
-check query LEN != None
+check parses LEN
 check checks LEN LEN_STEPS
 check cert.step_clause (context LEN) (goal LEN) (Unfold 0 [NIL]) == Some [Lit True (cert.eq LEN_NIL LEN_BODY_NIL)]
 check cert.step_clause (context LEN) (goal LEN) (IteThen LEN_BODY_NIL)
@@ -647,7 +678,7 @@ fn len_holds_at t -> r : t~Term, r~Bool
 check term.facts (context LEN) == [] and term.axioms (context LEN) == []
 check list.all (\t -> model.has_value (context LEN) LEN_M t) LEN_TERMS
 check list.all len_holds_at (term.closed_subterms LEN_TERMS)
-check list.contains (term.closed_subterms LEN_TERMS) NIL
+check contains (term.closed_subterms LEN_TERMS) NIL
 check model.holds (context LEN) LEN_M (goal LEN)
 check holds_with LEN LEN_M (Unfold 0 [LET_NIL]) and holds_with LEN LEN_M (IteElse LEN_BODY_NIL)
 # A model where `len` doesn't meet its equation at `nil`: there `Unfold`'s
@@ -673,7 +704,7 @@ fn lambda_refused -> r : r~Bool
         Some a -> cert.step_clause (context LAMBDAS) (goal LAMBDAS) (Unfold 1 [a]) == None
         None   -> False
 
-check query LAMBDAS != None
+check parses LAMBDAS
 check cert.step_clause (context LAMBDAS) (goal LAMBDAS) (Unfold 0 [App (Num 1) []]) == None
 check lambda_refused
 check cert.step_clause (context LAMBDAS) (goal LAMBDAS) (Unfold 1 [App (Fun 0) [App (Num 1) []]]) != None
@@ -695,7 +726,7 @@ fn h_instance -> r : r~Option Term
         Some d -> Some (term.instance_of d.body [App (Num 5) [], App (Num 7) []])
         None   -> None
 
-check query INSTANCES != None
+check parses INSTANCES
 check h_instance == Some (first_side (goal INSTANCES))
 
 # The first of two definitions of one function is the one `Unfold` uses. A
@@ -725,10 +756,18 @@ check checks SEQ [Fact 0, LenConcat [SA, SB], EqGe LEN_AB (model.lengths [SA, SB
                   Linear [yes (op term.Lt LEN_AB (model.len_of SA)), yes (op term.Ge LEN_AB (model.lengths [SA, SB])),
                           yes (op term.Ge (model.len_of SB) (int 0))] [1, 1, 1],
                   Resolve [] [0, 1, 2, 3, 4]]
-# Without `len b >= 0` the lengths could add up: no refutation.
+# Without `LenNonneg`'s `len b >= 0`, the linear combination of the other
+# two literals doesn't cancel: `Linear` is refused, and so the refutation.
 check not (checks SEQ [Fact 0, LenConcat [SA, SB], EqGe LEN_AB (model.lengths [SA, SB]),
                        Linear [yes (op term.Lt LEN_AB (model.len_of SA)), yes (op term.Ge LEN_AB (model.lengths [SA, SB]))] [1, 1],
                        Resolve [] [0, 1, 2, 3]])
+
+# `LenUnit` in a refutation: the fact says a unit's length isn't 1.
+let UNIT_SRC = b"(set-logic ALL)(declare-const x Int)(assert (not (= (seq.len (seq.unit x)) 1)))(assert (not false))(check-sat)"
+let UNIT_EQ = cert.eq (model.len_of (App (Prim term.SeqUnit) [App (Fun 0) []])) (int 1)
+
+check checks UNIT_SRC [Fact 0, Structure (App (Prim term.Not) [UNIT_EQ]) 0, LenUnit (App (Fun 0) []), Resolve [] [0, 1, 2]]
+check not (checks UNIT_SRC [Fact 0, Structure (App (Prim term.Not) [UNIT_EQ]) 0, Resolve [] [0, 1]])
 
 # Each step is accepted at well-sorted terms…
 fn accepted src steps -> r : src~Bytes, steps~List cert.Step, r~Bool
@@ -736,11 +775,14 @@ fn accepted src steps -> r : src~Bytes, steps~List cert.Step, r~Bool
 
 check accepted SEQ [LenNonneg SA, LenNonneg AB]
 check accepted SEQ [LenUnit (int 3), LenUnit SA, LenConcat [SA, SB], LenConcat [SA, SB, SA], LenConcat [AB, SB]]
-# … and refused where its atom has no sort: a length of an `Int`, a
-# concatenation of fewer than
-# two sequences (so `model.lengths` of one term or none is never in an
-# accepted clause), or of sequences of different sorts.
+# … and refused where its atom has no sort: a length of an `Int`, an
+# open term, a concatenation of fewer than two sequences (so
+# `model.lengths` of one term or none is never in an accepted clause), or of
+# sequences of different sorts, or whose first part isn't a sequence.
 check not (accepted SEQ [LenNonneg (int 3)])
+check not (accepted SEQ [LenNonneg (Var 0)])
+check not (accepted SEQ [LenUnit (Var 0)])
+check not (accepted SEQ [LenConcat [int 3, SA]])
 check not (accepted SEQ [LenConcat [SA]])
 check not (accepted SEQ [LenConcat []])
 check not (accepted SEQ [LenConcat [SA, App (Prim term.SeqUnit) [SA]]])
@@ -752,10 +794,313 @@ let SEQ_M = model.without_arrays (\f _ -> if f == 0 then Some (model.Sequence [m
 check holds_with SEQ SEQ_M (LenNonneg SA) and holds_with SEQ SEQ_M (LenNonneg AB)
 check holds_with SEQ SEQ_M (LenUnit (int 3)) and holds_with SEQ SEQ_M (LenUnit SA)
 check holds_with SEQ SEQ_M (LenConcat [SA, SB]) and holds_with SEQ SEQ_M (LenConcat [SA, SB, SA])
+check holds_with SEQ SEQ_M (LenConcat [AB, SB])
 check model.eval (context SEQ) SEQ_M LEN_AB == Ok (model.Integer 3)
 # … and a clause built wrongly, a concatenation's length off by one, is
 # false there.
 check model.fails (context SEQ) SEQ_M (cert.eq LEN_AB (op term.Add (model.lengths [SA, SB]) (int 1)))
+
+# ── Elements of sequences ───────────────────────────────────────────────────
+
+# `NthUnit` in a refutation: the fact says a unit's element 0 isn't its
+# argument.
+let NTH_UNIT_SRC = b"(set-logic ALL)(declare-const x Int)(assert (not (= (seq.nth (seq.unit x) 0) x)))(assert (not false))(check-sat)"
+let NTH_UNIT_EQ = model.nth_unit_atom (App (Fun 0) [])
+
+check checks NTH_UNIT_SRC [Fact 0, Structure (App (Prim term.Not) [NTH_UNIT_EQ]) 0, NthUnit (App (Fun 0) []), Resolve [] [0, 1, 2]]
+check not (checks NTH_UNIT_SRC [Fact 0, Structure (App (Prim term.Not) [NTH_UNIT_EQ]) 0, Resolve [] [0, 1]])
+
+# `NthLeft` in a refutation: `a` the 0th function and `b` the 1st, sequences
+# of `Int`, `i` the 2nd. The facts put `i` inside `a` and say `(a ++ b)`'s
+# element `i` isn't `a`'s.
+let NTH_SRC = b"(set-logic ALL)(declare-const a (Seq Int))(declare-const b (Seq Int))(declare-const i Int)(assert (<= 0 i))(assert (< i (seq.len a)))(assert (not (= (seq.nth (seq.++ a b) i) (seq.nth a i))))(assert (not false))(check-sat)"
+let NA = App (Fun 0) []
+let NB = App (Fun 1) []
+let NI = App (Fun 2) []
+let NTH_EQ = model.nth_left_atom [NA, NB] NA NI
+
+check checks NTH_SRC [Fact 0, Fact 1, Fact 2, Structure (App (Prim term.Not) [NTH_EQ]) 0, NthLeft [NA, NB] NI, Resolve [] [0, 1, 2, 3, 4]]
+# Without it, nothing gives the equality.
+check not (checks NTH_SRC [Fact 0, Fact 1, Fact 2, Structure (App (Prim term.Not) [NTH_EQ]) 0, Resolve [] [0, 1, 2, 3]])
+# At a mismatched term, its clause is about another index, or another
+# first part, and doesn't resolve with the facts.
+check not (checks NTH_SRC [Fact 0, Fact 1, Fact 2, Structure (App (Prim term.Not) [NTH_EQ]) 0, NthLeft [NA, NB] (int 0),
+                           Resolve [] [0, 1, 2, 3, 4]])
+check not (checks NTH_SRC [Fact 0, Fact 1, Fact 2, Structure (App (Prim term.Not) [NTH_EQ]) 0, NthLeft [NB, NA] NI,
+                           Resolve [] [0, 1, 2, 3, 4]])
+
+# With a weaker bound, `i` at most `a`'s length, the clause's own bound
+# `(< i (seq.len a))` is left: the refutation is refused.
+let NTH_PAST_SRC = b"(set-logic ALL)(declare-const a (Seq Int))(declare-const b (Seq Int))(declare-const i Int)(assert (<= 0 i))(assert (<= i (seq.len a)))(assert (not (= (seq.nth (seq.++ a b) i) (seq.nth a i))))(assert (not false))(check-sat)"
+
+check not (checks NTH_PAST_SRC [Fact 0, Fact 1, Fact 2, Structure (App (Prim term.Not) [NTH_EQ]) 0, NthLeft [NA, NB] NI,
+                                Resolve [] [0, 1, 2, 3, 4]])
+
+# Each step is accepted at well-sorted terms…
+check accepted NTH_SRC [NthUnit (int 3), NthUnit NI, NthLeft [NA, NB] NI, NthLeft [NA, NB, NA] NI, NthLeft [NA, NB] (int 1)]
+# … and refused where it has no clause (a concatenation of fewer than two
+# parts) or its atoms no sort: an open term, an index that isn't an
+# integer, a first part that isn't a sequence.
+check not (accepted NTH_SRC [NthLeft [NA] NI])
+check not (accepted NTH_SRC [NthLeft [] NI])
+check not (accepted NTH_SRC [NthUnit (Var 0)])
+check not (accepted NTH_SRC [NthLeft [NA, NB] NA])
+check not (accepted NTH_SRC [NthLeft [int 3, NA] NI])
+# … or parts of different sorts: `a` a sequence of `Int`, `(seq.unit a)`
+# one of sequences.
+check not (accepted NTH_SRC [NthLeft [NA, App (Prim term.SeqUnit) [NA]] NI])
+# An empty part is a part like any other, first or not.
+let EMPTY = App (term.EmptySeq (term.Seq term.Int)) []
+
+check accepted NTH_SRC [NthLeft [EMPTY, NA] NI, NthLeft [NA, EMPTY, NB] NI]
+
+# Elements of other sorts: `p` a `Bool`, `s` and `t` sequences of `Bool`.
+let NTH_BOOL = b"(set-logic ALL)(declare-const p Bool)(declare-const s (Seq Bool))(declare-const t (Seq Bool))(declare-const i Int)(assert (not false))(check-sat)"
+
+check accepted NTH_BOOL [NthUnit (App (Fun 0) []), NthLeft [App (Fun 1) [], App (Fun 2) []] (App (Fun 3) [])]
+
+# In `SEQ_M` (`a` = `[1, 2]`, `b` = `[3]`), each clause holds where its
+# atoms have values…
+check holds_with SEQ SEQ_M (NthUnit (int 3)) and holds_with SEQ SEQ_M (NthUnit SA)
+check holds_with SEQ SEQ_M (NthLeft [SA, SB] (int 0)) and holds_with SEQ SEQ_M (NthLeft [SA, SB] (int 1))
+check holds_with SEQ SEQ_M (NthLeft [SA, SB, SA] (int 0)) and holds_with SEQ SEQ_M (NthLeft [SA, SB, SA] (int 1))
+check holds_with SEQ SEQ_M (NthLeft [SA, EMPTY, SB] (int 1))
+# … past `a`, `(seq.nth a 2)` has none (the model doesn't say), so nothing is
+# claimed there…
+check not (model.has_value (context SEQ) SEQ_M (model.nth_of SA (int 2)))
+check model.eval (context SEQ) SEQ_M (model.nth_of AB (int 1)) == Ok (model.Integer 2)
+# … unless the model says: in `SEQ_OUT`, every element outside a sequence is
+# 0, so the clause has a value at `i` = `len a`, at a negative `i`, and
+# where the first part is empty, and holds there because a bound is false.
+let SEQ_OUT = model.without_arrays (\f _ -> if f == 0 then Some (model.Sequence [model.Integer 1, model.Integer 2]) else Some (model.Sequence [model.Integer 3])) (\_ -> None) (\_ -> None) (\_ _ _ -> Some (model.Integer 0)) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
+
+check model.eval (context SEQ) SEQ_OUT (model.nth_of SA (int 2)) == Ok (model.Integer 0)
+check model.fails (context SEQ) SEQ_OUT (model.nth_left_atom [SA, SB] SA (int 2))
+check holds_with SEQ SEQ_OUT (NthLeft [SA, SB] (int 2)) and holds_with SEQ SEQ_OUT (NthLeft [SA, SB] (model.numeral (-1)))
+check holds_with SEQ SEQ_OUT (NthLeft [EMPTY, SB] (int 0))
+# … and a clause built wrongly, `(a ++ b)`'s element taken as `b`'s, is
+# false there.
+check model.fails (context SEQ) SEQ_M (cert.eq (model.nth_of AB (int 0)) (model.nth_of SB (int 0)))
+
+# ── Division by a numeral ────────────────────────────────────────────────────
+
+# `x` is the 0th function, an `Int`; `s` the 1st, a sequence. The fact
+# says `(mod x 3)` is 3 or more, which no remainder by 3 is.
+let DIV = b"(set-logic ALL)(declare-const x Int)(declare-const s (Seq Int))(assert (>= (mod x 3) 3))(assert (not false))(check-sat)"
+let DX = App (Fun 0) []
+let DS = App (Fun 1) []
+
+# `ModBelow` gives `(<= (mod x 3) 2)`; with the fact, `3 <= 2`.
+check checks DIV [Fact 0, ModBelow DX 3, Linear [yes (op term.Ge (model.mod_of DX 3) (int 3)), yes (model.mod_below_atom DX 3)] [1, 1],
+                  Resolve [] [0, 1, 2]]
+# Without it, the fact alone has no linear contradiction: refused.
+check not (checks DIV [Fact 0, Linear [yes (op term.Ge (model.mod_of DX 3) (int 3))] [1], Resolve [] [0, 1]])
+
+# Each step is accepted at an `Int` term and a nonzero `k`, negative too…
+check accepted DIV [DivMod DX 3, ModNonneg DX 3, ModBelow DX 3]
+check accepted DIV [DivMod DX (-3), ModNonneg DX (-3), ModBelow DX (-3), DivMod (op term.Add DX (int 1)) 7]
+# … and refused at `k` 0 (no clause) and at a term that isn't an `Int`.
+check not (accepted DIV [DivMod DX 0]) and not (accepted DIV [ModNonneg DX 0]) and not (accepted DIV [ModBelow DX 0])
+check not (accepted DIV [DivMod DS 3]) and not (accepted DIV [ModNonneg DS 3]) and not (accepted DIV [ModBelow DS 3])
+# … and at an open term: `Var 0` is no closed `Int`.
+check not (accepted DIV [DivMod (Var 0) 3]) and not (accepted DIV [ModNonneg (Var 0) 3]) and not (accepted DIV [ModBelow (Var 0) 3])
+
+# `k` is written as `(- 3)` where it is negative, as the query writes it,
+# and the bound is `|k| - 1`.
+check model.numeral (-3) == App (Prim term.Neg) [int 3] and model.numeral 3 == int 3
+check model.mod_below_atom DX (-3) == op term.Le (model.mod_of DX (-3)) (int 2)
+
+# In a model with `x` = -7, each step's clause holds, by 3 and by -3
+# (Euclidean: -7 = 3 * -3 + 2 = -3 * 3 + 2)…
+let DIV_M = model.without_arrays (\f _ -> if f == 0 then Some (model.Integer (-7)) else Some (model.Sequence [])) (\_ -> None) (\_ -> None) (\_ _ _ -> None) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
+
+check holds_with DIV DIV_M (DivMod DX 3) and holds_with DIV DIV_M (ModNonneg DX 3) and holds_with DIV DIV_M (ModBelow DX 3)
+check holds_with DIV DIV_M (DivMod DX (-3)) and holds_with DIV DIV_M (ModNonneg DX (-3)) and holds_with DIV DIV_M (ModBelow DX (-3))
+check model.eval (context DIV) DIV_M (model.div_of DX 3) == Ok (model.Integer (-3))
+check model.eval (context DIV) DIV_M (model.mod_of DX (-3)) == Ok (model.Integer 2)
+# … and a clause built wrongly, the bound one too small, is false there.
+check model.fails (context DIV) DIV_M (op term.Le (model.mod_of DX 3) (int 1))
+
+# ── Division by a term ───────────────────────────────────────────────────────
+
+# `x` and `y` are the 0th and 1st functions, `Int`s; `s` the 2nd, a
+# sequence. The facts say `y` is positive and `(mod x y)` at least `y`,
+# which no remainder by a positive `y` is.
+let BY = b"(set-logic ALL)(declare-const x Int)(declare-const y Int)(declare-const s (Seq Int))(assert (> y 0))(assert (>= (mod x y) y))(assert (not false))(check-sat)"
+let BX = App (Fun 0) []
+let BY_Y = App (Fun 1) []
+let BS = App (Fun 2) []
+let BMOD = model.mod_by BX BY_Y
+
+check cert.step_clause (context BY) (goal BY) (ModNonnegBy BX BY_Y)
+      == Some [yes (cert.eq BY_Y (int 0)), yes (op term.Ge BMOD (int 0))]
+check cert.step_clause (context BY) (goal BY) (ModBelowPos BX BY_Y) == Some [yes (op term.Le BY_Y (int 0)), yes (op term.Lt BMOD BY_Y)]
+check cert.step_clause (context BY) (goal BY) (ModBelowNeg BX BY_Y)
+      == Some [yes (op term.Ge BY_Y (int 0)), yes (op term.Lt BMOD (App (Prim term.Neg) [BY_Y]))]
+
+# Each step is accepted at `Int` terms, `k` a numeral too (its clause is
+# true, if of no use)…
+check accepted BY [ModNonnegBy BX BY_Y, ModBelowPos BX BY_Y, ModBelowNeg BX BY_Y]
+check accepted BY [ModNonnegBy (op term.Add BX (int 1)) (op term.Sub BY_Y BX), ModBelowPos BX (int 0), ModBelowNeg BX (int 3)]
+# … and refused at a term that isn't an `Int`, and at an open one.
+check not (accepted BY [ModNonnegBy BS BY_Y]) and not (accepted BY [ModBelowPos BX BS]) and not (accepted BY [ModBelowNeg BS BS])
+check not (accepted BY [ModNonnegBy (Var 0) BY_Y]) and not (accepted BY [ModBelowPos BX (Var 0)])
+
+# In a model with `x` = -7, each step's clause holds at `y` = 3, -3 and
+# 0, where the model gives `(mod -7 0)` as -5 (a remainder by 0 is any
+# integer): there the first atom of each clause is the one that holds…
+fn by_model y -> m : y~Int, m~Model
+    let funs = \f _ -> if f == 0 then Some (model.Integer (-7)) else if f == 1 then Some (model.Integer y) else Some (model.Sequence [])
+    model.without_arrays funs (\_ -> None) (\_ -> Some (-5)) (\_ _ _ -> None) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
+
+check holds_with BY (by_model 3) (ModNonnegBy BX BY_Y) and holds_with BY (by_model 3) (ModBelowPos BX BY_Y)
+      and holds_with BY (by_model 3) (ModBelowNeg BX BY_Y)
+check holds_with BY (by_model (-3)) (ModNonnegBy BX BY_Y) and holds_with BY (by_model (-3)) (ModBelowPos BX BY_Y)
+      and holds_with BY (by_model (-3)) (ModBelowNeg BX BY_Y)
+check holds_with BY (by_model 0) (ModNonnegBy BX BY_Y) and holds_with BY (by_model 0) (ModBelowPos BX BY_Y)
+      and holds_with BY (by_model 0) (ModBelowNeg BX BY_Y)
+check model.eval (context BY) (by_model 0) BMOD == Ok (model.Integer (-5))
+check model.eval (context BY) (by_model (-3)) BMOD == Ok (model.Integer 2)
+# … and a clause without its first atom, the bound alone, is false at 0.
+check model.fails (context BY) (by_model 0) (op term.Ge BMOD (int 0))
+
+# `ModBelowPos` and the facts refute the query: `y > 0`, so `(mod x y) < y`,
+# against `(mod x y) >= y`.
+let Y_POS = op term.Gt BY_Y (int 0)
+let NOT_BELOW = op term.Ge BMOD BY_Y
+
+check checks BY [Fact 0, Fact 1, ModBelowPos BX BY_Y, Linear [yes NOT_BELOW, yes (op term.Lt BMOD BY_Y)] [1, 1],
+                 Linear [yes Y_POS, yes (op term.Le BY_Y (int 0))] [1, 1], Resolve [] [0, 1, 4, 2, 3]]
+# Without it, the facts have no linear contradiction: refused.
+check not (checks BY [Fact 0, Fact 1, Linear [yes Y_POS, yes NOT_BELOW] [1, 1], Resolve [] [0, 1, 2]])
+
+# ── Products of two terms ────────────────────────────────────────────────────
+
+# `x` and `y` are the 0th and 1st functions, `Int`s; `s` the 2nd, a
+# sequence. The facts say `x` is at least 1, `y` positive, and `(* x y)`
+# below `y`, which no such product is.
+let MUL = b"(set-logic ALL)(declare-const x Int)(declare-const y Int)(declare-const s (Seq Int))(assert (>= x 1))(assert (> y 0))(assert (< (* x y) y))(assert (not false))(check-sat)"
+let MX = App (Fun 0) []
+let MY = App (Fun 1) []
+let MS = App (Fun 2) []
+let MP = model.mul_of MX MY
+let ALL_MUL = [MulNonneg MX MY, MulNonpos MX MY, MulMixed MX MY, MulMixedRev MX MY, MulAtLeastRight MX MY, MulAtLeastLeft MX MY]
+
+check cert.step_clause (context MUL) (goal MUL) (MulNonneg MX MY)
+      == Some [yes (op term.Lt MX (int 0)), yes (op term.Lt MY (int 0)), yes (op term.Ge MP (int 0))]
+check cert.step_clause (context MUL) (goal MUL) (MulAtLeastRight MX MY)
+      == Some [yes (op term.Lt MX (int 1)), yes (op term.Lt MY (int 0)), yes (op term.Ge MP MY)]
+check cert.step_clause (context MUL) (goal MUL) (MulAtLeastLeft MX MY)
+      == Some [yes (op term.Lt MY (int 1)), yes (op term.Lt MX (int 0)), yes (op term.Ge MP MX)]
+
+# Each step is accepted at `Int` terms, numerals too…
+check accepted MUL ALL_MUL
+check accepted MUL [MulNonneg (op term.Add MX (int 1)) MY, MulMixed (int 3) MY, MulAtLeastLeft MX MX]
+# … and refused at a term that isn't an `Int`, and at an open one.
+check not (accepted MUL [MulNonneg MS MY]) and not (accepted MUL [MulAtLeastRight MX MS])
+check not (accepted MUL [MulMixed (Var 0) MY]) and not (accepted MUL [MulAtLeastLeft MX (Var 0)])
+
+# In models with `x` and `y` of each sign, every step's clause holds…
+fn mul_model vx vy -> m : vx~Int, vy~Int, m~Model
+    let funs = \f _ -> if f == 0 then Some (model.Integer vx) else if f == 1 then Some (model.Integer vy) else Some (model.Sequence [])
+    model.without_arrays funs (\_ -> None) (\_ -> None) (\_ _ _ -> None) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
+
+fn all_hold vx vy steps -> r : vx~Int, vy~Int, steps~List cert.Step, r~Bool
+    match steps
+        []        -> True
+        s :: rest -> holds_with MUL (mul_model vx vy) s and all_hold vx vy rest
+
+check all_hold 3 4 ALL_MUL and all_hold (-3) 4 ALL_MUL and all_hold 3 (-4) ALL_MUL and all_hold (-3) (-4) ALL_MUL
+check all_hold 0 (-4) ALL_MUL and all_hold 1 0 ALL_MUL and all_hold 1 5 ALL_MUL and all_hold 0 0 ALL_MUL
+check model.eval (context MUL) (mul_model (-3) 4) MP == Ok (model.Integer (-12))
+# … and a clause without its first two atoms is false where they hold:
+# at `x` = -3, `y` = 4 the product isn't at least 0.
+check model.fails (context MUL) (mul_model (-3) 4) (op term.Ge MP (int 0))
+
+# `MulAtLeastRight` and the facts refute the query: `x >= 1` and `y > 0`,
+# so `(* x y) >= y`, against `(* x y) < y`.
+let X_AT_LEAST = op term.Ge MX (int 1)
+let Y_POS_M = op term.Gt MY (int 0)
+let BELOW_Y = op term.Lt MP MY
+
+check checks MUL [Fact 0, Fact 1, Fact 2, MulAtLeastRight MX MY, Linear [yes X_AT_LEAST, yes (op term.Lt MX (int 1))] [1, 1],
+                  Linear [yes Y_POS_M, yes (op term.Lt MY (int 0))] [1, 1], Linear [yes BELOW_Y, yes (op term.Ge MP MY)] [1, 1],
+                  Resolve [] [0, 1, 2, 4, 5, 3, 6]]
+# Without it, the facts have no linear contradiction: refused.
+check not (checks MUL [Fact 0, Fact 1, Fact 2, Linear [yes X_AT_LEAST, yes Y_POS_M, yes BELOW_Y] [1, 1, 1], Resolve [] [0, 1, 2, 3]])
+
+# ── Constants' definitions ───────────────────────────────────────────────────
+
+# `n` is the 0th function; `d`, defined as `(+ n 1)`, the 1st, as `ckc`
+# names a `let`'s value; `s`, defined with a parameter, the 2nd; `r`,
+# defined recursively, the 3rd. The goal is `(> d n)`.
+let DEF = b"(set-logic ALL)(declare-const n Int)(define-fun d () Int (+ n 1))(define-fun s ((x Int)) Int (+ x 1))(define-fun-rec r () Int (+ r 1))(assert (not (> d n)))(check-sat)"
+let DN = App (Fun 0) []
+let DD = App (Fun 1) []
+let D_IS = cert.eq DD (op term.Add DN (int 1))
+
+check parses DEF
+# `Define`'s clause is the equation, from the definition alone…
+check cert.step_clause (context DEF) (goal DEF) (Define 1) == Some [yes D_IS]
+check accepted DEF [Define 1]
+# … and there is none for a function that is declared, defined with
+# parameters, defined recursively, or past the last.
+check cert.step_clause (context DEF) (goal DEF) (Define 0) == None and cert.step_clause (context DEF) (goal DEF) (Define 2) == None
+check cert.step_clause (context DEF) (goal DEF) (Define 3) == None and cert.step_clause (context DEF) (goal DEF) (Define 4) == None
+
+# The clause holds in a model where `d` is `n + 1`, as in every model of
+# the definition, and not in one where `d` is something else: the step
+# rests on `checks_sound`'s `definitions`.
+fn def_model d -> m : d~Int, m~Model
+    model.without_arrays (\f _ -> if f == 0 then Some (model.Integer 4) else Some (model.Integer d)) (\_ -> None) (\_ -> None) (\_ _ _ -> None) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
+
+check holds_with DEF (def_model 5) (Define 1)
+check not (holds_with DEF (def_model 7) (Define 1))
+
+# The search refutes the query with it.
+check solve.verdict (solve.solve (solve.prepare (context DEF)) (goal DEF) (Limits 100000)).answer == Proved
+
+# ── `ite` terms ──────────────────────────────────────────────────────────────
+
+# `x` is the 0th function, an `Int`; `s` the 1st, a sequence. The fact
+# says `(ite (<= x 0) 0 x)` is negative, which it is at no `x`.
+let ITE = b"(set-logic ALL)(declare-const x Int)(declare-const s (Seq Int))(assert (< (ite (<= x 0) 0 x) 0))(assert (not false))(check-sat)"
+let IX = App (Fun 0) []
+let IS = App (Fun 1) []
+let NONPOS = op term.Le IX (int 0)
+let CLAMP = model.ite_of NONPOS (int 0) IX
+
+# The steps' clauses, from the term alone.
+check cert.step_clause (context ITE) (goal ITE) (IteThen CLAMP) == Some [Lit False NONPOS, yes (cert.eq CLAMP (int 0))]
+check cert.step_clause (context ITE) (goal ITE) (IteElse CLAMP) == Some [yes NONPOS, yes (cert.eq CLAMP IX)]
+
+# Accepted at an `Int` `ite` and at one of sequences…
+check accepted ITE [IteThen CLAMP, IteElse CLAMP]
+check accepted ITE [IteThen (model.ite_of NONPOS IS (App (Prim term.SeqUnit) [IX])), IteElse (model.ite_of NONPOS IS IS)]
+# … and refused at a term that isn't an `ite` (no clause), at an open
+# one, at one whose condition isn't a `Bool`, and at one whose branches
+# differ in sort.
+check not (accepted ITE [IteThen IX]) and not (accepted ITE [IteElse IX])
+check not (accepted ITE [IteThen (App (Prim term.Ite) [NONPOS, IX])]) and not (accepted ITE [IteElse (App (Prim term.Ite) [NONPOS, IX, IX, IX])])
+check not (accepted ITE [IteThen (model.ite_of (Var 0) (int 0) IX)]) and not (accepted ITE [IteElse (model.ite_of NONPOS (Var 0) IX)])
+check not (accepted ITE [IteThen (model.ite_of IX (int 0) IX)]) and not (accepted ITE [IteElse (model.ite_of IX (int 0) IX)])
+check not (accepted ITE [IteThen (model.ite_of NONPOS IS IX)]) and not (accepted ITE [IteElse (model.ite_of NONPOS IS IX)])
+# A `Bool` `ite` is accepted: the clause is sound at any sort (the search
+# makes none there; `term.structure` has it).
+check accepted ITE [IteThen (model.ite_of NONPOS NONPOS (op term.Ge IX (int 0))), IteElse (model.ite_of NONPOS NONPOS NONPOS)]
+
+# In a model with `x` = -7, each clause holds and the term is 0…
+let ITE_M = model.without_arrays (\f _ -> if f == 0 then Some (model.Integer (-7)) else Some (model.Sequence [])) (\_ -> None) (\_ -> None) (\_ _ _ -> None) (\_ _ _ _ _ -> None) (\_ _ -> Countable) 10
+
+check holds_with ITE ITE_M (IteThen CLAMP) and holds_with ITE ITE_M (IteElse CLAMP)
+check model.eval (context ITE) ITE_M CLAMP == Ok (model.Integer 0)
+# … and a clause built wrongly, the condition with the other branch, is
+# false there. (`cert` can't be handed such a clause: it makes the clause
+# from `t` itself, so there is no refusal of one to test.)
+check not (cert.clause_holds (context ITE) ITE_M [Lit False NONPOS, yes (cert.eq CLAMP IX)])
+
+# The search refutes the fact with them: no `x` makes the term negative.
+check solve.verdict (solve.solve (solve.prepare (context ITE)) (goal ITE) (Limits 100000)).answer == Proved
 
 # ── The `Invalid` theorem, from outside ─────────────────────────────────────
 # `smt.cert`'s theorems about a refuted query, used as a module that imports
@@ -776,7 +1121,7 @@ check model.refutes (context PLAIN) (goal PLAIN) SILENT
 # the goal is false in the completed model.
 lemma plain_invalid fuel_of : fuel_of~(Nat -> List Value -> Nat),
                               refuted: model.refutes (context PLAIN) (goal PLAIN) SILENT,
-                              terminates: (forall n d vs : n~Nat, d~term.Def, vs~List Value, list.contains (term.defs (context PLAIN)) (n, d),
+                              terminates: (forall n d vs : n~Nat, d~term.Def, vs~List Value, contains (term.defs (context PLAIN)) (n, d),
                                            model.values_of_sorts (context PLAIN) (model.completed_base (context PLAIN) SILENT) (term.var_sorts d.params) vs,
                                            model.unfolds_within (context PLAIN) SILENT n vs (fuel_of n vs))
     ensures model.holds_all (context PLAIN) (model.completed (context PLAIN) SILENT fuel_of) (term.facts (context PLAIN))
@@ -792,7 +1137,7 @@ lemma and_premises m fuel_of : m~Model, fuel_of~(Nat -> List Value -> Nat),
                                checked: cert.checks (context AND) (goal AND) (Refutation GOOD),
                                no_defs: term.defs (context AND) == [],
                                model.refutes (context AND) (goal AND) m,
-                               buildable: (forall t : t~Term, list.contains (cert.terms (context AND) (goal AND) (Refutation GOOD)) t,
+                               buildable: (forall t : t~Term, contains (cert.terms (context AND) (goal AND) (Refutation GOOD)) t,
                                            model.buildable (context AND) m t)
     ensures model.holds (context AND) (model.completed (context AND) m fuel_of) (goal AND)
     proof
@@ -809,7 +1154,7 @@ lemma and_premises m fuel_of : m~Model, fuel_of~(Nat -> List Value -> Nat),
 lemma and_never_refuted m : m~Model,
                             checked: cert.checks (context AND) (goal AND) (Refutation GOOD),
                             no_defs: term.defs (context AND) == [],
-                            buildable: (forall t : t~Term, list.contains (cert.terms (context AND) (goal AND) (Refutation GOOD)) t,
+                            buildable: (forall t : t~Term, contains (cert.terms (context AND) (goal AND) (Refutation GOOD)) t,
                                         model.buildable (context AND) m t)
     ensures not (model.refutes (context AND) (goal AND) m)
     proof

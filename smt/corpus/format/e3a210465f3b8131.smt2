@@ -1,0 +1,13 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-datatypes ((|#std.collection.list.List| 1)) ((par (|#T0|) ((|#std.collection.list.Nil|) (|#std.collection.list.Cons| (|#std.collection.list.Cons.0| |#T0|) (|#std.collection.list.Cons.1| (|#std.collection.list.List| |#T0|)))))))
+(declare-const |#text#0| (|#std.collection.list.List| Int))
+(assert true)
+(assert (=> (|is-#std.collection.list.Cons| |#text#0|) (and (>= (|#std.collection.list.Cons.0| |#text#0|) 0) (< (|#std.collection.list.Cons.0| |#text#0|) 1114112) (ite (not (< (|#std.collection.list.Cons.0| |#text#0|) 55296)) (<= 57344 (|#std.collection.list.Cons.0| |#text#0|)) true))))
+(assert (= |#text#0| (as |#std.collection.list.Nil| (|#std.collection.list.List| Int))))
+(assert (not false))
+(check-sat)
+(get-value (|#text#0|))
+;; reachable?

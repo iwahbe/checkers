@@ -2,7 +2,7 @@
 # for each instance, used at a type parameter, and the errors.
 module functor
 
-import std.array
+import std.collection.array
 
 record Box a
     item~a

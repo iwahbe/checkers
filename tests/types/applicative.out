@@ -1,0 +1,9 @@
+error[E0450]: cannot prove lemma `wrong`
+  --> applicative.ck:38:13
+   |
+38 |     ensures traverse positive (0 :: xs) == Some xs
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `traverse positive (0 :: xs) == Some xs`
+   = note: counterexample: xs = []
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+applicative.ck: 1 error, 0 warnings

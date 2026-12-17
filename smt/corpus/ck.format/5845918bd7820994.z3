@@ -1,0 +1,3 @@
+;; work 340
+sat
+((|#t#1| (|#ck.syntax.Tok| |#ck.syntax.Upper| (seq.unit 2) 0 7719 false)))

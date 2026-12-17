@@ -8,7 +8,7 @@
 
 module model_checks
 
-import std.list
+import std.collection.list
 import smtlib (Query)
 import term (Sort, Int, Bool, Seq, Arr, Unin, Data, Param, Context, Term, Var, App, Prim, Con, Num, Boolean, And, Axiom, Def, Recursive, ConstArr, Select, Div, SeqNth, Sel)
 import model (Value, Truth, Integer, Sequence, Constructed, Element, ArrayElem, Model, Domain, UpTo, Countable, Unsized, Form)
@@ -37,12 +37,12 @@ fn goal src -> t : src~Bytes, t~Term
         None   -> App (Boolean False) []
 
 fn fact src k -> t : src~Bytes, k~Nat, t~Term
-    match list.head (list.drop k (facts src))
+    match term.element k (facts src)
         Some x -> x
         None   -> App (Boolean False) []
 
 fn axiom src k -> a : src~Bytes, k~Nat, a~Axiom
-    match list.head (list.drop k (term.axioms (context src)))
+    match term.element k (term.axioms (context src))
         Some x -> x
         None   -> Axiom [] (App (Boolean False) []) [] 0
 
@@ -123,6 +123,16 @@ check model.eval (context X) X_IS_3 (App (Prim term.Mul) [XT, XT]) == Ok (Intege
 check model.eval (context X) X_IS_3 (App (Prim term.Le) [XT, App (Num 3) []]) == Ok (Truth True)
 check model.eval (context X) X_IS_3 (App (Prim term.Gt) [XT, App (Num 3) []]) == Ok (Truth False)
 check model.eval (context X) X_IS_3 (App (Prim term.Ge) [XT, App (Num 4) []]) == Ok (Truth False)
+# `abs` at a negative, zero and a positive integer.
+check model.eval (context X) X_IS_3 (App (Prim term.Abs) [App (Prim term.Neg) [XT]]) == Ok (Integer 3)
+check model.eval (context X) X_IS_3 (App (Prim term.Abs) [App (Num 0) []]) == Ok (Integer 0)
+check model.eval (context X) X_IS_3 (App (Prim term.Abs) [XT]) == Ok (Integer 3)
+# A `forall` inside a formula has no value; `or` with a true part holds
+# without it, as Kleene's connectives do.
+let ALL_Y = term.All [(b"y", term.Int)] (App (Prim term.Ge) [Var 0, XT]) []
+check model.eval (context X) X_IS_3 ALL_Y == Err model.Quantified
+check model.eval (context X) X_IS_3 (App (Prim term.Or) [App (Boolean True) [], ALL_Y]) == Ok (Truth True)
+check model.eval (context X) X_IS_3 (App (Prim term.And) [App (Boolean True) [], ALL_Y]) == Err model.Quantified
 # `(+ true 1)` isn't a term of any sort: it has no value, so `int_meaning`
 # says nothing of it.
 check model.eval (context X) X_IS_3 (App (Prim term.Add) [App (Boolean True) [], App (Num 1) []]) == Err IllSorted
@@ -271,7 +281,7 @@ check model.eval_unfolding (marked G) (fuel 20) (fact G 0) == Ok (Truth True)
 check model.eval_unfolding (marked G) (fuel 2) (fact G 1) == Ok (Truth True)
 
 fn def_at src k -> d : src~Bytes, k~Nat, d~(Nat, Def)
-    match list.head (list.drop k (term.defs (context src)))
+    match term.element k (term.defs (context src))
         Some x -> x
         None   -> (0, Def b"" [] Int (App (Num 0) []) False Recursive)
 
@@ -429,10 +439,10 @@ lemma premises_refuel c m n r s a b i j x env senv xs body : c~Context, m~Model,
         have model.has_value_fuel c m n body
 
 # ── In a total model every term has a value, from another module ───────────
-# As a theorem would use it: a closed term has a value; a `Bool` one holds
-# or fails; its sort is one of the context's.
+# As a theorem would use it: a closed term without a `forall` inside has a
+# value; a `Bool` one holds or fails; its sort is one of the context's.
 
-lemma defined c m t s : c~Context, m~Model, t~Term, s~Sort, term.sort_of (term.signature c) [] t == Ok s,
+lemma defined c m t s : c~Context, m~Model, t~Term, s~Sort, term.sort_of (term.signature c) [] t == Ok s, term.quantifier_free t,
                         total: forall r : r~model.Read, model.gives c m r,
                         arrays_total: forall s2 a2 b2 i2 j2 x2 vs2 ss2 xs2 body2 : s2~Sort, a2~Nat, b2~Nat, i2~Value, j2~Value,
                         x2~Value, vs2~List Value, ss2~List Sort,
@@ -442,7 +452,7 @@ lemma defined c m t s : c~Context, m~Model, t~Term, s~Sort, term.sort_of (term.s
     proof
         have model.total_has_value c m t s
 
-lemma decided c m t : c~Context, m~Model, t~Term, term.sort_of (term.signature c) [] t == Ok Bool,
+lemma decided c m t : c~Context, m~Model, t~Term, term.sort_of (term.signature c) [] t == Ok Bool, term.quantifier_free t,
                       total: forall r : r~model.Read, model.gives c m r,
                       arrays_total: forall s2 a2 b2 i2 j2 x2 vs2 ss2 xs2 body2 : s2~Sort, a2~Nat, b2~Nat, i2~Value, j2~Value,
                       x2~Value, vs2~List Value, ss2~List Sort,
@@ -461,7 +471,7 @@ lemma boolean_of_sort c t : c~Context, t~Term, term.sort_of (term.signature c) [
 lemma sort_of_boolean c t : c~Context, t~Term, model.boolean c t
     ensures term.sort_of (term.signature c) [] t == Ok Bool
 
-lemma boolean_defined c m t : c~Context, m~Model, t~Term, model.boolean c t,
+lemma boolean_defined c m t : c~Context, m~Model, t~Term, model.boolean c t, term.quantifier_free t,
                               total: forall r : r~model.Read, model.gives c m r,
                               arrays_total: forall s2 a2 b2 i2 j2 x2 vs2 ss2 xs2 body2 : s2~Sort, a2~Nat, b2~Nat, i2~Value,
                               j2~Value, x2~Value, vs2~List Value,
@@ -483,7 +493,7 @@ lemma well_sorted c t s : c~Context, t~Term, s~Sort, term.sort_of (term.signatur
 check term.axiom_ok (context F) f_axiom
 
 # From another module, as a theorem asks it of every definition.
-lemma equations_sorted c n d : c~Context, n~Nat, d~Def, list.contains (term.defs c) (n, d)
+lemma equations_sorted c n d : c~Context, n~Nat, d~Def, contains (term.defs c) (n, d)
     ensures term.axiom_ok c (model.definition_axiom n d)
     proof
         have model.definitions_ok c n d
@@ -1028,7 +1038,7 @@ lemma constructed c m t d args v : c~Context, m~Model, t~Term, d~Nat, args~List 
     ensures match v
         Constructed k fs ->
             match term.ctor (term.signature c) d k
-                Some con -> list.length fs == list.length con.fields
+                Some con -> len fs == len con.fields
                 None     -> False
         _                -> False
     proof
@@ -1038,10 +1048,10 @@ lemma constructed c m t d args v : c~Context, m~Model, t~Term, d~Nat, args~List 
 # field: `con_meaning` and `evals_nth`, as `smt.cert`'s `SelCon` uses them.
 lemma field_value c m d k args xs w j x : c~Context, m~Model, d~Nat, k~Nat, args~List Sort, xs~List Term, w~Value, j~Nat,
                                           x~Term, model.eval c m (App (Con d k args) xs) == Ok w,
-                                          list.head (list.drop j xs) == Some x
+                                          term.element j xs == Some x
     ensures match w
         Constructed _ vs ->
-            match list.head (list.drop j vs)
+            match term.element j vs
                 Some v -> model.eval c m x == Ok v
                 None   -> False
         _                -> False
@@ -1378,7 +1388,7 @@ lemma no_def_completed n d vs r : n~Nat, d~Def, vs~List Value, r~model.Read, ter
     ensures model.gives no_def_c (model.completed no_def_c X_IS_1 fuel_one) r
             and model.has_value no_def_c (model.completed no_def_c X_IS_1 fuel_one) (fact NO_DEF 0)
             and model.holds no_def_c (model.completed no_def_c X_IS_1 fuel_one) (fact NO_DEF 0)
-            and (list.contains (term.defs no_def_c) (n, d)
+            and (contains (term.defs no_def_c) (n, d)
                  implies model.holds_at no_def_c (model.completed no_def_c X_IS_1 fuel_one) (model.definition_axiom n d) vs)
     proof
         have model.completed_total no_def_c X_IS_1 fuel_one r
@@ -1407,8 +1417,8 @@ check model.buildable one_c NOTHING (fact ONE_DEF 0)
 check term.sort_of (term.signature one_c) [] (fact ONE_DEF 0) == Ok Bool
 check model.eval_unfolding one_c (model.normal_arrays (term.signature one_c) NOTHING) (fact ONE_DEF 0) == Ok (Truth True)
 
-lemma one_completed n d vs r : n~Nat, d~Def, vs~List Value, r~model.Read, list.contains (term.defs one_c) (n, d),
-                               terminates: (forall n2 d2 vs2 : n2~Nat, d2~Def, vs2~List Value, list.contains (term.defs one_c) (n2, d2),
+lemma one_completed n d vs r : n~Nat, d~Def, vs~List Value, r~model.Read, contains (term.defs one_c) (n, d),
+                               terminates: (forall n2 d2 vs2 : n2~Nat, d2~Def, vs2~List Value, contains (term.defs one_c) (n2, d2),
                                             model.values_of_sorts one_c (model.completed_base one_c NOTHING) (term.var_sorts d2.params) vs2,
                                             model.unfolds_within one_c NOTHING n2 vs2 (fuel_one n2 vs2)),
                                model.refutes one_c (goal ONE_DEF) NOTHING, model.buildable one_c NOTHING (fact ONE_DEF 0),

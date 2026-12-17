@@ -71,7 +71,7 @@ A `match` covers the values that can reach it: here the precondition rules out `
 ```checkers
 module sort
 
-import std.list (sorted, perm)
+import std.collection.list (sorted, perm)
 
 # The first element, or `d` for an empty list.
 fn first_or d xs -> r : d~Int, xs~List Int, r~Int
@@ -106,7 +106,7 @@ An insertion sort whose result is proven sorted and a permutation of its input. 
 ```checkers
 module sorting
 
-import std.list (sorted)
+import std.collection.list (sorted)
 import sort (sort)
 
 export lemma sort_twice xs : xs~List Int
@@ -120,7 +120,7 @@ export lemma sort_twice xs : xs~List Int
 ```checkers
 module versions
 
-import std.list (sort, sort_by)
+import std.collection.list (sort, sort_by)
 
 record Version
     major~Nat
@@ -149,28 +149,31 @@ check larger "fig" "apple" == "fig"
 check sort_by (\x y -> x >= y) [2, 3, 1] == [3, 2, 1]
 ```
 
-A class lists functions and lemmas; an instance gives the functions for one type and proves the lemmas (or Z3 does). A function generic over the class (`Ord a`) gets them where it is called, for the caller's type. The prelude's `Ord` has instances for numbers, `Bool`, `String`, `List` and `Option`; `std.list` sorts by it (`sort`), by a key (`sort_as`), or by a comparison (`sort_by`), each proved to give a sorted permutation.
+A class lists functions and lemmas; an instance gives the functions for one type and proves the lemmas (or Z3 does). A function generic over the class (`Ord a`) gets them where it is called, for the caller's type. The prelude's `Ord` has instances for numbers, `Bool`, `String`, `List` and `Option`; `std.collection.list` sorts by it (`sort`), by a key (`sort_as`), or by a comparison (`sort_by`), each proved to give a sorted permutation.
 
 ## What a proof rests on
 
 A program that checks is proved by Z3 and by computing at compile time, from two kinds of fact taken without a proof: the standard library's axioms (lemmas whose proof is `__builtin`, facts about functions implemented in the runtime, trusted like that code) and `admit`s. An `admit` is an unproven assumption, allowed while developing; `checkers build --release` refuses a program that relies on one.
 
-## Effects are capabilities
+## Effects are actions
 
 ```checkers
 module hello
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 
-# `main` gets the program's arguments and its authority, `System`. Printing
-# needs `Term`, part of it: a function without it can't print.
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    terminal.print_line "hello" sys.term
-    Success
+# `main` gets the program's arguments and its authority, `System`, and
+# gives the action the program runs. Printing needs `Term`, part of it: a
+# function without it can't print.
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        terminal.print_line "hello" sys.term
+        pure Success
 ```
 
-Every function is a mathematical function: the same arguments give the same result. Effects go through capabilities passed as arguments: `Term` for the terminal, `Fs` for files, `Proc` for other programs, `Env` for the environment. An open `File` or a child process is a resource: it must be used exactly once, so a file that is never closed is a compile error.
+Every function is a mathematical function: the same arguments give the same result. So a call does nothing: `terminal.print_line "hello" term` is an action, an `Io Unit`, and only the runtime runs one. A `do` block joins actions into one that runs them in order; `line <- terminal.read_line term` runs an action and names what it gives. Building an action needs a capability passed as an argument: `Term` for the terminal, `Fs` for files, `Proc` for other programs, `Env` for the environment. An open `File` or a child process is a resource: it must be used exactly once, so a file that is never closed is a compile error.
 
 ## Concurrency: cowns and behaviours
 
@@ -178,6 +181,7 @@ Every function is a mathematical function: the same arguments give the same resu
 module counter
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.cown (Cown)
 import std.future (Future)
 import std.string (format)
@@ -185,27 +189,27 @@ import std.terminal
 
 # A cown owns a value. Behaviours (`when`) that name it run one at a time,
 # in the order they were scheduled, and hand back its new value.
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term, sched } = sys
-    let hits = cown.new 0 sched
-    when n = hits using sched
-        n + 1
-    when n = hits using sched
-        terminal.print_line format"hits: {n}" term
-        n
-    let a = future.fork sched $ \_ ->
-        20
-    let b = future.fork sched $ \_ ->
-        22
-    let (x, y) = future.join (a, b)
-    if x + y == 42 then Success else Failure 1
+    do
+        hits <- cown.new 0 sched
+        when n = hits using sched
+            pure (n + 1)
+        when n = hits using sched
+            do
+                terminal.print_line format"hits: {n}" term
+                pure n
+        a <- future.fork sched (pure 20)
+        b <- future.fork sched (pure 22)
+        (x, y) <- future.join (a, b)
+        pure (if x + y == 42 then Success else Failure 1)
 ```
 
-A behaviour can name several cowns and gets them all at once, so there are no locks to order and no deadlocks. `future.fork` starts work and gives a future; `future.join` gives a future's value, or a tuple of futures' values, once they are filled, without holding a thread. Waiting for input, a pipe or a child process doesn't hold a thread either. For pure parallelism, `par (f x, g y)` evaluates both at once and, to the prover, is just the pair.
+A behaviour can name several cowns and gets them all at once, so there are no locks to order and no deadlocks. `future.fork` schedules an action as a behaviour of its own and gives a future; `future.join` gives a future's value, or a tuple of futures' values, once they are filled, without holding a thread. Waiting for input, a pipe or a child process doesn't hold a thread either. For pure parallelism, `par (f x, g y)` evaluates both at once and, to the prover, is just the pair.
 
 ## Modules and packages
 
-A file is a module (`module name`); `import std.list (sorted)` brings names in. `export` makes a declaration visible; `export abstract` hides a type's constructors, so its invariants are the module's to keep. A package is a directory with a `checkers.json` naming its dependencies (git repositories, by tag); `checkers run` fetches them and records exact versions in `checkers.lock`.
+A file is a module (`module name`); `import std.collection.list (sorted)` brings names in. `export` makes a declaration visible, `internal` only to the other modules of its package; `export abstract` hides a type's constructors, so its invariants are the module's to keep. A package is a directory with a `checkers.json` naming its dependencies (git repositories, by tag); `checkers run` fetches them and records exact versions in `checkers.lock`.
 
 ## Tools
 

@@ -7,11 +7,15 @@
 //! `std.a.b` is the file `a/b.ck` there.
 
 use super::Elab;
+use crate::syntax::ast::{DeclKind, Export, Expr, ExprKind, Module};
 use crate::diag::Diagnostic;
 use crate::source::SourceFile;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
+
+/// The module whose exports every module outside `std` imports (§6 rule 13).
+pub const PRELUDE: &str = "std.prelude";
 
 /// The packages of this build (#594, #608): set once from `ckc`'s
 /// `--package` and `--uses` flags.
@@ -55,7 +59,7 @@ pub fn dir() -> Result<PathBuf, String> {
     static DIR: OnceLock<Result<PathBuf, String>> = OnceLock::new();
     DIR.get_or_init(|| {
         let cs = candidates();
-        cs.iter().find(|d| d.join("prelude.ck").is_file()).cloned().ok_or_else(|| {
+        cs.iter().find(|d| crate::overlay::is_file(&d.join("prelude.ck"))).cloned().ok_or_else(|| {
             let looked: Vec<String> = cs.iter().map(|d| format!("  {}", d.display())).collect();
             format!(
                 "error: the standard library was not found; looked in:\n{}\nhelp: set CHECKERS_STD to the directory holding prelude.ck",
@@ -66,7 +70,7 @@ pub fn dir() -> Result<PathBuf, String> {
     .clone()
 }
 
-/// The text of standard-library module `name` (`std.list`), read once.
+/// The text of standard-library module `name` (`std.collection.list`), read once.
 pub fn source(name: &str) -> Option<String> {
     static TEXTS: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
     let rest = name.strip_prefix("std.")?;
@@ -116,13 +120,107 @@ pub fn exporters(name: &str) -> Vec<String> {
     out
 }
 
+/// Whether a module whose syntax tree is `m` gives another package
+/// something to import (§6 rule 11): an `export` declaration, or an
+/// instance whose class and types another package can name, each
+/// declared `export` (in this module, or in another of its package) or in
+/// another package. `sibling` gives another module of its package by the
+/// path `m` imports it by, and `None` for another package's.
+pub fn gives_others(m: &Module, sibling: &dyn Fn(&str) -> Option<Module>) -> bool {
+    // A re-export to every importer (§6 rule 12).
+    m.imports.iter().any(|i| matches!(i.reexport, Some((crate::syntax::ast::Reexport::Export, _))) && i.items.as_ref().is_some_and(|v| !v.is_empty()))
+        || m.decls.iter().any(|d| match &d.kind {
+        DeclKind::Instance { class, tys, .. } => {
+            std::iter::once(class).chain(tys).all(|e| named_by_others(m, e, sibling))
+        }
+        _ => d.export != Export::No && !d.internal,
+    })
+}
+
+/// Whether another package can name the class or the type constructor of
+/// `e`, written in `m`: `C`, `q.C` through an import's qualifier, or `C`
+/// applied to types. A name `m` neither declares nor imports by name is
+/// another package's, which `m` imports by default (`std.prelude`'s, outside
+/// `std`). A variable or a tuple names nothing to hide.
+fn named_by_others(m: &Module, e: &Expr, sibling: &dyn Fn(&str) -> Option<Module>) -> bool {
+    let mut h = e;
+    while let ExprKind::App(f, _) = &h.kind {
+        h = f;
+    }
+    let exported_in = |path: &str, name: &str| sibling(path).is_none_or(|other| declared(&other, name).is_none_or(|d| d.export != Export::No && !d.internal));
+    match &h.kind {
+        ExprKind::Con(n) => match declared(m, n) {
+            Some(d) => d.export != Export::No && !d.internal,
+            None => m
+                .imports
+                .iter()
+                .find(|i| i.items.iter().flatten().any(|x| x.name == *n))
+                .is_none_or(|i| exported_in(&i.path.dotted(), n)),
+        },
+        ExprKind::Field(q, n) => match &q.kind {
+            ExprKind::Var(q) => m
+                .imports
+                .iter()
+                .find(|i| i.alias.as_ref().or(i.path.parts.last()).is_some_and(|a| a.name == *q))
+                .is_none_or(|i| exported_in(&i.path.dotted(), &n.name)),
+            _ => true,
+        },
+        _ => true,
+    }
+}
+
+/// The type or class `name` declares in `m`.
+fn declared<'a>(m: &'a Module, name: &str) -> Option<&'a crate::syntax::ast::Decl> {
+    m.decls.iter().find(|d| match &d.kind {
+        DeclKind::Enum { name: n, .. } | DeclKind::Record { name: n, .. } | DeclKind::Alias { name: n, .. } | DeclKind::Class { name: n, .. } => n.name == name,
+        _ => false,
+    })
+}
+
+/// Another standard-library module, as a module of `std` imports it
+/// (`std.collection.list`), for [`gives_others`].
+pub fn std_sibling(path: &str) -> Option<Module> {
+    std_sibling_text(path).map(|s| s.1)
+}
+
+/// Another standard-library module and its text, for `ckc doc`.
+pub fn std_sibling_text(path: &str) -> Option<(String, Module)> {
+    source(path).map(|text| {
+        let m = crate::syntax::parse_module(&text).0;
+        (text.to_string(), m)
+    })
+}
+
+/// The standard-library modules listed to a module of package `pkg`
+/// (§6 rule 11): every one within `std`; elsewhere those that give
+/// another package something.
+pub fn modules_for(pkg: &str) -> Vec<String> {
+    let all = modules();
+    if pkg == "std" {
+        return all;
+    }
+    all.into_iter().filter(|m| std_sibling(m).is_some_and(|module| gives_others(&module, &std_sibling))).collect()
+}
+
+/// The standard-library modules named `last` wherever they sit
+/// (`list` is `std.collection.list`, `string` is `std.string`) that
+/// package `pkg` can import (§6 rule 11), the shortest path first.
+pub fn modules_named(last: &str, pkg: &str) -> Vec<String> {
+    let mut ms: Vec<String> = modules()
+        .into_iter()
+        .filter(|m| m.rsplit('.').next() == Some(last))
+        .filter(|m| pkg == "std" || std_sibling(m).is_some_and(|module| gives_others(&module, &std_sibling)))
+        .collect();
+    ms.sort_by_key(|m| m.matches('.').count());
+    ms
+}
+
 /// Every standard-library module, sorted by name.
 pub fn modules() -> Vec<String> {
     fn walk(base: &std::path::Path, d: &std::path::Path, out: &mut Vec<String>) {
-        let Ok(rd) = std::fs::read_dir(d) else { return };
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
+        for (name, is_dir) in crate::overlay::list_dir(d) {
+            let p = d.join(name);
+            if is_dir {
                 walk(base, &p, out);
             } else if p.extension().is_some_and(|x| x == "ck") {
                 if let Ok(rel) = p.strip_prefix(base) {
@@ -236,7 +334,7 @@ impl Elab {
         }
         if broken {
             // Its errors are reported; importers see an empty module.
-            self.modules.insert(key.to_string(), super::ModuleInfo { name: key.to_string(), ..Default::default() });
+            self.modules.insert(key.to_string(), super::ModuleInfo { name: key.to_string(), broken: true, ..Default::default() });
             return true;
         }
         self.require_declared(key, declared, &m);
@@ -257,4 +355,26 @@ impl Elab {
     pub fn stdlib_error(&mut self, name: &str, d: Diagnostic) {
         self.diags.push((name.to_string(), d));
     }
+}
+
+/// Does standard-library module `from` import module `to`, directly or
+/// through the modules it imports, as their sources say? (Whether `to` can
+/// import `from` without a cycle, whether or not either is loaded.)
+pub fn imports(from: &str, to: &str) -> bool {
+    let mut seen: HashSet<String> = HashSet::from([from.to_string()]);
+    let mut todo = vec![from.to_string()];
+    while let Some(m) = todo.pop() {
+        let Some(text) = source(&m) else { continue };
+        let (module, _) = crate::syntax::parse_module(&text);
+        for imp in &module.imports {
+            let path = imp.path.dotted();
+            if path == to {
+                return true;
+            }
+            if path.starts_with("std.") && seen.insert(path.clone()) {
+                todo.push(path);
+            }
+        }
+    }
+    false
 }

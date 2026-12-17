@@ -1,7 +1,7 @@
 # Comments: kept, re-indented, trailing ones aligned (#585).
 module comments
 
-import std.list   # lists
+import std.collection.list   # lists
 import std.string                 # strings
 import std.bytes # bytes
 

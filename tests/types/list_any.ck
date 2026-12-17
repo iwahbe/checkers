@@ -2,9 +2,9 @@
 # `list.all` negated, and the other way round.
 module list_any
 
-import std.list
+import std.collection.list
 
-fn past xs n x -> r : xs~List Int, n~Int, x~Int, list.contains xs x, r~Bool
+fn past xs n x -> r : xs~List Int, n~Int, x~Int, contains xs x, r~Bool
     x > n
 
 fn some_past n xs -> r : n~Int, xs~List Int, r~Bool

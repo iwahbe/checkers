@@ -7,6 +7,7 @@ use crate::prog::*;
 use crate::word::*;
 use std::io::Write;
 use crate::confine::{Place, Root};
+use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -34,8 +35,9 @@ pub mod future;
 pub mod array;
 pub mod env;
 pub mod proc;
+pub mod net;
 pub mod time;
-pub mod prelude;
+pub mod core;
 pub mod hint;
 
 /// A builtin: its standard-library name (`std.terminal.print_line`), its
@@ -58,26 +60,89 @@ pub const MODULES: &[&[Builtin]] = &[
     array::TABLE,
     env::TABLE,
     proc::TABLE,
+    net::TABLE,
     time::TABLE,
-    prelude::TABLE,
+    core::TABLE,
     hint::TABLE,
 ];
 
-/// Builtins that get their type parameters' words: `std.array`'s, as
-/// element layouts (#624); `debug`, as its type's descriptor (#170).
+/// Builtins that get their type parameters' words: `std.collection.array`'s, as
+/// element layouts (#624); `debug` and `size`, as their type's descriptor
+/// (#170, §5.3).
 pub fn keeps_types(name: &str) -> bool {
-    name.starts_with("std.array.") || name == "std.string.debug"
+    name.starts_with("std.collection.array.") || name == "std.string.debug" || name == "std.core.size"
 }
 
 /// Builtins called through their wrapper function, which owns its
 /// arguments, so they can update an unshared argument in place (#624):
-/// setting an element, and moving a slice forward (`Seq`'s `uncons`).
-pub const OWNING: &[&str] = &["ckb_array_set", "ckb_array_rest", "ckb_string_rest"];
+/// setting an element, moving a slice forward (`Seq`'s `uncons`), and
+/// adding a value to a bag (`bag.of`).
+pub const OWNING: &[&str] = &["ckb_array_set", "ckb_array_rest", "ckb_string_rest", "ckb_bag_add"];
 
 /// Builtins that compute a value and nothing else, and can't fail where
 /// they are called (their callers establish their preconditions first):
 /// a `let` of one may be moved to where it is used (`float_in`, SPEC §14).
-pub const PURE: &[&str] = &["ckb_array_rest", "ckb_string_first", "ckb_string_rest"];
+pub const PURE: &[&str] = &["ckb_array_rest", "ckb_string_first", "ckb_string_rest", "ckb_array_slice_of"];
+
+/// The builtins with effects (SPEC §8): each reads or changes the world
+/// outside the program, the clock or the scheduler. In the standard library
+/// each returns an action, `Io t` (`tests/std.rs` checks), and in native
+/// code takes one more argument, the world (`WORLD`), which only the
+/// runtime has: so none runs while a program is compiled.
+pub const EFFECTS: &[&str] = &[
+    "std.cown.new",
+    "std.env.get",
+    "std.env.executable",
+    "std.files.read",
+    "std.files.write",
+    "std.files.open",
+    "std.files.create",
+    "std.files.close",
+    "std.files.read_line",
+    "std.files.write_line",
+    "std.files.list",
+    "std.files.create_dirs",
+    "std.files.read_some",
+    "std.files.read_exactly",
+    "std.files.read_rest",
+    "std.files.write_bytes",
+    "std.files.flush",
+    "std.future.fork",
+    "std.future.join",
+    "std.net.os_listen",
+    "std.net.os_accept",
+    "std.net.os_local",
+    "std.net.os_close_listener",
+    "std.net.os_connect",
+    "std.net.os_read",
+    "std.net.os_write",
+    "std.net.os_shutdown_write",
+    "std.net.os_close",
+    "std.net.os_peer",
+    "std.net.os_local_of",
+    "std.net.os_configure",
+    "std.net.os_resolve",
+    "std.net.stopper",
+    "std.net.conn_stopper",
+    "std.net.stop",
+    "std.proc.exec",
+    "std.proc.run",
+    "std.proc.spawn",
+    "std.proc.wait",
+    "std.proc.killer",
+    "std.proc.kill",
+    "std.terminal.print_line",
+    "std.terminal.eprint_line",
+    "std.terminal.read_all",
+    "std.terminal.read_line",
+    "std.terminal.write",
+    "std.terminal.write_bytes",
+    "std.terminal.stdin",
+    "std.terminal.stdout",
+    "std.terminal.stderr",
+    "std.time.monotonic",
+    "std.time.sleep_ns",
+];
 
 /// Every builtin.
 pub fn all() -> impl Iterator<Item = &'static Builtin> {
@@ -176,7 +241,7 @@ pub(crate) fn io_message(e: &std::io::Error) -> String {
 }
 
 /// A line read from a stream (`crate::io::read_line_bytes`), as
-/// `Result (Option Bytes) IoError`.
+/// `Result IoError (Option Bytes)`.
 pub(crate) fn line_result(r: std::io::Result<Option<Vec<u8>>>) -> W {
     match r {
         Ok(Some(l)) => ok(some(new_bytes(&l))),
@@ -191,11 +256,12 @@ pub(crate) fn io_err(m: &str) -> W {
 
 /// Where a path leads under an `Fs` capability (§13.4): a confined one's
 /// paths are resolved beneath its directory when they are opened
-/// (`crate::confine`).
-pub(crate) fn path(fs: W, p: &str) -> Result<Place, W> {
+/// (`crate::confine`). A path is the operating system's bytes, never
+/// decoded.
+pub(crate) fn path(fs: W, p: &[u8]) -> Result<Place, W> {
     match obj(fs) {
-        Some(Obj::Fs(root)) => Ok(Place::Beneath(root.clone(), p.to_string())),
-        _ if fs == CAP_FS => Ok(Place::Path(PathBuf::from(p))),
+        Some(Obj::Fs(root)) => Ok(Place::Beneath(root.clone(), p.to_vec())),
+        _ if fs == CAP_FS => Ok(Place::Path(PathBuf::from(std::ffi::OsStr::from_bytes(p)))),
         _ => Err(io_err("not a file system capability")),
     }
 }

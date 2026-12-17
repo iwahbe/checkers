@@ -1,12 +1,14 @@
 error[E0450]: cannot prove `r > n`, the postcondition of `by_invariant`
- --> call_in_type_conditions.ck:9:40
-  |
-9 | fn by_invariant n -> r : n~Nat, r~Nat, r > n
-  |                                        ^^^^^ promised here
-  = note: for the value returned on line 11: `n`
-  = note: facts in scope: `holds n (Same n)`
-  = note: counterexample: n = 0
-  = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+  --> call_in_type_conditions.ck:9:40
+   |
+ 9 | fn by_invariant n -> r : n~Nat, r~Nat, r > n
+   |                                        ^^^^^ promised here
+10 |     have holds n (Same n)
+11 |     n
+   |     - the value returned
+   = note: facts in scope: `holds n (Same n)`
+   = note: counterexample: n = 0
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 error[E0301]: cannot show that `by_invariant` terminates: no measure found that every recursive call makes smaller
   --> call_in_type_conditions.ck:10:18
@@ -22,7 +24,9 @@ error[E0450]: cannot prove `r > n`, the postcondition of `by_condition`
    |
 16 | fn by_condition n -> r : n~Nat, r~Nat, r > n
    |                                        ^^^^^ promised here
-   = note: for the value returned on line 20: `n`
+...
+20 |     n
+   |     - the value returned
    = note: counterexample: n = 0
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 

@@ -1,0 +1,78 @@
+error[E0401]: this is `Option (own (Unit -> Int))`, which holds a function to call exactly once, but `by_result` returns `Option (Unit -> Int)`, whose function its caller may call any number of times
+  --> oneshot_declared_type.ck:19:5
+   |
+19 |     Some k
+   |     ^^^^^^ the function it holds must be called exactly once
+   = help: declare the result `r~Option (own (Unit -> Int))`, so that the caller calls it exactly once
+
+error[E0401]: this is `Pair (own (Unit -> Int)) Int`, which holds a function to call exactly once, but `by_two_params` returns `Pair (Unit -> Int) Int`, whose function its caller may call any number of times
+  --> oneshot_declared_type.ck:22:5
+   |
+22 |     Pair k 1
+   |     ^^^^^^^^ the function it holds must be called exactly once
+   = help: declare the result `r~Pair (own (Unit -> Int)) Int`, so that the caller calls it exactly once
+
+error[E0401]: this is `Option (own (Unit -> Int))`, which holds a function to call exactly once, but `take` takes `Option (Unit -> Int)`, whose function it may call any number of times
+  --> oneshot_declared_type.ck:25:10
+   |
+25 |     take (Some k)
+   |          ^^^^^^^^ the function it holds must be called exactly once
+   = help: if `take` calls it at most once, declare that parameter `o~Option (own (Unit -> Int))`
+
+error[E0401]: this is `Option (own (Unit -> Int))`, which holds a function to call exactly once, but `take` takes `Option (Unit -> Int)`, whose function it may call any number of times
+  --> oneshot_declared_type.ck:28:21
+   |
+28 |     take (if c then Some k else None)
+   |                     ^^^^^^ the function it holds must be called exactly once
+   = help: if `take` calls it at most once, declare that parameter `o~Option (own (Unit -> Int))`
+
+error[E0401]: this is `Option (own (Unit -> Int))`, which holds a function to call exactly once, but `Box`'s field `v` is `Option (Unit -> Int)`, whose function may be called any number of times
+  --> oneshot_declared_type.ck:31:9
+   |
+31 |     Box (Some k)
+   |         ^^^^^^^^ the function it holds must be called exactly once
+   = help: declare the field `v~Option (own (Unit -> Int))`; then a `Box` holds a resource, used exactly once
+
+error[E0401]: this is `Option (Option (own (Unit -> Int)))`, which holds a function to call exactly once, but `nested` returns `Option (Option (Unit -> Int))`, whose function its caller may call any number of times
+  --> oneshot_declared_type.ck:34:5
+   |
+34 |     Some (Some k)
+   |     ^^^^^^^^^^^^^ the function it holds must be called exactly once
+   = help: declare the result `r~Option (Option (own (Unit -> Int)))`, so that the caller calls it exactly once
+
+error[E0401]: this is `Option (own (Unit -> Int))`, which holds a function to call exactly once, but `by_function` returns `Option (Unit -> Int)`, whose function its caller may call any number of times
+  --> oneshot_declared_type.ck:37:5
+   |
+37 |     wrap k
+   |     ^^^^^^ the function it holds must be called exactly once
+   = help: declare the result `r~Option (own (Unit -> Int))`, so that the caller calls it exactly once
+
+error[E0401]: this is `(own (Unit -> Int), Int)`, which holds a function to call exactly once, but `by_tuple` returns `(Unit -> Int, Int)`, whose function its caller may call any number of times
+  --> oneshot_declared_type.ck:40:5
+   |
+40 |     (k, 1)
+   |     ^^^^^^ the function it holds must be called exactly once
+   = help: declare the result `r~(own (Unit -> Int), Int)`, so that the caller calls it exactly once
+
+error[E0401]: this is `List (own (Unit -> Int))`, which holds a function to call exactly once, but `by_list` returns `List (Unit -> Int)`, whose function its caller may call any number of times
+  --> oneshot_declared_type.ck:43:5
+   |
+43 |     [k]
+   |     ^^^ the function it holds must be called exactly once
+   = help: declare the result `r~List (own (Unit -> Int))`, so that the caller calls it exactly once
+
+error[E0401]: this is `List (own (Unit -> Int))`, which holds a function to call exactly once, but `by_cons` returns `List (Unit -> Int)`, whose function its caller may call any number of times
+  --> oneshot_declared_type.ck:46:5
+   |
+46 |     k :: []
+   |     ^^^^^^^ the function it holds must be called exactly once
+   = help: declare the result `r~List (own (Unit -> Int))`, so that the caller calls it exactly once
+
+error[E0401]: this closure uses `k`, so it must be called exactly once, but `by_lambda` returns `Unit -> Option (Unit -> Int)`, which its caller may call any number of times
+  --> oneshot_declared_type.ck:49:5
+   |
+49 |     \_ -> Some k
+   |     ^^^^^^^^^^^^ it must be called exactly once
+   = help: declare the result `r~own (Unit -> Option (own (Unit -> Int)))`, so that the caller calls it exactly once
+
+oneshot_declared_type.ck: 11 errors, 0 warnings

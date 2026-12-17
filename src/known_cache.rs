@@ -16,7 +16,7 @@
 //! another build's numbering, and isn't reused if a name it holds is gone.
 //!
 //! A cache reads one program's code (`Program`): the type checker's
-//! definitions, or native code's, with staged bodies and specialized
+//! definitions, or native code's, with specialized
 //! copies. A copy has no definition of its own: it is named by the
 //! definition it copies and its body, which holds the known arguments put
 //! into it.
@@ -61,14 +61,13 @@ struct ByName {
 #[derive(Clone, Copy)]
 pub struct Program<'a> {
     pub g: &'a Globals,
-    pub staged: Option<&'a crate::stage::Staged>,
     pub specs: Option<&'a crate::native::spec::Specs>,
 }
 
 impl<'a> Program<'a> {
     /// The type checker's definitions, as declared.
     pub fn of(g: &'a Globals) -> Program<'a> {
-        Program { g, staged: None, specs: None }
+        Program { g, specs: None }
     }
 
     /// The copy `d` is, if it is one.
@@ -76,15 +75,9 @@ impl<'a> Program<'a> {
         self.specs.and_then(|s| s.copy(d))
     }
 
-    /// The staged definition `d` is, if it is one: its index and name.
-    fn extra(&self, d: u32) -> Option<(usize, &'a (String, Tm))> {
-        let i = (d as usize).checked_sub(self.g.defs.len())?;
-        self.staged.and_then(|s| s.extra.get(i)).map(|e| (i, e))
-    }
-
     /// Whether `d` names a definition of this program.
     fn has_def(&self, d: u32) -> bool {
-        (d as usize) < self.g.defs.len() || self.extra(d).is_some() || self.copy(d).is_some()
+        (d as usize) < self.g.defs.len() || self.copy(d).is_some()
     }
 }
 
@@ -114,6 +107,8 @@ pub struct KnownCache {
     whnfs: HashMap<String, (u64, Tm)>,
     /// Whether the last term `render` wrote holds a value no name can say.
     unnamed: bool,
+    /// Whether `write_tm` leaves binders' names out (`text`).
+    anonymous: bool,
 }
 
 /// Where known values are kept, if anywhere.
@@ -169,8 +164,7 @@ fn term_of(k: Arc<Known>, root: u32) -> Option<Tm> {
 impl KnownCache {
     /// A definition's name, as every build of the same text gives it: its
     /// module and name, and how many before it have both.
-    /// A staged definition is named by its name and how many before it
-    /// have it; a copy, by its digest, of the definition it copies and its
+    /// A copy is named by its digest, of the definition it copies and its
     /// body.
     fn def_name(&mut self, p: &Program, d: u32) -> String {
         if let Some(n) = self.def_names.get(&d) {
@@ -180,9 +174,6 @@ impl KnownCache {
         let n = if let Some(info) = g.defs.get(d as usize) {
             let k = g.defs[..d as usize].iter().filter(|i| i.module == info.module && i.name == info.name).count();
             escape(&format!("{}.{}#{k}", info.module, info.name))
-        } else if let Some((i, (name, _))) = p.extra(d) {
-            let k = p.staged.map_or(0, |s| s.extra[..i].iter().filter(|e| e.0 == *name).count());
-            escape(&format!("staged {name}#{k}"))
         } else {
             let (digest, _) = self.item(p, Item::Def(d));
             format!("copy%20{digest}")
@@ -528,7 +519,7 @@ impl KnownCache {
                 tok(out, "f");
                 con(self, *c, out, items)?;
             }
-            Ir::Prim(op, xs, flag) => {
+            Ir::Prim(op, xs, flag, _) => {
                 tok(out, &format!("R{}", xs.len()));
                 tok(out, &format!("{op:?}"));
                 tok(out, if *flag { "1" } else { "0" });
@@ -609,7 +600,7 @@ impl KnownCache {
             }
             Ir::Tuple(xs) => list(self, xs, out, items)?,
             Ir::At(_, x) => self.ir_text(p, x, out, items)?,
-            Ir::Prim(op, xs, nat) => {
+            Ir::Prim(op, xs, nat, _) => {
                 write!(out, "{op:?}{nat}").unwrap();
                 list(self, xs, out, items)?;
             }
@@ -634,27 +625,36 @@ impl KnownCache {
             Item::Def(d) if (d as usize) < g.defs.len() => {
                 let info = &g.defs[d as usize];
                 let ty = info.ty.clone();
-                // Native code runs the body staging gave it, if any.
-                let body = p.staged.and_then(|s| s.bodies.get(&crate::core::DefId(d))).cloned().or_else(|| info.body.clone());
+                let body = info.body.clone();
                 // Whether it is sealed changes once its module is checked:
                 // `closure` adds it.
-                let (opaque, comptime) = (info.opaque, format!("{:?}", info.comptime));
+                let opaque = info.opaque;
                 let ty = self.render(p, &ty, &mut deps);
                 let body = match &body {
                     Some(b) => self.render(p, b, &mut deps),
                     // A builtin: the runtime's code, which the executable
                     // covers, and what that code calls in the program.
                     None => {
-                        deps.extend(g.runtime_callees(crate::core::DefId(d)).into_iter().map(|f| Item::Def(f.0)));
-                        "builtin".into()
+                        let id = crate::core::DefId(d);
+                        deps.extend(g.runtime_callees(id).into_iter().map(|f| Item::Def(f.0)));
+                        let mut text = String::from("builtin");
+                        // A type descriptor is the type's number: code
+                        // reading descriptors reads every type, each by
+                        // its number.
+                        if g.reads_types(id) {
+                            text += " types";
+                            for t in 0..g.tys.len() as u32 {
+                                text += &format!(" {}", self.ty_name(g, t));
+                                deps.push(Item::Ty(t));
+                            }
+                        }
+                        text
                     }
                 };
-                format!("def {}\nty {ty}\nbody {body}\nopaque {opaque} comptime {comptime}", self.def_name(p, d))
+                format!("def {}\nty {ty}\nbody {body}\nopaque {opaque}", self.def_name(p, d))
             }
             Item::Def(d) => {
-                if let Some((_, (_, body))) = p.extra(d) {
-                    format!("def {}\nbody {}", self.def_name(p, d), self.render(p, body, &mut deps))
-                } else if let Some(c) = p.copy(d) {
+                if let Some(c) = p.copy(d) {
                     // Its name is this text's digest: the definition it
                     // copies, and its body, which holds the arguments put in.
                     deps.push(Item::Def(c.of.0));
@@ -681,7 +681,7 @@ impl KnownCache {
                             text
                         }
                     };
-                    format!("copy of {}\ndepth {} binders {:?}\nbody {body}", self.def_name(p, c.of.0), c.depth, c.binders)
+                    format!("copy of {}\nbinders {:?}\nbody {body}", self.def_name(p, c.of.0), c.binders)
                 } else {
                     format!("unknown {d}")
                 }
@@ -712,7 +712,7 @@ impl KnownCache {
         // A definition not checked yet gets its body later, and a builtin
         // calling the program's code more of it as modules load: neither
         // is remembered.
-        let grows = matches!(it, Item::Def(d) if !g.runtime_callees(crate::core::DefId(d)).is_empty());
+        let grows = matches!(it, Item::Def(d) if !g.runtime_callees(crate::core::DefId(d)).is_empty() || g.reads_types(crate::core::DefId(d)));
         if !unchecked(g, it) && !grows {
             self.items.insert(it, r.clone());
         }
@@ -948,6 +948,25 @@ impl KnownCache {
         }
     }
 
+    /// Term `t` as text that names definitions, types and constructors by
+    /// module and name, never by their numbers, and leaves binders' names
+    /// out: the same text for the same term in every build, whatever else
+    /// is declared, and the same for `\x -> x` and `\y -> y`. `None` if it
+    /// holds an unknown. The prover names what it derives from terms by
+    /// this text.
+    pub fn text(&mut self, g: &Globals, t: &Tm) -> Option<String> {
+        let mut out = String::new();
+        self.anonymous = true;
+        let r = self.write_tm(g, t, &mut out);
+        self.anonymous = false;
+        r.map(|()| out)
+    }
+
+    /// A binder's name as `write_tm` writes it.
+    fn binder(&self, x: &str) -> String {
+        if self.anonymous { "_".into() } else { escape(x) }
+    }
+
     /// Term `t` written with names, as tokens each followed by a space
     /// (`read_tm` reads them back): `None` if it holds an unknown, which
     /// names nothing another build has.
@@ -981,14 +1000,14 @@ impl KnownCache {
             Tm::Univ(u) => tok(out, &format!("u{u}")),
             Tm::Pi(x, m, i, a, b, once) => {
                 // `O`: a function used exactly once (`own (a -> b)`).
-                for s in [if *once { "O" } else { "P" }, &escape(x), mult(*m), icit(*i)] {
+                for s in [if *once { "O" } else { "P" }, &self.binder(x), mult(*m), icit(*i)] {
                     tok(out, s);
                 }
                 self.write_tm(g, a, out)?;
                 self.write_tm(g, b, out)?;
             }
             Tm::Lam(x, m, i, b) => {
-                for s in ["L", &escape(x), mult(*m), icit(*i)] {
+                for s in ["L", &self.binder(x), mult(*m), icit(*i)] {
                     tok(out, s);
                 }
                 self.write_tm(g, b, out)?;
@@ -1001,7 +1020,7 @@ impl KnownCache {
                 self.write_tm(g, a, out)?;
             }
             Tm::Let(x, m, ty, v, b) => {
-                for s in ["E", &escape(x), mult(*m)] {
+                for s in ["E", &self.binder(x), mult(*m)] {
                     tok(out, s);
                 }
                 for t in [ty, v, b] {
@@ -1038,10 +1057,11 @@ impl KnownCache {
                     self.write_tm(g, t, out)?;
                 }
             }
-            Tm::PrimApp(op, ts) => {
+            Tm::PrimApp(op, ts, _) => {
                 let name = match op {
                     Prim::Builtin(n) => format!("B{}", escape(n)),
-                    Prim::Effect(n) => format!("X{n}"),
+                    // Where its variables are bound isn't part of the term.
+                    Prim::Forall(_) => "Forall".to_string(),
                     op => format!("{op:?}"),
                 };
                 tok(out, &format!("R{}", ts.len()));
@@ -1071,7 +1091,7 @@ impl KnownCache {
                 tok(out, "K");
                 tok(out, &escape(&text));
             }
-            Tm::Error => tok(out, "!"),
+            Tm::Error | Tm::Shown(_) => tok(out, "!"),
         }
         Some(())
     }
@@ -1153,17 +1173,15 @@ impl KnownCache {
                         let name = toks.next()?;
                         let op = if let Some(n) = name.strip_prefix('B') {
                             Prim::Builtin(unescape(n).into())
-                        } else if let Some(n) = name.strip_prefix('X') {
-                            Prim::Effect(n.parse().ok()?)
                         } else {
                             prim_named(name)?
                         };
-                        Tm::PrimApp(op, many(self, count(rest)?, toks)?)
+                        Tm::PrimApp(op, many(self, count(rest)?, toks)?, crate::core::Pos::NONE)
                     }
                     "S" => {
                         let (nb, nl, nd) = (count(rest)?, count(toks.next()?)?, toks.next()? == "1");
                         let x = self.read_tm(g, toks)?;
-                        let mut c = CaseTm { branches: Vec::new(), lits: Vec::new(), default: None, moot: Vec::new() };
+                        let mut c = CaseTm { branches: Vec::new(), lits: Vec::new(), default: None, moot: Vec::new(), arms: Vec::new(), names: Default::default() };
                         for _ in 0..nb {
                             let k = con(self, toks.next()?)?;
                             let n = count(toks.next()?)?;
@@ -1353,7 +1371,7 @@ fn read_ir<'t>(g: &Globals, names: &ByName, toks: &mut dyn Iterator<Item = &'t s
                         "1" => true,
                         _ => return None,
                     };
-                    Ir::Prim(op, many(count(rest)?, toks, items)?, flag)
+                    Ir::Prim(op, many(count(rest)?, toks, items)?, flag, crate::core::Pos::NONE)
                 }
                 "P" => Ir::Par(many(count(rest)?, toks, items)?),
                 "S" => {
@@ -1377,7 +1395,7 @@ fn read_ir<'t>(g: &Globals, names: &ByName, toks: &mut dyn Iterator<Item = &'t s
                 "!" => Ir::Fail(crate::native::ir::FAILS.get(count(rest)?)?),
                 "K" => {
                     let (s, root) = read_static(g, names, &unhex(rest)?, items)?;
-                    Ir::Static(Arc::new(s), root)
+                    Static::ir(&Arc::new(s), root)
                 }
                 _ => return None,
             }
@@ -1436,10 +1454,13 @@ fn read_lit(t: &str) -> Option<Lit> {
 }
 
 /// The primitive written as its name (`Debug`), other than those that carry
-/// a value.
+/// a value; a `forall` without where its variables are bound.
 fn prim_named(s: &str) -> Option<Prim> {
     use Prim::*;
-    [Add, Sub, Mul, Div, Rem, Neg, Eq, Ne, Lt, Le, Gt, Ge, Concat, Len, Index, Par, When, Forall].into_iter().find(|p| format!("{p:?}") == s)
+    if s == "Forall" {
+        return Some(Forall(crate::core::Bound::default()));
+    }
+    [Add, Sub, Mul, Div, Rem, Neg, Eq, Ne, Lt, Le, Gt, Ge, Concat, Len, Index, Par, When].into_iter().find(|p| format!("{p:?}") == s)
 }
 
 /// How many unfoldings a value of the type checker's own evaluation takes

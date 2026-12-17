@@ -14,12 +14,17 @@
 
 module std.json
 
+import std.core (Bool, Char, Int, Nat, Option, Result, U8, not, size)
+import std.seq (Seq, contains, len)
+import std.collection.list (List)
+import std.collection.array (Bytes)
+import std.string (String, join)
 import std.decimal (Decimal)          # sealed: exact decimal numbers, read and rendered
 import std.utf8                       # sealed: decode_at, encode, and their lemmas
-import std.array
+import std.collection.array
 import std.string
 import std.char
-import std.list (keys, unique, contains, reverse, join, map, max_of)   # `keys` is exported transparent
+import std.collection.list (keys, unique, reverse, map, max_of)   # `keys` is exported transparent
 import std.parse (Parsable, Token, token, consumed, suffix, suffix_refl, suffix_trans, suffix_size, fix, fix_unfold)
 
 # ── Data ─────────────────────────────────────────────────────────────────────
@@ -48,9 +53,10 @@ export enum ErrorKind
     TooDeep
     TrailingInput
 
-# An error always points into the input it came from. `src` is ghost: it
-# exists only in the type, so Error costs one Nat and one tag at runtime.
-export record Error src : src~ghost Bytes
+# An error always points into the input it came from. `src`, a parameter of
+# the type, exists only in the type, so an `Error` holds only its kind and
+# its offset at run time.
+export record Error src : src~Bytes
     pos~Nat, pos <= len src
     kind~ErrorKind
 
@@ -104,10 +110,6 @@ export enum Tokens
 
 instance Seq Tokens
     type Elem = Located
-    transparent fn size ts
-        match ts
-            More _ rest -> 1 + size rest
-            _           -> 0
     transparent fn uncons ts
         match ts
             More t rest -> Some (t, rest)
@@ -129,7 +131,7 @@ record LexError
     kind~ErrorKind
 
 # Whether a failure `r` happened within `xs`.
-fn fails_within r xs -> b : r~Result a LexError, xs~Bytes, b~Bool
+fn fails_within r xs -> b : r~Result LexError a, xs~Bytes, b~Bool
     match r
         Ok _  -> True
         Err e -> e.left <= len xs
@@ -170,7 +172,7 @@ fn is_ws b : b~U8
     b == ' ' or b == '\t' or b == '\n' or b == '\r'
 
 # One token from the front of `xs`.
-fn read_token xs -> r : xs~Bytes, r~Result (JsonToken, Bytes) LexError, consumed r xs, fails_within r xs
+fn read_token xs -> r : xs~Bytes, r~Result LexError (JsonToken, Bytes), consumed r xs, fails_within r xs
     match xs
         []        -> Err (LexError 0 UnexpectedEnd)
         b :: rest ->
@@ -200,7 +202,7 @@ fn read_token xs -> r : xs~Bytes, r~Result (JsonToken, Bytes) LexError, consumed
                     Err _         -> Err (LexError (len xs) (UnexpectedByte b))
 
 # `null`, `true` or `false`.
-fn name xs -> r : xs~Bytes, r~Result (JsonToken, Bytes) LexError, consumed r xs, fails_within r xs
+fn name xs -> r : xs~Bytes, r~Result LexError (JsonToken, Bytes), consumed r xs, fails_within r xs
     match xs
         'n' :: 'u' :: 'l' :: 'l' :: rest        -> Ok (NullToken, rest)
         't' :: 'r' :: 'u' :: 'e' :: rest        -> Ok (TrueToken, rest)
@@ -212,7 +214,7 @@ fn name xs -> r : xs~Bytes, r~Result (JsonToken, Bytes) LexError, consumed r xs,
 
 # A string's characters after those in `acc` (reversed), up to and past its
 # closing quote.
-fn chars xs acc -> r : xs~Bytes, acc~List Char, r~Result (String, Bytes) LexError, consumed r xs,
+fn chars xs acc -> r : xs~Bytes, acc~List Char, r~Result LexError (String, Bytes), consumed r xs,
                        fails_within r xs
     match xs
         []        -> Err (LexError 0 UnexpectedEnd)
@@ -254,7 +256,7 @@ fn skip xs k -> r : xs~Bytes, k~Nat, 0 < k, k <= len xs, r~Bytes, suffix r xs, l
         []        -> xs
 
 # The character an escape after `\` stands for.
-fn escape xs -> r : xs~Bytes, r~Result (Char, Bytes) LexError, consumed r xs, fails_within r xs
+fn escape xs -> r : xs~Bytes, r~Result LexError (Char, Bytes), consumed r xs, fails_within r xs
     match xs
         b :: rest ->
             if b == '"'
@@ -294,7 +296,7 @@ fn hex_value b -> n : b~U8, hex_digit b, n~Nat, n < 16
     if b <= '9' then b - '0' else if b <= 'F' then b - 'A' + 10 else b - 'a' + 10
 
 # Four hex digits.
-fn hex4 xs -> r : xs~Bytes, r~Result (Hex16, Bytes) LexError, consumed r xs, fails_within r xs
+fn hex4 xs -> r : xs~Bytes, r~Result LexError (Hex16, Bytes), consumed r xs, fails_within r xs
     match xs
         a :: b :: c :: d :: _ ->
             if hex_digit a and hex_digit b and hex_digit c and hex_digit d
@@ -304,7 +306,7 @@ fn hex4 xs -> r : xs~Bytes, r~Result (Hex16, Bytes) LexError, consumed r xs, fai
         _                     -> Err (LexError (len xs) BadEscape)
 
 # The character after `\u`: four hex digits, or a surrogate pair of them.
-fn unicode_escape xs -> r : xs~Bytes, r~Result (Char, Bytes) LexError, consumed r xs, fails_within r xs
+fn unicode_escape xs -> r : xs~Bytes, r~Result LexError (Char, Bytes), consumed r xs, fails_within r xs
     match hex4 xs
         Err e          -> Err e
         Ok (hi, after) ->
@@ -312,6 +314,7 @@ fn unicode_escape xs -> r : xs~Bytes, r~Result (Char, Bytes) LexError, consumed 
                 match after
                     '\\' :: 'u' :: more ->
                         have suffix_refl more
+                        have suffix_trans more after xs
                         match hex4 more
                             Err e         -> Err e
                             Ok (lo, rest) ->
@@ -352,8 +355,8 @@ instance Parsable Json JsonToken
 # A value at the front of `xs`; `self` reads one from anything shorter than
 # `top`.
 fn value self top xs -> r : Seq s, Token (Seq.Elem s) JsonToken,
-                            self~(ys~s -> sr~Result (Json, s) TokenError, Seq.size ys < Seq.size top, consumed sr ys),
-                            top~ghost s, xs~s, Seq.size xs <= Seq.size top, r~Result (Json, s) TokenError,
+                            self~(ys~s -> sr~Result TokenError (Json, s), size ys < size top, consumed sr ys),
+                            top~ghost s, xs~s, size xs <= size top, r~Result TokenError (Json, s),
                             consumed r xs
     match xs
         []        -> Err (TokenError 0 MissingValue)
@@ -376,12 +379,12 @@ fn value self top xs -> r : Seq s, Token (Seq.Elem s) JsonToken,
                         Ok (fields, after) ->
                             have suffix_trans after rest xs
                             Ok (Obj fields, after)          # fields~Members carries unique (keys …)
-                _             -> Err (TokenError (Seq.size xs) UnexpectedToken)
+                _             -> Err (TokenError (Seq.len xs) UnexpectedToken)
 
 # An array's items after its `[`, and its `]`.
 fn array self top xs -> r : Seq s, Token (Seq.Elem s) JsonToken,
-                            self~(ys~s -> sr~Result (Json, s) TokenError, Seq.size ys < Seq.size top, consumed sr ys),
-                            top~ghost s, xs~s, Seq.size xs < Seq.size top, r~Result (List Json, s) TokenError,
+                            self~(ys~s -> sr~Result TokenError (Json, s), size ys < size top, consumed sr ys),
+                            top~ghost s, xs~s, size xs < size top, r~Result TokenError (List Json, s),
                             consumed r xs
     match xs
         []        -> Err (TokenError 0 MissingValue)
@@ -392,11 +395,11 @@ fn array self top xs -> r : Seq s, Token (Seq.Elem s) JsonToken,
 
 # Items after `acc` (reversed), each followed by `,` or, for the last, `]`.
 fn elements self top xs acc -> r : Seq s, Token (Seq.Elem s) JsonToken,
-                                   self~(ys~s -> sr~Result (Json, s) TokenError, Seq.size ys < Seq.size top,
+                                   self~(ys~s -> sr~Result TokenError (Json, s), size ys < size top,
                                          consumed sr ys),
-                                   top~ghost s, xs~s, Seq.size xs < Seq.size top, acc~List Json,
-                                   r~Result (List Json, s) TokenError, consumed r xs
-    decreasing Seq.size xs
+                                   top~ghost s, xs~s, size xs < size top, acc~List Json,
+                                   r~Result TokenError (List Json, s), consumed r xs
+    decreasing size xs
     match self xs
         Err e       -> Err e
         Ok (v, mid) ->
@@ -414,12 +417,12 @@ fn elements self top xs acc -> r : Seq s, Token (Seq.Elem s) JsonToken,
                                     have suffix_trans after rest xs
                                     Ok (items, after)
                         EndArray       -> Ok (reverse (v :: acc), rest)
-                        _              -> Err (TokenError (Seq.size mid) UnexpectedToken)
+                        _              -> Err (TokenError (Seq.len mid) UnexpectedToken)
 
 # An object's members after its `{`, and its `}`.
 fn object self top xs -> r : Seq s, Token (Seq.Elem s) JsonToken,
-                             self~(ys~s -> sr~Result (Json, s) TokenError, Seq.size ys < Seq.size top, consumed sr ys),
-                             top~ghost s, xs~s, Seq.size xs < Seq.size top, r~Result (Members, s) TokenError,
+                             self~(ys~s -> sr~Result TokenError (Json, s), size ys < size top, consumed sr ys),
+                             top~ghost s, xs~s, size xs < size top, r~Result TokenError (Members, s),
                              consumed r xs
     match xs
         []        -> Err (TokenError 0 MissingKey)
@@ -431,18 +434,18 @@ fn object self top xs -> r : Seq s, Token (Seq.Elem s) JsonToken,
 # Members after `acc` (reversed), each a key, `:` and a value, followed by
 # `,` or, for the last, `}`.
 fn members self top xs acc -> r : Seq s, Token (Seq.Elem s) JsonToken,
-                                  self~(ys~s -> sr~Result (Json, s) TokenError, Seq.size ys < Seq.size top,
+                                  self~(ys~s -> sr~Result TokenError (Json, s), size ys < size top,
                                         consumed sr ys),
-                                  top~ghost s, xs~s, Seq.size xs < Seq.size top, acc~Members,
-                                  r~Result (Members, s) TokenError, consumed r xs
-    decreasing Seq.size xs
+                                  top~ghost s, xs~s, size xs < size top, acc~Members,
+                                  r~Result TokenError (Members, s), consumed r xs
+    decreasing size xs
     match xs
         []        -> Err (TokenError 0 MissingKey)
         x :: rest ->
             match token x JsonToken
                 StringToken k ->
                     if contains (keys acc) k
-                        Err (TokenError (Seq.size xs) (RepeatedKey k))
+                        Err (TokenError (Seq.len xs) (RepeatedKey k))
                     else
                         match rest
                             []         -> Err (TokenError 0 MissingSeparator)
@@ -473,16 +476,16 @@ fn members self top xs acc -> r : Seq s, Token (Seq.Elem s) JsonToken,
                                                                 have list.unique_reverse (keys acc2)
                                                                 Ok (reverse acc2, more)
                                                             _              ->
-                                                                Err (TokenError (Seq.size mid) UnexpectedToken)
-                                    _             -> Err (TokenError (Seq.size rest) UnexpectedToken)
-                _             -> Err (TokenError (Seq.size xs) UnexpectedToken)
+                                                                Err (TokenError (Seq.len mid) UnexpectedToken)
+                                    _             -> Err (TokenError (Seq.len rest) UnexpectedToken)
+                _             -> Err (TokenError (Seq.len xs) UnexpectedToken)
 
 # ── Parsing ──────────────────────────────────────────────────────────────────
 
 # Parse one JSON value (RFC 8259), with optional whitespace around it.
 # An error says where in `src` it happened. Nesting deeper than
 # `MAX_DEPTH` is `TooDeep`; a repeated object key is `DuplicateKey`.
-export fn parse src -> r : src~Bytes, r~Result Json (Error src)
+export fn parse src -> r : src~Bytes, r~Result (Error src) Json
     let ts = tokenize src
     match Parsable.parse ts Json JsonToken
         Ok (v, rest) ->
@@ -492,7 +495,7 @@ export fn parse src -> r : src~Bytes, r~Result Json (Error src)
                 More t _    -> Err (Error t.at TrailingInput)
                 Stop at _ _ -> Err (Error at TrailingInput)
         Err e        ->
-            let n = Seq.size ts
+            let n = Seq.len ts
             Err (located src (drop ts (if e.left <= n then n - e.left else 0) (len src)) e.kind)
 
 # The error `e` where the tokens left are `here`. Where they end with bytes
@@ -614,10 +617,14 @@ fn fields_of fields at tail -> r : fields~List (String, Json), at~Nat, tail~Toke
         (k, x) :: rest ->
             let c = at + len (utf8.encode (quote k))
             let e = c + 1 + width x
-            let after = match rest
-                [] -> More (Located e EndObject) tail
-                _  -> More (Located e ValueSeparator) (fields_of rest (e + 1) tail)
-            More (Located at (StringToken k)) (More (Located c NameSeparator) (tokens_of x (c + 1) after))
+            More (Located at (StringToken k)) (More (Located c NameSeparator) (tokens_of x (c + 1) (fields_after rest e tail)))
+
+# The tokens after a member ending at `e`: `}` then `tail`, or `,` and the
+# members `rest`.
+fn fields_after rest e tail -> r : rest~List (String, Json), e~Nat, tail~Tokens, r~Tokens
+    match rest
+        [] -> More (Located e EndObject) tail
+        _  -> More (Located e ValueSeparator) (fields_of rest (e + 1) tail)
 
 # ── Bytes read as tokens ─────────────────────────────────────────────────────
 
@@ -764,42 +771,49 @@ lemma lex_fields fields post total d : fields~List (String, Json), post~Bytes, d
                 have list.max_of_cons (depth x) (map member_depth rest)
                 have member_text (k, x) == quote k ++ ":" ++ render x
                 have member_depth (k, x) == depth x
-                let tail = match rest
-                    [] -> "}"
-                    _  -> "," ++ join "," (map member_text rest) ++ "}"
-                have join "," (map member_text fields) ++ "}" == quote k ++ ":" ++ render x ++ tail
-                let after = utf8.encode tail ++ post
-                have ys == utf8.encode (quote k) ++ (b":" ++ (utf8.encode (render x) ++ after))
-                have lex_member k x after total d
-                let e = total - len after
-                match rest
-                    [] ->
-                        have after == b"}" ++ post
-                        have uncons_one b"}" post
-                        have lex_punct b"}" EndObject post total d
-                        have nested d EndObject == d - 1
-                        have lex after total d == More (Located e EndObject) (lex post total (d - 1))
-                    _  ->
-                        let zs = utf8.encode (join "," (map member_text rest) ++ "}") ++ post
-                        have after == b"," ++ zs
-                        have uncons_one b"," zs
-                        have lex_punct b"," ValueSeparator zs total d
-                        have nested d ValueSeparator == d
-                        have lex after total d == More (Located e ValueSeparator) (lex zs total d)
-                        have lex_fields rest post total d
-                        have total - len zs == e + 1
-                        let at = total - len ys
-                        let c = at + len (utf8.encode (quote k))
-                        let more = fields_of rest (e + 1) (lex post total (d - 1))
-                        have lex after total d == More (Located e ValueSeparator) more
-                        have lex ys total d == More (Located at (StringToken k)) (More (Located c NameSeparator) (tokens_of x (c + 1) (More (Located e ValueSeparator) more)))
+                have join "," (map member_text fields) ++ "}" == quote k ++ ":" ++ render x ++ fields_tail rest
+                let after = utf8.encode (fields_tail rest) ++ post
+                have lex_after rest post total d
+                have lex_member k x after ys total d
+
+# What follows a member: `}`, or `,` and more members and `}`.
+fn fields_tail rest -> s : rest~List (String, Json), s~String
+    match rest
+        [] -> "}"
+        _  -> "," ++ join "," (map member_text rest) ++ "}"
+
+# What follows a member, after it inside an object at `d`.
+lemma lex_after rest post total d : rest~List (String, Json), post~Bytes, delimits post, total~Nat, d~Nat, 0 < d,
+                                    d + max_of (map member_depth rest) <= MAX_DEPTH,
+                                    len (utf8.encode (fields_tail rest) ++ post) <= total
+    let after = utf8.encode (fields_tail rest) ++ post
+    ensures delimits after and lex after total d == fields_after rest (total - len after) (lex post total (d - 1))
+    proof
+        let e = total - len after
+        match rest
+            [] ->
+                have after == b"}" ++ post
+                have uncons_one b"}" post
+                have lex_punct b"}" EndObject post total d
+                have nested d EndObject == d - 1
+            _  ->
+                let zs = utf8.encode (join "," (map member_text rest) ++ "}") ++ post
+                have after == b"," ++ zs
+                have uncons_one b"," zs
+                have lex_punct b"," ValueSeparator zs total d
+                have nested d ValueSeparator == d
+                have lex_fields rest post total d
+                have total - len zs == e + 1
 
 # One member, `"k":x`, before what follows it.
-lemma lex_member k x after total d : k~String, x~Json, after~Bytes, delimits after, total~Nat, d~Nat,
-                                     d + depth x <= MAX_DEPTH,
-                                     len (utf8.encode (quote k) ++ (b":" ++ (utf8.encode (render x) ++ after))) <= total
+# `ys` is a parameter, not a `let`: at a use where the bytes are written
+# another way, their equation is this lemma's precondition, a goal, rather
+# than a fact, which Z3 would try to solve as an equation between
+# concatenations in every goal after it.
+lemma lex_member k x after ys total d : k~String, x~Json, after~Bytes, delimits after, ys~Bytes,
+                                        ys == utf8.encode (quote k) ++ (b":" ++ (utf8.encode (render x) ++ after)),
+                                        total~Nat, len ys <= total, d~Nat, d + depth x <= MAX_DEPTH
     let ws = utf8.encode (render x) ++ after
-    let ys = utf8.encode (quote k) ++ (b":" ++ ws)
     let at = total - len ys
     let c = at + len (utf8.encode (quote k))
     ensures lex ys total d == More (Located at (StringToken k)) (More (Located c NameSeparator) (tokens_of x (c + 1) (lex after total d)))
@@ -817,14 +831,18 @@ lemma lex_member k x after total d : k~String, x~Json, after~Bytes, delimits aft
 # The escaped text of characters, one after another: what `quote` writes
 # between its quotes (string.concat_map_chars).
 fn escaped cs -> s : cs~List Char, s~String
-    list.join "" (map escape_char cs)
+    string.join "" (map escape_char cs)
 
 # A hex digit's character reads back as that digit.
 lemma hex_char_round d : d~Nat, d < 16
     let b = char.code (hex_char d)
     ensures b < 128 and hex_digit b and hex_value b == d
     proof
-        auto
+        # Digits, then letters.
+        if d < 10
+            auto
+        else
+            auto
 
 # The bytes `hex4_string` writes: one ASCII hex digit per four bits, high first.
 lemma hex4_bytes n : n~Nat, n < 0x10000
@@ -877,12 +895,27 @@ lemma char_step c post acc : c~Char, post~Bytes, acc~List Char
             c'\r' -> auto
             c'\t' -> auto
             _ if char.code c < 0x20 ->
+                let h = utf8.encode (hex4_string (char.code c)) ++ post
                 have hex4_round (char.code c) post
-                auto
+                have unicode_escape h == Ok (c, post)
+                have utf8.encode (escape_char c) ++ post == b"\\" ++ (b"u" ++ h)
+                have chars_unicode h c post acc
             _     ->
                 have string.from_char_bytes c
                 have utf8.decode_from_char c b"" post
                 have skip_append (utf8.encode (escape_char c)) post
+
+# A `\u` escape is read as its character, whatever follows.
+lemma chars_unicode h c after acc : h~Bytes, c~Char, after~Bytes, acc~List Char, unicode_escape h == Ok (c, after)
+    ensures chars (b"\\" ++ (b"u" ++ h)) acc == chars after (c :: acc)
+    proof
+        have uncons_one b"\\" (b"u" ++ h)
+        have uncons_one b"u" h
+        have escape (b"u" ++ h) == Ok (c, after)
+        # `chars` gives back what its recursive call gives: `Ok` or `Err`.
+        match chars after (c :: acc)
+            Ok _  -> auto
+            Err _ -> auto
 
 # Induction over the characters; the recursive `have` is the induction hypothesis.
 lemma chars_render cs acc post : cs~List Char, acc~List Char, post~Bytes
@@ -901,12 +934,12 @@ lemma string_token_render s post : s~String, post~Bytes
     let xs = utf8.encode (quote s) ++ post
     ensures read_token xs == Ok (StringToken s, post)
     proof
-        let body = utf8.encode (escaped (string.chars s) ++ "\"") ++ post
+        let body = utf8.encode (escaped (list.from s) ++ "\"") ++ post
         have string.concat_map_chars escape_char s
-        have string.from_chars_chars s
+        have string.from_chars_from s
         have xs == b"\"" ++ body
         have uncons_one b"\"" body
-        have chars_render (string.chars s) [] post
+        have chars_render (list.from s) [] post
 
 # ── Objects' text ────────────────────────────────────────────────────────────
 
@@ -944,7 +977,7 @@ lemma quote_first s : s~String
 
 # Tokens of a value are more than what follows them.
 lemma tokens_size v at tail : v~Json, at~Nat, tail~Tokens
-    ensures Seq.size (tokens_of v at tail) > Seq.size tail
+    ensures size (tokens_of v at tail) > size tail
     proof
         match v
             Arr items  -> have items_size items (at + 1) tail
@@ -952,7 +985,7 @@ lemma tokens_size v at tail : v~Json, at~Nat, tail~Tokens
             _          -> auto
 
 lemma items_size items at tail : items~List Json, at~Nat, tail~Tokens
-    ensures Seq.size (items_of items at tail) > Seq.size tail
+    ensures size (items_of items at tail) > size tail
     proof
         match items
             []        -> auto
@@ -965,7 +998,7 @@ lemma items_size items at tail : items~List Json, at~Nat, tail~Tokens
                         have tokens_size x at (More (Located e ValueSeparator) (items_of rest (e + 1) tail))
 
 lemma fields_size fields at tail : fields~List (String, Json), at~Nat, tail~Tokens
-    ensures Seq.size (fields_of fields at tail) > Seq.size tail
+    ensures size (fields_of fields at tail) > size tail
     proof
         match fields
             []             -> auto
@@ -1009,7 +1042,7 @@ lemma build v at tail : v~Json, at~Nat, tail~Tokens
 
 # An array's items' tokens, as `elements` reads them after those in `acc`.
 lemma build_items x rest acc at tail top : x~Json, rest~List Json, acc~List Json, at~Nat, tail~Tokens, top~Tokens,
-                                           Seq.size (items_of (x :: rest) at tail) < Seq.size top
+                                           size (items_of (x :: rest) at tail) < size top
     ensures elements (\ys -> fix (\zs self -> value self zs zs) ys) top (items_of (x :: rest) at tail) acc
          == Ok (reverse acc ++ (x :: rest), tail)
     proof
@@ -1030,7 +1063,7 @@ lemma build_items x rest acc at tail top : x~Json, rest~List Json, acc~List Json
                 have build_items y others (x :: acc) (e + 1) tail top
 
 # `elements` reading an item followed by `,`.
-lemma elements_next xs acc top x e more : xs~Tokens, acc~List Json, top~Tokens, Seq.size xs < Seq.size top, x~Json,
+lemma elements_next xs acc top x e more : xs~Tokens, acc~List Json, top~Tokens, size xs < size top, x~Json,
                                           e~Nat, more~Tokens,
                                           fix (\zs self -> value self zs zs) xs == Ok (x, More (Located e ValueSeparator) more)
     ensures elements (\ys -> fix (\zs self -> value self zs zs) ys) top xs acc
@@ -1039,7 +1072,7 @@ lemma elements_next xs acc top x e more : xs~Tokens, acc~List Json, top~Tokens, 
         auto
 
 # `elements` reading an item followed by `]`.
-lemma elements_last xs acc top x e tail : xs~Tokens, acc~List Json, top~Tokens, Seq.size xs < Seq.size top, x~Json,
+lemma elements_last xs acc top x e tail : xs~Tokens, acc~List Json, top~Tokens, size xs < size top, x~Json,
                                           e~Nat, tail~Tokens,
                                           fix (\zs self -> value self zs zs) xs == Ok (x, More (Located e EndArray) tail)
     ensures elements (\ys -> fix (\zs self -> value self zs zs) ys) top xs acc == Ok (reverse (x :: acc), tail)
@@ -1051,7 +1084,7 @@ lemma elements_last xs acc top x e tail : xs~Tokens, acc~List Json, top~Tokens, 
 # those to come.
 lemma build_fields k x rest acc at tail top : k~String, x~Json, rest~List (String, Json), acc~Members,
                                               unique (keys (reverse acc ++ ((k, x) :: rest))), at~Nat, tail~Tokens,
-                                              top~Tokens, Seq.size (fields_of ((k, x) :: rest) at tail) < Seq.size top
+                                              top~Tokens, size (fields_of ((k, x) :: rest) at tail) < size top
     ensures members (\ys -> fix (\zs self -> value self zs zs) ys) top (fields_of ((k, x) :: rest) at tail) acc
          == Ok (reverse acc ++ ((k, x) :: rest), tail)
     proof
@@ -1059,7 +1092,7 @@ lemma build_fields k x rest acc at tail top : k~String, x~Json, rest~List (Strin
         have list.unique_split (keys (reverse acc)) k (keys rest)
         have list.keys_reverse acc
         have list.contains_reverse (keys acc) k
-        have not (list.contains (keys acc) k)
+        have not (contains (keys acc) k)
         have list.reverse_cons_append acc (k, x) rest
         let c = at + len (utf8.encode (quote k))
         let e = c + 1 + width x
@@ -1080,18 +1113,22 @@ lemma build_fields k x rest acc at tail top : k~String, x~Json, rest~List (Strin
 # `members` reading a new key, `:`, and a value followed by `,`.
 lemma members_next k inner acc top x e more at c
     : k~String, inner~Tokens, acc~Members, not (contains (keys acc) k), top~Tokens, x~Json, e~Nat, more~Tokens,
-      at~Nat, c~Nat, Seq.size (More (Located at (StringToken k)) (More (Located c NameSeparator) inner)) < Seq.size top,
+      at~Nat, c~Nat, size (More (Located at (StringToken k)) (More (Located c NameSeparator) inner)) < size top,
       fix (\zs self -> value self zs zs) inner == Ok (x, More (Located e ValueSeparator) more)
     let xs = More (Located at (StringToken k)) (More (Located c NameSeparator) inner)
     ensures members (\ys -> fix (\zs self -> value self zs zs) ys) top xs acc
          == members (\ys -> fix (\zs self -> value self zs zs) ys) top more ((k, x) :: acc)
     proof
         have list.unique_cons k (keys acc)
+        # `members` gives back what its recursive call gives: `Ok` or `Err`.
+        match members (\ys -> fix (\zs self -> value self zs zs) ys) top more ((k, x) :: acc)
+            Ok _  -> auto
+            Err _ -> auto
 
 # `members` reading a new key, `:`, and a value followed by `}`.
 lemma members_last k inner acc top x e tail at c
     : k~String, inner~Tokens, acc~Members, not (contains (keys acc) k), top~Tokens, x~Json, e~Nat, tail~Tokens,
-      at~Nat, c~Nat, Seq.size (More (Located at (StringToken k)) (More (Located c NameSeparator) inner)) < Seq.size top,
+      at~Nat, c~Nat, size (More (Located at (StringToken k)) (More (Located c NameSeparator) inner)) < size top,
       fix (\zs self -> value self zs zs) inner == Ok (x, More (Located e EndObject) tail)
     let xs = More (Located at (StringToken k)) (More (Located c NameSeparator) inner)
     ensures members (\ys -> fix (\zs self -> value self zs zs) ys) top xs acc

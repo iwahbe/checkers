@@ -1,10 +1,121 @@
 # string.ck — UTF-8 strings.
 module std.string
 
-import std.array
+import std.core (Bool, Char, Int, Nat, Option, Ord, Result, not, size, the)
+import std.seq (Seq, at_least, len, take, uncons)
+import std.collection.array (Bytes, array_slice)
+import std.collection.array
 import std.char
-import std.list
+import std.collection.list (List)
+import std.collection.list
 import std.parse (Parsable, Token, consumed, suffix, suffix_refl, suffix_size, token)
+
+# Text: immutable bytes that are valid UTF-8. A string is stored as its
+# bytes, so `s.bytes` costs nothing, and the prover sees it as them.
+export record String
+    bytes~Bytes, valid_utf8 bytes
+
+# Whether `b` is well-formed UTF-8 (RFC 3629): no overlong forms, no
+# surrogates, nothing above U+10FFFF.
+export fn valid_utf8 b -> r : b~Bytes, r~Bool
+    __builtin
+
+check valid_utf8 b"h\xE2\x82\xAC" and valid_utf8 b""
+check not (valid_utf8 b"\xC0\x80") and not (valid_utf8 b"\xED\xA0\x80") and not (valid_utf8 b"\x80")
+
+# Strings by their characters' scalar values, which is the order of their
+# UTF-8 bytes.
+instance Ord String
+    transparent fn le x y
+        string_le x y
+    lemma trans x y z
+        proof
+            __builtin
+    lemma total x y
+        proof
+            __builtin
+    lemma antisym x y
+        proof
+            __builtin
+
+# By characters. Its pieces are strings sharing its bytes.
+instance Seq String
+    type Elem = Char
+    type Piece = String
+    transparent fn uncons s
+        if builtin_len s.bytes == 0 then None else Some (string_first s, string_rest s)
+    transparent fn len s
+        builtin_len s
+    lemma len_uncons s
+        proof
+            if builtin_len s.bytes == 0
+                auto
+            else
+                have len (string_rest s) + 1 == builtin_len s
+    # The class's promises, and that the pieces' bytes are the string's:
+    # proved here once, so a caller has it rather than proving it again
+    # from the slices `string_prefix` and `string_drop` promise.
+    transparent fn split_at n s -> r : n~Nat, s~String, n <= builtin_len s, r~(String, String),
+                                       match r
+                                           (piece, rest) -> size rest <= size s and builtin_len rest + n == builtin_len s and builtin_len piece == n
+                                                            and piece.bytes ++ rest.bytes == s.bytes and (n == 0 implies rest == s)
+        let rest = string_drop n s
+        let k = builtin_len s.bytes - builtin_len rest.bytes
+        # Its bytes and the rest's are the string's, so their characters are.
+        have (string_prefix s k).bytes ++ rest.bytes == s.bytes
+        (string_prefix s k, rest)
+
+# What is left of `s` after its first `n` characters.
+fn string_drop n s -> r : n~Nat, s~String, n <= len s, r~String, len r.bytes <= len s.bytes, len r + n == len s,
+                          r.bytes == array_slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
+    decreasing len s.bytes
+    if n == 0 or len s.bytes == 0
+        s
+    else
+        let t = string_rest s
+        let r = string_drop (n - 1) t
+        # What is left of what is left of `s` is what is left of `s`.
+        have array_slice t.bytes (len t.bytes - len r.bytes) (len t.bytes) == array_slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
+        r
+
+# The first `k` bytes of `s`, sharing them: a run-time error unless a
+# character starts at `k` (or `k` is the end).
+fn string_prefix s k -> r : s~String, k~Nat, k <= len s.bytes, r~String, len r.bytes == k,
+                            r.bytes == array_slice s.bytes 0 k
+    __builtin
+
+# A non-empty string's first character.
+fn string_first s -> c : s~String, len s.bytes > 0, c~Char
+    __builtin
+
+# All but a non-empty string's first character: a slice sharing its bytes.
+fn string_rest s -> r : s~String, len s.bytes > 0, r~String,
+                        len r.bytes < len s.bytes, len r + 1 == len s,
+                        r.bytes == array_slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
+    __builtin
+
+check list.from "ab" == [c'a', c'b']
+check list.sort ["pear", "apple", "fig"] == ["apple", "fig", "pear"]
+check (array.from ["a", "b", "c"])[0] == "a" and (array.from ["a", "b", "c"])[1] == (array.from ["b", "c"])[0]
+check string_first "€x" == c'€'
+check string_rest "€x" == "x"
+check string_first "a" == c'a'
+check string_rest "a" == ""
+check uncons "" == None
+check uncons "€x" == Some (c'€', "x")
+check string_prefix "€x" 3 == "€"
+
+# Whether `x` comes before `y` by their bytes (`Ord String`).
+fn string_le x y -> r : x~String, y~String, r~Bool
+    __builtin
+
+# The strings of any sequence `parts` (a list, an array, a set, `split`'s
+# pieces), with `sep` between each two.
+export transparent fn join sep parts -> s : Seq t, Seq.Elem t == String, sep~String, parts~t, s~String
+    match parts
+        []        -> ""
+        [p]       -> p
+        p :: rest -> p ++ sep ++ join sep rest
 
 # The characters, one after another.
 export fn from_chars cs -> s : cs~List Char, s~String
@@ -16,7 +127,7 @@ export fn from_char c -> s : c~Char, s~String
 
 # `f` applied to each character, the results one after another.
 export fn concat_map f s -> r : f~(Char -> String), s~String, r~String
-    concat (list.map f (chars s))
+    concat (list.map f (list.from s))
 
 # The string's UTF-8 bytes.
 export fn bytes s -> b : s~String, b~Bytes
@@ -28,10 +139,6 @@ export fn concat parts -> s : parts~List String, s~String
 
 # The bytes as a string, if they are UTF-8.
 export fn from_utf8 b -> r : b~Bytes, r~Option String
-    __builtin
-
-# The characters of a string, in order.
-export fn chars s -> cs : s~String, cs~List Char
     __builtin
 
 # ── Axioms about these builtins ─────────────────────────────────────────────
@@ -51,23 +158,38 @@ export lemma from_chars_cons c cs : c~Char, cs~List Char
     proof
         __builtin
 
-# A string is made of its characters.
-export lemma from_chars_chars s : s~String
-    ensures from_chars (chars s) == s
+# A string is its first character, then the rest.
+export lemma from_char_uncons s c rest : s~String, c~Char, rest~String, uncons s == Some (c, rest)
+    ensures from_char c ++ rest == s
     proof
         __builtin
 
+# A string is made of its characters: `list.from s`, one after another.
+export lemma from_chars_from s : s~String
+    ensures from_chars (list.from s) == s
+    proof
+        decreasing size s
+        match uncons s
+            Some (c, rest) ->
+                have list.from s == c :: list.from rest
+                have from_chars_from rest
+                have from_chars_cons c (list.from rest)
+                have from_char_uncons s c rest
+            None           ->
+                have list.from s == []
+                have from_chars_nil
+
 # `concat` joins the strings with nothing between them.
 export lemma concat_join parts : parts~List String
-    ensures concat parts == list.join "" parts
+    ensures concat parts == join "" parts
     proof
         __builtin
 
 # `concat_map` joins what `f` gives for each character.
 export lemma concat_map_chars f s : f~(Char -> String), s~String
-    ensures concat_map f s == list.join "" (list.map f (chars s))
+    ensures concat_map f s == join "" (list.map f (list.from s))
     proof
-        have concat_join (list.map f (chars s))
+        have concat_join (list.map f (list.from s))
 
 # One character's UTF-8 bytes: its code if it is ASCII, otherwise two to four
 # bytes starting at 0xC2 or above.
@@ -79,14 +201,14 @@ export lemma from_char_bytes c : c~Char
         __builtin
 
 # The axioms on a few strings, against the builtins themselves.
-check chars "aé€😀" == [c'a', c'é', c'€', c'😀']
-check from_chars (chars "aé€😀") == "aé€😀"
+check from_char c'a' ++ "é€😀" == "aé€😀" and from_char c'😀' ++ "" == "😀"
+check from_chars (list.from "aé€😀") == "aé€😀"
 check from_chars [] == "" and from_chars [c'é', c'x'] == from_char c'é' ++ from_chars [c'x']
 fn dotted c -> s : c~Char, s~String
     from_char c ++ "."
 
-check concat_map dotted "aé" == list.join "" (list.map dotted (chars "aé"))
-check concat ["ab", "", "c"] == list.join "" ["ab", "", "c"] and concat [] == list.join "" []
+check concat_map dotted "aé" == join "" (list.map dotted (list.from "aé"))
+check concat ["ab", "", "c"] == join "" ["ab", "", "c"] and concat [] == join "" []
 check bytes (from_char c'A') == b"A" and bytes (from_char c'\u{80}') == b"\xC2\x80"
 check bytes (from_char c'😀') == b"\xF0\x9F\x98\x80"
 
@@ -282,20 +404,20 @@ check debug "plain é" == "\"plain é\"" and debug "\u{85}" == "\"\\u{85}\""
 instance Display String
     type Options = StringOption
     fn display s os
-        let (quoted, take) = string_options os False None
-        let t = match take
+        let (quoted, limit) = string_options os False None
+        let t = match limit
             None   -> s
-            Some n -> from_chars (list.take n (chars s))
+            Some n -> if at_least n s then take n s else s
         if quoted then debug t else t
 
 # Whether to quote, and how many characters to take, as the options say.
-fn string_options os quoted take -> r : os~List StringOption, quoted~Bool, take~Option Nat,
-                                        r~(Bool, Option Nat)
+fn string_options os quoted limit -> r : os~List StringOption, quoted~Bool, limit~Option Nat,
+                                         r~(Bool, Option Nat)
     match os
-        []        -> (quoted, take)
+        []        -> (quoted, limit)
         o :: rest ->
             match o
-                Quoted -> string_options rest True take
+                Quoted -> string_options rest True limit
                 Take n -> string_options rest quoted (Some n)
 
 # `True` or `False`.
@@ -444,7 +566,7 @@ export lemma parse_digits b : b~Bytes, len b > 0, char.is_digit b[0]
 
 # One or more digits at the front of `xs`, as many as there are, and what
 # follows them.
-fn natural xs -> r : Seq s, Token (Seq.Elem s) Int, xs~s, r~Result (Nat, s) NumberError, consumed r xs
+fn natural xs -> r : Seq s, Token (Seq.Elem s) Int, xs~s, r~Result NumberError (Nat, s), consumed r xs
     match xs
         x :: rest ->
             let c = token x Int
@@ -612,7 +734,7 @@ instance Hole Format a : Display a
 
 # Each character that case folding changes, and what it becomes (full
 # case folding: the C and F mappings of CaseFolding.txt), in order.
-let FOLDS = array.from_list [
+let FOLDS = array.from [
     (0x41, "a"), (0x42, "b"), (0x43, "c"), (0x44, "d"),
     (0x45, "e"), (0x46, "f"), (0x47, "g"), (0x48, "h"),
     (0x49, "i"), (0x4A, "j"), (0x4B, "k"), (0x4C, "l"),

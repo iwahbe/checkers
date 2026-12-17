@@ -1,0 +1,17 @@
+error[E0450]: cannot prove `len s >= 3`, required to call `need`
+  --> string_len_counterexample.ck:10:5
+   |
+10 |     need s
+   |     ^^^^^^ `need` requires `len s >= 3`
+   = note: counterexample: s = ""
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove `n <= Seq.len xs`, required to call `take`
+  --> string_len_counterexample.ck:13:5
+   |
+13 |     take 3 s
+   |     ^^^^^^^^ `take` requires `n <= Seq.len xs`
+   = note: counterexample: s = ""
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+string_len_counterexample.ck: 2 errors, 0 warnings

@@ -3,7 +3,9 @@ error[E0450]: cannot prove `r < 256`, the postcondition of `wrong`
    |
 33 | fn wrong x -> r : x~U8, r~U8
    |               ^ promised here
-   = note: for the value returned on line 35: `y`
+34 |     let y = x + 1
+35 |     y
+   |     - the value returned
    = note: facts in scope: `x < 256`
    = note: counterexample: x = 255
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
@@ -19,7 +21,9 @@ error[E0450]: cannot prove `r <= 510`, the postcondition of `mixed`
    |
 44 | fn mixed x y -> r : x~U8, y~U32, r~Nat, r <= 510
    |                                         ^^^^^^^^ promised here
-   = note: for the value returned on line 46: `s`
+45 |     let s = x + y
+46 |     s
+   |     - the value returned
    = note: facts in scope: `x < 256`, `y < 4294967296`
    = note: counterexample: x = 255, y = 256
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`

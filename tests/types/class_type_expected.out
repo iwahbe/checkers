@@ -1,0 +1,7 @@
+error[E0201]: type mismatch: expected `List (Has.Item s)`, found `List (Has.Item t)`
+  --> class_type_expected.ck:19:5
+   |
+19 |     none y
+   |     ^^^^^^ this expression has type `List (Has.Item t)`
+
+class_type_expected.ck: 1 error, 0 warnings

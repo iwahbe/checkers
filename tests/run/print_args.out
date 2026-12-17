@@ -1,0 +1,4 @@
+-- stdout
+[b"a", b"b c"]
+-- stderr
+-- exit 0

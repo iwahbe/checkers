@@ -1,7 +1,12 @@
 # decimal.ck — exact decimal numbers.
 module std.decimal
 
-import std.array
+import std.core (Bool, Int, Nat, Option, Result, not, size)
+import std.seq (Seq, len)
+import std.collection.list (List)
+import std.collection.array (Bytes)
+import std.string (String)
+import std.collection.array
 import std.char
 import std.math
 import std.parse (Parsable, Token, suffix, suffix_size, suffix_trans, token)
@@ -145,9 +150,9 @@ instance Parsable Decimal Int
             []        -> Err NotFound
 
 # A number without its sign, negated if `neg`.
-fn unsigned xs neg -> r : Seq s, Token (Seq.Elem s) Int, xs~s, neg~Bool, r~Result (Decimal, s) DecimalError,
+fn unsigned xs neg -> r : Seq s, Token (Seq.Elem s) Int, xs~s, neg~Bool, r~Result DecimalError (Decimal, s),
                           match r
-                              Ok (_, rest) -> suffix rest xs and Seq.size rest < Seq.size xs
+                              Ok (_, rest) -> suffix rest xs and size rest < size xs
                               Err _        -> True
     match xs
         x :: rest ->
@@ -176,7 +181,7 @@ record Digits s
 
 # The digits at the front of `xs`, after `n` digits making `m`.
 fn digits xs m n -> r : Seq s, Token (Seq.Elem s) Int, xs~s, m~Int, n~Nat, r~Digits s,
-                        suffix r.rest xs, r.count >= n, r.count == n or Seq.size r.rest < Seq.size xs
+                        suffix r.rest xs, r.count >= n, r.count == n or size r.rest < size xs
     match xs
         x :: rest ->
             let c = token x Int

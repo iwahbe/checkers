@@ -1,0 +1,4 @@
+-- stdout
+Some b"a b"
+-- stderr
+-- exit 0

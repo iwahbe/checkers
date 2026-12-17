@@ -1,0 +1,15 @@
+error[E0376]: function `named` can't take the class's parameter `t` as a `ghost (Type -> Type)`: `t` is a `Type`
+ --> class_param_kind_errors.ck:9:23
+  |
+9 |     fn named t -> n : t~ghost (Type -> Type), n~Int
+  |                       ^^^^^^^^^^^^^^^^^^^^^^ `t` isn't a `Type -> Type`
+  = help: take `t` at its kind, `t~ghost Type`
+
+error[E0365]: `f` takes the class's parameter: its type is `ghost (Type -> Type)`
+  --> class_param_kind_errors.ck:18:31
+   |
+18 |     fn arity f -> n : f~ghost Type, n~Int
+   |                               ^^^^
+   = help: write `f~ghost (Type -> Type)`
+
+class_param_kind_errors.ck: 2 errors, 0 warnings

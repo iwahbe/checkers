@@ -1,0 +1,8 @@
+-- stdout
+port chosen: True
+peer: 127.0.0.1
+server read: b"hello, server"
+closed: Ok ()
+client read: b"you said: hello, server"
+-- stderr
+-- exit 0

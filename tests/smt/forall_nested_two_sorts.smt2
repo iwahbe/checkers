@@ -1,0 +1,6 @@
+(set-logic ALL)
+(declare-fun p (Int Bool) Bool)
+(declare-const b Bool)
+(assert (= b (forall ((a Int) (c Bool)) (p a c))))
+(assert (not b))
+(check-sat)

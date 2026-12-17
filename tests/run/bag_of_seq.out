@@ -1,0 +1,6 @@
+-- stdout
+<Bag {0, 3, 3}>
+<Bag {48, 97, 98}>
+-- stderr
+checkers runtime: 0 objects live at exit
+-- exit 0

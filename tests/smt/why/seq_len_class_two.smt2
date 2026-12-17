@@ -1,0 +1,11 @@
+; Two measured sequences in one class, a concatenation's.
+(set-logic ALL)
+(declare-const s (Seq Int))
+(declare-const t (Seq Int))
+(declare-const a (Seq Int))
+(declare-const b (Seq Int))
+(assert (= s t))
+(assert (= t (seq.++ a b)))
+(assert (< (+ (seq.len s) (seq.len t)) (* 2 (seq.len a))))
+(assert (not false))
+(check-sat)

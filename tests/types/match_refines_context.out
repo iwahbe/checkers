@@ -1,19 +1,29 @@
 error[E0201]: type mismatch: expected `Int`, found `values s Int`
-  --> match_refines_context.ck:48:17
+  --> match_refines_context.ck:49:17
    |
-48 |         One  -> x
+47 | fn not_var s x -> n : s~Shape, x~values s Int, n~Int
+   |            - the type depends on `s`, bound here
+48 |     match same s
+49 |         One  -> x
    |                 ^ this expression has type `values s Int`
+   = note: the type can't be computed when compiling: it depends on `s`, whose value is known only when the program runs
+   = help: `match` on `s`: in each arm its value is known, and so is the type
 
 error[E0201]: type mismatch: expected `Int`, found `values s Int`
-  --> match_refines_context.ck:56:5
+  --> match_refines_context.ck:57:5
    |
-56 |     x + k
+53 | fn outside s x -> n : s~Shape, x~values s Int, n~Int
+   |            - the type depends on `s`, bound here
+...
+57 |     x + k
    |     ^ this expression has type `values s Int`
+   = note: the type can't be computed when compiling: it depends on `s`, whose value is known only when the program runs
+   = help: `match` on `s`: in each arm its value is known, and so is the type
 
 error[E0401]: `h` holds a resource (`handle s`), so it must be used exactly once, but `forget` never uses it
-  --> match_refines_context.ck:70:13
+  --> match_refines_context.ck:71:13
    |
-70 | fn forget s h -> r : s~Shape, h~handle s, r~Unit
+71 | fn forget s h -> r : s~Shape, h~handle s, r~Io Unit
    |             ^
    = help: close it, or pass it on
 

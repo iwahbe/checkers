@@ -4,7 +4,7 @@
 # either. A `partial` function may.
 module partial_across
 
-import std.list
+import std.collection.list
 import partial_across.loop
 import partial_across.loop (down)
 import partial_across.loop as l

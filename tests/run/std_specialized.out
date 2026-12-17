@@ -1,5 +1,5 @@
 -- stdout
-["a", "b"]
+[b"a", b"b"]
 3
 -- stderr
 -- exit 0

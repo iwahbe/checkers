@@ -6,7 +6,7 @@ record Point
     x~Int
     y~Int
 
-# After `~`: `ghost`, `own`, `comptime`, type parameters, then types.
+# After `~`: `ghost`, `own`, type parameters, then types.
 fn first xs -> r : xs~List a, r~‸
 
 # Inside a type: no keywords.

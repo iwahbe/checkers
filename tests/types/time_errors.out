@@ -1,19 +1,19 @@
 error[E0201]: type mismatch: expected `Clock`, found `Term`
-  --> time_errors.ck:10:9
+  --> time_errors.ck:11:9
    |
-10 |     now t
+11 |     now t
    |         ^ this expression has type `Term`
 
 error[E0201]: type mismatch: expected `Duration`, found a number
-  --> time_errors.ck:13:13
+  --> time_errors.ck:14:13
    |
-13 |     sleep c 5
+14 |     sleep c 5
    |             ^ this is a number, not a `Duration`
 
 error[E0204]: unknown name `Reading`
-  --> time_errors.ck:16:5
+  --> time_errors.ck:17:5
    |
-16 |     Reading 5
+17 |     Reading 5
    |     ^^^^^^^ not found
    = note: `Instant` is abstract: its values come only from `std.time`'s functions
 

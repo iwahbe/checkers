@@ -5,6 +5,7 @@ module join_values
 import std.future (Future)
 import std.future
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 
@@ -13,14 +14,14 @@ fn sum xs -> n : xs~List Nat, n~Nat
         []        -> 0
         x :: rest -> x + sum rest
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let System { sched, term } = sys
-    let a = future.fork sched $ \_ ->
-        sum [1, 2, 3]
-    let b = future.fork sched (\_ -> "six")
-    let c = future.ready 15
-    # `ts` is inferred: Then Nat (Then String (Last Nat)) (#659).
-    let (x, y, z) = future.join (a, b, c)
-    terminal.print_line (debug x ++ " is " ++ y) term
-    let w = future.join a
-    if x + z == 21 and w == 6 then Success else Failure 1
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let System { sched, term } = sys
+        a <- future.fork sched (pure (sum [1, 2, 3]))
+        b <- future.fork sched (pure "six")
+        let c = future.ready 15
+        # `ts` is inferred: Then Nat (Then String (Last Nat)) (#659).
+        (x, y, z) <- future.join (a, b, c)
+        terminal.print_line (debug x ++ " is " ++ y) term
+        w <- future.join a
+        pure (if x + z == 21 and w == 6 then Success else Failure 1)

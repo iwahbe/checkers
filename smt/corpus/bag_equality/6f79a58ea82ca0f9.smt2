@@ -1,0 +1,13 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-const |#xs#0| (Seq Int))
+(declare-const |#ys#1| (Seq Int))
+(assert true)
+(assert true)
+(assert (= (= |#xs#0| |#ys#1|) true))
+(assert (not false))
+(check-sat)
+(get-value (|#xs#0| |#ys#1|))
+;; reachable?

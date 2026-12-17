@@ -1,0 +1,23 @@
+error[E0362]: class function `untyped` must give the type of each parameter and of its result
+ --> class_member_left_out.ck:8:8
+  |
+8 |     fn untyped x -> r : x~f a
+  |        ^^^^^^^ no type for `r`
+  = help: write `-> r` and a type for each name, e.g. `fn le x y -> r : x~a, y~a, r~Bool`
+
+error[E0369]: parameter `f` of `shadowed` has the name of the class's parameter `f`
+ --> class_member_left_out.ck:9:19
+  |
+9 |     fn shadowed x f -> r : x~f Int, f~Int, r~Int
+  |                   ^ the class's parameter is `f`
+  = help: give the parameter another name
+
+error[E0376]: function `pinned` can't take the class's parameter `f` as a `ghost Type`: `f` takes a type
+  --> class_member_left_out.ck:10:35
+   |
+10 |     fn pinned v f -> r : v~f Int, f~ghost Type, r~Int
+   |                            ----- `f` is applied to a type here
+   |                                   ^^^^^^^^^^^^ `f` isn't a `Type`
+   = help: take `f` at its kind, `f~ghost (Type -> Type)`, or leave it out: `v`'s type mentions `f`, which tells a use the instance
+
+class_member_left_out.ck: 3 errors, 0 warnings

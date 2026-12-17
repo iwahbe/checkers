@@ -1,11 +1,11 @@
 module eq_functions
 
-import std.list
+import std.collection.list
 import std.terminal (Term)
 import std.cown (Cown)
 import std.system (System)
 import std.decimal (Decimal)
-import std.bag (Bag)
+import std.collection.bag (Bag)
 
 # `==` never compares functions, nor capabilities, cowns, futures, files or
 # process handles (#614).
@@ -41,13 +41,13 @@ fn same_fn f g : f~(Nat -> Nat), g~(Nat -> Nat), f == g
     True
 
 # (b) Through type parameters, directly or through the functions called.
-fn same x y : x~a, y~a
+fn same x y : Eq a, x~a, y~a
     x == y
 
-fn same_twice x y : x~a, y~a
+fn same_twice x y : Eq a, x~a, y~a
     same x y and same y x
 
-fn same_options x y : x~Option a, y~Option a
+fn same_options x y : Eq a, x~Option a, y~Option a
     x == y
 
 fn fine n : n~Nat
@@ -63,7 +63,7 @@ fn generic_option f : f~(Nat -> Nat)
     same_options (Some f) None
 
 fn from_std f : f~(Nat -> Nat)
-    list.contains [inc] f
+    contains [inc] f
 
 # An operator section is the same comparison.
 fn section f : f~(Nat -> Nat)

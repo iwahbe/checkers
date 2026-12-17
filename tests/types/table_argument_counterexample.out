@@ -1,0 +1,12 @@
+error[E0450]: cannot prove `r > 0`, the postcondition of `positive`
+  --> table_argument_counterexample.ck:24:54
+   |
+24 | fn positive x -> r : x~Int, x == first TABLE, r~Int, r > 0
+   |                                                      ^^^^^ promised here
+25 |     x
+   |     - the value returned
+   = note: facts in scope: `x == (first TABLE)`, `(first TABLE) == 0`
+   = note: counterexample: x = 0
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+table_argument_counterexample.ck: 1 error, 0 warnings

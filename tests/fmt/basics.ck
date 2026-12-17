@@ -1,6 +1,6 @@
 # basics.ck — formatter input (#584, #585). The expected output is basics.out.
 module basics
-import std.list   (map)
+import std.collection.list   (map)
 
 
 

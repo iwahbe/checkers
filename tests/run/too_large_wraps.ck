@@ -3,14 +3,16 @@
 module too_large_wraps
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
-import std.array
+import std.collection.array
 import std.string (debug)
 
 fn low i -> r : i~Nat, r~U32
     7
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let xs = array.init 4611686018427387904 low
-    terminal.print_line (debug (len xs)) sys.term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let xs = array.init 4611686018427387904 low
+        terminal.print_line (debug (len xs)) sys.term
+        pure Success

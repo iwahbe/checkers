@@ -1,0 +1,16 @@
+error[E0450]: cannot prove lemma `differ`
+  --> funext_refined.ck:22:13
+   |
+22 |     ensures ident != clamp
+   |             ^^^^^^^^^^^^^^ `ident != clamp`
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: `auto` cannot prove `False`
+  --> funext_refined.ck:28:9
+   |
+28 |         have funext ident clamp
+   |         ^^^^ the goal here
+   = note: facts in scope: `forall ((x~Nat) -> (ident x) == (clamp x))`, `ident == clamp`
+   = help: split into cases with `match`, or add facts with `have`
+
+funext_refined.ck: 2 errors, 0 warnings

@@ -6,6 +6,7 @@ module match_moot_sibling
 
 import std.files (File)
 import std.files
+import std.io (Io)
 
 enum S
     A
@@ -18,41 +19,47 @@ fn ty s -> t : s~S, t~Type
 
 # `y` holds no resource in the `B` arm; `g`, bound where `y` is in the
 # other branch, holds one in every arm.
-fn unused c s x f : c~Bool, s~S, x~ty s, f~File
+fn unused c s x f -> r : c~Bool, s~S, x~ty s, f~File, r~Io Unit
     if c
         let y = x
         match s
             A ->
-                close y
-                close f
+                do
+                    close y
+                    close f
             B -> close f
     else
         let g = f
         match s
             A ->
-                close x
-                close g
-            B -> ()
+                do
+                    close x
+                    close g
+            B -> pure ()
 
-fn twice c s x f : c~Bool, s~S, x~ty s, f~File
+fn twice c s x f -> r : c~Bool, s~S, x~ty s, f~File, r~Io Unit
     if c
         let y = x
         match s
             A ->
-                close y
-                close f
+                do
+                    close y
+                    close f
             B -> close f
     else
         let g = f
         match s
             A ->
-                close x
-                close g
+                do
+                    close x
+                    close g
             B ->
-                close g
-                close g
+                do
+                    close g
+                    close g
 
 # Close `f`, whatever closing gives.
-fn close f : f~File
-    let _ = files.close f
-    ()
+fn close f -> r : f~File, r~Io Unit
+    do
+        files.close f
+        pure ()

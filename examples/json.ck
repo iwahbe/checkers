@@ -4,6 +4,7 @@
 module json
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.files
 import std.string
@@ -43,20 +44,25 @@ fn describe src e -> s : src~Bytes, e~Error src, s~String
     let (line, col) = line_col src e.pos
     string.format"<stdin>:{line}:{col}: {explain e.kind}"
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let System { term } = sys
-    match terminal.read_all term
-        Err e  ->
-            terminal.eprint_line ("json: " ++ files.describe e) term
-            Failure 1
-        Ok src ->
-            match json.parse src
-                Ok v  ->
-                    terminal.print_line (json.render v) term
-                    Success
-                Err e ->
-                    terminal.eprint_line (describe src e) term
-                    Failure 1
+    do
+        input <- terminal.read_all term
+        match input
+            Err e  ->
+                do
+                    terminal.eprint_line ("json: " ++ files.describe e) term
+                    pure (Failure 1)
+            Ok src ->
+                match json.parse src
+                    Ok v  ->
+                        do
+                            terminal.print_line (json.render v) term
+                            pure Success
+                    Err e ->
+                        do
+                            terminal.eprint_line (describe src e) term
+                            pure (Failure 1)
 
 check line_col b"[1,\n 2,]" 7 == (2, 4)
 check explain (DuplicateKey "a") == "the key \"a\" twice"

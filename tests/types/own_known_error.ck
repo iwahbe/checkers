@@ -5,10 +5,10 @@ module own_known_error
 # `WRONG` isn't known (running `wrong 6` would give 4), and `by_constant`
 # can't use its value.
 
-import std.array
+import std.collection.array
 
 fn wrong k -> r : k~Nat, r~Int, r != 4
-    array.count 7 (array.repeat k 7) - 2
+    count (array.repeat k 7) 7 - 2
 
 let WRONG = wrong 6
 

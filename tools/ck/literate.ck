@@ -10,6 +10,7 @@
 module ck.literate
 
 import std.system (Proc)
+import std.io (Io)
 import std.files (Fs)
 import std.files
 import std.proc
@@ -21,11 +22,12 @@ import std.markdown
 import std.html
 import std.string
 import std.bytes
-import std.list
+import std.collection.list
+import std.hash (Hash)
 import ck.syntax (Tok, Line, Name, Upper, Number, Literal, Punct, Comment)
 import ck.syntax
 import ck.jsonrpc as rpc
-import ck.text (as_string)
+import ck.text (as_string, readable)
 
 # ── Bytes ────────────────────────────────────────────────────────────────────
 
@@ -48,16 +50,16 @@ partial fn tail_end b j -> r : b~Bytes, j~Nat, r~Nat
     if j > 0 and j <= len b and is_space b[j - 1] then tail_end b (j - 1) else j
 
 # Without spaces at either end.
-export partial fn trim b -> r : b~Bytes, r~Bytes
+internal partial fn trim b -> r : b~Bytes, r~Bytes
     let i = lead b 0
     let j = tail_end b (len b)
     if i <= j then part b i j else b""
 
-export partial fn blank b : b~Bytes
+internal partial fn blank b : b~Bytes
     lead b 0 == len b
 
 # The text's lines, without their line breaks.
-export partial fn lines_of b -> r : b~Bytes, r~List Bytes
+internal partial fn lines_of b -> r : b~Bytes, r~List Bytes
     list.reverse (split_lines b 0 0 [])
 
 partial fn split_lines b start i acc -> r : b~Bytes, start~Nat, i~Nat, acc~List Bytes, r~List Bytes
@@ -72,7 +74,7 @@ fn without_cr b -> r : b~Bytes, r~Bytes
     if len b > 0 and b[len b - 1] == '\r' then bytes.slice b 0 (len b - 1) else b
 
 # `&`, `<`, `>` and `"` as character references.
-export fn escape b -> r : b~Bytes, r~Bytes
+internal fn escape b -> r : b~Bytes, r~Bytes
     string.bytes (html.escape (as_string b))
 
 # The position of `word` in `b` at or after `i`.
@@ -85,7 +87,7 @@ partial fn find b word i -> r : b~Bytes, word~Bytes, i~Nat, r~Option Nat
         find b word (i + 1)
 
 # The line (from 1) and column (from 1, in bytes) of `offset` in `text`.
-export partial fn line_col text offset -> r : text~Bytes, offset~Nat, r~(Nat, Nat)
+internal partial fn line_col text offset -> r : text~Bytes, offset~Nat, r~(Nat, Nat)
     line_col_from text offset 0 1 0
 
 partial fn line_col_from text offset i line start -> r : text~Bytes, offset~Nat, i~Nat, line~Nat, start~Nat,
@@ -100,7 +102,7 @@ partial fn line_col_from text offset i line start -> r : text~Bytes, offset~Nat,
 # ── Headings ─────────────────────────────────────────────────────────────────
 
 # An anchor for a heading: its words in lower case, joined by `-`.
-export partial fn slug b -> r : b~Bytes, r~Bytes
+internal partial fn slug b -> r : b~Bytes, r~Bytes
     bytes.concat (list.reverse (slug_from b 0 False []))
 
 partial fn slug_from b i dash acc -> r : b~Bytes, i~Nat, dash~Bool, acc~List Bytes, r~List Bytes
@@ -122,7 +124,7 @@ fn one c -> r : c~Nat, r~Bytes
     if c >= 'a' and c <= 'z' then part table (c - 'a' + 10) (c - 'a' + 11) else b""
 
 # The text of the first heading, as written (marks and all), if there is one.
-export partial fn title text -> r : text~Bytes, r~Option Bytes
+internal partial fn title text -> r : text~Bytes, r~Option Bytes
     first_heading text (markdown.parse (as_string text)).blocks
 
 partial fn first_heading text bs -> r : text~Bytes, bs~List Block, r~Option Bytes
@@ -243,16 +245,16 @@ partial fn highlight text links -> r : text~Bytes, links~(Bytes -> Bytes -> Bool
 
 # ── Links ────────────────────────────────────────────────────────────────────
 
-# Something a link can name: its full name (`std.list`, `std.list.sort`,
+# Something a link can name: its full name (`std.collection.list`, `std.collection.list.sort`,
 # `std.json.Json.Null`), where its documentation is (from the
 # documentation's directory), and whether it is exported.
-export record Symbol
+internal record Symbol
     name~String
     url~String
     exported~Bool
 
 # A warning about a page, at byte `at` of it.
-export record Warning
+internal record Warning
     code~String
     message~String
     at~Nat
@@ -290,8 +292,8 @@ partial fn symbol_named syms name -> r : syms~List Symbol, name~String, r~Option
 
 # The symbol `label` names: by its full name, or through a name in `scope`
 # (`(name, full name)`: a module's or a declaration's).
-export partial fn lookup syms scope label -> r : syms~List Symbol, scope~List (String, String), label~String,
-                                                 r~Option Symbol
+internal partial fn lookup syms scope label -> r : syms~List Symbol, scope~List (String, String), label~String,
+                                                   r~Option Symbol
     let b = unquoted label
     if not (is_path b)
         None
@@ -318,7 +320,7 @@ partial fn through_scope syms scope b -> r : syms~List Symbol, scope~List (Strin
         []                -> None
 
 # The names `import` lines in `text` bring into scope.
-export partial fn imports_of text -> r : text~Bytes, r~List (String, String)
+internal partial fn imports_of text -> r : text~Bytes, r~List (String, String)
     flatten (list.map import_names (lines_of text))
 
 partial fn flatten xss -> r : xss~List (List a), r~List a
@@ -448,17 +450,22 @@ partial fn split_commas b start i acc -> r : b~Bytes, start~Nat, i~Nat, acc~List
 
 # Whether a block with this info string is Checkers: no language, or
 # `checkers`.
-export partial fn is_checkers info : info~String
+internal partial fn is_checkers info : info~String
     match info_parts info
         lang :: _ -> lang == b"" or lang == b"checkers"
         []        -> True
 
 partial fn has_attr info a : info~String, a~Bytes
-    list.contains (list.drop 1 (info_parts info)) a
+    match info_parts info
+        _ :: attrs -> contains attrs a
+        []         -> False
 
 # The error code `compile_fail` names, if any (`E0450`).
 partial fn expected_error info -> r : info~String, r~Bytes
-    match list.head (list.reverse (list.drop 1 (info_parts info)))
+    let last = match info_parts info
+        _ :: attrs -> list.head (list.reverse attrs)
+        []         -> None
+    match last
         Some a -> if len a == 5 and a[0] == 'E' then a else b""
         None   -> b""
 
@@ -494,11 +501,11 @@ partial fn with_own documented name start ls -> r : documented~Option (String, L
     match documented
         None            -> ls
         Some (m, names) ->
-            if m == name or list.contains (list.map (\x -> imports_module x m) ls) True
+            if m == name or contains (list.map (\x -> imports_module x m) ls) True
                 ls
             else
                 let line = (string.bytes (import_line m names), start)
-                if list.contains (list.map is_module_line ls) True then after_module line ls else line :: ls
+                if contains (list.map is_module_line ls) True then after_module line ls else line :: ls
 
 fn import_line m names -> r : m~String, names~List String, r~String
     match names
@@ -558,7 +565,7 @@ partial fn module_named ls -> r : ls~List (Bytes, Nat), r~Option String
         []             -> None
 
 partial fn has_main s : s~Sample
-    list.contains (list.map is_main s.lines) True
+    contains (list.map is_main s.lines) True
 
 partial fn is_main x : x~(Bytes, Nat)
     match x
@@ -578,8 +585,8 @@ record Outcome
 # import its modules as the module does; else a directory of the page's
 # own), and `ckc`'s flags. The blocks are given to `ckc` as an overlay
 # (#601), not written there.
-export record Compiler
-    ckc~String
+internal record Compiler
+    ckc~Bytes
     work~String
     flags~List String
 
@@ -593,46 +600,69 @@ partial fn overlay_of c ss -> r : c~Compiler, ss~List Sample, r~Bytes
     let entries = list.map (\s -> (file_of c s, Str (as_string (sample_text s)))) ss
     string.bytes (json.render (rpc.obj entries))
 
-partial fn compile c s all fs p -> r : c~Compiler, s~Sample, all~Bytes, fs~Fs, p~Proc, r~Outcome
+partial fn compile c s all fs p -> r : c~Compiler, s~Sample, all~Bytes, fs~Fs, p~Proc, r~Io Outcome
     let file = file_of c s
     let fail = has_attr s.info b"compile_fail"
     let start = match s.lines
         (_, at) :: _ -> at
         []           -> 0
     if fail
-        match proc.run c.ckc (c.flags ++ ["check", "--overlay", "-", file]) all p
-            Err e  -> Outcome [Warning "W032" ("could not run `" ++ c.ckc ++ "`: " ++ files.describe e) start ""] b""
-            Ok out ->
-                let report = without_dir (bytes.concat [out.stdout, out.stderr]) (string.bytes (c.work ++ "/"))
-                let code = expected_error s.info
-                if out.code == 0
-                    Outcome [Warning "W033" "this block compiles, but is marked `compile_fail`" start ""] b""
-                else if len code > 0 and find report (bytes.concat [b"error[", code, b"]"]) 0 == None
-                    Outcome [Warning "W033" ("this block fails, but not with " ++ as_string code) start ""] report
-                else
-                    Outcome [] report
+        do
+            ran <- proc.run c.ckc (list.map string.bytes (c.flags ++ ["check", "--overlay", "-", file])) all p
+            match ran
+                Err e  -> pure (Outcome [Warning "W032" ("could not run `" ++ readable c.ckc ++ "`: " ++ files.describe e) start ""] b"")
+                Ok out ->
+                    let report = without_dir (bytes.concat [out.stdout, out.stderr]) (string.bytes (c.work ++ "/"))
+                    let code = expected_error s.info
+                    if out.code == 0
+                        pure (Outcome [Warning "W033" "this block compiles, but is marked `compile_fail`" start ""] b"")
+                    else if len code > 0 and find report (bytes.concat [b"error[", code, b"]"]) 0 == None
+                        pure (Outcome [Warning "W033" ("this block fails, but not with " ++ as_string code) start ""] report)
+                    else
+                        pure (Outcome [] report)
     else
-        match proc.run c.ckc (c.flags ++ ["check", "--json", "--overlay", "-", file]) all p
-            Err e  -> Outcome [Warning "W032" ("could not run `" ++ c.ckc ++ "`: " ++ files.describe e) start ""] b""
-            Ok out ->
-                let ws = diagnostics s (lines_of out.stdout)
-                if ws != [] or has_attr s.info b"no_run" or not (has_main s)
-                    Outcome ws b""
-                else
-                    run c s file all p
+        do
+            ran <- proc.run c.ckc (list.map string.bytes (c.flags ++ ["check", "--json", "--overlay", "-", file])) all p
+            match ran
+                Err e  -> pure (Outcome [Warning "W032" ("could not run `" ++ readable c.ckc ++ "`: " ++ files.describe e) start ""] b"")
+                Ok out ->
+                    let ws = diagnostics s (lines_of out.stdout)
+                    if ws != [] or has_attr s.info b"no_run" or not (has_main s)
+                        pure (Outcome ws b"")
+                    else
+                        run c s file all fs p
 
-partial fn run c s file all p -> r : c~Compiler, s~Sample, file~String, all~Bytes, p~Proc, r~Outcome
+# Build the block's program (`ckc build`, the page's blocks as the overlay)
+# and run it. The program is named by what it is built from, so that pages
+# compiled at once in one directory never run each other's.
+partial fn run c s file all fs p -> r : c~Compiler, s~Sample, file~String, all~Bytes, fs~Fs, p~Proc, r~Io Outcome
     let start = match s.lines
         (_, at) :: _ -> at
         []           -> 0
-    match proc.run c.ckc (c.flags ++ ["run", "--overlay", "-", "--threads", "1", file]) all p
-        Err e  -> Outcome [Warning "W034" ("could not run `" ++ c.ckc ++ "`: " ++ files.describe e) start ""] b""
-        Ok out ->
-            let output = without_dir (bytes.concat [out.stdout, out.stderr]) (string.bytes (c.work ++ "/"))
-            if out.code == 0
-                Outcome [] output
-            else
-                Outcome [Warning "W034" string.format"this block's `main` exits with code {out.code}" start ""] output
+    let dir = c.work ++ "/.checkers/samples"
+    let key = Hash.hash (string.bytes file ++ b"\n" ++ all)
+    let exe = dir ++ "/" ++ string.format"{key}"
+    let failed = \e -> Outcome [Warning "W034" ("could not run `" ++ readable c.ckc ++ "`: " ++ files.describe e) start ""] b""
+    do
+        files.create_dirs (string.bytes dir) fs
+        built <- proc.run c.ckc (list.map string.bytes (c.flags ++ ["build", "--overlay", "-", file, "-o", exe])) all p
+        match built
+            Err e  -> pure (failed e)
+            Ok out ->
+                if out.code != 0
+                    let report = without_dir (bytes.concat [out.stdout, out.stderr]) (string.bytes (c.work ++ "/"))
+                    pure (Outcome [Warning "W034" string.format"this block doesn't build: `ckc build` exits with code {out.code}" start ""] report)
+                else
+                    do
+                        ran <- proc.run (string.bytes exe) [] b"" (proc.with_env [(b"CHECKERS_THREADS", b"1")] p)
+                        match ran
+                            Err e   -> pure (failed e)
+                            Ok done ->
+                                let output = without_dir (bytes.concat [out.stdout, done.stdout, out.stderr, done.stderr]) (string.bytes (c.work ++ "/"))
+                                if done.code == 0
+                                    pure (Outcome [] output)
+                                else
+                                    pure (Outcome [Warning "W034" string.format"this block's `main` exits with code {done.code}" start ""] output)
 
 # `b` without each `dir` in it (the paths of the files a report names).
 partial fn without_dir b dir -> r : b~Bytes, dir~Bytes, r~Bytes
@@ -651,7 +681,8 @@ partial fn diagnostics s lines -> r : s~Sample, lines~List Bytes, r~List Warning
                         let (line, col) = match rpc.at ["start"] j
                             Some (Arr [a, b]) -> (nat_of a, nat_of b)
                             _                 -> (0, 0)
-                        let at = match list.head (list.drop line s.lines)
+                        let entry = if at_least line s.lines then list.head (drop line s.lines) else None
+                        let at = match entry
                             Some (_, a) -> a + col
                             None        -> 0
                         let code = match rpc.str_at ["code"] j
@@ -675,7 +706,7 @@ partial fn nat_of j -> r : j~Json, r~Nat
 # ── Pages ────────────────────────────────────────────────────────────────────
 
 # What a page links to and compiles with.
-export record Context
+internal record Context
     symbols~List Symbol
     scope~List (String, String)     # names in scope, and their full names
     base~String                     # the way from the page to the symbols' documentation
@@ -724,10 +755,15 @@ fn line_of x -> r : x~(Bytes, Nat), r~Bytes
     match x
         (l, _) -> bytes.concat [l, b"\n"]
 
-partial fn compile_all c ss all fs p -> r : c~Compiler, ss~List Sample, all~Bytes, fs~Fs, p~Proc, r~List (Sample, Outcome)
+partial fn compile_all c ss all fs p -> r : c~Compiler, ss~List Sample, all~Bytes, fs~Fs, p~Proc,
+                                            r~Io (List (Sample, Outcome))
     match ss
-        s :: rest -> (s, compile c s all fs p) :: compile_all c rest all fs p
-        []        -> []
+        s :: rest ->
+            do
+                o <- compile c s all fs p
+                os <- compile_all c rest all fs p
+                pure ((s, o) :: os)
+        []        -> pure []
 
 # A compiled block as HTML: its shown lines highlighted, then its output.
 partial fn block_html s res links -> r : s~Sample, res~Outcome, links~(Bytes -> Bytes -> Bool -> Option Bytes), r~Bytes
@@ -881,7 +917,7 @@ partial fn html_target url -> r : url~Bytes, r~Bytes
 # A page as HTML, and its warnings. Its links resolve in `cx`'s scope and
 # through its code blocks' imports (hidden lines too); its Checkers blocks
 # are compiled, and run if they have `main`.
-export partial fn render text cx fs p -> r : text~Bytes, cx~Context, fs~Fs, p~Proc, r~(Bytes, List Warning)
+internal partial fn render text cx fs p -> r : text~Bytes, cx~Context, fs~Fs, p~Proc, r~Io (Bytes, List Warning)
     let source = as_string text
     let plain = markdown.parse source
     let samples = numbered_samples cx.documented (only_checkers (code_blocks plain.blocks)) 1
@@ -890,14 +926,15 @@ export partial fn render text cx fs p -> r : text~Bytes, cx~Context, fs~Fs, p~Pr
     let base = cx.base
     let resolve = \label -> found_target syms scope base label
     let d = markdown.parse_with resolve source
-    let results = compile_all cx.compiler samples (overlay_of cx.compiler samples) fs p
-    let outputs = list.map (\x -> output_of x cx.links) results
-    let links = cx.links
-    let code = \info body -> lookup_output outputs links info body
-    let shown = Document (list.map (page_block text) (list.map links_block d.blocks)) d.definitions d.unresolved
-    let html = string.bytes (markdown.to_html_with code shown)
-    let warnings = link_warnings syms scope d.unresolved ++ flatten (list.map result_warnings results)
-    (html, warnings)
+    do
+        results <- compile_all cx.compiler samples (overlay_of cx.compiler samples) fs p
+        let outputs = list.map (\x -> output_of x cx.links) results
+        let links = cx.links
+        let code = \info body -> lookup_output outputs links info body
+        let shown = Document (list.map (page_block text) (list.map links_block d.blocks)) d.definitions d.unresolved
+        let html = string.bytes (markdown.to_html_with code shown)
+        let warnings = link_warnings syms scope d.unresolved ++ flatten (list.map result_warnings results)
+        pure (html, warnings)
 
 partial fn found_target syms scope base label -> r : syms~List Symbol, scope~List (String, String), base~String,
                                                      label~String, r~Option Target
@@ -919,7 +956,7 @@ fn result_warnings x -> r : x~(Sample, Outcome), r~List Warning
 # The page's Markdown as it is shown: its Checkers blocks' `#!` lines left
 # out, as the HTML leaves them out (#642 g), and a block of such lines
 # alone with its fences.
-export partial fn without_hidden text -> r : text~Bytes, r~Bytes
+internal partial fn without_hidden text -> r : text~Bytes, r~Bytes
     let doc = markdown.parse (as_string text)
     let cuts = list.sort_as first_of (hidden_ranges text (code_nodes doc.blocks))
     cut_out text cuts 0
@@ -952,7 +989,7 @@ partial fn hidden_ranges text bs -> r : text~Bytes, bs~List (List Span, Span), r
     match bs
         (ls, s) :: rest ->
             let hidden = hidden_lines text ls
-            let mine = if ls != [] and list.length hidden == list.length ls
+            let mine = if ls != [] and len hidden == len ls
                 [(line_start text s.start, line_end text (if s.stop > 0 then s.stop - 1 else 0))]
             else
                 list.map (\x -> (line_start text x.start, line_end text x.start)) hidden

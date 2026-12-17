@@ -1,0 +1,15 @@
+error[E0401]: `act` is `own (Io Unit)`, an action that holds a resource, to run exactly once, but `bad` may run it more than once
+  --> action_run_twice.ck:16:9
+   |
+16 |     let act = k ()
+   |         ^^^
+   = help: an action of type `own (Io …)` is used up when it runs
+
+error[E0401]: `act` is `own (Io Unit)`, an action that holds a resource, to run exactly once, but `bad_run` may run it more than once
+  --> action_run_twice.ck:22:9
+   |
+22 |     let act = run (\_ -> close file)
+   |         ^^^
+   = help: an action of type `own (Io …)` is used up when it runs
+
+action_run_twice.ck: 2 errors, 0 warnings

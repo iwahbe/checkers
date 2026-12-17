@@ -4,8 +4,8 @@ module class_post_match_type
 # type, at instances for a list, an array and a record, and in a generic
 # recursive caller.
 
-import std.array
-import std.list (length)
+import std.collection.array
+import std.collection.list
 
 class Seq s
     type Elem
@@ -18,7 +18,7 @@ class Seq s
 instance Seq (List a)
     type Elem = a
     fn size xs
-        length xs
+        len xs
     fn uncons xs
         match xs
             []        -> None
@@ -42,11 +42,11 @@ instance Seq Countdown
         if c.from == 0 then None else Some (c.from, Countdown (c.from - 1))
 
 fn count xs -> n : Seq s, xs~s, n~Nat
-    decreasing Seq.size xs
+    decreasing size xs
     match Seq.uncons xs
         None           -> 0
         Some (_, rest) -> 1 + count rest
 
 check count [1, 2, 3] == 3
-check count (array.from_list [1, 2]) == 2
+check count (array.from [1, 2]) == 2
 check count (Countdown 4) == 4

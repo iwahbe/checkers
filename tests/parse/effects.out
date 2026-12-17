@@ -1,23 +1,24 @@
 (module effects)
 (fn binds (sys)
-  (do
+  (block
     (let (System {fs=fs term=t}) sys)
-    (let (tuple line t) (terminal.read_line t))
-    (let (tuple (tuple a b) fs) (pair_op 1 fs))
-    (let (tuple _ t) (terminal.print_line "done" t))
-    line))
+    (do
+      (<- line (terminal.read_line t))
+      (<- (tuple (tuple a b) fs) (pair_op 1 fs))
+      (then (terminal.print_line "done" t))
+      (pure line))))
 (fn behaviours (jobs screen sched)
   (do
-    (when ((j jobs)) using sched
-        j)
-    (when ((j jobs) (s screen)) using sched
-        (do
-          (let j2 (add 1 j))
-          (tuple j2 s)))
-    0))
+      (then (when ((j jobs)) using sched
+          (pure j)))
+      (then (when ((j jobs) (s screen)) using sched
+          (block
+            (let j2 (add 1 j))
+            (pure (tuple j2 s)))))
+      (pure 0)))
 (fn block_lambda (xs)
-  (do
-    (let step (\ (x) (do
+  (block
+    (let step (\ (x) (block
       (let y (+ x 1))
       (* y 2))))
     (map step xs)))

@@ -1,0 +1,8 @@
+error[E0370]: a type equation on `Part` relates the class's types
+ --> class_type_eq_side.ck:6:30
+  |
+6 |     type Part : Bundle Part, List Item == Item
+  |                              ^^^^^^^^^ not one of the class's types
+  = help: each side is one of the class's types (`Item`), or a class's type of one of them through a clause on it
+
+class_type_eq_side.ck: 1 error, 0 warnings

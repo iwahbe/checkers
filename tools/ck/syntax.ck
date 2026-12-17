@@ -5,12 +5,12 @@
 module ck.syntax
 
 import std.bytes
-import std.list (reverse)
-import std.list
+import std.collection.list (reverse)
+import std.collection.list
 
 # ── Tokens ───────────────────────────────────────────────────────────────────
 
-export enum Kind
+internal enum Kind
     Name                       # lower-case names, keywords, `and`, `or`, `implies`
     Upper                      # capitalised names
     Number
@@ -20,7 +20,7 @@ export enum Kind
 
 # A token: its text, the column it starts at and its width (in characters),
 # and whether it follows whitespace or the start of its line.
-export record Tok
+internal record Tok
     kind~Kind
     text~Bytes
     col~Nat
@@ -28,18 +28,18 @@ export record Tok
     spaced~Bool
 
 # A physical line: its number (from 1), its code and its trailing comment.
-export record Line
+internal record Line
     num~Nat
     toks~List Tok
     comment~Option Tok
 
-export record SyntaxError
+internal record SyntaxError
     line~Nat
     col~Nat
     message~String
 
 # A scanned token: its kind and where it stops (`i < stop <= e`).
-record Scan i e : i~ghost Nat, e~ghost Nat
+record Scan i e : i~Nat, e~Nat
     kind~Kind
     stop~Nat, i < stop, stop <= e
 
@@ -159,7 +159,7 @@ fn error n col msg -> r : n~Nat, col~Nat, msg~String, r~SyntaxError
 # A literal whose body starts at `body`, closed by `q`.
 fn literal src i body e q n col -> r : src~Bytes, i~Nat, body~Nat, i < body, body <= e, e <= len src,
                                        q~U8, n~Nat, col~Nat,
-                                       r~Result (Scan i e) SyntaxError
+                                       r~Result SyntaxError (Scan i e)
     match quote_end src body e q
         Some j -> Ok (Scan Literal j)
         None   -> Err (error n col "unterminated literal")
@@ -169,7 +169,7 @@ fn two src i e a b : src~Bytes, i~Nat, e~Nat, e <= len src, a~U8, b~U8
 
 fn two_char src i e : src~Bytes, i~Nat, e~Nat, e <= len src
     two src i e '+' '+' or two src i e ':' ':' or two src i e '=' '=' or two src i e '!' '='
-        or two src i e '<' '=' or two src i e '>' '=' or two src i e '-' '>'
+        or two src i e '<' '=' or two src i e '>' '=' or two src i e '-' '>' or two src i e '<' '-'
 
 fn one_char c : c~U8
     c == '+' or c == '-' or c == '*' or c == '/' or c == '%' or c == '<' or c == '>'
@@ -180,7 +180,7 @@ fn one_char c : c~U8
 # A template, glued to its tag, whose body starts at `body`.
 fn template src i body e n col -> r : src~Bytes, i~Nat, body~Nat, i < body, body <= e, e <= len src,
                                       n~Nat, col~Nat,
-                                      r~Result (Scan i e) SyntaxError
+                                      r~Result SyntaxError (Scan i e)
     match template_end src body e
         Some j -> Ok (Scan Literal j)
         None   -> Err (error n col "unterminated literal")
@@ -188,7 +188,7 @@ fn template src i body e n col -> r : src~Bytes, i~Nat, body~Nat, i < body, body
 # One token starting at `i` (not a space or a comment); `tagged`: a name is
 # glued before it, so a string there is a template.
 fn scan src i e n col tagged -> r : src~Bytes, i~Nat, e~Nat, i < e, e <= len src, n~Nat, col~Nat, tagged~Bool,
-                                    r~Result (Scan i e) SyntaxError
+                                    r~Result SyntaxError (Scan i e)
     let c = src[i]
     if c == 'c' and i + 1 < e and src[i + 1] == '\''
         literal src i (i + 2) e '\'' n col
@@ -224,7 +224,7 @@ fn trim_end src i j -> k : src~Bytes, i~Nat, j~Nat, i <= j, j <= len src, k~Nat,
 # Lex the line `src[ls..e]` from `i`; `col` is the column of `i`.
 fn lex_line src ls i e n col acc -> r : src~Bytes, ls~Nat, i~Nat, e~Nat, ls <= i, i <= e, e <= len src,
                                         n~Nat, col~Nat, acc~List Tok,
-                                        r~Result Line SyntaxError
+                                        r~Result SyntaxError Line
     decreasing e - i
     match peek src i e
         None   -> Ok (Line n (reverse acc) None)
@@ -242,10 +242,11 @@ fn lex_line src ls i e n col acc -> r : src~Bytes, ls~Nat, i~Nat, e~Nat, ls <= i
                     let tagged = match acc
                         t :: _ -> not spaced and tag_name t
                         []     -> False
-                    let s = try scan src i e n col tagged
-                    let w = width src i s.stop
-                    let t = Tok s.kind (bytes.slice src i s.stop) col w spaced
-                    lex_line src ls s.stop e n (col + w) (t :: acc)
+                    do
+                        s <- scan src i e n col tagged
+                        let w = width src i s.stop
+                        let t = Tok s.kind (bytes.slice src i s.stop) col w spaced
+                        lex_line src ls s.stop e n (col + w) (t :: acc)
 
 # A name a template may be glued to: not a keyword or `and`, `or`, `implies`.
 fn tag_name t : t~Tok
@@ -258,60 +259,61 @@ fn line_end src i -> j : src~Bytes, i~Nat, i <= len src, j~Nat, i <= j, j <= len
     if i < len src and src[i] != '\n' then line_end src (i + 1) else i
 
 fn lex_lines src i n acc -> r : src~Bytes, i~Nat, i <= len src, n~Nat, acc~List Line,
-                                r~Result (List Line) SyntaxError
+                                r~Result SyntaxError (List Line)
     decreasing len src - i
     if i == len src
         Ok (reverse acc)
     else
         let e = line_end src i
-        let l = try lex_line src i i e n 0 []
-        if e < len src
-            lex_lines src (e + 1) (n + 1) (l :: acc)
-        else
-            Ok (reverse (l :: acc))
+        do
+            l <- lex_line src i i e n 0 []
+            if e < len src
+                lex_lines src (e + 1) (n + 1) (l :: acc)
+            else
+                Ok (reverse (l :: acc))
 
 # The physical lines of a file.
-export fn lex src -> r : src~Bytes, r~Result (List Line) SyntaxError
+internal fn lex src -> r : src~Bytes, r~Result SyntaxError (List Line)
     lex_lines src 0 1 []
 
 # ── Token classes ────────────────────────────────────────────────────────────
 
-export fn is_text t s : t~Tok, s~Bytes
+internal fn is_text t s : t~Tok, s~Bytes
     t.text == s
 
-export fn is_punct t s : t~Tok, s~Bytes
+internal fn is_punct t s : t~Tok, s~Bytes
     match t.kind
         Punct -> t.text == s
         _     -> False
 
-export fn is_keyword t : t~Tok
+internal fn is_keyword t : t~Tok
     match t.kind
-        Name -> list.contains KEYWORDS t.text
+        Name -> contains KEYWORDS t.text
         _    -> False
 
-export let KEYWORDS = [b"module", b"import", b"as", b"export", b"abstract", b"transparent", b"fn", b"enum",
-                       b"record", b"type", b"let", b"lemma", b"ensures", b"proof", b"have", b"auto", b"admit",
-                       b"check", b"match", b"if", b"then", b"else", b"try", b"decreasing", b"partial",
-                       b"ghost", b"own", b"comptime", b"when", b"using", b"par", b"class", b"instance", b"forall"]
+internal let KEYWORDS = [b"module", b"import", b"as", b"export", b"internal", b"abstract", b"transparent", b"fn",
+                         b"enum", b"record", b"type", b"let", b"lemma", b"ensures", b"proof", b"have", b"auto", b"admit",
+                         b"check", b"match", b"if", b"then", b"else", b"do", b"decreasing", b"partial",
+                         b"ghost", b"own", b"when", b"using", b"par", b"class", b"instance", b"forall"]
 
 # A binary operator (§9.4), including `|` between patterns.
-export fn is_binop t : t~Tok
+internal fn is_binop t : t~Tok
     match t.kind
-        Punct -> list.contains BINOPS t.text
+        Punct -> contains BINOPS t.text
         Name  -> t.text == b"and" or t.text == b"or" or t.text == b"implies"
         _     -> False
 
 let BINOPS = [b".", b"*", b"/", b"%", b"+", b"-", b"++", b"::", b"==", b"!=", b"<", b"<=", b">",
               b">=", b"$", b"|"]
 
-export fn is_open t : t~Tok
+internal fn is_open t : t~Tok
     is_punct t b"(" or is_punct t b"[" or is_punct t b"{"
 
-export fn is_close t : t~Tok
+internal fn is_close t : t~Tok
     is_punct t b")" or is_punct t b"]" or is_punct t b"}"
 
 # The bracket depth after `toks`, starting from `d`.
-export fn depth_after toks d -> r : toks~List Tok, d~Nat, r~Nat
+internal fn depth_after toks d -> r : toks~List Tok, d~Nat, r~Nat
     match toks
         []        -> d
         t :: rest ->
@@ -329,7 +331,7 @@ export fn depth_after toks d -> r : toks~List Tok, d~Nat, r~Nat
 # level of the line it belongs with. A logical line starting a block that a
 # continuation line opened (indented past it) is `Nested`; one starting the
 # next block of that continuation's logical line, after it, is `Fresh` (§9.1).
-export enum Role
+internal enum Role
     Blank
     Start lvl  : lvl~Nat
     Nested lvl : lvl~Nat
@@ -338,14 +340,14 @@ export enum Role
     Note lvl   : lvl~Nat
 
 # The block level of a line that starts a logical line.
-export fn starts r -> o : r~Role, o~Option Nat
+internal fn starts r -> o : r~Role, o~Option Nat
     match r
         Start lvl  -> Some lvl
         Nested lvl -> Some lvl
         Fresh lvl  -> Some lvl
         _          -> None
 
-export record Placed
+internal record Placed
     role~Role
     line~Line
 
@@ -377,9 +379,9 @@ fn open_ended st : st~State
 
 # A keyword that only starts a line, never inside brackets (#626 e).
 fn starts_only t : t~Tok
-    is_keyword t and list.contains LINE_KEYWORDS t.text
+    is_keyword t and contains LINE_KEYWORDS t.text
 
-let LINE_KEYWORDS = [b"module", b"import", b"export", b"fn", b"partial", b"enum", b"record", b"type",
+let LINE_KEYWORDS = [b"module", b"import", b"export", b"internal", b"fn", b"partial", b"enum", b"record", b"type",
                      b"lemma", b"class", b"instance", b"check", b"let", b"have", b"when", b"ensures",
                      b"proof", b"decreasing"]
 
@@ -398,7 +400,7 @@ fn continues st toks : st~State, toks~List Tok
 
 # A `-` glued to the token after it, at the start of a line or after white
 # space or an opening bracket: a sign, not a subtraction (#657).
-export fn is_sign t rest : t~Tok, rest~List Tok
+internal fn is_sign t rest : t~Tok, rest~List Tok
     match rest
         n :: _ -> is_punct t b"-" and n.col == t.col + t.wide and not (is_close n or is_punct n b",")
         []     -> False
@@ -407,7 +409,7 @@ export fn is_sign t rest : t~Tok, rest~List Tok
 fn level_at stack col -> l : stack~List (Nat, Bool), col~Nat, l~Nat
     match stack
         []             -> 0
-        (c, _) :: rest -> if c <= col then list.length rest else level_at rest col
+        (c, _) :: rest -> if c <= col then len rest else level_at rest col
 
 # Close blocks down to `col`: the remaining stack, if `col` is one of its
 # columns, or, leaving a block a continuation line opened for a column
@@ -430,9 +432,9 @@ fn dedent stack col -> r : stack~List (Nat, Bool), col~Nat, r~Option (List (Nat,
 fn level_of stack -> l : stack~List (Nat, Bool), l~Nat
     match stack
         []        -> 0
-        _ :: rest -> list.length rest
+        _ :: rest -> len rest
 
-fn place lines st acc -> r : lines~List Line, st~State, acc~List Placed, r~Result (List Placed) SyntaxError
+fn place lines st acc -> r : lines~List Line, st~State, acc~List Placed, r~Result SyntaxError (List Placed)
     match lines
         []        -> Ok (reverse acc)
         l :: rest ->
@@ -464,7 +466,7 @@ fn place lines st acc -> r : lines~List Line, st~State, acc~List Placed, r~Resul
                                 # Indented past the continuation line before it: that line's block.
                                 let nested = st.cont and first.col > st.line
                                 let stack = (first.col, nested) :: st.stack
-                                let lvl = list.length st.stack
+                                let lvl = len st.stack
                                 let p = Placed (if nested then Nested lvl else Start lvl) l
                                 place rest (State stack depth (last_of l.toks) col open first.col False) (p :: acc)
                         else
@@ -498,9 +500,10 @@ fn resolve placed next acc -> r : placed~List Placed, next~Option (Nat, Nat), ac
                 _              -> resolve rest next (p :: acc)
 
 # The lines of a file, each with its role.
-export fn layout lines -> r : lines~List Line, r~Result (List Placed) SyntaxError
-    let placed = try place lines (State [(0, False)] 0 None 0 0 0 False) []
-    Ok (resolve (reverse placed) None [])
+internal fn layout lines -> r : lines~List Line, r~Result SyntaxError (List Placed)
+    do
+        placed <- place lines (State [(0, False)] 0 None 0 0 0 False) []
+        Ok (resolve (reverse placed) None [])
 
 # ── Indentation for a new line (#644) ───────────────────────────────────────
 
@@ -546,9 +549,9 @@ fn lines_opens lines base stack -> r : lines~List Line, base~Nat, stack~List Ope
 fn words_of toks -> r : toks~List Tok, r~List Bytes
     list.map (\t -> t.text) toks
 
-# Does the logical line open a block on the next line? It ends with `->`
-# or `=`, or it is a declaration, `match`, `if` without `then`, `else`, or
-# `when` header (§9.2).
+# Does the logical line open a block on the next line? It ends with `->`,
+# `<-`, `=` or `do`, or it is a declaration, `match`, `if` without `then`,
+# `else`, or `when` header (§9.2).
 fn opens_block toks -> b : toks~List Tok, b~Bool
     let ws = words_of toks
     let last = match last_of toks
@@ -557,13 +560,13 @@ fn opens_block toks -> b : toks~List Tok, b~Bool
     let first = match toks
         t :: _ -> t.text
         []     -> b""
-    let decl = any_head (list.take 4 ws)
-    if last == b"->" or last == b"="
+    let decl = any_head (if at_least 4 ws then take 4 ws else ws)
+    if last == b"->" or last == b"<-" or last == b"=" or last == b"do"
         True
-    else if decl and not (list.contains ws b"=" and first == b"type")
+    else if decl and not (contains ws b"=" and first == b"type")
         True
-    else if first == b"if" or (first == b"else" and list.contains ws b"if")
-        not (list.contains ws b"then")
+    else if first == b"if" or (first == b"else" and contains ws b"if")
+        not (contains ws b"then")
     else if first == b"else"
         True
     else
@@ -574,7 +577,7 @@ let HEADS = [b"fn", b"enum", b"record", b"lemma", b"class", b"instance", b"proof
 fn any_head ws : ws~List Bytes
     match ws
         []        -> False
-        w :: rest -> list.contains HEADS w or any_head rest
+        w :: rest -> contains HEADS w or any_head rest
 
 # The code lines of the last logical line in `placed`, in order.
 fn last_logical placed acc -> r : placed~List Placed, acc~List Line, r~List Line
@@ -606,7 +609,7 @@ fn all_toks lines -> r : lines~List Line, r~List Tok
 # when its first token is `first`: inside brackets, aligned with what follows
 # the innermost one, or one level in from its line; after a line that opens
 # a block or doesn't end, one level in; else at the level of the line before.
-export fn indent_after lines first -> c : lines~List Line, first~Option Tok, c~Nat
+internal fn indent_after lines first -> c : lines~List Line, first~Option Tok, c~Nat
     match layout lines
         Err _     -> 0
         Ok placed ->

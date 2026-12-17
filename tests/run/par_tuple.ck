@@ -4,6 +4,7 @@ module par_tuple
 # `par (10, two 20)` is `(10, 21, 22)`, however it is taken apart.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.string (debug)
 
@@ -16,16 +17,17 @@ fn names n -> r : n~Int, r~(String, String)
 fn line s term : s~String, term~Term
     terminal.print_line s term
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let term = sys.term
-    line (debug (par (10, two 20))) term
-    line (debug (par (10, two 20) == (10, 21, 22))) term
-    let (x, y, z) = par (10, two 20)
-    line (debug y ++ " " ++ debug z ++ " " ++ debug (x + y + z)) term
-    let (p, q, r) = par ("a", names 1)
-    line (p ++ q ++ r) term
-    let (u, v, w) = par (two 1, 3, two 4)
-    let (a, b) = u
-    let (c, d) = w
-    line (debug (a + b + v + c + d)) term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let term = sys.term
+        line (debug (par (10, two 20))) term
+        line (debug (par (10, two 20) == (10, 21, 22))) term
+        let (x, y, z) = par (10, two 20)
+        line (debug y ++ " " ++ debug z ++ " " ++ debug (x + y + z)) term
+        let (p, q, r) = par ("a", names 1)
+        line (p ++ q ++ r) term
+        let (u, v, w) = par (two 1, 3, two 4)
+        let (a, b) = u
+        let (c, d) = w
+        line (debug (a + b + v + c + d)) term
+        pure Success

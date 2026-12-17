@@ -34,7 +34,7 @@ pub fn layout_for(r: Range) -> u8 {
 /// What a predicate says of the bounds of `Var(subject)`: a comparison of
 /// it with a constant, an integer known at compile time (`constant`).
 pub(super) fn subject_range(t: &Tm, subject: usize, constant: &dyn Fn(&Tm) -> Option<i128>) -> Range {
-    let Tm::PrimApp(p, args) = t else { return Range::ANY };
+    let Tm::PrimApp(p, args, _) = t else { return Range::ANY };
     let (Some(a), Some(b)) = (args.first(), args.get(1)) else { return Range::ANY };
     let subject = |x: &Tm| matches!(x, Tm::Var(v) if *v == subject);
     // Put it as `n op c`.
@@ -68,17 +68,17 @@ pub(super) fn subject_range(t: &Tm, subject: usize, constant: &dyn Fn(&Tm) -> Op
 /// bounds there are (no `0 <= n` of a `Nat`, `nat`).
 pub(super) fn range_preds(r: Range, nat: bool) -> Vec<(Tm, String)> {
     // `n < 0` is `-(-n)`, and `-i128::MIN` is a `Big` literal.
-    let lit = |n: i128| if n < 0 { Tm::PrimApp(Prim::Neg, vec![Tm::Lit(Lit::int(-num_bigint::BigInt::from(n)))]) } else { Tm::Lit(Lit::Num(n)) };
+    let lit = |n: i128| if n < 0 { Tm::PrimApp(Prim::Neg, vec![Tm::Lit(Lit::int(-num_bigint::BigInt::from(n)))], crate::core::Pos::NONE) } else { Tm::Lit(Lit::Num(n)) };
     let mut preds = Vec::new();
     match (r.lo, r.hi) {
         // One value: `n == c`.
-        (Some(lo), Some(hi)) if lo == hi => preds.push((Tm::PrimApp(Prim::Eq, vec![Tm::Var(0), lit(lo)]), format!("n == {lo}"))),
+        (Some(lo), Some(hi)) if lo == hi => preds.push((Tm::PrimApp(Prim::Eq, vec![Tm::Var(0), lit(lo)], crate::core::Pos::NONE), format!("n == {lo}"))),
         _ => {
             if let Some(lo) = r.lo.filter(|l| !nat || *l > 0) {
-                preds.push((Tm::PrimApp(Prim::Le, vec![lit(lo), Tm::Var(0)]), format!("{lo} <= n")));
+                preds.push((Tm::PrimApp(Prim::Le, vec![lit(lo), Tm::Var(0)], crate::core::Pos::NONE), format!("{lo} <= n")));
             }
             if let Some(hi) = r.hi {
-                preds.push((Tm::PrimApp(Prim::Le, vec![Tm::Var(0), lit(hi)]), format!("n <= {hi}")));
+                preds.push((Tm::PrimApp(Prim::Le, vec![Tm::Var(0), lit(hi)], crate::core::Pos::NONE), format!("n <= {hi}")));
             }
         }
     }
@@ -145,7 +145,7 @@ impl Elab {
     pub fn known_int(&self, cx: &Cx, t: &Tm) -> Option<i128> {
         match t {
             Tm::Lit(Lit::Num(n)) => Some(*n),
-            Tm::PrimApp(Prim::Neg, a) => self.known_int(cx, a.first()?).and_then(|n| n.checked_neg()),
+            Tm::PrimApp(Prim::Neg, a, _) => self.known_int(cx, a.first()?).and_then(|n| n.checked_neg()),
             Tm::PrimApp(..) | Tm::Lit(_) => None,
             // A `let` bound to a known value stands for it.
             _ => match &*self.known_partly(cx, cx.lvl(), t)? {
@@ -254,7 +254,7 @@ impl Elab {
     pub fn constant(&self, t: &Tm) -> Option<i128> {
         match t {
             Tm::Lit(Lit::Num(n)) => Some(*n),
-            Tm::PrimApp(Prim::Neg, a) => self.constant(a.first()?).and_then(|n| n.checked_neg()),
+            Tm::PrimApp(Prim::Neg, a, _) => self.constant(a.first()?).and_then(|n| n.checked_neg()),
             _ => match self.known_value(t)? {
                 Lit::Num(n) => Some(n),
                 _ => None,
@@ -441,7 +441,7 @@ impl Elab {
     pub fn module_proved(&self, m: &str) -> bool {
         // A module with errors isn't proved: its broken declarations'
         // obligations are set aside only once the program is checked.
-        if self.loading.iter().any(|l| l == m) || self.proving.borrow().contains(m) || self.diags.iter().any(|(at, d)| at == m && d.is_error()) {
+        if self.is_loading(m) || self.proving.borrow().contains(m) || self.diags.iter().any(|(at, d)| at == m && d.is_error()) {
             return false;
         }
         !crate::verify::proved(self, m).diags.iter().any(|d| d.is_error())
@@ -485,10 +485,12 @@ impl Elab {
     /// code (a body, or a builtin of the runtime), is total (not
     /// `partial`), and is proved (`def_proved`), so it ends and calls only
     /// what its callees accept; and nothing in it waits on a cown.
+    /// Nor does it hold code with a type error, whether or not one is
+    /// reported (§13).
     fn runnable(&self, t: &Tm) -> bool {
         let mut todo = Vec::new();
         crate::core::defs_in(t, &mut todo);
-        if has_when(t) {
+        if has_when(t) || super::has_type_error(&self.g, t) {
             return false;
         }
         let mut seen = HashSet::new();
@@ -505,7 +507,7 @@ impl Elab {
             todo.extend(self.g.runtime_callees(d));
             match &info.body {
                 Some(b) => {
-                    if has_when(b) {
+                    if has_when(b) || super::has_type_error(&self.g, b) {
                         return false;
                     }
                     crate::core::defs_in(b, &mut todo);
@@ -559,7 +561,7 @@ impl Elab {
         info.ty = Tm::Univ(0);
         info.free = true;
         self.alias_preds.insert(did, preds);
-        self.alias_subject.insert(did, Rc::from("n"));
+        self.g.alias_subject.insert(did, Rc::from("n"));
         self.g.well_known.layouts.push((did, layout_for(r)));
         self.ranges.insert((r.lo, r.hi), did);
         eval(&self.g, &crate::core::Env::new(), &Tm::Def(did))
@@ -591,6 +593,17 @@ impl Elab {
 
     /// The type of `lt op rt` (#616): `ty` is the operands' shared
     /// type, `lty` and `rty` their own.
+    /// The type of `-x` for a number `x` of type `ty`: its bounds, negated.
+    pub fn neg_type(&mut self, ty: &Val) -> Val {
+        match self.type_range(ty) {
+            Some(r) if r.lo.is_some() || r.hi.is_some() => {
+                let neg = |b: Option<i128>| b.and_then(|b| b.checked_neg());
+                self.range_type(Range { lo: neg(r.hi), hi: neg(r.lo) })
+            }
+            _ => self.int(),
+        }
+    }
+
     pub fn arith_type(&mut self, op: Prim, lc: Option<i128>, rc: Option<i128>, ty: &Val, lty: &Val, rty: &Val) -> Val {
         let nat_sub = op == Prim::Sub && crate::core::is_nat(&self.g, ty);
         match (self.operand_range(lc, lty), self.operand_range(rc, rty)) {
@@ -608,7 +621,7 @@ impl Elab {
 
 /// Does `t` wait on a cown (`when`), which compile time can't?
 fn has_when(t: &Tm) -> bool {
-    matches!(t, Tm::PrimApp(Prim::When, _)) || t.any_sub(|x, _| has_when(x))
+    matches!(t, Tm::PrimApp(Prim::When, _, _)) || t.any_sub(|x, _| has_when(x))
 }
 
 /// `t` as a closed term, if what it computes depends on no variable: its

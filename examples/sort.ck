@@ -8,12 +8,12 @@
 # `le`, and using one of the order's lemmas, `total`, where `x` doesn't come
 # before `y`. Each recursive call may assume its own postcondition
 # (induction), and Z3 does the rest. `examples/resort.ck` uses this
-# module through its exported postconditions and lemma only. (`std.list`
+# module through its exported postconditions and lemma only. (`std.collection.list`
 # has a merge sort.)
 
 module sort
 
-import std.list (sorted, perm)
+import std.collection.list (sorted, perm)
 
 # The first element, or `d` for an empty list.
 fn first_or d xs -> r : d~a, xs~List a, r~a

@@ -1,0 +1,4 @@
+-- stdout
+b"os_executable"
+-- stderr
+-- exit 0

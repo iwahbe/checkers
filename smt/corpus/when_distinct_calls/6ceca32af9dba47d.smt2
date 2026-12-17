@@ -1,0 +1,12 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-sort |#std.cown.Cown| 1)
+(declare-datatypes ((|#std.collection.list.List| 1)) ((par (|#T0|) ((|#std.collection.list.Nil|) (|#std.collection.list.Cons| (|#std.collection.list.Cons.0| |#T0|) (|#std.collection.list.Cons.1| (|#std.collection.list.List| |#T0|)))))))
+(declare-const |#cs#0| (|#std.collection.list.List| (|#std.cown.Cown| Int)))
+(assert (= |#cs#0| (as |#std.collection.list.Nil| (|#std.collection.list.List| (|#std.cown.Cown| Int)))))
+(assert (not false))
+(check-sat)
+(get-value (|#cs#0|))
+;; reachable?

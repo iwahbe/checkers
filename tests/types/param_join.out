@@ -3,7 +3,9 @@ error[E0450]: cannot prove `r <= 4`, the postcondition of `wider`
    |
 47 | fn wider c n -> r : c~Nat, n~Nat, r~(r~Nat, r <= 4)
    |                 ^ promised here
-   = note: for the value returned on line 50: `s`
+...
+50 |     s
+   |     - the value returned
    = note: counterexample: c = 0, n = 5
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 

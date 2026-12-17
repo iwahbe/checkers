@@ -3,7 +3,7 @@ module computed_type_runtime
 # A type computed from a value only known when the program runs is outside
 # what the prover handles: its values have no sort.
 
-import std.array
+import std.collection.array
 
 fn pick b -> t : b~Bool, t~Type
     if b then U8 else Int

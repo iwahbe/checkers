@@ -2,7 +2,7 @@ module accepted
 
 # Everything in this file must type-check with no diagnostics.
 
-import std.list (map, length, reverse)
+import std.collection.list (map, reverse)
 
 enum Shape
     Circle r : r~Nat
@@ -65,23 +65,24 @@ fn zip_len xs ys -> n : xs~List a, ys~List b, n~Nat
         (_ :: xr, _ :: yr) -> 1 + zip_len xr yr
         _                  -> 0
 
-fn parse_digit b -> r : b~U8, r~Result Nat String
+fn parse_digit b -> r : b~U8, r~Result String Nat
     if '0' <= b and b <= '9' then Ok (b - '0') else Err "not a digit"
 
-fn parse_two a b -> r : a~U8, b~U8, r~Result Nat String
-    let x = try parse_digit a
-    let y = try parse_digit b
-    Ok (x * 10 + y)
+fn parse_two a b -> r : a~U8, b~U8, r~Result String Nat
+    do
+        x <- parse_digit a
+        y <- parse_digit b
+        Ok (x * 10 + y)
 
 fn bounded n -> b : n~Nat, b~Bounded 10
     Bounded (if n > 10 then 10 else n)
 
 fn parallel_sum xs ys -> n : xs~List Nat, ys~List Nat, n~Nat
-    let (a, b) = par (length xs, length ys)
+    let (a, b) = par (len xs, len ys)
     a + b
 
 let ORIGIN = Point 0 0
 
 check area (Rect 2 3) == 6
-check length [1, 2, 3] == 3
+check len [1, 2, 3] == 3
 check manhattan ORIGIN == 0

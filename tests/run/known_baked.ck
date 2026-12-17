@@ -5,6 +5,7 @@ module known_baked
 # so nothing is allocated for them and none is live at exit.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal (Term)
 import std.string (debug)
 
@@ -25,9 +26,10 @@ let WORD = twice "ab"
 
 let PAIR = Pair 7 (twice "cd")
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let term = sys.term
-    terminal.print_line (debug NUMBERS) term
-    terminal.print_line WORD term
-    terminal.print_line (debug PAIR) term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let term = sys.term
+        terminal.print_line (debug NUMBERS) term
+        terminal.print_line WORD term
+        terminal.print_line (debug PAIR) term
+        pure Success

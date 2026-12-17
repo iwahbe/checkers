@@ -1,29 +1,41 @@
 error[E0201]: type mismatch: expected `a`, found `a1`
  --> same_name_locals.ck:7:14
   |
+5 | fn hidden a x -> r : a~Type, x~a, r~Int
+  |           - `a1` is this `a`
+6 |     let f = \a ->
+  |              - this `a` hides `a1`
 7 |         have x~a
   |              ^ this expression has type `a1`
-  = note: `a1` is the `a` bound on line 5, hidden here by the `a` bound on line 6
 
 error[E0201]: type mismatch: expected `Int`, found `a1`
   --> same_name_locals.ck:13:14
    |
+11 | fn alone a x -> r : a~Type, x~a, r~Int
+   |          - `a1` is this `a`
+12 |     let f = \a ->
+   |              - this `a` hides `a1`
 13 |         have x~Int
    |              ^ this expression has type `a1`
-   = note: `a1` is the `a` bound on line 11, hidden here by the `a` bound on line 12
 
 error[E0201]: type mismatch: expected `Int`, found `a2`
   --> same_name_locals.ck:21:14
    |
+19 | fn numbered a x -> r : a~Type, x~a, r~Int
+   |             - `a2` is this `a`
+20 |     let f = \a a1 ->
+   |              - this `a` hides `a2`
 21 |         have x~Int
    |              ^ this expression has type `a2`
-   = note: `a2` is the `a` bound on line 19, hidden here by the `a` bound on line 20
 
 error[E0201]: type mismatch: expected `a1`, found `a2`
   --> same_name_locals.ck:27:14
    |
+25 | fn named a x -> r : a~Type, x~a, r~Int
+   |          - `a2` is this `a`
+26 |     let f = \a a1 ->
+   |              - this `a` hides `a2`
 27 |         have x~a1
    |              ^ this expression has type `a2`
-   = note: `a2` is the `a` bound on line 25, hidden here by the `a` bound on line 26
 
 same_name_locals.ck: 4 errors, 0 warnings

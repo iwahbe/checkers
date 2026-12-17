@@ -1,6 +1,7 @@
 module type_clause
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 
@@ -13,8 +14,9 @@ fn first p -> r : p~Packed s, r~Option U8
         x :: _ -> Some x
 
 export fn main args sys -> code
-    let System { term } = sys
-    terminal.print_line (debug (first (Packed [7, 8]))) term
-    terminal.print_line (debug (first (Packed b"\x09\x0a"))) term
-    terminal.print_line (debug (first (Packed b""))) term
-    Success
+    do
+        let System { term } = sys
+        terminal.print_line (debug (first (Packed [7, 8]))) term
+        terminal.print_line (debug (first (Packed b"\x09\x0a"))) term
+        terminal.print_line (debug (first (Packed b""))) term
+        pure Success

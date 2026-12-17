@@ -5,6 +5,7 @@ module instance_refined
 # code, as a function value, and in a `check`.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.terminal
 import std.string (debug)
 
@@ -31,10 +32,11 @@ fn small b -> n : b~Bool, n~Int, n <= 1
 
 check size [True, False, True] == 2 and small True == 1
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let t = sys.term
-    terminal.print_line (debug (small True)) t
-    terminal.print_line (debug (size [[True], [False, True]])) t
-    terminal.print_line (debug (total [True, True, False])) t
-    terminal.print_line (debug (fmap Size.size [True, False])) t
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let t = sys.term
+        terminal.print_line (debug (small True)) t
+        terminal.print_line (debug (size [[True], [False, True]])) t
+        terminal.print_line (debug (total [True, True, False])) t
+        terminal.print_line (debug (fmap Size.size [True, False])) t
+        pure Success

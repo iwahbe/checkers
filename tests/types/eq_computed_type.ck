@@ -32,7 +32,7 @@ fn by_ghost_field x y -> r : x~AnyValue, y~AnyValue, r~Bool
     x == y
 
 # Through a type parameter: the type argument holds such a field.
-fn same x y -> r : x~a, y~a, r~Bool
+fn same x y -> r : Eq a, x~a, y~a, r~Bool
     x == y
 
 fn through x y -> r : x~ByField, y~ByField, r~Bool

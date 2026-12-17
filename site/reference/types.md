@@ -6,7 +6,7 @@ Checkers is dependently typed: a type can mention values (`Vec a n`, a list of l
 
 ```text
 constraints ::= constraint { ',' constraint }
-constraint  ::= lname '~' [ 'ghost' | 'own' | 'comptime' ] type
+constraint  ::= lname '~' [ 'ghost' | 'own' ] type
               | lname ':' expr
               | expr
 ```
@@ -18,7 +18,6 @@ A constraint list follows `:` in a function's or lemma's signature, a constructo
 | `x~T` | `x` has type `T` |
 | `x~ghost T` | `x` exists only in specifications, and is erased ([ghost](#ghost)) |
 | `x~own T` | `x` is used exactly once ([own](#own)) |
-| `x~comptime T` | `x` is known when compiling ([Staging](staging.md)) |
 | a `Bool` expression | a predicate: a precondition, postcondition or invariant |
 | `name: e` | a named predicate, used by name ([Proofs](proofs.md#forall)) |
 | `C t` | a class constraint ([Classes](classes.md)) |
@@ -65,7 +64,7 @@ These are in the prelude, available in every module.
 | `Bytes` | `Array U8` |
 | `List a` | `[]`, or `x :: rest` |
 | `Option a` | `None`, or `Some x` |
-| `Result a e` | `Ok x`, or `Err e` |
+| `Result e a` | `Ok x`, or `Err e` |
 | `(a, b, …)` | tuples of two or more values |
 | `a -> b` | functions ([Function types](#function-types)) |
 | `Type` | types themselves |
@@ -110,10 +109,11 @@ check offset 3 1 == 2
 
 ### Text
 
-A `String` is UTF-8 text; it can't hold invalid UTF-8. It is a record of its bytes, `bytes~Bytes, valid_utf8 bytes`, and is stored as them, so `s.bytes` (or `string.bytes s`) costs nothing. `len s` is its length in **bytes**. Building a string from bytes needs them proven UTF-8: `String b` where `valid_utf8 b` is known, or `string.from_utf8 b`, which checks. The prover knows every string's bytes are UTF-8. A `Char` is one Unicode scalar value, written `c'é'`; a byte literal `'a'` is a `U8`. Joining strings is `++`.
+A `String` is UTF-8 text; it can't hold invalid UTF-8. It is a record of its bytes, `bytes~Bytes, valid_utf8 bytes`, and is stored as them, so `s.bytes` (or `string.bytes s`) costs nothing. `len s` is its number of **characters**, which takes time linear in its length to count, and `len s.bytes` its number of bytes, at once. Building a string from bytes needs them proven UTF-8: `String b` where `valid_utf8 b` is known, or `string.from_utf8 b`, which checks. The prover knows every string's bytes are UTF-8. A `Char` is one Unicode scalar value, written `c'é'`; a byte literal `'a'` is a `U8`. Joining strings is `++`.
 
 ```checkers
-check len "é" == 2
+check len "é" == 1
+check len "é".bytes == 2
 check "ab" ++ "c" == "abc"
 check "é".bytes == b"\xC3\xA9"
 
@@ -123,27 +123,27 @@ fn checked b -> r : b~Bytes, r~Option String
 
 ### Arrays
 
-`Array a` is an immutable sequence with constant-time length and indexing. `len a` is its length; `a[i]` is its element `i` and needs `i < len a` proven (indices are `Nat`s, so `i >= 0` is given). `a ++ b` joins two arrays. `std.array` builds and transforms them (`from_list`, `init`, `map`, `set`, `slice`, …).
+`Array a` is an immutable sequence with constant-time length and indexing. `len a` is its length; `a[i]` is its element `i` and needs `i < len a` proven (indices are `Nat`s, so `i >= 0` is given). `a ++ b` joins two arrays. `std.collection.array` builds and transforms them (`from`, `init`, `map`, `set`, `slice`, …).
 
 `Bytes` is `Array U8`, written `b"…"`. Arrays of fixed-width numbers (`U8`, `I32`, `U64`, …), of `Char`s and of `Bool`s are stored packed, one to eight bytes per element; any other element takes a machine word.
 
 ```checkers
-import std.array
+import std.collection.array
 
 fn last xs -> x : xs~Array Int, len xs > 0, x~Int
     xs[len xs - 1]
 
-check last (array.from_list [1, 2, 3]) == 3
+check last (array.from [1, 2, 3]) == 3
 check b"hi"[0] == 'h'
 ```
 
 ### Lists
 
-`List a` is a linked list: `[]` is the empty list, `x :: rest` a list starting with `x`, and `[1, 2, 3]` is `1 :: 2 :: 3 :: []`. `len xs` and `xs ++ ys` work on lists too. Lists are taken apart with `match`; `std.list` has the usual functions with their proofs.
+`List a` is a linked list: `[]` is the empty list, `x :: rest` a list starting with `x`, and `[1, 2, 3]` is `1 :: 2 :: 3 :: []`. `len xs` and `xs ++ ys` work on lists too. Lists are taken apart with `match`; `std.collection.list` has the usual functions with their proofs.
 
 ### `Option` and `Result`
 
-`Option a` is `None` or `Some x`; `Result a e` is `Ok x` or `Err e`. Both work with `try` ([Expressions](expressions.md#try)). They are ordinary enums of the prelude.
+`Option a` is `None` or `Some x`; `Result e a` is `Ok x` or `Err e`. Both are monads, whose computations a `do` block joins ([Expressions](expressions.md#do-blocks)), and `Functor`s, whose `fmap` maps the value. They are ordinary enums of the prelude.
 
 ### Tuples
 
@@ -286,19 +286,18 @@ Proofs are always ghost: a lemma, a `have`, and every predicate are erased.
 
 ### `own`
 
-An `own` variable has multiplicity 1: it is used exactly once on every path. Values that hold resources (open files, child processes) are always used so, whether written `own` or not ([Capabilities and resources](effects.md#resources)). `own` is written on a parameter whose type is a type parameter, `v~own a`, so that a generic function may be given a resource: without it, the function might copy or drop its argument, so passing it a resource is an error. On a type that is a resource already it is redundant (W010); on one that can never be a resource it is an error (E0358). On a function type, `f~own (Unit -> a)`, it is the type `own (Unit -> a)` of a function called exactly once, so it may be given a closure that uses a resource ([One-shot closures](effects.md#one-shot-closures)); `own (…)` may be written on a function type anywhere a type is, as in `Option (own (Unit -> a))`. On a function type's parameter, `(v~own a -> b)`, it says the function takes its argument once, so it may be given a function that takes a resource; a parameter whose type is a resource is taken once anyway. `ghost` and `comptime` can't be written inside a type, nor `own` there but on a function type or a function type's parameter (E0123).
+An `own` variable has multiplicity 1: it is used exactly once on every path. Values that hold resources (open files, child processes) are always used so, whether written `own` or not ([Actions and capabilities](effects.md#resources)). `own` is written on a parameter whose type is a type parameter, `v~own a`, so that a generic function may be given a resource: without it, the function might copy or drop its argument, so passing it a resource is an error. On a type that is a resource already it is redundant (W010); on one that can never be a resource it is an error (E0358). On a function type, `f~own (Unit -> a)`, it is the type `own (Unit -> a)` of a function called exactly once, so it may be given a closure that uses a resource ([One-shot closures and actions](effects.md#one-shot-closures-and-actions)); `own (…)` may be written on a function type anywhere a type is, as in `Option (own (Unit -> a))`. On an action's type it is the same: `act~own (Io a)` is an action run exactly once, so it may be given one that holds a resource, and `own (…)` may be written on an action type anywhere a type is too. On a function type's parameter, `(v~own a -> b)`, it says the function takes its argument once, so it may be given a function that takes a resource; a parameter whose type is a resource is taken once anyway. `ghost` can't be written inside a type, nor `own` there but on a function type, an action type or a function type's parameter (E0123).
+
+`ghost` and `own` say how a function's parameter or a field is used, so they do nothing where nothing is used at run time, and are an error there (E0410): on a type's parameter (`record Error src : src~Bytes`, never `src~ghost Bytes`), which exists only in types; on a function's result, except `own` on a function or action type; on a lemma's parameter, except `ghost` on one that takes a type (`t~ghost Type`) and `own` on a function or action type; and on an alias's binder.
 
 Every other variable has the default multiplicity: any number of times, including none.
 
-### `comptime`
-
-A `comptime` parameter must be known when the program is compiled; calls with it are expanded while compiling ([Staging](staging.md)).
-
 ## The prelude
 
-The prelude is in scope in every module. Besides the types above, it has:
+The prelude is in scope in every module outside the standard library: the names `std.prelude` re-exports, from `std.core`, `std.seq`, `std.collection.list`, `std.collection.array`, `std.string` and `std.monad` ([Modules](modules.md)). Besides the types above, it has:
 
 - the function `not` on `Bool`;
-- `len e`, the length of a `String` (in bytes), an `Array` or a `List`: a built-in operator written like a function, which must be applied (E0214) and can't be passed as a value (write `\x -> len x`);
+- the function `the t x`, which is `x` as a value of type `t`: it gives a value whose type nothing else tells its type, as `the (Option Int) None` does ([Classes](classes.md#classes-of-several-types));
+- `len xs`, the number of elements of any sequence (the class `Seq`'s `len`): a `String`'s characters, an `Array`'s or a `List`'s elements, a set's; `contains xs x`, whether `x` is one of them, and `count xs x`, how many equal `x`; `all p xs` and `any p xs`, whether `p` holds for every element and for some ([Classes](classes.md#the-prelude-s-classes));
 - the classes `Ord`, `Add`, `Sub`, `Mul`, `Neg`, `Monoid` and `Functor`, with their instances for its types ([Classes](classes.md#the-prelude-s-classes));
 - the operators, whose meanings are in [Expressions](expressions.md#operators).

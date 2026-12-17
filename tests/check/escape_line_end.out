@@ -1,0 +1,31 @@
+error[E0001]: unterminated string literal
+ --> escape_line_end.ck:5:9
+  |
+5 | let S = "a\
+  |         ^^^
+
+error[E0001]: empty or unterminated byte literal
+ --> escape_line_end.ck:6:9
+  |
+6 | let B = '\
+  |         ^^
+
+error[E0001]: empty or unterminated char literal
+ --> escape_line_end.ck:7:9
+  |
+7 | let C = c'\
+  |         ^^^
+
+error[E0001]: unterminated string literal
+ --> escape_line_end.ck:8:9
+  |
+8 | let Y = b"a\
+  |         ^^^^
+
+error[E0001]: unterminated string literal
+ --> escape_line_end.ck:9:15
+  |
+9 | let T = format"a\
+  |               ^^^
+
+escape_line_end.ck: 5 errors, 0 warnings

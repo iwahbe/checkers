@@ -1,7 +1,7 @@
 # Completion in doc comments (#642 f): after `[`, a link's names: [tw‸
 #
 # ```
-# #! import std.list
+# #! import std.collection.list
 # check list.‸
 # ```
 module doc

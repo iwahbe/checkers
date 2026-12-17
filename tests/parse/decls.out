@@ -13,7 +13,7 @@
   (field root (Tree k v))
   (field size Nat (== size (count root))))
 (export record Error (src)
-  (: (src~ghost Bytes))
+  (: (src~Bytes))
   (field pos Nat (<= pos (len src))))
 (type Small ()
   (: (n~Nat) (< n 10)))
@@ -31,7 +31,7 @@
   (: (xs~(List a)))
   (let n (len2 xs))
   (ensures (>= n 0))
-  (proof (do
+  (proof (block
       (have (nat_nonneg n))
       auto)))
 (lemma by_measure (n)

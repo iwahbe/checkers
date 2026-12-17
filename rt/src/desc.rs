@@ -126,7 +126,9 @@ impl Ty {
 pub extern "C" fn ck_type_apply(f: W, a: W) -> W {
     match Ty::of_word(f) {
         Ty::Con { tag, mut args } if tag_id(tag).is_some() => {
-            args.push(Ty::of_word(a));
+            // Where the type keeps it: a header's dictionary may come after.
+            let at = tag_id(tag).map_or(args.len(), |id| crate::prog::applied_at(id, args.len()));
+            args.insert(at.min(args.len()), Ty::of_word(a));
             Ty::Con { tag, args }.to_word()
         }
         _ => ERASED,

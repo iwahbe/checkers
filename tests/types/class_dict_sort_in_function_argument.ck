@@ -4,10 +4,10 @@ module class_dict_sort_in_function_argument
 # argument's refinement, needs that sort declared before it is used.
 fn shorter r xs -> b : Seq s, r~Option s, xs~s, b~Bool
     match r
-        Some rest -> Seq.size rest < Seq.size xs
+        Some rest -> size rest < size xs
         None      -> True
 
-fn apply p xs -> r : Seq s, p~(ys~s -> pr~Option s, Seq.size ys <= Seq.size xs, shorter pr ys), xs~s, r~Option s
+fn apply p xs -> r : Seq s, p~(ys~s -> pr~Option s, size ys <= size xs, shorter pr ys), xs~s, r~Option s
     p xs
 
 fn none_bytes xs -> r : xs~Bytes, r~Option Bytes, shorter r xs

@@ -5,7 +5,7 @@
 //! arguments and unknown types; they are solved by pattern unification.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use num_bigint::BigInt;
 use num_traits::{Euclid, Zero};
 use std::rc::Rc;
@@ -155,11 +155,73 @@ pub enum Prim {
     /// `forall x y : …, p` (#632): its one argument is a Π over the
     /// variables whose body is the `Bool` (premises implying the
     /// conclusion). Only in specifications; never evaluated or compiled.
-    Forall,
-    /// A call with effects (§7.1, §8.3), its one argument: the call itself
-    /// at run time; to the prover a value of its own, this one call's,
-    /// known by what the callee promises. Numbered, so two calls differ.
-    Effect(u32),
+    Forall(Bound),
+}
+
+/// Where a `forall`'s variables are bound in the source: the module, and
+/// where each name starts, for naming them in diagnostics (§6 rule 8). Like
+/// `Pos`, it never takes part in comparing, hashing, showing or caching
+/// terms.
+#[derive(Clone, Default)]
+pub struct Bound(Option<Rc<(Rc<str>, Vec<u32>)>>);
+
+impl Bound {
+    pub fn new(module: &str, at: Vec<u32>) -> Bound {
+        Bound(Some(Rc::new((module.into(), at))))
+    }
+
+    /// Where its `k`th variable is bound, if in `module`'s source.
+    pub fn at(&self, module: &str, k: usize) -> Option<u32> {
+        self.0.as_ref().filter(|b| &*b.0 == module).and_then(|b| b.1.get(k).copied())
+    }
+}
+
+impl PartialEq for Bound {
+    fn eq(&self, _: &Bound) -> bool {
+        true
+    }
+}
+
+impl std::hash::Hash for Bound {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
+impl std::fmt::Debug for Bound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("_")
+    }
+}
+
+/// The names a `match`'s arms give the fields they bind, as written in the
+/// source: per branch of `CaseTm::branches`, in order, one per field it
+/// binds (`_` for a field no pattern names by a variable). Empty where
+/// unknown (a test the compiler made). For diagnostics only: like `Bound`,
+/// it never takes part in comparing, hashing or caching terms.
+#[derive(Clone, Default)]
+pub struct ArmNames(pub Rc<[Name]>);
+
+impl ArmNames {
+    /// The names of branch `b`'s fields, if known.
+    pub fn of(&self, branches: &[(ConId, usize, Tm)], b: usize) -> Option<&[Name]> {
+        let at: usize = branches[..b].iter().map(|x| x.1).sum();
+        self.0.get(at..at + branches.get(b)?.1)
+    }
+}
+
+impl PartialEq for ArmNames {
+    fn eq(&self, _: &ArmNames) -> bool {
+        true
+    }
+}
+
+impl std::hash::Hash for ArmNames {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
+impl std::fmt::Debug for ArmNames {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("_")
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -192,7 +254,9 @@ pub enum Tm {
     TyConApp(TyId, Vec<Tm>),
     /// Saturated constructor: type parameters, then fields.
     ConApp(ConId, Vec<Tm>),
-    PrimApp(Prim, Vec<Tm>),
+    /// A primitive applied, and where it is written (a guarded one can fail,
+    /// §13.3; folding reports where, §8.9).
+    PrimApp(Prim, Vec<Tm>, Pos),
     Case(Rc<Tm>, Rc<CaseTm>),
     /// A value known at compile time (§8.9), of any size, as a node of a
     /// graph (`known`): closed, and with no subterms of its own, so walks
@@ -200,6 +264,22 @@ pub enum Tm {
     Known(crate::known::Value),
     /// Placeholder after an error has been reported; unifies with anything.
     Error,
+    /// A value shown in a diagnostic that no source names (a
+    /// counterexample's, §7.2): only ever shown, never checked or run.
+    Shown(Shown),
+}
+
+/// A value a counterexample shows without code for it.
+#[derive(Clone, Debug)]
+pub enum Shown {
+    /// A function the model gives no table for: `<function>` (§11).
+    Function,
+    /// A value no program builds, or of another package's private type
+    /// (§6 rule 9): `…`.
+    Elided,
+    /// A bag, its values in value order, each as many times as it is
+    /// there: `<Bag {1, 3, 3}>` (§11).
+    Bag(Rc<[Tm]>),
 }
 
 #[derive(Debug)]
@@ -218,6 +298,14 @@ pub struct CaseTm {
     /// since its levels wouldn't hold there. The usage check reads it only
     /// in the term the elaborator built.
     pub moot: Vec<(ConId, usize)>,
+    /// For the usage check's messages (§8.4): per arm (the branches, then
+    /// the literals, then the default), where its code is in the source:
+    /// the arms of the `match` (or the branch of the `if`) whose bodies
+    /// values reach through it. Empty where unknown. Kept as `moot` is.
+    pub arms: Vec<Vec<crate::source::Span>>,
+    /// The names the arms give their fields (`ArmNames`): kept by every
+    /// rebuild that keeps the branches.
+    pub names: ArmNames,
 }
 
 impl Tm {
@@ -226,12 +314,12 @@ impl Tm {
     /// puts it under, and is not asked again once it has held.
     pub fn any_sub(&self, mut f: impl FnMut(&Tm, usize) -> bool) -> bool {
         match self {
-            Tm::Var(_) | Tm::Def(_) | Tm::TyCon(_) | Tm::Con(_) | Tm::Meta(_) | Tm::Univ(_) | Tm::Lit(_) | Tm::Known(_) | Tm::Error => false,
+            Tm::Var(_) | Tm::Def(_) | Tm::TyCon(_) | Tm::Con(_) | Tm::Meta(_) | Tm::Univ(_) | Tm::Lit(_) | Tm::Known(_) | Tm::Error | Tm::Shown(_) => false,
             Tm::Pi(_, _, _, a, b, _) => f(a, 0) || f(b, 1),
             Tm::Lam(_, _, _, b) => f(b, 1),
             Tm::App(a, b, _, _, _) => f(a, 0) || f(b, 0),
             Tm::Let(_, _, a, b, c) => f(a, 0) || f(b, 0) || f(c, 1),
-            Tm::TupleTy(v) | Tm::Tuple(v) | Tm::TyConApp(_, v) | Tm::ConApp(_, v) | Tm::PrimApp(_, v) => v.iter().any(|x| f(x, 0)),
+            Tm::TupleTy(v) | Tm::Tuple(v) | Tm::TyConApp(_, v) | Tm::ConApp(_, v) | Tm::PrimApp(_, v, _) => v.iter().any(|x| f(x, 0)),
             Tm::Proj(a, _, _) | Tm::Field(a, _, _, _) => f(a, 0),
             Tm::Case(s, c) => {
                 f(s, 0)
@@ -259,7 +347,7 @@ impl Tm {
     /// `any_sub`); a term with no subterms is itself.
     pub fn map_sub(&self, mut f: impl FnMut(&Tm, usize) -> Tm) -> Tm {
         match self {
-            Tm::Var(_) | Tm::Def(_) | Tm::TyCon(_) | Tm::Con(_) | Tm::Meta(_) | Tm::Univ(_) | Tm::Lit(_) | Tm::Known(_) | Tm::Error => self.clone(),
+            Tm::Var(_) | Tm::Def(_) | Tm::TyCon(_) | Tm::Con(_) | Tm::Meta(_) | Tm::Univ(_) | Tm::Lit(_) | Tm::Known(_) | Tm::Error | Tm::Shown(_) => self.clone(),
             Tm::Pi(x, m, i, a, b, o) => Tm::Pi(x.clone(), *m, *i, Rc::new(f(a, 0)), Rc::new(f(b, 1)), *o),
             Tm::Lam(x, m, i, b) => Tm::Lam(x.clone(), *m, *i, Rc::new(f(b, 1))),
             Tm::App(a, b, i, m, s) => Tm::App(Rc::new(f(a, 0)), Rc::new(f(b, 0)), *i, *m, *s),
@@ -268,7 +356,7 @@ impl Tm {
             Tm::Tuple(v) => Tm::Tuple(v.iter().map(|x| f(x, 0)).collect()),
             Tm::TyConApp(c, v) => Tm::TyConApp(*c, v.iter().map(|x| f(x, 0)).collect()),
             Tm::ConApp(c, v) => Tm::ConApp(*c, v.iter().map(|x| f(x, 0)).collect()),
-            Tm::PrimApp(p, v) => Tm::PrimApp(p.clone(), v.iter().map(|x| f(x, 0)).collect()),
+            Tm::PrimApp(p, v, pos) => Tm::PrimApp(p.clone(), v.iter().map(|x| f(x, 0)).collect(), *pos),
             Tm::Proj(x, i, r) => Tm::Proj(Rc::new(f(x, 0)), *i, *r),
             Tm::Field(x, c, i, s) => Tm::Field(Rc::new(f(x, 0)), *c, *i, *s),
             Tm::Case(s, c) => Tm::Case(
@@ -278,6 +366,8 @@ impl Tm {
                     lits: c.lits.iter().map(|(l, b)| (l.clone(), f(b, 0))).collect(),
                     default: c.default.as_ref().map(|b| f(b, 0)),
                     moot: Vec::new(),
+                    arms: Vec::new(),
+                    names: c.names.clone(),
                 }),
             ),
         }
@@ -388,9 +478,9 @@ pub struct DefInfo {
     /// (#711), so it takes fuel, as the type checker's evaluation of a
     /// function not proved does.
     pub free: bool,
-    /// Binder positions (over the whole Π-type) that are `comptime` (#541).
-    /// A function with any is a compile-time function: staging inlines it.
-    pub comptime: Vec<usize>,
+    /// Its `decreasing` measure's components (§5.3), over its binders:
+    /// for unrolling its recursion on values known when compiling (§8.9).
+    pub measure: Option<Vec<Tm>>,
 }
 
 pub struct TyInfo {
@@ -412,6 +502,12 @@ pub struct TyInfo {
     /// header's class clauses (#385): implicit arguments, found where the
     /// type is written, never shown, and erased.
     pub dicts: usize,
+    /// The order in which the type takes its parameters, as positions in
+    /// `params` (empty: that order): each dictionary right after the last
+    /// parameter its clause mentions, so that `Box a`, for `Box a +v : Ord
+    /// a`, is a type constructor of one parameter, its dictionary found
+    /// already (§9.8). Its arguments are kept in `params`'s order.
+    pub order: Vec<usize>,
 }
 
 pub struct ConInfo {
@@ -435,6 +531,13 @@ pub struct Globals {
     pub metas: RefCell<Vec<MetaEntry>>,
     /// The implicit parameters unknowns stand for, for messages (#627).
     pub meta_origins: RefCell<HashMap<MetaId, MetaOrigin>>,
+    /// What made the unknowns (`meta_scope`): from each unknown on, until
+    /// the next entry, the declaration being elaborated, by qualified name.
+    pub meta_scopes: RefCell<Vec<(u32, Rc<str>)>>,
+    /// The unknowns that stand for an operator's function where its
+    /// operands' type wasn't known (a number's or a class's, §9.8):
+    /// filled in with their operands as written, not computed (`zonk_metas`).
+    pub op_metas: RefCell<std::collections::HashSet<MetaId>>,
     /// Remaining δ-unfoldings before evaluation stops unfolding (guards against
     /// non-terminating definitions whose termination isn't checked yet).
     pub fuel: Cell<u64>,
@@ -443,6 +546,10 @@ pub struct Globals {
     /// another type (#133): neither failed nor guessed, they wait for the
     /// dictionary (level, the two types).
     pub postponed: RefCell<Vec<(usize, Val, Val)>>,
+    /// Comparing a class's type at an unknown type with it at another,
+    /// `C.Name ?u` with `C.Name s`, takes `?u` as `s`: set only once nothing
+    /// else has told `?u` (§9.8, `Elab::default_class_types`).
+    pub class_types_by_args: Cell<bool>,
     /// Unknowns compared with an error: what they are isn't known because
     /// of an error already reported, so what follows from them isn't
     /// reported either.
@@ -480,9 +587,21 @@ pub struct Globals {
     /// compiling (§8.9), and within how much work: set where `proved` is,
     /// since then its calls meet their preconditions.
     pub fold_work: std::cell::Cell<Option<u64>>,
+    /// Whether this is a release build: specialization's copies have no
+    /// limits then (§8.9 *Code size*).
+    pub release: std::cell::Cell<bool>,
     /// The base types of classes' types that have one (#360), by their
     /// field of the dictionary: closed types.
     pub type_bases: HashMap<(ConId, usize), Vec<Tm>>,
+    /// The name a refinement alias binds (`n` in `type Big = n~Int, …`):
+    /// an anonymous one's (`(n~Int, n > 0)`) is shown as its binder's.
+    pub alias_subject: HashMap<DefId, Name>,
+    /// Type equations between a class's types (§9.8), as rewrites of a
+    /// type read from a dictionary not known: keyed by the type's field,
+    /// the rest of the longer side's path to it, and the shorter side's
+    /// path, both from the dictionary the equation is the class's of
+    /// (`d.$Part#0 ().$Item` is `d.$Item`).
+    pub class_type_eqs: HashMap<(ConId, usize), Vec<ClassTypeEq>>,
     /// The longest identity environment `id_env` gave.
     ids: RefCell<Env>,
     /// Known values kept across builds (§8.9): their keys and storage.
@@ -511,11 +630,15 @@ pub struct WellKnown {
     pub false_con: Option<ConId>,
     /// The prelude's `Nat`, a refinement alias of `Int` (#609).
     pub nat: Option<DefId>,
+    /// The prelude's `Unit`, the empty tuple's type as it is shown.
+    pub unit: Option<DefId>,
     pub int: Option<TyId>,
     pub string: Option<TyId>,
     /// `Bytes`, the prelude's alias of `Array U8` (#624).
     pub bytes: Option<DefId>,
     pub array: Option<TyId>,
+    /// The prelude's `Size`: a value's size, which only compares (§5.3).
+    pub size: Option<TyId>,
     /// The prelude's fixed-width aliases and `Char`, with the layout of an
     /// array of them (`checkers_rt::array::Layout`, #624).
     pub layouts: Vec<(DefId, u8)>,
@@ -531,6 +654,12 @@ pub struct WellKnown {
     pub future: Option<TyId>,
     pub cown: Option<TyId>,
     pub sched: Option<TyId>,
+    /// `std.io`'s `Io`, an action (§8): a builtin returning one takes the
+    /// world too, in native code.
+    pub io: Option<TyId>,
+    /// `own (Io a)`, an action that holds a resource, run exactly once:
+    /// the same type as `Io a` but for that (`std.io`'s `IoOnce`).
+    pub io_once: Option<TyId>,
     /// `std.string`'s `debug`, the derived `Debug` (#126).
     pub debug: Option<DefId>,
     /// Hand-written `instance Debug T`: the type and the instance's
@@ -551,20 +680,73 @@ pub struct WellKnown {
 pub const DEFAULT_FUEL: u64 = 200_000;
 
 impl Globals {
+    /// Whether `a` and `b` are `Io` and `own (Io a)`, either way round.
+    pub fn same_action(&self, a: TyId, b: TyId) -> bool {
+        let (io, once) = (self.well_known.io, self.well_known.io_once);
+        io.is_some() && once.is_some() && (Some(a) == io && Some(b) == once || Some(a) == once && Some(b) == io)
+    }
+
     /// The definitions builtin `d`'s code in the runtime calls, besides
     /// the functions passed to it: the printer, `std.string`'s `debug`,
     /// calls each type's own `Debug` instance (§9.11). Running `d` runs
     /// them, so what `d` reaches, they reach too.
     pub fn runtime_callees(&self, d: DefId) -> Vec<DefId> {
-        let printer = match self.well_known.debug {
-            Some(p) => p == d,
-            // Before it is looked up (`resolve_descs`): by its name.
-            None => self.defs.get(d.0 as usize).is_some_and(|i| &*i.module == "std.string" && &*i.name == "debug" && i.body.is_none()),
-        };
-        if printer {
+        if self.is_printer(d) {
             self.well_known.debug_insts.iter().map(|(_, f)| *f).collect()
         } else {
             Vec::new()
+        }
+    }
+
+    /// Whether `t` can be computed when compiling (§8.9): no definition it
+    /// reaches, through definitions' bodies and the runtime's callees, is
+    /// a `partial` function (which may not end) or a builtin that runs only
+    /// when the program does (`run_time_only`), and nothing it reaches
+    /// waits on a cown. `fine` holds definitions already found to reach
+    /// none of these; on success, every definition reached joins it.
+    pub fn computable(&self, t: &Tm, fine: &mut std::collections::HashSet<DefId>) -> bool {
+        fn waits(t: &Tm) -> bool {
+            matches!(t, Tm::PrimApp(Prim::When, _, _)) || t.any_sub(|x, _| waits(x))
+        }
+        if waits(t) {
+            return false;
+        }
+        let mut todo = Vec::new();
+        defs_in(t, &mut todo);
+        let mut seen = std::collections::HashSet::new();
+        while let Some(d) = todo.pop() {
+            if fine.contains(&d) || !seen.insert(d) {
+                continue;
+            }
+            let Some(info) = self.defs.get(d.0 as usize) else { return false };
+            if info.opaque && info.body.is_some() || self.run_time_only.borrow().contains(&d) {
+                return false;
+            }
+            if let Some(b) = &info.body {
+                if waits(b) {
+                    return false;
+                }
+                defs_in(b, &mut todo);
+            }
+            todo.extend(self.runtime_callees(d));
+        }
+        fine.extend(seen);
+        true
+    }
+
+    /// Whether builtin `d`'s code in the runtime reads the program's types:
+    /// the printer, `std.string`'s `debug`, shows a value by the type its
+    /// descriptor names, by the type's number in the program (§9.11). Running
+    /// `d` reads every type, each by its number.
+    pub fn reads_types(&self, d: DefId) -> bool {
+        self.is_printer(d)
+    }
+
+    fn is_printer(&self, d: DefId) -> bool {
+        match self.well_known.debug {
+            Some(p) => p == d,
+            // Before it is looked up (`resolve_descs`): by its name.
+            None => self.defs.get(d.0 as usize).is_some_and(|i| &*i.module == "std.string" && &*i.name == "debug" && i.body.is_none()),
         }
     }
 
@@ -588,9 +770,12 @@ impl Globals {
             cons: Vec::new(),
             metas: RefCell::new(Vec::new()),
             meta_origins: RefCell::new(HashMap::new()),
+            meta_scopes: RefCell::new(Vec::new()),
+            op_metas: RefCell::new(std::collections::HashSet::new()),
             fuel: Cell::new(DEFAULT_FUEL),
             well_known: WellKnown::default(),
             postponed: RefCell::new(Vec::new()),
+            class_types_by_args: Cell::new(false),
             errored: RefCell::new(std::collections::HashSet::new()),
             value_params: RefCell::new(HashMap::new()),
             bounds: HashMap::new(),
@@ -600,7 +785,10 @@ impl Globals {
             ids: RefCell::new(Env::new()),
             proved: false,
             fold_work: std::cell::Cell::new(None),
+            release: std::cell::Cell::new(false),
             type_bases: HashMap::new(),
+            alias_subject: HashMap::new(),
+            class_type_eqs: HashMap::new(),
             known_disk: RefCell::new(Default::default()),
             keeping: Cell::new(crate::verify::cache_dir().is_some()),
             unfolds_left: Cell::new(u64::MAX),
@@ -613,6 +801,37 @@ impl Globals {
         let mut m = self.metas.borrow_mut();
         m.push(MetaEntry::Unsolved);
         MetaId(m.len() as u32 - 1)
+    }
+
+    /// The unknowns made from now on are made elaborating `label`: a
+    /// declaration (or the declarations of a group elaborated together),
+    /// by qualified name.
+    pub fn meta_scope(&self, label: Rc<str>) {
+        let at = self.metas.borrow().len() as u32;
+        let mut scopes = self.meta_scopes.borrow_mut();
+        if scopes.last().is_some_and(|(a, _)| *a == at) {
+            scopes.pop();
+        }
+        if scopes.last().is_none_or(|(_, l)| *l != label) {
+            scopes.push((at, label));
+        }
+    }
+
+    /// A name of unknown `m` that the unknowns other declarations made
+    /// don't change, unlike its number: what made it (`meta_scope`) and how
+    /// many unknowns that made before it.
+    pub fn meta_name(&self, m: MetaId) -> String {
+        let scopes = self.meta_scopes.borrow();
+        let i = scopes.partition_point(|(a, _)| *a <= m.0);
+        let Some(k) = i.checked_sub(1) else { return format!("{}", m.0) };
+        let label = &scopes[k].1;
+        let mut before = m.0 - scopes[k].0;
+        for j in 0..k {
+            if scopes[j].1 == *label {
+                before += scopes[j + 1].0 - scopes[j].0;
+            }
+        }
+        format!("{label}.{before}")
     }
 
     pub fn meta(&self, m: MetaId) -> Option<Val> {
@@ -693,6 +912,46 @@ impl Globals {
         self.tys[t.0 as usize].params.len()
     }
 
+    /// The positions in `params` of type `t`'s parameters, in the order
+    /// the type takes them (`TyInfo::order`).
+    pub fn ty_order(&self, t: TyId) -> Vec<usize> {
+        let ti = &self.tys[t.0 as usize];
+        if ti.order.is_empty() {
+            (0..ti.params.len()).collect()
+        } else {
+            ti.order.clone()
+        }
+    }
+
+    /// Whether parameter `k` (a position in `params`) of type `t` is one of
+    /// its header's dictionaries.
+    pub fn is_ty_dict(&self, t: TyId, k: usize) -> bool {
+        let ti = &self.tys[t.0 as usize];
+        k >= ti.params.len() - ti.dicts && k < ti.params.len()
+    }
+
+    /// Type `t`'s parameters in the order it takes them, each with its
+    /// type in the context of those before it in that order, and whether
+    /// it is implicit (a dictionary).
+    pub fn ty_binders(&self, t: TyId) -> Vec<(Name, Icit, Tm)> {
+        let ti = &self.tys[t.0 as usize];
+        let order = self.ty_order(t);
+        let mut pos = vec![0; order.len()];
+        for (j, k) in order.iter().enumerate() {
+            pos[*k] = j;
+        }
+        order
+            .iter()
+            .enumerate()
+            .map(|(j, &k)| {
+                let (n, ty) = &ti.params[k];
+                // Index `i` under `k` stored binders is parameter `k - 1 - i`.
+                let ty = rename_free(ty, 0, &|i| j - 1 - pos[k - 1 - i]);
+                (n.clone(), if self.is_ty_dict(t, k) { Icit::Impl } else { Icit::Expl }, ty)
+            })
+            .collect()
+    }
+
     pub fn arity_con(&self, c: ConId) -> usize {
         let ci = &self.cons[c.0 as usize];
         self.arity_ty(ci.ty) + ci.fields.len()
@@ -745,7 +1004,17 @@ pub fn eval(g: &Globals, env: &Env, t: &Tm) -> Val {
                 Val::TyCon(*t, Rc::new([]))
             } else {
                 let tid = *t;
-                eval(g, &crate::core::Env::new(), &eta(n, &[], |args| Tm::TyConApp(tid, args)))
+                // Taken in the type's order, kept in `params`'s.
+                let order = g.ty_order(tid);
+                let icits: Vec<Icit> = order.iter().map(|k| if g.is_ty_dict(tid, *k) { Icit::Impl } else { Icit::Expl }).collect();
+                let lam = eta(n, &icits, |args| {
+                    let mut kept = vec![Tm::Error; n];
+                    for (j, k) in order.iter().enumerate() {
+                        kept[*k] = args[j].clone();
+                    }
+                    Tm::TyConApp(tid, kept)
+                });
+                eval(g, &crate::core::Env::new(), &lam)
             }
         }
         Tm::Con(c) => {
@@ -783,10 +1052,10 @@ pub fn eval(g: &Globals, env: &Env, t: &Tm) -> Val {
         Tm::Field(t, c, i, _) => field(g, eval(g, env, t), *c, *i),
         Tm::TyConApp(t, args) => Val::TyCon(*t, args.iter().map(|a| eval(g, env, a)).collect()),
         Tm::ConApp(c, args) => Val::Con(*c, args.iter().map(|a| eval(g, env, a)).collect()),
-        Tm::PrimApp(p, args) => prim(g, p, args.iter().map(|a| eval(g, env, a)).collect()),
+        Tm::PrimApp(p, args, _) => prim(g, p, args.iter().map(|a| eval(g, env, a)).collect()),
         Tm::Case(s, c) => case(g, eval(g, env, s), c.clone(), env.clone()),
         Tm::Known(k) => known_val(k),
-        Tm::Error => Val::Error,
+        Tm::Error | Tm::Shown(_) => Val::Error,
     }
 }
 
@@ -850,7 +1119,7 @@ pub fn unfold(g: &Globals, v: &Val) -> Option<Val> {
     if let Val::Neutral(Head::Prim(p, args), sp) = v {
         // Evaluate a stuck primitive's arguments to weak-head form and retry it.
         let forced: Vec<Val> = args.iter().map(|a| force(g, a.clone())).collect();
-        let mut r = prim_value(g, p, &forced)?;
+        let mut r = prim_value(g, p, &forced, true)?;
         for e in sp.iter() {
             r = elim(g, r, e.clone());
         }
@@ -974,6 +1243,10 @@ pub enum Desc {
     /// A value argument of a type, which its fields' types are computed
     /// from (`ByParam True`): the value, in the descriptor.
     Value(Val),
+    /// The dictionary of a class clause in a type's header (§9.8): an
+    /// implicit argument of the type, in the descriptor as a value is, so
+    /// the type's own `Debug` is given it (§9.11).
+    Clause(Val),
 }
 
 impl Desc {
@@ -999,11 +1272,14 @@ fn desc_at(g: &Globals, v: &Val) -> Desc {
         Val::TyCon(id, args) => {
             let needed = value_params_needed(g, id);
             let ti = &g.tys[id.0 as usize];
+            let first_dict = ti.params.len() - ti.dicts;
             let args = args
                 .iter()
                 .enumerate()
                 .map(|(k, a)| match ti.params.get(k) {
                     Some((_, t)) if is_type_former(t) => desc_at(g, a),
+                    // Its header's dictionaries, its last parameters.
+                    Some(_) if k >= first_dict => Desc::Clause(a.clone()),
                     // A value parameter that a field's type is computed from.
                     _ if needed.contains(&k) => Desc::Value(a.clone()),
                     // Any other value parameter (`Vec a n`'s `n`) says
@@ -1032,13 +1308,20 @@ fn desc_at(g: &Globals, v: &Val) -> Desc {
         },
         // A type constructor written as a function (`\a -> Option a`, M25):
         // the type it applies to its argument, short of that argument.
+        // Where the type takes it last but keeps it before its header's
+        // dictionaries (§9.8), the runtime puts it there when applying.
         Val::Lam(_, _, _, c) => {
             const PROBE: usize = usize::MAX / 2;
+            let is_probe = |a: &Val| matches!(a, Val::Neutral(Head::Var(PROBE), sp) if sp.is_empty());
             match force(g, apply_closure(g, &c, Val::var(PROBE))) {
-                Val::TyCon(id, args) if matches!(args.last(), Some(Val::Neutral(Head::Var(PROBE), sp)) if sp.is_empty()) => {
-                    match desc_at(g, &Val::TyCon(id, args[..args.len() - 1].into())) {
-                        Desc::Known(tag, ds) => Desc::Known(tag, ds),
-                        d => d,
+                Val::TyCon(id, args) if g.ty_order(id).last().is_some_and(|s| args.get(*s).is_some_and(is_probe)) => {
+                    let s = *g.ty_order(id).last().unwrap();
+                    match desc_at(g, &Val::TyCon(id, args)) {
+                        Desc::Known(tag, mut ds) if s < ds.len() => {
+                            ds.remove(s);
+                            Desc::Known(tag, ds)
+                        }
+                        _ => Desc::unknown(layout),
                     }
                 }
                 _ => Desc::unknown(layout),
@@ -1121,11 +1404,14 @@ fn fixed_type(v: &Val) -> bool {
     }
 }
 
-/// Whether a descriptor holds a value (`Desc::Value`).
-fn has_value(d: &Desc) -> bool {
+/// Whether a descriptor holds a value (`Desc::Value`), or a dictionary
+/// (`Desc::Clause`) other than one of the `np` parameters of the type
+/// whose field it describes: a descriptor template names only those.
+fn has_value(d: &Desc, np: usize) -> bool {
     match d {
         Desc::Value(_) => true,
-        Desc::Known(_, xs) | Desc::Apply(_, xs) => xs.iter().any(has_value),
+        Desc::Clause(v) => !matches!(v, Val::Neutral(Head::Var(l), sp) if sp.is_empty() && *l < np),
+        Desc::Known(_, xs) | Desc::Apply(_, xs) => xs.iter().any(|x| has_value(x, np)),
         _ => false,
     }
 }
@@ -1155,7 +1441,7 @@ pub fn field_type(g: &Globals, c: ConId, k: usize) -> FieldType {
     if fixed_type(&v) {
         // A type holding a value its own fields need (`ByParam b`), from
         // this type's: computed when shown, as the value is known then.
-        return if has_value(&desc_of(g, &v)) { FieldType::FromFields(t) } else { FieldType::Fixed };
+        return if has_value(&desc_of(g, &v), np) { FieldType::FromFields(t) } else { FieldType::Fixed };
     }
     let mut free = std::collections::BTreeSet::new();
     free_vars(&t, 0, &mut free);
@@ -1174,13 +1460,21 @@ pub fn field_type(g: &Globals, c: ConId, k: usize) -> FieldType {
 /// compile time (§8.9; `Elab::known_value` runs the rest). `None` if it
 /// reaches no literal.
 pub fn known_lit(g: &Globals, v: Val) -> Option<Lit> {
-    let saved = g.fuel.replace(DEFAULT_FUEL);
-    let r = force(g, v);
-    g.fuel.set(saved);
-    match r {
+    match force_within(g, v) {
         Val::Lit(l) => Some(l),
         _ => None,
     }
+}
+
+/// `force` within `DEFAULT_FUEL` steps of its own, the fuel left
+/// restored after: a value asked for apart from any declaration's
+/// evaluation (a goal or fact the prover asks the value of), so how much
+/// was computed before never changes it.
+pub fn force_within(g: &Globals, v: Val) -> Val {
+    let saved = g.fuel.replace(DEFAULT_FUEL);
+    let r = force(g, v);
+    g.fuel.set(saved);
+    r
 }
 
 /// The value of constant `d` (a `let`) if it is known at compile time:
@@ -1209,6 +1503,22 @@ pub fn without_delta<T>(g: &Globals, f: impl FnOnce() -> T) -> T {
     r
 }
 
+/// `v` with the definition at its head unfolded once, whatever `delta` and
+/// fuel say, and nothing else: its body is applied to the arguments
+/// without unfolding any other definition, so a `match` on a call stays
+/// a `match` on that call. `None` if the head is no definition with a body.
+pub fn unfold_head(g: &Globals, v: &Val) -> Option<Val> {
+    let Val::Neutral(Head::Def(d), sp) = v else { return None };
+    let body = g.defs[d.0 as usize].body.as_ref()?;
+    Some(without_delta(g, || {
+        let mut r = eval(g, &Env::new(), body);
+        for e in sp.iter() {
+            r = elim(g, r, e.clone());
+        }
+        force_meta(g, r)
+    }))
+}
+
 /// Does `info`'s body stay folded here: sealed by its module (§6), and
 /// that module isn't open (`with_module_open`)?
 pub fn sealed_here(g: &Globals, info: &DefInfo) -> bool {
@@ -1224,6 +1534,24 @@ pub fn force(g: &Globals, v: Val) -> Val {
         return crate::known_cache::force_kept(g, v);
     }
     unfold_all(g, v)
+}
+
+/// `v` with each `match` at its head that waits for its scrutinee's value
+/// (`case` doesn't unfold it) taken: the scrutinee computed (`force`), and
+/// its branch taken, then the next. What is left at the head is no such
+/// `match`: a definition not unfolded (an alias, `Nat`, stays one), a
+/// value, or a `match` on an unknown.
+pub fn force_cases(g: &Globals, v: Val) -> Val {
+    let mut v = force_meta(g, v);
+    loop {
+        let Val::Neutral(h, sp) = &v else { return v };
+        let Some(k) = sp.iter().position(|e| matches!(e, Elim::Case(..))) else { return v };
+        let scrutinee = match force(g, Val::Neutral(h.clone(), Rc::new(sp[..k].to_vec()))) {
+            Val::Neutral(..) => return v,
+            s => s,
+        };
+        v = force_meta(g, sp[k..].iter().fold(scrutinee, |r, e| elim(g, r, e.clone())));
+    }
 }
 
 /// `force` of `v`, whose metas at the head are resolved: computed here,
@@ -1245,22 +1573,73 @@ pub fn class_type_at(g: &Globals, v: &Val) -> Option<Val> {
     if !is_class_type(&v) {
         return None;
     }
-    // Unfold the class's type, then its dictionary, until the field is read
-    // (a dictionary is a function's value: unfolding it takes fuel).
-    loop {
+    // Unfold the class's type, then its dictionary, until the field is read.
+    // A dictionary is a function's value: unfolding it takes fuel, steps of
+    // the read's own, as `known_lit` takes, so whether the instance's type
+    // is read never depends on how much of the declaration's fuel the
+    // evaluation before it spent (a `let`'s value computed at compile time).
+    let saved = g.fuel.replace(DEFAULT_FUEL);
+    let r = loop {
         let reading = is_class_type(&v) || matches!(&v, Val::Neutral(Head::Def(_), sp) if sp.iter().any(|e| matches!(e, Elim::Field(..))));
         if !reading {
             // Stuck on a dictionary that is a variable: not known.
             let stuck = matches!(&v, Val::Neutral(_, sp) if sp.iter().any(|e| matches!(e, Elim::Field(..))));
-            return (!stuck).then_some(v);
+            break (!stuck).then_some(v);
         }
-        v = force_meta(g, unfold(g, &v)?);
-    }
+        match unfold(g, &v) {
+            Some(u) => v = force_meta(g, u),
+            None => break None,
+        }
+    };
+    g.fuel.set(saved);
+    r
 }
 
 /// A neutral value with one more eliminator: the spine is copied only if
 /// another value shares it, so applying a neutral to n arguments one at a
 /// time copies none of them.
+/// A step of a path from a dictionary to one of its class's types, or of
+/// its types' classes' (`class_type_eqs`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PathStep {
+    /// A field of the dictionary.
+    Field(ConId, usize),
+    /// A clause's dictionary made: its field applied to `()`.
+    Make,
+}
+
+/// A rewrite of `class_type_eqs`: the rest of the longer side's path, and
+/// the shorter side's.
+pub type ClassTypeEq = (Vec<PathStep>, Vec<PathStep>);
+
+/// `Neutral(h, sp)` ends with `path`: the elimination before it.
+fn strip_path(sp: &[Elim], path: &[PathStep]) -> Option<usize> {
+    let base = sp.len().checked_sub(path.len())?;
+    let same = sp[base..].iter().zip(path).all(|(e, p)| match (e, p) {
+        (Elim::Field(c, i), PathStep::Field(d, j)) => c == d && i == j,
+        (Elim::App(_, Icit::Expl), PathStep::Make) => true,
+        _ => false,
+    });
+    same.then_some(base)
+}
+
+/// A class's type read from a dictionary not known, `h sp` then field `i`
+/// of `c`, as the class's type equations make it (§9.8).
+fn class_type_eq(g: &Globals, h: &Head, sp: &[Elim], c: ConId, i: usize) -> Option<Val> {
+    for (rest, to) in g.class_type_eqs.get(&(c, i))? {
+        let Some(base) = strip_path(sp, rest) else { continue };
+        let mut v = Val::Neutral(h.clone(), Rc::new(sp[..base].to_vec()));
+        for step in to {
+            v = match step {
+                PathStep::Field(d, j) => field(g, v, *d, *j),
+                PathStep::Make => app(g, v, Val::Tuple(Rc::from(Vec::new())), Icit::Expl),
+            };
+        }
+        return Some(v);
+    }
+    None
+}
+
 fn with_elim(h: Head, mut sp: Rc<Vec<Elim>>, e: Elim) -> Val {
     Rc::make_mut(&mut sp).push(e);
     Val::Neutral(h, sp)
@@ -1344,6 +1723,14 @@ pub fn pair_parts(x: Vec<Val>, y: Vec<Val>, ty: bool) -> Option<(Vec<Val>, Vec<V
 
 fn proj(g: &Globals, v: Val, i: usize, rest: bool) -> Val {
     match force_meta(g, v) {
+        // Only the last component may be a tuple whose components are this
+        // one's (#673): one before it, or the rest from it, is read without
+        // looking at it.
+        Val::Tuple(vs) if i + 1 < vs.len() => match rest {
+            true => Val::Tuple(vs[i..].into()),
+            false => vs[i].clone(),
+        },
+        Val::Tuple(vs) if rest && i + 1 == vs.len() => vs[i].clone(),
         Val::Tuple(vs) => {
             let vs = flat_parts(g, &vs, false);
             match vs.len() {
@@ -1367,7 +1754,10 @@ fn field(g: &Globals, v: Val, c: ConId, i: usize) -> Val {
         v @ Val::Neutral(..) if g.is_type_field(c, i) => match force(g, v.clone()) {
             f @ (Val::Con(..) | Val::Lit(_)) => field(g, f, c, i),
             f @ Val::Neutral(..) => match stuck_base(g, v, f) {
-                Val::Neutral(h, sp) => with_elim(h, sp, Elim::Field(c, i)),
+                Val::Neutral(h, sp) => match class_type_eq(g, &h, &sp, c, i) {
+                    Some(v) => v,
+                    None => with_elim(h, sp, Elim::Field(c, i)),
+                },
                 _ => Val::Error,
             },
             _ => Val::Error,
@@ -1377,8 +1767,14 @@ fn field(g: &Globals, v: Val, c: ConId, i: usize) -> Val {
     }
 }
 
+// A `match` doesn't unfold its scrutinee either: on a constructor or a
+// literal it takes its branch at once; on anything else it is stuck until
+// something needs its value (`force`, which unfolds the scrutinee's head
+// and takes the branch then). Binding `let b = if walk n == 0 then …`
+// must not run `walk` while checking unless a type needs `b`.
+
 fn case(g: &Globals, v: Val, c: Rc<CaseTm>, env: Env) -> Val {
-    match force(g, v.clone()) {
+    match force_meta(g, v) {
         Val::Con(id, args) => {
             for (cid, n, body) in &c.branches {
                 if *cid == id {
@@ -1412,10 +1808,7 @@ fn case(g: &Globals, v: Val, c: Rc<CaseTm>, env: Env) -> Val {
                 None => Val::Error,
             }
         }
-        f @ Val::Neutral(..) => match stuck_base(g, v, f) {
-            Val::Neutral(h, sp) => with_elim(h, sp, Elim::Case(c, env)),
-            _ => Val::Error,
-        },
+        Val::Neutral(h, sp) => with_elim(h, sp, Elim::Case(c, env)),
         _ => Val::Error,
     }
 }
@@ -1428,11 +1821,15 @@ fn num(v: &Val) -> Option<i128> {
 }
 
 /// Structural equality of closed values; None if it can't be decided yet.
-fn val_eq(g: &Globals, a: &Val, b: &Val) -> Option<bool> {
+/// `forcing`: unfold what is compared (`unfold`, where a value is asked
+/// for); else only what is already a value is compared (`eval`), so `==`
+/// on a call stays stuck until something needs its value.
+fn val_eq(g: &Globals, a: &Val, b: &Val, forcing: bool) -> Option<bool> {
     if let (Val::Known(x), Val::Known(y)) = (a, b) {
         return Some(x.same(y));
     }
-    match (force(g, a.clone()), force(g, b.clone())) {
+    let look = |v: &Val| if forcing { force(g, v.clone()) } else { force_meta(g, v.clone()) };
+    match (look(a), look(b)) {
         (Val::Lit(x), Val::Lit(y)) => Some(x == y),
         (Val::Con(c1, a1), Val::Con(c2, a2)) => {
             if c1 != c2 {
@@ -1440,7 +1837,7 @@ fn val_eq(g: &Globals, a: &Val, b: &Val) -> Option<bool> {
             }
             let np = g.arity_ty(g.cons[c1.0 as usize].ty);
             for (x, y) in a1[np..].iter().zip(&a2[np..]) {
-                match val_eq(g, x, y) {
+                match val_eq(g, x, y, forcing) {
                     Some(true) => {}
                     other => return other,
                 }
@@ -1448,12 +1845,18 @@ fn val_eq(g: &Globals, a: &Val, b: &Val) -> Option<bool> {
             Some(true)
         }
         (Val::Tuple(x), Val::Tuple(y)) => {
-            let (x, y) = (flat_parts(g, &x, false), flat_parts(g, &y, false));
+            let parts = |vs: &[Val]| {
+                flat_parts_by(vs, |v| match look(v) {
+                    Val::Tuple(ws) => Some(ws),
+                    _ => None,
+                })
+            };
+            let (x, y) = (parts(&x), parts(&y));
             if x.len() != y.len() {
                 return None;
             }
             for (a, b) in x.iter().zip(&y) {
-                match val_eq(g, a, b) {
+                match val_eq(g, a, b, forcing) {
                     Some(true) => {}
                     other => return other,
                 }
@@ -1469,7 +1872,7 @@ fn val_eq(g: &Globals, a: &Val, b: &Val) -> Option<bool> {
 /// it further only when conversion checking needs to.
 fn prim(g: &Globals, p: &Prim, orig: Vec<Val>) -> Val {
     let args: Vec<Val> = orig.into_iter().map(|a| force_meta(g, a)).collect();
-    match prim_value(g, p, &args) {
+    match prim_value(g, p, &args, false) {
         Some(v) => v,
         None => Val::Neutral(Head::Prim(p.clone(), args.into()), Rc::new(Vec::new())),
     }
@@ -1484,7 +1887,8 @@ fn big(v: &Val) -> Option<BigInt> {
     }
 }
 
-fn prim_value(g: &Globals, p: &Prim, args: &[Val]) -> Option<Val> {
+/// `forcing`: as `val_eq`'s.
+fn prim_value(g: &Globals, p: &Prim, args: &[Val], forcing: bool) -> Option<Val> {
     let n2 = || Some((num(&args[0])?, num(&args[1])?));
     let b2 = || Some((big(&args[0])?, big(&args[1])?));
     let lit = |n: BigInt| Val::Lit(Lit::int(n));
@@ -1522,8 +1926,8 @@ fn prim_value(g: &Globals, p: &Prim, args: &[Val]) -> Option<Val> {
         Prim::Le => cmp(|o| o.is_le()),
         Prim::Gt => cmp(|o| o.is_gt()),
         Prim::Ge => cmp(|o| o.is_ge()),
-        Prim::Eq => val_eq(g, &args[0], &args[1]).map(|b| g.bool_val(b)),
-        Prim::Ne => val_eq(g, &args[0], &args[1]).map(|b| g.bool_val(!b)),
+        Prim::Eq => val_eq(g, &args[0], &args[1], forcing).map(|b| g.bool_val(b)),
+        Prim::Ne => val_eq(g, &args[0], &args[1], forcing).map(|b| g.bool_val(!b)),
         Prim::Concat => match (&args[0], &args[1]) {
             (Val::Lit(Lit::Str(a)), Val::Lit(Lit::Str(b))) => Some(Val::Lit(Lit::Str(Rc::from(format!("{a}{b}"))))),
             (Val::Lit(Lit::Bytes(a)), Val::Lit(Lit::Bytes(b))) => {
@@ -1533,7 +1937,7 @@ fn prim_value(g: &Globals, p: &Prim, args: &[Val]) -> Option<Val> {
         },
         Prim::Len => match &args[0] {
             Val::Lit(Lit::Bytes(b)) => Some(Val::Lit(Lit::Num(b.len() as i128))),
-            Val::Lit(Lit::Str(s)) => Some(Val::Lit(Lit::Num(s.len() as i128))),
+            Val::Lit(Lit::Str(s)) => Some(Val::Lit(Lit::Num(s.chars().count() as i128))),
             _ => None,
         },
         Prim::Index => match (&args[0], num(&args[1])) {
@@ -1554,6 +1958,95 @@ pub fn quote(g: &Globals, l: usize, v: &Val) -> Tm {
     quote_by(g, l, v, &|_: &Val| None)
 }
 
+/// Where values are held, for `quote_by`.
+pub trait Holds {
+    /// The level of a local holding `v` itself.
+    fn whole(&self, v: &Val) -> Option<usize>;
+    /// The longest proper prefix of the application of `h` to `sp` that a
+    /// local holds: its level and the prefix's length. A field read of a
+    /// local (`a1.count`) is the local's value with more eliminations, a
+    /// new value, but what it is made of is the local's.
+    fn part(&self, _h: &Head, _sp: &[Elim]) -> Option<(usize, usize)> {
+        None
+    }
+}
+
+impl<F: Fn(&Val) -> Option<usize>> Holds for F {
+    fn whole(&self, v: &Val) -> Option<usize> {
+        self(v)
+    }
+}
+
+/// What a value is, for telling whether a local holds part of an
+/// application (`spine_idents`): the node it shares (`shared_node`), or a
+/// variable, definition, meta or literal; an elimination's projection or
+/// field.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ident {
+    Node(usize),
+    Var(usize),
+    Def(DefId),
+    Meta(MetaId),
+    Lit(Lit),
+    Proj(usize, bool),
+    Field(ConId, usize),
+}
+
+impl std::hash::Hash for Ident {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        std::mem::discriminant(self).hash(h);
+        match self {
+            Ident::Node(n) | Ident::Var(n) => n.hash(h),
+            Ident::Def(d) => d.hash(h),
+            Ident::Meta(m) => m.hash(h),
+            // Told apart by `==`.
+            Ident::Lit(_) => {}
+            Ident::Proj(i, r) => (i, r).hash(h),
+            Ident::Field(c, i) => (c, i).hash(h),
+        }
+    }
+}
+
+fn val_ident(v: &Val) -> Option<Ident> {
+    if let Some(n) = shared_node(v) {
+        return Some(Ident::Node(n));
+    }
+    match v {
+        Val::Neutral(Head::Var(x), _) => Some(Ident::Var(*x)),
+        Val::Neutral(Head::Def(d), _) => Some(Ident::Def(*d)),
+        Val::Neutral(Head::Meta(m), _) => Some(Ident::Meta(*m)),
+        Val::Lit(l) => Some(Ident::Lit(l.clone())),
+        _ => None,
+    }
+}
+
+/// The application of `h` to `sp`, as far as each part has an `Ident`:
+/// the head's, then each elimination's. Two applications whose idents
+/// are equal are the same value (a copy of each part).
+pub fn spine_idents(h: &Head, sp: &[Elim]) -> Vec<Ident> {
+    let head = match h {
+        Head::Var(x) => Ident::Var(*x),
+        Head::Def(d) => Ident::Def(*d),
+        Head::Meta(m) => Ident::Meta(*m),
+        Head::Prim(_, args) if !args.is_empty() => Ident::Node(Rc::as_ptr(args) as *const u8 as usize),
+        Head::Prim(..) => return Vec::new(),
+    };
+    let mut out = vec![head];
+    for e in sp {
+        let id = match e {
+            Elim::App(a, _) => val_ident(a),
+            Elim::Proj(i, r) => Some(Ident::Proj(*i, *r)),
+            Elim::Field(c, i) => Some(Ident::Field(*c, *i)),
+            Elim::Case(..) => None,
+        };
+        match id {
+            Some(id) => out.push(id),
+            None => break,
+        }
+    }
+    out
+}
+
 /// Where a value is held, for `quote_by`: the identity of the node a copy
 /// of it shares, for a value made of others (an application, a stuck
 /// primitive, a constructor or tuple with fields). A copy of a value (a
@@ -1568,10 +2061,125 @@ pub fn shared_node(v: &Val) -> Option<usize> {
     }
 }
 
+/// The key of an application a local holds (`LetHolds`, `Cx`'s): the hash
+/// of its idents (`spine_idents`), if each of its parts has one.
+pub fn app_key(v: &Val) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let Val::Neutral(h, sp) = v else { return None };
+    let ids = spine_idents(h, sp);
+    if sp.is_empty() || ids.len() != sp.len() + 1 {
+        return None;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for id in &ids {
+        id.hash(&mut hasher);
+    }
+    Some(hasher.finish())
+}
+
+/// The innermost local holding the longest proper prefix of the
+/// application of `h` to `sp` (a copy of each of its parts), with the
+/// prefix's length; not one holding `own`. `holding` gives the levels of
+/// the locals holding an application by its key (`app_key`), outermost
+/// first; `value` a local's value.
+pub fn held_prefix<'v, I: DoubleEndedIterator<Item = usize>>(
+    h: &Head,
+    sp: &[Elim],
+    own: Option<usize>,
+    holding: impl Fn(u64) -> I,
+    value: impl Fn(usize) -> &'v Val,
+) -> Option<(usize, usize)> {
+    use std::hash::{Hash, Hasher};
+    let ids = spine_idents(h, sp);
+    // `ids[..=k]` is the application to `sp[..k]`.
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut keys = Vec::new();
+    for id in ids.iter().take(sp.len()) {
+        id.hash(&mut hasher);
+        keys.push(hasher.finish());
+    }
+    (1..keys.len()).rev().find_map(|k| {
+        holding(keys[k])
+            .rev()
+            .find(|&l| match value(l) {
+                v @ Val::Neutral(h2, sp2) => sp2.len() == k && (own.is_none() || shared_node(v) != own) && spine_idents(h2, sp2) == ids[..=k],
+                _ => false,
+            })
+            .map(|l| (l, k))
+    })
+}
+
+/// The values a context's `let`s hold, for `quote_by`: each as its local,
+/// so a chain of `let`s, each made of the one before, is quoted as big as
+/// it is written, not with every earlier `let`'s value again at each use.
+#[derive(Default)]
+pub struct LetHolds {
+    holding: std::collections::HashMap<usize, Vec<usize>>,
+    holding_apps: std::collections::HashMap<u64, Vec<usize>>,
+    /// Each local's value (`Error` for a local that holds none).
+    values: Vec<Val>,
+}
+
+impl LetHolds {
+    /// The local at `level` (each added after the ones before it) holds `v`.
+    pub fn add(&mut self, level: usize, v: &Val) {
+        if let Some(k) = shared_node(v) {
+            self.holding.entry(k).or_default().push(level);
+        }
+        if let Some(k) = app_key(v) {
+            self.holding_apps.entry(k).or_default().push(level);
+        }
+        if self.values.len() <= level {
+            self.values.resize(level + 1, Val::Error);
+        }
+        self.values[level] = v.clone();
+    }
+
+    /// Whether the local at `level` holds a value (`add`).
+    pub fn holds(&self, level: usize) -> bool {
+        self.values.get(level).is_some_and(|v| !matches!(v, Val::Error))
+    }
+}
+
+impl Holds for LetHolds {
+    fn whole(&self, v: &Val) -> Option<usize> {
+        self.holding.get(&shared_node(v)?)?.last().copied()
+    }
+    fn part(&self, h: &Head, sp: &[Elim]) -> Option<(usize, usize)> {
+        held_prefix(h, sp, None, |k| self.holding_apps.get(&k).into_iter().flatten().copied(), |l| &self.values[l])
+    }
+}
+
+/// `LetHolds`, but not a local holding `own` (a value shown as what it is,
+/// even if a `let` holds it).
+struct HoldsBut<'a> {
+    holds: &'a LetHolds,
+    own: Option<usize>,
+}
+
+impl Holds for HoldsBut<'_> {
+    fn whole(&self, v: &Val) -> Option<usize> {
+        let k = shared_node(v)?;
+        if Some(k) == self.own {
+            return None;
+        }
+        self.holds.holding.get(&k)?.last().copied()
+    }
+    fn part(&self, h: &Head, sp: &[Elim]) -> Option<(usize, usize)> {
+        held_prefix(h, sp, self.own, |k| self.holds.holding_apps.get(&k).into_iter().flatten().copied(), |l| &self.holds.values[l])
+    }
+}
+
+/// `v` quoted at level `l`, each value a `let` of `holds` holds in it as
+/// that local, but `v` itself as it is.
+pub fn quote_held_in(g: &Globals, l: usize, v: &Val, holds: &LetHolds) -> Tm {
+    quote_by(g, l, v, &HoldsBut { holds, own: shared_node(v) })
+}
+
 /// `quote`, where a value `held` gives a level for (a local holding it) is
 /// that local: a `let`'s value is its name, not the whole value again.
-pub fn quote_by<F: Fn(&Val) -> Option<usize>>(g: &Globals, l: usize, v: &Val, held: &F) -> Tm {
-    if let Some(x) = held(v).filter(|x| *x < l) {
+pub fn quote_by<H: Holds>(g: &Globals, l: usize, v: &Val, held: &H) -> Tm {
+    if let Some(x) = held.whole(v).filter(|x| *x < l) {
         return Tm::Var(l - x - 1);
     }
     if let Val::Known(k) = v {
@@ -1579,13 +2187,16 @@ pub fn quote_by<F: Fn(&Val) -> Option<usize>>(g: &Globals, l: usize, v: &Val, he
     }
     match force_meta(g, v.clone()) {
         Val::Neutral(h, sp) => {
-            let mut t = match h {
-                Head::Var(x) => Tm::Var(l - x - 1),
-                Head::Meta(m) => Tm::Meta(m),
-                Head::Def(d) => Tm::Def(d),
-                Head::Prim(p, args) => Tm::PrimApp(p, args.iter().map(|a| quote_by(g, l, a, held)).collect()),
+            let (mut t, from) = match held.part(&h, &sp).filter(|(x, _)| *x < l) {
+                Some((x, k)) => (Tm::Var(l - x - 1), k),
+                None => match h {
+                    Head::Var(x) => (Tm::Var(l - x - 1), 0),
+                    Head::Meta(m) => (Tm::Meta(m), 0),
+                    Head::Def(d) => (Tm::Def(d), 0),
+                    Head::Prim(p, args) => (Tm::PrimApp(p, args.iter().map(|a| quote_by(g, l, a, held)).collect(), crate::core::Pos::NONE), 0),
+                },
             };
-            for e in sp.iter() {
+            for e in sp[from..].iter() {
                 t = match e {
                     Elim::App(a, i) => Tm::App(Rc::new(t), Rc::new(quote_by(g, l, a, held)), *i, Mult::Many, Pos::NONE),
                     Elim::Proj(i, r) => Tm::Proj(Rc::new(t), *i, *r),
@@ -1615,7 +2226,7 @@ pub fn quote_by<F: Fn(&Val) -> Option<usize>>(g: &Globals, l: usize, v: &Val, he
     }
 }
 
-fn quote_case<F: Fn(&Val) -> Option<usize>>(g: &Globals, l: usize, c: &Rc<CaseTm>, env: &Env, held: &F) -> Rc<CaseTm> {
+fn quote_case<H: Holds>(g: &Globals, l: usize, c: &Rc<CaseTm>, env: &Env, held: &H) -> Rc<CaseTm> {
     let qb = |n: usize, body: &Tm| {
         let mut e = env.clone();
         for k in 0..n {
@@ -1628,6 +2239,8 @@ fn quote_case<F: Fn(&Val) -> Option<usize>>(g: &Globals, l: usize, c: &Rc<CaseTm
         lits: c.lits.iter().map(|(lit, b)| (lit.clone(), qb(0, b))).collect(),
         default: c.default.as_ref().map(|b| qb(0, b)),
         moot: Vec::new(),
+        arms: Vec::new(),
+        names: c.names.clone(),
     })
 }
 
@@ -1647,7 +2260,9 @@ pub enum UnifyError {
 #[derive(Debug, Clone)]
 pub struct MetaOrigin {
     pub name: Name,
-    pub owner: Option<Name>,
+    pub owner: Option<Marked>,
+    /// The use it was made at: its module, and where the name used is.
+    pub at: Option<(Name, u32)>,
     pub spine: usize,
     /// Its parameter is a type (`a~Type`) or a type constructor (arity > 0).
     pub is_type: bool,
@@ -1728,7 +2343,7 @@ fn rename(g: &Globals, m: MetaId, p: &PartialRenaming, v: &Val) -> Result<Tm, Un
         Val::Neutral(Head::Def(d), sp) => go_sp(Tm::Def(d), &sp),
         Val::Neutral(Head::Prim(pr, args), sp) => {
             let args = args.iter().map(|a| rename(g, m, p, a)).collect::<Result<Vec<_>, _>>()?;
-            go_sp(Tm::PrimApp(pr, args), &sp)
+            go_sp(Tm::PrimApp(pr, args, Pos::NONE), &sp)
         }
         Val::Lam(x, mu, i, c) => Ok(Tm::Lam(
             x,
@@ -1760,15 +2375,27 @@ fn rename(g: &Globals, m: MetaId, p: &PartialRenaming, v: &Val) -> Result<Tm, Un
 /// Pruning: `?m2 x y`, where `y` is out of the solution's scope, can only
 /// not depend on `y`. So `?m2 := λx y. ?m3 x`, and the solution mentions
 /// `?m3 x` (an unknown made inside a `match` arm, in a type the `match`
-/// has outside it). `None` when every argument is in scope, or one isn't a
-/// variable (then nothing is pruned).
+/// has outside it). An argument that isn't a variable is kept: `?m2 x y
+/// Unit`, an arm's unknown type constructor applied to a type, is
+/// `?m3 x Unit`. `None` when every variable is in scope, or the spine
+/// isn't all arguments, or an argument that isn't a variable mentions one
+/// out of scope (then nothing is pruned).
 fn prune(g: &Globals, m2: MetaId, sp: &[Elim], p: &PartialRenaming) -> Option<(MetaId, Vec<Elim>)> {
     let mut keep = Vec::new();
     for e in sp {
         match e {
             Elim::App(a, i) => match force(g, a.clone()) {
                 Val::Neutral(Head::Var(x), s) if s.is_empty() => keep.push((p.ren.contains_key(&x), *i, a.clone())),
-                _ => return None,
+                // Kept only if it is in scope itself: otherwise nothing
+                // can be solved, so nothing is pruned.
+                _ => {
+                    let mut fv = std::collections::BTreeSet::new();
+                    free_vars(&quote(g, p.cod, a), 0, &mut fv);
+                    if !fv.iter().all(|x| p.ren.contains_key(&(p.cod - 1 - x))) {
+                        return None;
+                    }
+                    keep.push((true, *i, a.clone()))
+                }
             },
             _ => return None,
         }
@@ -1799,14 +2426,15 @@ fn prune(g: &Globals, m2: MetaId, sp: &[Elim], p: &PartialRenaming) -> Option<(M
 
 /// An unknown whose spine mentions variables at or above `outer` (a
 /// lambda's parameters, for its inferred result type) solved by one that
-/// doesn't, when the spine is all variables: the result type then can't
+/// doesn't, when the spine is all arguments: the result type then can't
 /// depend on the parameters, so the lambda can be applied to anything,
-/// not only to distinct variables.
-pub fn strengthen(g: &Globals, v: &Val, outer: usize) -> Val {
+/// not only to distinct variables. `v` is over `l` variables, its spine's
+/// arguments that aren't variables too.
+pub fn strengthen(g: &Globals, v: &Val, outer: usize, l: usize) -> Val {
     let v = force_meta(g, v.clone());
     if let Val::Neutral(Head::Meta(m), sp) = &v {
         let ren: HashMap<usize, usize> = (0..outer).map(|x| (x, x)).collect();
-        let p = PartialRenaming { dom: outer, cod: outer, ren };
+        let p = PartialRenaming { dom: outer, cod: l, ren };
         if prune(g, *m, sp, &p).is_some() {
             return force_meta(g, v.clone());
         }
@@ -1816,7 +2444,7 @@ pub fn strengthen(g: &Globals, v: &Val, outer: usize) -> Val {
 
 /// Each unsolved unknown in `t` (a term over `l` variables) applied to the
 /// variable at level `x` solved by one that isn't, when its spine is all
-/// variables: what `t` says can then no longer depend on `x` through an
+/// arguments: what `t` says can then no longer depend on `x` through an
 /// unknown that nothing determined (an implicit argument a function type's
 /// predicate left open must not make it look like a postcondition, #576).
 pub fn forget_var(g: &Globals, l: usize, t: &Tm, x: usize) {
@@ -1847,6 +2475,8 @@ fn rename_case(g: &Globals, m: MetaId, p: &PartialRenaming, c: &Rc<CaseTm>, env:
         lits: c.lits.iter().map(|(lit, b)| Ok((lit.clone(), rb(0, b)?))).collect::<Result<_, _>>()?,
         default: c.default.as_ref().map(|b| rb(0, b)).transpose()?,
         moot: Vec::new(),
+        arms: Vec::new(),
+        names: c.names.clone(),
     }))
 }
 
@@ -1859,7 +2489,14 @@ pub fn resolve_meta(g: &Globals, gamma: usize, m: MetaId, sp: &[Elim], rhs: &Val
 
 fn solve(g: &Globals, gamma: usize, m: MetaId, sp: &[Elim], rhs: &Val) -> Result<(), UnifyError> {
     let (pren, icits) = invert(g, gamma, sp)?;
-    let body = rename(g, m, &pren, rhs)?;
+    let mut body = rename(g, m, &pren, rhs)?;
+    // A type constructor found from an action run exactly once is `Io`'s:
+    // `own` is the value's, not the monad's (§8.4).
+    if let Tm::TyConApp(t, xs) = &body {
+        if !icits.is_empty() && Some(*t) == g.well_known.io_once {
+            body = Tm::TyConApp(g.well_known.io.unwrap_or(*t), xs.clone());
+        }
+    }
     let mut t = body;
     for (k, i) in icits.iter().enumerate().rev() {
         t = Tm::Lam(Rc::from(format!("x{k}")), Mult::Many, *i, Rc::new(t));
@@ -1930,6 +2567,15 @@ pub fn unify(g: &Globals, l: usize, a: &Val, b: &Val) -> Result<(), UnifyError> 
     // refinement; which way a value may go is the refinements' check. Its
     // base is found before it is unfolded (`Encoding.Unit s` names `s`).
     let (abase, bbase) = (class_type_base(g, &a), class_type_base(g, &b));
+    // A class's type at a known instance is the instance's type, taken
+    // before the other side is unfolded: an unknown in it (`Seq.Elem (List
+    // ?e)`) is then the type compared with (`Nat`), not its unfolding.
+    if let Some(a2) = class_type_at(g, &a) {
+        return unify(g, l, &a2, &b);
+    }
+    if let Some(b2) = class_type_at(g, &b) {
+        return unify(g, l, &a, &b2);
+    }
     // Retry after unfolding a definition at either head.
     if let Some(a2) = unfold(g, &a) {
         let r2 = unify(g, l, &a2, &b);
@@ -1980,6 +2626,8 @@ pub fn class_type_base(g: &Globals, v: &Val) -> Option<Val> {
     let Val::Neutral(Head::Var(h), sp) = force(g, v) else { return None };
     let Some(Elim::Field(c, i)) = sp.last() else { return None };
     let b = g.type_bases.get(&(*c, *i))?.first()?;
+    // The class's other types it names, read from the dictionary.
+    let b = &dict_fields(g, b);
     let mut fv = std::collections::BTreeSet::new();
     free_vars(b, 0, &mut fv);
     // Over the parameters, then the dictionary (index 0).
@@ -1992,8 +2640,39 @@ pub fn class_type_base(g: &Globals, v: &Val) -> Option<Val> {
     Some(eval(g, &crate::core::Env::from(env), b))
 }
 
+/// `t` with each of a class's types applied to its class's arguments and
+/// a dictionary (`C.Unit s {d}`) read from the dictionary (`d.$Unit`): the
+/// same type, known where only the dictionary is (#360).
+fn dict_fields(g: &Globals, t: &Tm) -> Tm {
+    let (h, args) = t.spine();
+    if let Tm::Def(d) = h {
+        if let Some((c, i, n)) = g.assoc_def(*d) {
+            if args.len() == n + 1 {
+                return Tm::Field(Rc::new(dict_fields(g, args[n])), c, i, Pos::NONE);
+            }
+        }
+    }
+    t.map_sub(|x, _| dict_fields(g, x))
+}
+
+/// Are `d s1` and `d s2` a class's type (`C.Name t {dict}`) at two
+/// dictionaries, one of them an unknown not solved yet?
+fn class_dicts_differ(g: &Globals, d: DefId, s1: &[Elim], s2: &[Elim]) -> bool {
+    let Some((_, _, n)) = g.assoc_def(d) else { return false };
+    let dict = |sp: &[Elim]| match sp.get(n) {
+        Some(Elim::App(v, _)) if sp.len() == n + 1 => Some(force(g, v.clone())),
+        _ => None,
+    };
+    let (Some(d1), Some(d2)) = (dict(s1), dict(s2)) else { return false };
+    match (&d1, &d2) {
+        (Val::Neutral(Head::Meta(m1), _), Val::Neutral(Head::Meta(m2), _)) if m1 == m2 => false,
+        (Val::Neutral(Head::Meta(_), _), _) | (_, Val::Neutral(Head::Meta(_), _)) => true,
+        _ => false,
+    }
+}
+
 /// The unknowns in a term.
-fn metas_in(t: &Tm, out: &mut std::collections::HashSet<MetaId>) {
+pub fn metas_in(t: &Tm, out: &mut std::collections::HashSet<MetaId>) {
     if let Tm::Meta(m) = t {
         out.insert(*m);
     }
@@ -2030,6 +2709,9 @@ fn unify_whnf(g: &Globals, l: usize, a: &Val, b: &Val) -> Result<(), UnifyError>
             unify(g, l + 1, &apply_closure(g, c1, Val::var(l)), &apply_closure(g, c2, Val::var(l)))
         }
         (Val::Univ(x), Val::Univ(y)) if x == y => Ok(()),
+        // An action holding a resource is an action (`own (Io a)`, §8.4):
+        // which one may be given where is the usage check's.
+        (Val::TyCon(t1, a1), Val::TyCon(t2, a2)) if t1 != t2 && g.same_action(*t1, *t2) => unify_many(g, l, a1, a2),
         (Val::TyCon(t1, a1), Val::TyCon(t2, a2)) if t1 == t2 => {
             // A type's header's dictionaries (#385) are fixed by its other
             // arguments: one instance per class and types (coherence). Two
@@ -2053,11 +2735,15 @@ fn unify_whnf(g: &Globals, l: usize, a: &Val, b: &Val) -> Result<(), UnifyError>
         (Val::Neutral(Head::Meta(m1), s1), Val::Neutral(Head::Meta(m2), s2)) if m1 == m2 => unify_sp(g, l, s1, s2),
         (Val::Neutral(Head::Meta(m1), s1), Val::Neutral(Head::Meta(m2), s2)) => {
             // Solve the meta with the larger scope first; fall back to the other.
-            if s1.len() >= s2.len() {
+            let r = if s1.len() >= s2.len() {
                 solve(g, l, *m1, s1, b).or_else(|_| solve(g, l, *m2, s2, a))
             } else {
                 solve(g, l, *m2, s2, a).or_else(|_| solve(g, l, *m1, s1, b))
-            }
+            };
+            // Neither is a pattern (`?f ?a` and `?g Int`): compared part by
+            // part, as an unknown applied to arguments is against any other
+            // application.
+            r.or_else(|e| first_order(g, l, *m1, s1, b).or_else(|| first_order(g, l, *m2, s2, a)).unwrap_or(Err(e)))
         }
         // A class's type at a dictionary not found yet (#133): it doesn't
         // tell which, so the comparison waits until it is found.
@@ -2073,6 +2759,17 @@ fn unify_whnf(g: &Globals, l: usize, a: &Val, b: &Val) -> Result<(), UnifyError>
                 .or_else(|e| invert_case(g, l, *m, sp, other).unwrap_or(Err(e)))
         }
         (Val::Neutral(Head::Var(x), s1), Val::Neutral(Head::Var(y), s2)) if x == y => unify_sp(g, l, s1, s2),
+        // A class's type at two dictionaries, one not found yet: `C.Name ?u`
+        // and `C.Name s` may be equal with `?u` not `s` (two instances may
+        // give one type), so it doesn't tell `?u`, and the comparison waits
+        // until the dictionary is found (§9.8), or until nothing else can
+        // tell `?u`. At one dictionary, it is for one type.
+        (Val::Neutral(Head::Def(x), s1), Val::Neutral(Head::Def(y), s2))
+            if x == y && !g.class_types_by_args.get() && class_dicts_differ(g, *x, s1, s2) =>
+        {
+            g.postponed.borrow_mut().push((l, a.clone(), b.clone()));
+            Ok(())
+        }
         (Val::Neutral(Head::Def(x), s1), Val::Neutral(Head::Def(y), s2)) if x == y => unify_sp(g, l, s1, s2),
         (Val::Neutral(Head::Prim(p1, a1), s1), Val::Neutral(Head::Prim(p2, a2), s2)) if p1 == p2 => {
             unify_many(g, l, a1, a2)?;
@@ -2094,6 +2791,28 @@ struct NamesCell {
     name: Name,
     len: usize,
     outer: Names,
+    of: Option<Of>,
+}
+
+/// What a local says about one the source doesn't name (`Names::push_of`).
+#[derive(Clone)]
+pub enum Of {
+    /// It is the source's name for the local at this level, one the source
+    /// doesn't name: `t` in `AnyOf t v` for the field `$t` the pattern
+    /// takes apart.
+    Names(usize),
+    /// It is unnamed in the source (`$t`) and is this term, over the
+    /// locals before it: the field `t` of the value matched (`any.t`).
+    Is(Rc<Tm>),
+}
+
+/// How a message shows a local the source doesn't name (`Scope::unnamed`).
+#[derive(Clone)]
+pub enum Unnamed {
+    /// By the local at this level, the name the source gives it.
+    Local(usize),
+    /// As this term over the locals before it.
+    Is(Rc<Tm>),
 }
 
 impl Names {
@@ -2105,7 +2824,42 @@ impl Names {
     }
     pub fn push(&mut self, name: Name) {
         let outer = std::mem::take(self);
-        *self = Names(Some(Rc::new(NamesCell { name, len: outer.len() + 1, outer })));
+        *self = Names(Some(Rc::new(NamesCell { name, len: outer.len() + 1, outer, of: None })));
+    }
+    /// `push`, of a local that names another or is unnamed (`Of`).
+    pub fn push_of(&mut self, name: Name, of: Of) {
+        let outer = std::mem::take(self);
+        *self = Names(Some(Rc::new(NamesCell { name, len: outer.len() + 1, outer, of: Some(of) })));
+    }
+    fn cells(&self) -> impl Iterator<Item = &NamesCell> {
+        std::iter::successors(self.0.as_deref(), |c| c.outer.0.as_deref())
+    }
+    /// How the local at `level`, one the source doesn't name, is shown:
+    /// by the innermost local that names it, else as what it is.
+    pub fn unnamed(&self, level: usize) -> Option<Unnamed> {
+        for c in self.cells() {
+            match &c.of {
+                _ if c.len <= level => return None,
+                Some(Of::Names(l)) if *l == level => return Some(Unnamed::Local(c.len - 1)),
+                Some(Of::Is(t)) if c.len == level + 1 => return Some(Unnamed::Is(t.clone())),
+                _ => {}
+            }
+        }
+        None
+    }
+    /// The names with how each unnamed one is shown, for a message.
+    pub fn scope(&self) -> NameScope {
+        let names = self.to_vec();
+        let mut unnamed: Vec<Option<Unnamed>> = vec![None; names.len()];
+        // Innermost first: the innermost local naming one wins.
+        for c in self.cells() {
+            match &c.of {
+                Some(Of::Names(l)) if unnamed[*l].is_none() => unnamed[*l] = Some(Unnamed::Local(c.len - 1)),
+                Some(Of::Is(t)) if unnamed[c.len - 1].is_none() => unnamed[c.len - 1] = Some(Unnamed::Is(t.clone())),
+                _ => {}
+            }
+        }
+        NameScope { names, unnamed }
     }
     pub fn pop(&mut self) {
         if let Some(c) = &self.0 {
@@ -2185,6 +2939,11 @@ pub trait Scope {
     fn count(&self, x: &str) -> usize {
         (0..self.len()).filter(|l| &**self.name(*l) == x).count()
     }
+    /// How the local at `level`, one the source doesn't name (`$t`), is
+    /// shown, if known: by the name the source gives it, or as what it is.
+    fn unnamed(&self, _level: usize) -> Option<Unnamed> {
+        None
+    }
 }
 
 impl Scope for [Name] {
@@ -2214,6 +2973,25 @@ impl<const N: usize> Scope for [Name; N] {
     }
 }
 
+/// A context's names for a message (`Names::scope`): with how each local
+/// the source doesn't name is shown.
+pub struct NameScope {
+    pub names: Vec<Name>,
+    unnamed: Vec<Option<Unnamed>>,
+}
+
+impl Scope for NameScope {
+    fn len(&self) -> usize {
+        self.names.len()
+    }
+    fn name(&self, level: usize) -> &Name {
+        &self.names[level]
+    }
+    fn unnamed(&self, level: usize) -> Option<Unnamed> {
+        self.unnamed.get(level).cloned().flatten()
+    }
+}
+
 /// A scope with more names inside it.
 pub struct Under<'a, S: Scope + ?Sized>(pub &'a S, pub &'a [Name]);
 
@@ -2230,6 +3008,9 @@ impl<S: Scope + ?Sized> Scope for Under<'_, S> {
     fn at(&self, level: usize) -> Option<u32> {
         if level < self.0.len() { self.0.at(level) } else { None }
     }
+    fn unnamed(&self, level: usize) -> Option<Unnamed> {
+        if level < self.0.len() { self.0.unnamed(level) } else { None }
+    }
     fn count(&self, x: &str) -> usize {
         self.0.count(x) + self.1.iter().filter(|n| &***n == x).count()
     }
@@ -2241,6 +3022,9 @@ struct Ns<'a, S: Scope + ?Sized> {
     inner: Vec<Name>,
     /// Mark the context's locals whose names another has (`show_marked`).
     mark_locals: bool,
+    /// The names of the globals the term shown names: no name it binds is
+    /// one of them.
+    globals: BTreeSet<Name>,
 }
 
 impl<S: Scope + ?Sized> Ns<'_, S> {
@@ -2268,7 +3052,7 @@ impl<S: Scope + ?Sized> Ns<'_, S> {
 /// Render a core term for error messages. `names` are the local variable
 /// names, innermost last.
 pub fn show<S: Scope + ?Sized>(g: &Globals, names: &S, t: &Tm) -> String {
-    let mut ns = Ns { outer: names, inner: Vec::new(), mark_locals: false };
+    let mut ns = Ns { outer: names, inner: Vec::new(), mark_locals: false, globals: global_names(g, t) };
     show_prec(g, &mut ns, t, 0)
 }
 
@@ -2283,6 +3067,26 @@ thread_local! {
 const MARK: char = '\u{1}';
 const MARK_NAME: char = '\u{2}';
 const MARK_END: char = '\u{3}';
+/// `a` or `an`, for the shown text after it, which filing a diagnostic
+/// decides (`articles`).
+pub const ARTICLE: &str = "\u{4}";
+
+/// `s` with each `ARTICLE` made `a` or `an` for the word after it.
+pub fn articles(s: &str) -> String {
+    if !s.contains(ARTICLE) {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find(ARTICLE) {
+        out.push_str(&rest[..i]);
+        rest = &rest[i + ARTICLE.len()..];
+        let first = rest.chars().find(|c| !matches!(c, ' ' | '`' | '(' | '\u{1}'..='\u{4}'));
+        out.push_str(if first.is_some_and(|c| "AEIOUaeiou".contains(c)) { "an" } else { "a" });
+    }
+    out.push_str(rest);
+    out
+}
 
 /// A global as named in a message: by `show_marked`, marked with which
 /// declaration it is, so a diagnostic can tell apart two of the same name
@@ -2298,6 +3102,27 @@ pub enum Marked {
     /// `avoid` has bit `k - 1` set when a local of the context is named
     /// this name followed by `k` (`a1`): a number to show it by isn't one.
     Var { level: u32, at: Option<u32>, hidden_by: Option<Option<u32>>, avoid: u64 },
+    /// An unknown (`?a`, its name marked without the `?`): two of one
+    /// name in a diagnostic are told apart (§6 rule 8).
+    Meta(MetaId),
+    /// A name as written in the diagnostic's module (in a type when
+    /// `type_pos`), not yet known as a declaration (one being declared):
+    /// filing the diagnostic resolves it there (`written`).
+    Written { type_pos: bool },
+}
+
+/// `name` as written in a diagnostic's module, which filing the
+/// diagnostic resolves there (`Marked::Written`).
+pub fn written(name: &str, type_pos: bool) -> String {
+    mark(Marked::Written { type_pos }, name)
+}
+
+/// `m`, named `name`, marked for a diagnostic whatever is being shown.
+pub fn mark(m: Marked, name: &str) -> String {
+    let was = MARKING.with(|c| c.replace(true));
+    let s = global(m, name);
+    MARKING.with(|c| c.set(was));
+    s
 }
 
 fn global(m: Marked, name: &str) -> String {
@@ -2308,6 +3133,8 @@ fn global(m: Marked, name: &str) -> String {
         Marked::Def(d) => format!("d{}", d.0),
         Marked::Ty(t) => format!("t{}", t.0),
         Marked::Con(c) => format!("c{}", c.0),
+        Marked::Meta(m) => format!("m{}", m.0),
+        Marked::Written { type_pos } => format!("w{}", u8::from(type_pos)),
         Marked::Var { level, at, hidden_by, avoid } => {
             let pos = |a: Option<u32>| a.map_or("-".to_string(), |a| a.to_string());
             match hidden_by {
@@ -2317,6 +3144,16 @@ fn global(m: Marked, name: &str) -> String {
         }
     };
     format!("{MARK}{id}{MARK_NAME}{name}{MARK_END}")
+}
+
+/// The local at `level` of `ls`, named `name`, marked for a diagnostic
+/// whatever is being shown (`local`): a text quoted in it names the local
+/// as the rest of the diagnostic does.
+pub fn marked_local<S: Scope + ?Sized>(ls: &S, level: usize, name: &Name) -> String {
+    let was = MARKING.with(|c| c.replace(true));
+    let s = local(ls, level, name);
+    MARKING.with(|c| c.set(was));
+    s
 }
 
 /// The local at `level` of the context, named `name`, as a message names
@@ -2345,7 +3182,7 @@ fn local<S: Scope + ?Sized>(ls: &S, level: usize, name: &Name) -> String {
 /// as `names` knows (`Scope::at`).
 pub fn show_marked<S: Scope + ?Sized>(g: &Globals, names: &S, t: &Tm) -> String {
     let was = MARKING.with(|c| c.replace(true));
-    let mut ns = Ns { outer: names, inner: Vec::new(), mark_locals: true };
+    let mut ns = Ns { outer: names, inner: Vec::new(), mark_locals: true, globals: global_names(g, t) };
     let s = show_prec(g, &mut ns, t, 0);
     MARKING.with(|c| c.set(was));
     s
@@ -2363,7 +3200,7 @@ pub fn marks(s: &str) -> Vec<(Marked, String)> {
 
 /// `s` with its marks dropped: each global by its name as declared.
 pub fn plain(s: &str) -> String {
-    unmark(s, &mut |_, n| n.to_string())
+    articles(&unmark(s, &mut |_, n| n.to_string()))
 }
 
 /// `s` with each marked global replaced by `name(global, its name)`.
@@ -2383,6 +3220,8 @@ pub fn unmark(s: &str, name: &mut dyn FnMut(Marked, &str) -> String) -> String {
                 "d" => Marked::Def(DefId(id.parse().ok()?)),
                 "t" => Marked::Ty(TyId(id.parse().ok()?)),
                 "c" => Marked::Con(ConId(id.parse().ok()?)),
+                "m" => Marked::Meta(MetaId(id.parse().ok()?)),
+                "w" => Marked::Written { type_pos: id == "1" },
                 "v" => {
                     let mut p = id.split('.');
                     let pos = |a: &str| if a == "-" { Some(None) } else { a.parse().ok().map(Some) };
@@ -2413,13 +3252,95 @@ pub fn unmark(s: &str, name: &mut dyn FnMut(Marked, &str) -> String) -> String {
     out
 }
 
+/// `text`, an expression or a type as written, with each free use of a
+/// name that `names` gives another name (or a value) replaced by it, the
+/// last entry for a name winning; what `text` binds renamed where it would
+/// take a name a replacement means (`crate::elab::subst_text`).
+pub fn rename_words(text: &str, names: &[(String, String)]) -> String {
+    if names.is_empty() {
+        return text.to_string();
+    }
+    crate::elab::subst_text(text, names, &[], &[])
+}
+
+/// `text` with each word (a name, `a.b` as one) that `names` gives
+/// another name renamed, the last entry for a name winning; strings left
+/// as they are. For a text that doesn't parse: it can't tell a name `text`
+/// binds from one it uses.
+pub fn rename_each_word(text: &str, names: &[(String, String)]) -> String {
+    let mut out = String::new();
+    let mut word = String::new();
+    let mut in_str = false;
+    let flush = |word: &mut String, out: &mut String| {
+        if !word.is_empty() {
+            match names.iter().rev().find(|(n, _)| n == word) {
+                Some((_, r)) => out.push_str(r),
+                None => out.push_str(word),
+            }
+            word.clear();
+        }
+    };
+    let mut prev = ' ';
+    for c in text.chars() {
+        if in_str {
+            out.push(c);
+            if c == '"' && prev != '\\' {
+                in_str = false;
+            }
+        } else if c.is_alphanumeric() || c == '_' || (c == '.' && !word.is_empty()) {
+            word.push(c);
+        } else {
+            flush(&mut word, &mut out);
+            if c == '"' {
+                in_str = true;
+            }
+            out.push(c);
+        }
+        prev = c;
+    }
+    flush(&mut word, &mut out);
+    out
+}
+
+/// The names of the globals `t` names (an inline refinement's text
+/// aside: what it names is the arguments it is given).
+fn global_names(g: &Globals, t: &Tm) -> BTreeSet<Name> {
+    fn go(g: &Globals, t: &Tm, out: &mut BTreeSet<Name>) {
+        match t {
+            Tm::Def(d) if is_anon_alias(g, *d) => {}
+            Tm::Def(d) => {
+                out.insert(g.defs[d.0 as usize].name.clone());
+            }
+            Tm::TyCon(c) => {
+                out.insert(g.tys[c.0 as usize].name.clone());
+            }
+            Tm::Con(c) => {
+                out.insert(g.cons[c.0 as usize].name.clone());
+            }
+            _ => {
+                match t {
+                    Tm::TyConApp(c, _) => out.insert(g.tys[c.0 as usize].name.clone()),
+                    Tm::ConApp(c, _) => out.insert(g.cons[c.0 as usize].name.clone()),
+                    _ => false,
+                };
+                t.each_sub(|x, _| go(g, x, out))
+            }
+        }
+    }
+    let mut out = BTreeSet::new();
+    go(g, t, &mut out);
+    out
+}
+
+/// A name for a variable `ns`'s term binds: `x`, or `x1`, `x2`, …, one no
+/// local in scope has, nor a global the term names.
 fn fresh<S: Scope + ?Sized>(ns: &Ns<S>, x: &Name) -> Name {
     if x.as_ref() == "_" {
         return x.clone();
     }
     let mut cand = x.clone();
     let mut k = 1;
-    while ns.contains(&cand) {
+    while ns.contains(&cand) || ns.globals.contains(&cand) {
         cand = Rc::from(format!("{x}{k}"));
         k += 1;
     }
@@ -2451,8 +3372,14 @@ fn bool_op<'a>(g: &Globals, t: &'a Tm) -> Option<(u8, &'a Tm, &'a Tm)> {
 /// the same `own (a -> b -> c)`; one that isn't is in parentheses.
 fn show_arrow<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm) -> String {
     let Tm::Pi(x, m, i, a, b, once) = t else { return show_prec(g, ns, t, 0) };
-    let dom = show_prec(g, ns, a, 1);
     let x2 = fresh(ns, x);
+    let anon = head_def(a).filter(|d| is_anon_alias(g, *d));
+    let dom = match anon {
+        // An inline refinement (`(k~Int, k < 0)`) binds its own variable,
+        // which stands for the binder's: named as the binder is shown.
+        Some(d) if x2.as_ref() != "_" && !x2.starts_with('$') => show_anon(g, ns, d, a, Some(&x2)),
+        _ => show_prec(g, ns, a, 1),
+    };
     ns.push(x2.clone());
     let cod = match &**b {
         Tm::Pi(.., true) if *once => show_arrow(g, ns, b),
@@ -2462,18 +3389,44 @@ fn show_arrow<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm) -> String 
     ns.pop();
     let mul = match m {
         Mult::Zero => "ghost ",
+        // An action to run exactly once says so itself.
+        Mult::One if matches!(&**a, Tm::TyConApp(t, _) if Some(*t) == g.well_known.io_once) => "",
         Mult::One => "own ",
         Mult::Many => "",
     };
-    let anon_dom = matches!(head_def(a), Some(d) if is_anon_alias(g, d));
     match i {
-        Icit::Expl if anon_dom => format!("{mul}{dom} -> {cod}"),
+        Icit::Expl if anon.is_some() => format!("{mul}{dom} -> {cod}"),
         // A dictionary (`$d0`, #615): its class clause alone.
         Icit::Impl if x.starts_with("$d") => format!("{{{dom}}} -> {cod}"),
         Icit::Impl => format!("{{{x2}~{mul}{dom}}} -> {cod}"),
         Icit::Expl if x.as_ref() == "_" && *m == Mult::Many => format!("{dom} -> {cod}"),
         Icit::Expl => format!("({x2}~{mul}{dom}) -> {cod}"),
     }
+}
+
+/// An inline refinement `t`, its alias `d` applied to arguments, as
+/// written (`(x~a, contains xs x)`), with its parameters shown as the
+/// arguments and its subject named `subject` (a function type's
+/// parameter's name) if given. What it binds is named apart from the
+/// locals in scope and the globals the term names, as `fresh` names them.
+fn show_anon<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, d: DefId, t: &Tm, subject: Option<&Name>) -> String {
+    let mut args = Vec::new();
+    let mut h = t;
+    while let Tm::App(f, a, ..) = h {
+        args.push(&**a);
+        h = f;
+    }
+    args.reverse();
+    let mut names = Vec::new();
+    let mut body = g.defs[d.0 as usize].body.as_ref();
+    for a in args {
+        let Some(Tm::Lam(x, _, _, b)) = body else { break };
+        names.push((x.to_string(), show_prec(g, ns, a, 2)));
+        body = Some(b);
+    }
+    let rebind: Vec<(String, String)> = subject.into_iter().filter_map(|x| Some((g.alias_subject.get(&d)?.to_string(), x.to_string()))).collect();
+    let avoid: Vec<&str> = (0..ns.outer.len()).map(|l| &**ns.outer.name(l)).chain(ns.inner.iter().map(|n| &**n)).chain(ns.globals.iter().map(|n| &**n)).collect();
+    crate::elab::subst_text(&g.defs[d.0 as usize].name, &names, &rebind, &avoid)
 }
 
 fn paren(b: bool, s: String) -> String {
@@ -2488,6 +3441,18 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
     match t {
         Tm::Var(i) => {
             let level = ns.len().wrapping_sub(1 + i);
+            // A local of the context the source doesn't name: by the name
+            // it gives it, or as what it is (never `$t`).
+            if level < ns.outer.len() && ns.outer.name(level).starts_with('$') {
+                match ns.outer.unnamed(level) {
+                    Some(Unnamed::Local(k)) => return show_prec(g, ns, &Tm::Var(ns.len() - 1 - k), p),
+                    Some(Unnamed::Is(t)) => {
+                        let by = ns.len() - level;
+                        return show_prec(g, ns, &rename_free(&t, 0, &|j| j + by), p);
+                    }
+                    None => {}
+                }
+            }
             match ns.get(*i) {
                 // A local of the context (not one bound inside `t`).
                 Some(n) if ns.mark_locals && level < ns.outer.len() => local(ns.outer, level, n),
@@ -2495,7 +3460,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
                 None => format!("#{i}"),
             }
         }
-        Tm::Def(d) if is_anon_alias(g, *d) => g.defs[d.0 as usize].name.to_string(),
+        Tm::Def(d) if is_anon_alias(g, *d) => show_anon(g, ns, *d, t, None),
         Tm::Def(d) => global(Marked::Def(*d), &g.defs[d.0 as usize].name),
         Tm::TyCon(t) => global(Marked::Ty(*t), &g.tys[t.0 as usize].name),
         Tm::Con(c) => global(Marked::Con(*c), &g.cons[c.0 as usize].name),
@@ -2504,7 +3469,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
             // An unknown the checker has not worked out yet: by the
             // parameter it stands for (#627), else `_`.
             None => match g.meta_origins.borrow().get(m) {
-                Some(o) => format!("?{}", o.name),
+                Some(o) => format!("?{}", global(Marked::Meta(*m), &o.name)),
                 None => "_".into(),
             },
         },
@@ -2535,7 +3500,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
             // An inline refinement (#576) prints as written.
             if let Tm::Def(d) = h {
                 if is_anon_alias(g, *d) {
-                    return g.defs[d.0 as usize].name.to_string();
+                    return show_anon(g, ns, *d, t, None);
                 }
             }
             if let Tm::Meta(m) = h {
@@ -2544,10 +3509,10 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
                     // to its own arguments (`?f Int`).
                     let Some(o) = g.meta_origins.borrow().get(m).cloned() else { return "_".into() };
                     let own: Vec<_> = args.iter().skip(o.spine).collect();
+                    let mut s = format!("?{}", global(Marked::Meta(*m), &o.name));
                     if own.is_empty() {
-                        return format!("?{}", o.name);
+                        return s;
                     }
-                    let mut s = format!("?{}", o.name);
                     for a in own {
                         s += " ";
                         s += &show_prec(g, ns, a, 2);
@@ -2567,6 +3532,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
         }
         Tm::Let(x, _, _, v, b) => {
             let vs = show_prec(g, ns, v, 0);
+            let x = fresh(ns, x);
             ns.push(x.clone());
             let s = format!("let {x} = {vs}; {}", show_prec(g, ns, b, 0));
             ns.pop();
@@ -2576,8 +3542,11 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
         Tm::Lit(Lit::Num(n)) => n.to_string(),
         Tm::Lit(Lit::Big(n)) => n.to_string(),
         Tm::Lit(Lit::Str(s)) => format!("{s:?}"),
-        Tm::Lit(Lit::Bytes(b)) => format!("b{:?}", String::from_utf8_lossy(b)),
-        Tm::TupleTy(ts) if ts.is_empty() => "Unit".into(),
+        Tm::Lit(Lit::Bytes(b)) => checkers_rt::ops::show_bytes(b),
+        Tm::TupleTy(ts) if ts.is_empty() => match g.well_known.unit {
+            Some(d) => global(Marked::Def(d), "Unit"),
+            None => "Unit".into(),
+        },
         Tm::TupleTy(ts) | Tm::Tuple(ts) => {
             format!("({})", ts.iter().map(|x| show_prec(g, ns, x, 0)).collect::<Vec<_>>().join(", "))
         }
@@ -2585,6 +3554,10 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
         Tm::Field(x, c, i, _) => {
             let f = &g.cons[c.0 as usize].fields[*i].0;
             format!("{}.{f}", show_prec(g, ns, x, 2))
+        }
+        Tm::TyConApp(ty, args) if Some(*ty) == g.well_known.io_once && args.len() == 1 => {
+            let io = g.well_known.io.map_or("Io".into(), |io| global(Marked::Ty(io), &g.tys[io.0 as usize].name));
+            format!("own ({io} {})", show_prec(g, ns, &args[0], 2))
         }
         Tm::TyConApp(ty, args) => {
             let ti = &g.tys[ty.0 as usize];
@@ -2604,6 +3577,10 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
             let ci = &g.cons[c.0 as usize];
             let np = g.arity_ty(ci.ty);
             if c.0 as usize == g.well_known.cons.map(|c| c.0 as usize).unwrap_or(usize::MAX) && args.len() == np + 2 {
+                // A whole list, as written: `[1, 2]` (§11).
+                if let Some(items) = list_items(g, t) {
+                    return format!("[{}]", items.iter().map(|x| show_prec(g, ns, x, 0)).collect::<Vec<_>>().join(", "));
+                }
                 let s = format!("{} :: {}", show_prec(g, ns, &args[np], 3), show_prec(g, ns, &args[np + 1], 1));
                 return paren(p > 0, s);
             }
@@ -2626,7 +3603,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
             );
             paren(p > 1, s)
         }
-        Tm::PrimApp(pr, args) => {
+        Tm::PrimApp(pr, args, _) => {
             let op = match pr {
                 Prim::Add => Some("+"),
                 Prim::Sub => Some("-"),
@@ -2647,20 +3624,22 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
                     paren(p > 0, format!("{} {o} {}", show_prec(g, ns, a, 2), show_prec(g, ns, b, 2)))
                 }
                 _ => {
-                    if let (Prim::Effect(_), [a]) = (pr, args.as_slice()) {
-                        return show_prec(g, ns, a, p);
-                    }
                     if let (Prim::Neg, [a]) = (pr, args.as_slice()) {
                         return format!("-{}", show_prec(g, ns, a, 2));
                     }
                     if let (Prim::Index, [a, i, ..]) = (pr, args.as_slice()) {
                         return format!("{}[{}]", show_prec(g, ns, a, 3), show_prec(g, ns, i, 0));
                     }
+                    // `len`'s operand's type is for compiling it.
+                    if let (Prim::Len, [a, ..]) = (pr, args.as_slice()) {
+                        return paren(p > 1, format!("len {}", show_prec(g, ns, a, 2)));
+                    }
                     let name = match pr {
                         Prim::Builtin(n) => n.to_string(),
                         Prim::Len => "len".into(),
                         Prim::Index => "index".into(),
                         Prim::Neg => "negate".into(),
+                        Prim::Forall(_) => "forall".into(),
                         other => format!("{other:?}").to_lowercase(),
                     };
                     let s = format!(
@@ -2695,6 +3674,26 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
             paren(p > 0, format!("match {} …", show_prec(g, ns, s, 0)))
         }
         Tm::Error => "_".into(),
+        Tm::Shown(Shown::Function) => "<function>".into(),
+        Tm::Shown(Shown::Elided) => "…".into(),
+        Tm::Shown(Shown::Bag(xs)) => format!("<Bag {{{}}}>", xs.iter().map(|x| show_prec(g, ns, x, 0)).collect::<Vec<_>>().join(", ")),
+    }
+}
+
+/// The elements of `t` when it is a whole list, `Cons`es ending in `Nil`.
+fn list_items<'a>(g: &Globals, mut t: &'a Tm) -> Option<Vec<&'a Tm>> {
+    let (cons, nil) = (g.well_known.cons?, g.well_known.nil?);
+    let mut items = Vec::new();
+    loop {
+        match t {
+            Tm::ConApp(c, args) if *c == cons && args.len() >= 2 => {
+                items.push(&args[args.len() - 2]);
+                t = &args[args.len() - 1];
+            }
+            Tm::ConApp(c, _) if *c == nil => return Some(items),
+            Tm::Con(c) if *c == nil => return Some(items),
+            _ => return None,
+        }
     }
 }
 
@@ -2715,6 +3714,17 @@ pub fn max_var(t: &Tm) -> Option<usize> {
     let mut vars = std::collections::BTreeSet::new();
     free_vars(t, 0, &mut vars);
     vars.last().copied()
+}
+
+/// Add `by` to the free variables of `t` (those `>= cut`).
+pub fn shift(t: &Tm, by: usize, cut: usize) -> Tm {
+    if by == 0 {
+        return t.clone();
+    }
+    match t {
+        Tm::Var(i) if *i >= cut => Tm::Var(i + by),
+        _ => t.map_sub(|x, n| shift(x, by, cut + n)),
+    }
 }
 
 /// `t` with each free variable `i` (an index from outside `depth` binders)
@@ -2758,7 +3768,10 @@ pub fn zonk_metas(g: &Globals, l: usize, t: &Tm) -> Tm {
     fn go(g: &Globals, l: usize, t: &Tm) -> Option<Tm> {
         let h = t.head();
         if let Tm::Meta(m) = h {
-            if g.meta(*m).is_some() {
+            if let Some(sol) = g.meta(*m) {
+                if g.op_metas.borrow().contains(m) {
+                    return Some(fill_operator(g, l, t, sol));
+                }
                 return Some(fix_mults(g, &quote(g, l, &eval(g, &g.id_env(l), t))));
             }
         }
@@ -2789,7 +3802,7 @@ pub fn zonk_metas(g: &Globals, l: usize, t: &Tm) -> Tm {
             Tm::ConApp(c, v) => many(v).map(|v| Tm::ConApp(*c, v)),
             Tm::TupleTy(v) => many(v).map(Tm::TupleTy),
             Tm::Tuple(v) => many(v).map(Tm::Tuple),
-            Tm::PrimApp(p, v) => many(v).map(|v| Tm::PrimApp(p.clone(), v)),
+            Tm::PrimApp(p, v, pos) => many(v).map(|v| Tm::PrimApp(p.clone(), v, *pos)),
             Tm::Proj(x, i, r) => rc(x, 0).map(|nx| Tm::Proj(nx, *i, *r)),
             Tm::Field(x, c, i, s) => rc(x, 0).map(|nx| Tm::Field(nx, *c, *i, *s)),
             Tm::Case(sc, c) => {
@@ -2807,6 +3820,8 @@ pub fn zonk_metas(g: &Globals, l: usize, t: &Tm) -> Tm {
                             default: c.default.as_ref().zip(nd).map(|(b, x)| x.unwrap_or_else(|| b.clone())),
                             // Metas filled in: the same variables.
                             moot: c.moot.clone(),
+                            arms: c.arms.clone(),
+                            names: c.names.clone(),
                         }),
                     )
                 })
@@ -2815,6 +3830,42 @@ pub fn zonk_metas(g: &Globals, l: usize, t: &Tm) -> Tm {
         }
     }
     go(g, l, t).unwrap_or_else(|| t.clone())
+}
+
+/// An operator's unknown function applied to its arguments (the locals in
+/// scope, then the operands), `t`, filled in with `sol`: its arguments are
+/// put in as they are written, zonked, not evaluated, so an operand keeps
+/// its `let`s and calls (`Globals::op_metas`).
+fn fill_operator(g: &Globals, l: usize, t: &Tm, sol: Val) -> Tm {
+    let mut args = Vec::new();
+    let mut h = t;
+    while let Tm::App(f, a, i, _, _) = h {
+        args.push((a.clone(), *i));
+        h = f;
+    }
+    args.reverse();
+    let k = args.len();
+    let v = args.iter().enumerate().fold(sol, |v, (j, (_, i))| app(g, v, Val::var(l + j), *i));
+    let body = fix_mults(g, &quote(g, l + k, &v));
+    let zonked: Vec<Tm> = args.iter().map(|(a, _)| zonk_metas(g, l, a)).collect();
+    subst_last(&body, 0, l, &zonked)
+}
+
+/// `t`, a term over `l + args.len()` variables under `depth` binders, with
+/// the last `args.len()` of them replaced by `args` (terms over `l`).
+fn subst_last(t: &Tm, depth: usize, l: usize, args: &[Tm]) -> Tm {
+    let k = args.len();
+    match t {
+        Tm::Var(i) if *i >= depth => {
+            let level = l + k - 1 - (i - depth);
+            if level >= l {
+                rename_free(&args[level - l], 0, &|j| j + depth)
+            } else {
+                Tm::Var(i - k)
+            }
+        }
+        _ => t.map_sub(|x, n| subst_last(x, depth + n, l, args)),
+    }
 }
 
 /// A quoted application of a definition, with each argument's multiplicity
@@ -2916,15 +3967,20 @@ fn first_order(g: &Globals, l: usize, m: MetaId, sp: &[Elim], other: &Val) -> Op
     }
     let head = Val::Neutral(Head::Meta(m), Rc::new(init.to_vec()));
     match other {
-        Val::Neutral(h @ Head::Var(_), sp2) => {
+        Val::Neutral(h @ (Head::Var(_) | Head::Meta(_)), sp2) => {
             let Some((Elim::App(y, _), init2)) = sp2.split_last() else { return Some(Err(UnifyError::NotApplied(m))) };
             Some(unify(g, l, &head, &Val::Neutral(h.clone(), Rc::new(init2.to_vec()))).and_then(|_| unify(g, l, x, y)))
         }
         Val::TyCon(id, args) if !args.is_empty() => {
-            let (last, prefix) = args.split_last()?;
-            // `\y -> T prefix y`, at level `l`.
-            let mut ts: Vec<Tm> = prefix.iter().map(|a| quote(g, l + 1, a)).collect();
-            ts.push(Tm::Var(0));
+            // The parameter the type takes last; one of its header's
+            // dictionaries (`Box a +v : Ord v`) can't be left open.
+            let s = *g.ty_order(*id).last()?;
+            if g.is_ty_dict(*id, s) || s >= args.len() {
+                return Some(Err(UnifyError::NotApplied(m)));
+            }
+            let last = &args[s];
+            // `\y -> T … y …`, at level `l`.
+            let ts: Vec<Tm> = args.iter().enumerate().map(|(k, a)| if k == s { Tm::Var(0) } else { quote(g, l + 1, a) }).collect();
             let lam = Tm::Lam(Rc::from("y"), Mult::Many, Icit::Expl, Rc::new(Tm::TyConApp(*id, ts)));
             let env = (0..l).map(Val::var).collect::<crate::core::Env>();
             let f = eval(g, &env, &lam);
@@ -2933,5 +3989,194 @@ fn first_order(g: &Globals, l: usize, m: MetaId, sp: &[Elim], other: &Val) -> Op
         Val::TyCon(..) | Val::TupleTy(_) | Val::Pi(..) | Val::Univ(_) => Some(Err(UnifyError::NotApplied(m))),
         Val::Neutral(Head::Def(_), s) if s.is_empty() => Some(Err(UnifyError::NotApplied(m))),
         _ => None,
+    }
+}
+
+/// The core's values written and read back (`crate::persist`): the
+/// elaborated modules kept across builds (`elab::kept`).
+mod kept {
+    use super::*;
+    use crate::persist::{Persist, R, W};
+    use crate::{persist_enum, persist_newtype, persist_struct};
+
+    persist_enum!(Mult { Zero, One, Many });
+    persist_enum!(Icit { Expl, Impl });
+    persist_newtype!(DefId(a));
+    persist_newtype!(TyId(a));
+    persist_newtype!(ConId(a));
+    persist_newtype!(MetaId(a));
+    persist_newtype!(Pos(a));
+    persist_newtype!(Bound(a));
+    persist_enum!(Lit { Num(a), Big(a), Str(a), Bytes(a) });
+    persist_enum!(Prim { Add, Sub, Mul, Div, Rem, Neg, Eq, Ne, Lt, Le, Gt, Ge, Concat, Len, Index, Par, When, Builtin(a), Forall(a) });
+    persist_enum!(Tm {
+        Var(a),
+        Def(a),
+        TyCon(a),
+        Con(a),
+        Meta(a),
+        Univ(a),
+        Pi(a, b, c, d, e, f),
+        Lam(a, b, c, d),
+        App(a, b, c, d, e),
+        Let(a, b, c, d, e),
+        Lit(a),
+        TupleTy(a),
+        Tuple(a),
+        Proj(a, b, c),
+        Field(a, b, c, d),
+        TyConApp(a, b),
+        ConApp(a, b),
+        PrimApp(a, b, c),
+        Case(a, b),
+        Known(a),
+        Error,
+        Shown(a)
+    });
+    persist_enum!(Shown { Function, Elided, Bag(a) });
+    persist_struct!(CaseTm { branches, lits, default, moot, arms, names });
+    persist_newtype!(ArmNames(a));
+    persist_struct!(Closure { env, body });
+    persist_enum!(Head { Var(a), Meta(a), Def(a), Prim(a, b) });
+    persist_enum!(Elim { App(a, b), Proj(a, b), Field(a, b), Case(a, b) });
+    persist_enum!(Val { Neutral(a, b), Lam(a, b, c, d), Pi(a, b, c, d, e, f), Univ(a), TyCon(a, b), Con(a, b), Lit(a), TupleTy(a), Tuple(a), Known(a), Error });
+    persist_struct!(DefInfo { name, module, ty, body, opaque, sealed, free, measure });
+    persist_struct!(TyInfo { name, module, params, ctors, is_record, is_abstract, positive, negative, dicts, order });
+    persist_struct!(ConInfo { name, ty, tag, fields });
+    persist_enum!(MetaEntry { Unsolved, Solved(a) });
+    persist_struct!(MetaOrigin { name, owner, at, spine, is_type, arity });
+    persist_enum!(Marked { Def(a), Ty(a), Con(a), Var { level, at, hidden_by, avoid }, Meta(a), Written { type_pos } });
+    persist_enum!(PathStep { Field(a, b), Make });
+    persist_enum!(Of { Names(a), Is(a) });
+    persist_struct!(NamesCell { name, len, outer, of });
+    persist_newtype!(Names(a));
+    persist_struct!(WellKnown {
+        bool_ty,
+        true_con,
+        false_con,
+        nat,
+        unit,
+        int,
+        string,
+        bytes,
+        array,
+        size,
+        layouts,
+        list,
+        nil,
+        cons,
+        option,
+        some,
+        none,
+        result,
+        ok,
+        err,
+        future,
+        cown,
+        sched,
+        io,
+        io_once,
+        debug,
+        debug_insts,
+        desc_params,
+        class_fns,
+        dict_fns
+    });
+
+    impl Persist for Globals {
+        fn put(&self, w: &mut W) {
+            let Globals {
+                defs,
+                tys,
+                cons,
+                metas,
+                meta_origins,
+                meta_scopes,
+                op_metas,
+                fuel,
+                well_known,
+                postponed,
+                class_types_by_args,
+                errored,
+                value_params,
+                bounds,
+                known,
+                run_time_only,
+                hidden,
+                proved,
+                fold_work,
+                release,
+                type_bases,
+                alias_subject,
+                class_type_eqs,
+                // A cache of identity environments: made again as needed.
+                ids: _,
+                // Keys and digests worked out for this process's numbering
+                // and addresses: worked out again.
+                known_disk: _,
+                // Whether this process keeps known values: its own.
+                keeping: _,
+                unfolds_left,
+                delta,
+                open_module,
+            } = self;
+            defs.put(w);
+            tys.put(w);
+            cons.put(w);
+            metas.put(w);
+            meta_origins.put(w);
+            meta_scopes.put(w);
+            op_metas.put(w);
+            fuel.put(w);
+            well_known.put(w);
+            postponed.put(w);
+            class_types_by_args.put(w);
+            errored.put(w);
+            value_params.put(w);
+            bounds.put(w);
+            known.put(w);
+            run_time_only.put(w);
+            hidden.put(w);
+            proved.put(w);
+            fold_work.put(w);
+            release.put(w);
+            type_bases.put(w);
+            alias_subject.put(w);
+            class_type_eqs.put(w);
+            unfolds_left.put(w);
+            delta.put(w);
+            open_module.put(w);
+        }
+
+        fn get(r: &mut R) -> Option<Globals> {
+            let mut g = Globals::new();
+            g.defs = Persist::get(r)?;
+            g.tys = Persist::get(r)?;
+            g.cons = Persist::get(r)?;
+            g.metas = Persist::get(r)?;
+            g.meta_origins = Persist::get(r)?;
+            g.meta_scopes = Persist::get(r)?;
+            g.op_metas = Persist::get(r)?;
+            g.fuel = Persist::get(r)?;
+            g.well_known = Persist::get(r)?;
+            g.postponed = Persist::get(r)?;
+            g.class_types_by_args = Persist::get(r)?;
+            g.errored = Persist::get(r)?;
+            g.value_params = Persist::get(r)?;
+            g.bounds = Persist::get(r)?;
+            g.known = Persist::get(r)?;
+            g.run_time_only = Persist::get(r)?;
+            g.hidden = Persist::get(r)?;
+            g.proved = Persist::get(r)?;
+            g.fold_work = Persist::get(r)?;
+            g.release = Persist::get(r)?;
+            g.type_bases = Persist::get(r)?;
+            g.alias_subject = Persist::get(r)?;
+            g.class_type_eqs = Persist::get(r)?;
+            g.unfolds_left = Persist::get(r)?;
+            g.delta = Persist::get(r)?;
+            g.open_module = Persist::get(r)?;
+            Some(g)
+        }
     }
 }

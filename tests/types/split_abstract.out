@@ -1,0 +1,15 @@
+error[E0247]: `Split` is abstract: its fields are private to module `std.seq`
+ --> split_abstract.ck:7:8
+  |
+7 |     xs.rest
+  |        ^^^^
+  = help: use the functions module `std.seq` exports for `Split`
+
+error[E0247]: `Split` is abstract: its constructor is private to module `std.seq`
+  --> split_abstract.ck:10:5
+   |
+10 |     Split (\c -> c == c',') s 1
+   |     ^^^^^
+   = help: use the functions module `std.seq` exports for `Split`
+
+split_abstract.ck: 2 errors, 0 warnings

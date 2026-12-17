@@ -1,0 +1,14 @@
+-- stdout
+(True, True, False)
+(True, False)
+(True, False, False)
+(True, False, False)
+(True, False)
+(True, False, False)
+(True, False, True)
+(True, False)
+True
+10000
+10000
+-- stderr
+-- exit 0

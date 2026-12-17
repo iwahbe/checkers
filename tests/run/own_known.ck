@@ -8,19 +8,21 @@ module own_known
 # tested before it is used.
 
 import std.system (System, ExitCode)
+import std.io (Io)
 import std.string (debug)
 import std.terminal (Term)
-import std.array
+import std.collection.array
 
 fn size k -> r : k~Nat, r~Nat
-    array.count 7 (array.repeat k 7)
+    count (array.repeat k 7) 7
 
 let SIZE = size 256
 
-export fn main args sys -> code : args~List String, sys~System, code~ExitCode
-    let by_constant = \i -> if 0 < SIZE then i % SIZE else 0
-    terminal.print_line (debug (array.init 4 by_constant)) sys.term
-    let by_call = \i -> if 0 < size 256 then i % size 256 else 0
-    terminal.print_line (debug (array.init 4 by_call)) sys.term
-    terminal.print_line (debug (array.init 4 (\i -> i % 256))) sys.term
-    Success
+export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
+    do
+        let by_constant = \i -> if 0 < SIZE then i % SIZE else 0
+        terminal.print_line (debug (array.init 4 by_constant)) sys.term
+        let by_call = \i -> if 0 < size 256 then i % size 256 else 0
+        terminal.print_line (debug (array.init 4 by_call)) sys.term
+        terminal.print_line (debug (array.init 4 (\i -> i % 256))) sys.term
+        pure Success

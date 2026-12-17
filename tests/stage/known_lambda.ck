@@ -7,7 +7,7 @@ fn adder n -> f : n~Int, f~(Int -> Int)
     let m = n * n
     \x -> x + m
 
-fn apply_all f xs -> ys : f~comptime (Int -> Int), xs~List Int, ys~List Int
+fn apply_all f xs -> ys : f~(Int -> Int), xs~List Int, ys~List Int
     match xs
         []        -> []
         x :: rest -> f x :: apply_all f rest

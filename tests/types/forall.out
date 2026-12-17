@@ -20,12 +20,12 @@ error[E0289]: this `forall` would have to be assumed where the function is calle
    |                              ^^^^^^^^^^^^^^^^^^^^^^^^^ a `forall` before `implies` or under `not`
    = help: make it a precondition of its own: `name: forall …`
 
-error[E0290]: `h` has fewer variables than the values given here
-  --> forall.ck:38:10
+error[E0290]: `h`'s `forall`s have 1 variable
+  --> forall.ck:38:14
    |
 38 |     have h x x
-   |          ^^^^^
-   = help: give one value for each variable of `h`'s `forall`s, left to right
+   |              ^ a value too many
+   = help: remove it: `have h x`
 
 error[E0290]: `have h` needs a value for each variable of its `forall`s
   --> forall.ck:42:10

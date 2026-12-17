@@ -2,12 +2,14 @@
 
 pub mod smt;
 
-use crate::core::quote;
+use crate::core::{Lit, Scope, Tm};
+use std::rc::Rc;
 use crate::diag::Diagnostic;
 use crate::elab::{Elab, ObKind, Obligation, Probe, ProbeKind, Vacuity, VacuityKind, WeakenRole};
 use crate::source::Span;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use smt::Sort;
 
 #[derive(Clone)]
 pub struct Verified {
@@ -105,6 +107,13 @@ static ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::n
 static REUSED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// Queries Z3 rejected (a checkers bug, §7.3), in this process.
 static REJECTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// How many of the answers asked for in this process came from the cache
+/// (#591), and how many were asked for: in the proofs phase, and for
+/// modules proved while the program was loaded (§8.9).
+pub fn answers() -> (usize, usize) {
+    (REUSED.load(std::sync::atomic::Ordering::Relaxed), ASKED.load(std::sync::atomic::Ordering::Relaxed))
+}
 
 /// How many queries Z3 has rejected in this process: always 0 unless
 /// checkers has a bug (§7.3).
@@ -215,7 +224,7 @@ fn modules_dir_for(std: bool) -> Option<std::path::PathBuf> {
     cache_for(std).map(|d| d.join("modules"))
 }
 
-const MODULE_HEADER: &str = "checkers module 5";
+const MODULE_HEADER: &str = "checkers module 6";
 
 /// A module's key (`module_keys`), in two forms, each standing for
 /// exactly what the module's proofs and `check`s can depend on.
@@ -287,50 +296,66 @@ pub(crate) fn kept_name(dir: &std::path::Path, text: &[u8]) -> Option<String> {
 /// modules it imports and those of the instances its checking chose, #272),
 /// the standard library's text (all of it: its modules give one another, and
 /// every module, the well-known types), the Z3 release and the `ckc`
-/// executable. None for a module without its text, or depending on one.
-/// Computed once per program, and again if more modules have been loaded
-/// since (a key read while checking names the modules loaded then).
+/// executable. None for a module without its text, or depending on one, and
+/// for one that is being loaded or depends on one that is: what it depends
+/// on isn't all known yet. Computed again whenever what they stand for may
+/// have changed (`Elab::deps_version`): a key read while checking is kept
+/// only while no module is loaded or begun or finished, and no dependency
+/// recorded, since.
 pub fn module_keys(e: &Elab) -> crate::elab::ModuleKeys {
-    if let Some((n, keys)) = &*e.module_keys.borrow() {
-        if *n == e.modules.len() {
+    let now = e.deps_version();
+    if let Some((at, keys)) = &*e.module_keys.borrow() {
+        if *at == now {
             return keys.clone();
         }
     }
     let keys = std::rc::Rc::new(compute_module_keys(e));
-    *e.module_keys.borrow_mut() = Some((e.modules.len(), keys.clone()));
+    *e.module_keys.borrow_mut() = Some((now, keys.clone()));
     keys
+}
+
+/// The standard library's part of a key on disk: each of its modules,
+/// loaded or not, with the name of its text in `dir` (`kept_name`), as
+/// read once in this process (`stdlib::source`). Every module, so that a
+/// key formed while the program is still being loaded, for a module proved
+/// then (§8.9), is the one formed once it is, which the module was
+/// remembered under. Found once per directory; a key in this process
+/// needn't stand for it, as it is always the same here.
+fn std_part(dir: &std::path::Path) -> Option<String> {
+    static MODULES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    static PARTS: std::sync::Mutex<Option<std::collections::HashMap<std::path::PathBuf, Option<String>>>> = std::sync::Mutex::new(None);
+    let mut parts = PARTS.lock().unwrap_or_else(|p| p.into_inner());
+    let part = parts.get_or_insert_with(Default::default).entry(dir.to_path_buf()).or_insert_with(|| {
+        let mut part = String::new();
+        for m in MODULES.get_or_init(crate::elab::stdlib::modules) {
+            let text = crate::elab::stdlib::source(m)?;
+            part += &format!("std {m} {}\n", kept_name(dir, text.as_bytes())?);
+        }
+        Some(part)
+    });
+    part.clone()
 }
 
 fn compute_module_keys(e: &Elab) -> std::collections::HashMap<String, ModuleKey> {
     use std::collections::BTreeSet;
     use std::collections::HashMap;
-    let mut std_mods: Vec<&String> = e.modules.keys().filter(|m| is_std(m)).collect();
-    std_mods.sort();
-    let mut std_text = String::new();
-    for m in std_mods {
-        if let Some(f) = e.sources.get(m) {
-            std_text += &format!("module {m} {}\n{}\n", f.text.len(), f.text);
-        }
-    }
     let tool = format!("{} z3 {}", tool_identity(), z3_version().unwrap_or_default());
     // Where the texts of the standard library's keys are kept, and the others'.
     let dirs = [false, true].map(|std| modules_dir_for(std).map(|d| d.join("texts")));
-    // Each text's name in each, found once: by the module it is the text
-    // of, the standard library's by "".
+    // Each text's name in each, found once, by the module it is the text
+    // of.
     let mut names: HashMap<(bool, String), Option<String>> = HashMap::new();
     let mut name = |std: bool, m: &str, text: &str| -> Option<String> {
         let dir = dirs[std as usize].as_ref()?;
         names.entry((std, m.to_string())).or_insert_with(|| kept_name(dir, text.as_bytes())).clone()
     };
-    let std_number = text_number(&std_text);
-    let edges = |m: &str| {
-        let imports = e.module_deps.get(m).into_iter().flatten();
-        let instances = e.instance_deps.get(m).into_iter().flatten();
-        imports.chain(instances).filter(|d| !is_std(d)).cloned().collect::<Vec<String>>()
-    };
+    let edges = |m: &str| e.deps_of(m).filter(|d| !is_std(d)).cloned().collect::<Vec<String>>();
     let mut keys = HashMap::new();
     'modules: for m in e.modules.keys() {
         let Some(text) = e.sources.get(m) else { continue };
+        if e.is_loading(m) {
+            continue;
+        }
         let std = is_std(m);
         // Everything it depends on; a cycle through instances is fine.
         let mut seen = BTreeSet::new();
@@ -341,10 +366,13 @@ fn compute_module_keys(e: &Elab) -> std::collections::HashMap<String, ModuleKey>
             }
         }
         // Each text by its number here, and by its kept name on disk.
-        let mut process = format!("{tool}\nstd {std_number}\nmodule {m} {}\n", text_number(&text.text));
-        let mut disk = (|| Some(format!("{MODULE_HEADER}\n{tool}\nstd {}\nmodule {m} {}\n", name(std, "", &std_text)?, name(std, m, &text.text)?)))();
+        let mut process = format!("{tool}\nmodule {m} {}\n", text_number(&text.text));
+        let mut disk = (|| Some(format!("{MODULE_HEADER}\n{tool}\n{}module {m} {}\n", std_part(dirs[std as usize].as_ref()?)?, name(std, m, &text.text)?)))();
         for d in &seen {
             let Some(f) = e.sources.get(d) else { continue 'modules };
+            if e.is_loading(d) {
+                continue 'modules;
+            }
             process += &format!("uses {d} {}\n", text_number(&f.text));
             disk = disk.and_then(|k| Some(format!("{k}uses {d} {}\n", name(std, d, &f.text)?)));
         }
@@ -661,9 +689,17 @@ fn ask_out(module: &str, query: &str) -> String {
 const Z3_PINNED: (u32, u32) = (5, 3);
 
 /// Warn once if the linked Z3 is not the pinned release.
-fn check_z3_version() {
+/// Set Z3 up, once, before its first context: check its version, and turn
+/// its warnings off. Z3 writes a warning (a pattern it drops, say) to one
+/// stream for the whole process, set by whichever thread last began to
+/// evaluate a script, so warnings while several threads ask queries write
+/// to a stream another thread may have freed. Nothing of ours needs them:
+/// an answer is read from the output alone (`answer`).
+fn init_z3() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
+        // SAFETY: two NUL-terminated strings; no context exists yet.
+        unsafe { z3_sys::Z3_global_param_set(c"warning".as_ptr(), c"false".as_ptr()) };
         let (mut major, mut minor, mut build, mut rev) = (0, 0, 0, 0);
         // SAFETY: writes four integers.
         unsafe { z3_sys::Z3_get_version(&mut major, &mut minor, &mut build, &mut rev) };
@@ -678,7 +714,7 @@ fn check_z3_version() {
 
 /// Evaluate one SMT-LIB script in a fresh Z3 context: Z3's output.
 fn run_z3(query: &str) -> String {
-    check_z3_version();
+    init_z3();
     let Ok(text) = std::ffi::CString::new(query) else { return "unknown\n(a NUL byte in the query)".into() };
     // SAFETY: the config and context are created, used and deleted on this
     // thread only; the returned string is copied before the context is deleted.
@@ -695,7 +731,13 @@ fn run_z3(query: &str) -> String {
         z3_sys::Z3_del_config(cfg);
         out
     };
-    out
+    without_warnings(&out)
+}
+
+/// Z3's output without its warnings, were it to print any (`init_z3`): a
+/// warning is not an answer, nor part of a model or a core.
+fn without_warnings(out: &str) -> String {
+    out.split_inclusive('\n').filter(|l| !l.starts_with("WARNING:")).collect()
 }
 
 /// What Z3's output says.
@@ -709,6 +751,7 @@ fn answer(out: String) -> Answer {
     if let Some(err) = rejection(&out) {
         return Answer::Unknown(format!("Z3 rejected the query (a checkers bug): {err}"));
     }
+    let out = without_warnings(&out);
     let mut lines = out.splitn(2, '\n');
     let first = lines.next().unwrap_or("").trim().to_string();
     let rest = lines.next().unwrap_or("").to_string();
@@ -921,7 +964,22 @@ fn ends_everywhere(e: &Elab, obs: &[&Obligation]) {
     let all: Vec<&Obligation> = cands.iter().flat_map(|(_, v)| v.iter()).collect();
     let user = &all[0].module;
     let defs = smt::Defs::default();
-    let answers = ask_produced(user, all.len(), |k| smt::Builder::new(e, user).sharing(&defs).query(all[k]).ok().map(|q| q.text), |_, _| {});
+    // Each query without what is given last (`solve`) first, then, where
+    // that proves nothing and it leaves something out, the full query.
+    let queries: Vec<Option<smt::Query>> = all.iter().map(|o| smt::Builder::new(e, user).sharing(&defs).query(o).ok()).collect();
+    let mut answers = ask_all(user, &queries.iter().map(|q| q.as_ref().map(|q| q.lean_text())).collect::<Vec<_>>());
+    let full: Vec<Option<&str>> = queries
+        .iter()
+        .zip(&answers)
+        .map(|(q, a)| q.as_ref().filter(|q| q.leaves_out() && !matches!(a, Some(Answer::Unsat))).map(|q| q.text.as_str()))
+        .collect();
+    if full.iter().any(Option::is_some) {
+        for (k, a) in ask_all(user, &full).into_iter().enumerate() {
+            if full[k].is_some() {
+                answers[k] = a;
+            }
+        }
+    }
     let mut k = 0;
     let mut set = e.ends_everywhere.lock().unwrap_or_else(|e| e.into_inner());
     for (d, v) in &cands {
@@ -1002,17 +1060,16 @@ fn verify(e: &Elab, user: &str) -> Verified {
     if obs.is_empty() {
         return v;
     }
-    // A goal that evaluated to `True` while elaborating is proven by computation.
-    let (trivial, obs): (Vec<&Obligation>, Vec<&Obligation>) = obs.into_iter().partition(|o| {
-        matches!(crate::core::force(&e.g, o.goal.clone()), crate::core::Val::Con(c, _) if Some(c) == e.g.well_known.true_con)
-    });
-    v.proved += trivial.len();
-    if obs.is_empty() {
+    // A goal the type checker's evaluation computes to `True` is proven by
+    // computation.
+    let (trivial, with_values, fails) = computed(e, obs);
+    v.proved += trivial;
+    if with_values.is_empty() {
         return v;
     }
-    let with_values = with_known_values(e, &obs);
     let obs: Vec<&Obligation> = with_values.iter().collect();
-    let (defs, queries, answers, _) = solve(e, user, &obs);
+    let (defs, queries, answers, weak) = solve(e, user, &obs);
+    let fails = refuted(e, user, &obs, &answers, fails);
     // Cases one `match` leaves out that may occur: one error (E0240).
     let mut uncovered: Vec<(Span, Vec<String>, usize)> = Vec::new();
     // A call whose result isn't shown to be of its type (E0456, or at a
@@ -1031,6 +1088,9 @@ fn verify(e: &Elab, user: &str) -> Verified {
         if matches!(q, Err(why) if why.is_type_error()) && type_errors {
             continue;
         }
+        // A goal that computes to `False` fails, whatever facts the prover
+        // has: without a counterexample if it finds none.
+        let proved = matches!((q, &a), (Ok(_), Some(Answer::Unsat))) && !fails[k];
         if let (Err(why), ObKind::Post { .. }) = (q, &o.kind) {
             let same = |j: usize| {
                 let p = obs[j];
@@ -1042,14 +1102,14 @@ fn verify(e: &Elab, user: &str) -> Verified {
             }
             outside_posts.push((v.diags.len(), vec![k]));
         }
-        if !matches!((q, &a), (Ok(_), Some(Answer::Unsat)) | (Ok(_), None)) {
+        if !proved && !matches!((q, &a), (Ok(_), None)) {
             match &o.kind {
                 ObKind::AtAlias { call: Some(_), .. } | ObKind::KnownResult { .. } => bad_calls.push(o.span),
                 ObKind::Post { at, .. } => post_fails.push((v.diags.len(), *at)),
                 _ => {}
             }
         }
-        if let (ObKind::Uncovered { case, .. }, false) = (&o.kind, matches!((q, &a), (Ok(_), Some(Answer::Unsat)))) {
+        if let (ObKind::Uncovered { case, .. }, false) = (&o.kind, proved) {
             if let Some(u) = uncovered.iter_mut().find(|u| u.0 == o.span) {
                 if !u.1.contains(case) {
                     u.1.push(case.clone());
@@ -1060,14 +1120,15 @@ fn verify(e: &Elab, user: &str) -> Verified {
         }
         match (q, a) {
             (Err(why), _) => v.diags.push(outside(e, &[o], &why.0)),
+            (Ok(_), Some(Answer::Unsat)) if !proved => v.diags.push(failed(e, o, None)),
             (Ok(_), Some(Answer::Unsat)) => v.proved += 1,
             (Ok(q), Some(Answer::Sat(model))) => {
                 // A model of a query without the `forall` facts may break
                 // them, and one without every array's elements refined may
                 // hold elements no program can build (#692): shown only once
                 // checked against them.
-                let (shown, broken) = if q.foralls || q.elements { check_model(e, user, o, q, &defs, &model) } else { (Some(model.clone()), None) };
-                let shown = shown.map(|m| render_model(&m, &q.shown, &q.string_vars, &q.array_vars, &private_cons(e, user)));
+                let (shown, broken) = if q.foralls || q.elements { check_model(e, user, o, q, weak[k], &defs, &model) } else { (Some(model.clone()), None) };
+                let shown = shown.map(|m| render_model(e, &m, &ShownVars { query: &q.text, shown: &q.shown, strings: &q.string_vars, arrays: &q.array_vars, cons: &q.con_sorts }, &private_cons(e, user)));
                 let any = shown.is_some();
                 let mut d = failed(e, o, shown);
                 if let Some(n) = broken {
@@ -1128,20 +1189,59 @@ fn settle_known(e: &Elab, user: &str) {
     }
 }
 
-/// `obs` with, as facts, the values of the calls in each that are known at
-/// compile time (§7.1, §8.9): the calls' values, never their functions'
-/// bodies. First, which functions recursing by `decreasing` end whatever
-/// their preconditions say: their definitions need no precondition guard
-/// (M17).
-fn with_known_values(e: &Elab, obs: &[&Obligation]) -> Vec<Obligation> {
-    ends_everywhere(e, obs);
-    obs.iter()
-        .map(|o| {
-            let mut o = (*o).clone();
-            o.facts.extend(known_calls(e, &o));
-            o
-        })
-        .collect()
+/// Which of `obs` fail though the prover proves them (`answers`): a goal
+/// that computes to `False` (`fails`), where the facts don't contradict
+/// each other (asked again, of `False`). Proved from the facts alone, a
+/// goal of `False` holds too: the code is unreachable.
+fn refuted(e: &Elab, user: &str, obs: &[&Obligation], answers: &[Option<Answer>], mut fails: Vec<bool>) -> Vec<bool> {
+    let asked: Vec<usize> = (0..obs.len()).filter(|&k| fails[k] && matches!(answers[k], Some(Answer::Unsat))).collect();
+    if asked.is_empty() {
+        return fails;
+    }
+    let falsity = e.g.bool_val(false);
+    let again: Vec<Obligation> = asked.iter().map(|&k| Obligation { goal: falsity.clone(), ..obs[k].clone() }).collect();
+    let (_, _, vacuous, _) = solve(e, user, &again.iter().collect::<Vec<_>>());
+    for (k, a) in asked.into_iter().zip(vacuous) {
+        fails[k] = !matches!(a, Some(Answer::Unsat));
+    }
+    fails
+}
+
+/// `obs`' goals as the type checker's evaluation computes them, with
+/// steps of its own and each one's module open (its functions' bodies are
+/// visible in its obligations): how many compute to `True`, proven by
+/// computation; the others, each with, as facts, the values of the calls
+/// in it that are known at compile time (§7.1, §8.9: the calls' values,
+/// never their functions' bodies); and whether each computes to `False`
+/// (`refuted`). The prover is asked the goal as stated, for a
+/// counterexample. First, which functions recursing by `decreasing` end
+/// whatever their preconditions say: their definitions need no
+/// precondition guard (M17).
+fn computed(e: &Elab, obs: Vec<&Obligation>) -> (usize, Vec<Obligation>, Vec<bool>) {
+    let wk = &e.g.well_known;
+    let mut trivial = 0;
+    let mut rest = Vec::new();
+    let mut fails = Vec::new();
+    for o in obs {
+        let goal = crate::core::with_module_open(&e.g, &o.module, || crate::core::force_within(&e.g, o.goal.clone()));
+        match goal {
+            crate::core::Val::Con(c, _) if Some(c) == wk.true_con => trivial += 1,
+            crate::core::Val::Con(c, _) => {
+                rest.push(o.clone());
+                fails.push(Some(c) == wk.false_con);
+            }
+            _ => {
+                rest.push(o.clone());
+                fails.push(false);
+            }
+        }
+    }
+    ends_everywhere(e, &rest.iter().collect::<Vec<_>>());
+    for o in &mut rest {
+        let known = known_calls(e, o);
+        o.facts.extend(known);
+    }
+    (trivial, rest, fails)
 }
 
 /// Prove `obs` and the measures of `guesses`, of module `user`, now,
@@ -1157,16 +1257,16 @@ pub fn prove_now(e: &Elab, user: &str, obs: &[&Obligation], guesses: &[&crate::e
         }
     }
     let obs: Vec<&Obligation> = obs.iter().copied().filter(|o| o.only_if_nat.as_ref().is_none_or(|t| smt::is_nat(e, t))).collect();
-    let (trivial, obs): (Vec<&Obligation>, Vec<&Obligation>) = obs.into_iter().partition(|o| {
-        matches!(crate::core::force(&e.g, o.goal.clone()), crate::core::Val::Con(c, _) if Some(c) == e.g.well_known.true_con)
-    });
-    v.proved += trivial.len();
-    if obs.is_empty() {
+    let (trivial, with_values, fails) = computed(e, obs);
+    v.proved += trivial;
+    if with_values.is_empty() {
         return Some(v.proved);
     }
-    let with_values = with_known_values(e, &obs);
     let obs: Vec<&Obligation> = with_values.iter().collect();
     let (_, queries, answers, _) = solve(e, user, &obs);
+    if refuted(e, user, &obs, &answers, fails).contains(&true) {
+        return None;
+    }
     for (q, a) in queries.iter().zip(answers) {
         let (Ok(_), Some(Answer::Unsat)) = (q, a) else { return None };
         v.proved += 1;
@@ -1175,30 +1275,38 @@ pub fn prove_now(e: &Elab, user: &str, obs: &[&Obligation], guesses: &[&crate::e
 }
 
 /// Ask Z3 about `obs`, of module `user`: each one's query (or why it has
-/// none), its answer, and whether a query proved it.
+/// none), its answer, and whether that answer is a model of the query
+/// without the quantified axioms (step 7), Z3 having given up on the full
+/// one.
 #[allow(clippy::type_complexity)]
 fn solve(
     e: &Elab,
     user: &str,
     obs: &[&Obligation],
 ) -> (smt::Defs, Vec<Result<smt::Query, smt::Outside>>, Vec<Option<Answer>>, Vec<bool>) {
+    let mut weak = vec![false; obs.len()];
     // Translate on this thread (the elaborator isn't `Send`), solve in
     // parallel: each query's first ask (step 1) as soon as it is made.
     let defs = smt::Defs::default();
     let queries: RefCell<Vec<Result<smt::Query, smt::Outside>>> = RefCell::new(Vec::with_capacity(obs.len()));
-    // The postconditions of calls in reflected bodies (#343) are given last:
-    // most goals need none of them, and their axioms make Z3 search more in
-    // every query. Steps 1 to 6 ask the query without them (the full query
-    // where there are none): `unsat` is a proof, as from any weaker query;
-    // where there are some, a model may break them, so `sat` is no
-    // counterexample, and the full query decides (6b).
+    // The postconditions of calls in reflected bodies (#343) and tables'
+    // elements (#638) are given last: most goals need none of them, their
+    // axioms make Z3 search more in every query, and a table's elements cost
+    // Z3 work to take in, a large table's more than the first query's
+    // limit. Steps 1 to 5 ask the query without them (the full query where
+    // there are none): `unsat` is a proof, as from any weaker query; where
+    // there are some, a model may break them, so `sat` is no
+    // counterexample, and the full query decides (6b), before the query
+    // without them is asked with the full work limit (6c).
     fn lean_of(q: &smt::Query) -> &str {
-        q.without_bodies.as_deref().unwrap_or(&q.text)
+        q.lean_text()
     }
-    // 1. Everything, with a small work limit (#639): most goals need little
-    //    work, and this query's answer is final either way: `unsat` is a
-    //    proof, `sat` a real counterexample.
-    // Whether each query has postconditions of calls in reflected bodies.
+    // 1. Everything but what is given last, with a small work limit (#639):
+    //    most goals need little work, and this query's answer is final
+    //    either way where it leaves nothing out: `unsat` is a proof, `sat` a
+    //    real counterexample.
+    // Whether each query has postconditions of calls in reflected bodies,
+    // or tables' elements.
     let bodies: RefCell<Vec<bool>> = RefCell::new(Vec::with_capacity(obs.len()));
     let dump = std::env::var_os("CHECKERS_SMT_DUMP").is_some();
     let firsts = ask_produced(
@@ -1211,7 +1319,7 @@ fn solve(
                 eprintln!(";; ── {:?} at {:?}\n{}", o.kind, o.span, q.as_ref().map_or(";; outside the fragment", |q| q.text.as_str()));
             }
             let first = q.as_ref().ok().map(|q| with_limit(lean_of(q), FIRST_RLIMIT));
-            bodies.borrow_mut().push(q.as_ref().is_ok_and(|q| q.without_bodies.is_some()));
+            bodies.borrow_mut().push(q.as_ref().is_ok_and(smt::Query::leaves_out));
             queries.borrow_mut().push(q);
             first
         },
@@ -1223,6 +1331,9 @@ fn solve(
             if let Ok(q) = &mut queries.borrow_mut()[k] {
                 if matches!(a, Answer::Unsat) || matches!(a, Answer::Sat(_)) && !bodies.borrow()[k] {
                     q.forget_texts();
+                    if matches!(a, Answer::Unsat) {
+                        q.forget_shown();
+                    }
                 } else {
                     q.fit_texts();
                 }
@@ -1251,7 +1362,7 @@ fn solve(
     // Usually the first answers settle the whole batch. Don't copy the
     // queries or prepare retry tiers when none of them can be used.
     if queries.iter().zip(&answers).all(|(q, a)| q.is_err() || a.is_some()) {
-        return (defs, queries, answers, proven);
+        return (defs, queries, answers, weak);
     }
     // The texts of the queries not answered yet (the others' are gone).
     let open = |k: usize| answers[k].is_none();
@@ -1262,6 +1373,10 @@ fn solve(
     // Z3 gave up: weaker queries, weakest first. `unsat` from a weaker query
     // is still a proof (§7.2).
     // 2. Definitions uninterpreted: fast when the facts in scope suffice.
+    //    Without the quantified axioms, as 3 to 5: with every definition
+    //    uninterpreted and those axioms in, Z3 can't build a model through
+    //    them, and searches until its limit wherever the goal needs a
+    //    definition's body; without them it mostly answers either way.
     // 3. Only the definitions the goal mentions: Z3 doesn't unfold the
     //    functions whose results the facts in scope give.
     // 4. Only the definitions the facts in scope mention: the premises
@@ -1277,7 +1392,7 @@ fn solve(
         .zip(&answers)
         .zip(&with_bodies)
         .map(|((q, a), w)| match (q, a) {
-            (Ok(q), None) if !w => [q.facts_only.as_ref(), q.focused.as_ref(), q.premised.as_ref(), q.without_axioms.as_ref()],
+            (Ok(q), None) if !w => [q.facts_lean.as_ref(), q.focused.as_ref(), q.premised.as_ref(), q.without_axioms.as_ref()],
             _ => [None; TIERS],
         })
         .collect();
@@ -1307,12 +1422,44 @@ fn solve(
             }
         }
     }
+    // 5b. Where no query proved it, the full query for a model, where it
+    //     has lemmas (facts that follow from the definitions it gives):
+    //     without them, and with the functions they describe defined. Its
+    //     answer is as final, and Z3 finds a model of it where checking one
+    //     against a lemma would take enumerating a function's arguments, or
+    //     induction.
+    let for_model: Vec<Option<String>> = queries
+        .iter()
+        .enumerate()
+        .map(|(k, q)| match q {
+            Ok(q) if !proven[k] && answers[k].is_none() && !with_bodies[k] => q.without_lemmas(lean_of(q)).map(|t| with_limit(&t, FIRST_RLIMIT)),
+            _ => None,
+        })
+        .collect();
+    if for_model.iter().any(Option::is_some) {
+        for (k, a) in ask_all(user, &for_model).into_iter().enumerate() {
+            match a {
+                Some(Answer::Unsat) => {
+                    proven[k] = true;
+                    answers[k] = a;
+                }
+                Some(Answer::Sat(_)) if bodies[k] => with_bodies[k] = true,
+                Some(a @ Answer::Sat(_)) => answers[k] = Some(a),
+                _ => {}
+            }
+        }
+    }
     // 6. Everything, with the full work limit: the query whose
-    //    counterexample is real.
+    //    counterexample is real. Where the query leaves something out,
+    //    that is the full query (6b), asked before the query without what
+    //    it leaves out (6c): a goal that needs what is left out costs the
+    //    query without it nothing more, where asking that one first would
+    //    cost the whole limit (in the repository, no goal Z3 gives up on
+    //    with the full query is proved without what it leaves out).
     let rest: Vec<Option<&str>> = lean
         .iter()
         .enumerate()
-        .map(|(k, t)| if proven[k] || answers[k].is_some() || with_bodies[k] { None } else { *t })
+        .map(|(k, t)| if proven[k] || answers[k].is_some() || with_bodies[k] || bodies[k] { None } else { *t })
         .collect();
     for (k, a) in ask_all(user, &rest).into_iter().enumerate() {
         if proven[k] {
@@ -1320,15 +1467,22 @@ fn solve(
         } else if matches!(a, Some(Answer::Unsat)) {
             proven[k] = true;
             answers[k] = a;
-        } else if bodies[k] && rest[k].is_some() {
-            with_bodies[k] = true;
         } else if a.is_some() {
             answers[k] = a;
         }
     }
-    // 6b. With the postconditions of calls in reflected bodies, where the
-    //     query has some and they could matter: with the small work limit,
-    //     then the full one.
+    // The queries whose part without what they leave out is still open:
+    // asked again with the full limit (6c) where Z3 gives up on the full
+    // query.
+    let lean_open: Vec<bool> = (0..obs.len()).map(|k| bodies[k] && lean[k].is_some() && !proven[k] && answers[k].is_none() && !with_bodies[k]).collect();
+    for (k, open) in lean_open.iter().enumerate() {
+        if *open {
+            with_bodies[k] = true;
+        }
+    }
+    // 6b. With the postconditions of calls in reflected bodies and tables'
+    //     elements, where the query has some and they could matter: with
+    //     the small work limit, then the full one.
     for limit in [FIRST_RLIMIT, RLIMIT] {
         let full: Vec<Option<String>> = texts
             .iter()
@@ -1354,6 +1508,20 @@ fn solve(
             }
         }
     }
+    // 6c. Z3 gave up on the full query: the query without what it leaves
+    //     out, with the full work limit, where it is still open. `unsat` is
+    //     a proof; anything else leaves the full query's answer.
+    let lean_rest: Vec<Option<&str>> = lean
+        .iter()
+        .enumerate()
+        .map(|(k, t)| if lean_open[k] && matches!(answers[k], Some(Answer::Unknown(_)) | None) { *t } else { None })
+        .collect();
+    for (k, a) in ask_all(user, &lean_rest).into_iter().enumerate() {
+        if matches!(a, Some(Answer::Unsat)) {
+            proven[k] = true;
+            answers[k] = a;
+        }
+    }
     // 7. Z3 gave up on everything: a counterexample without the axioms, with
     //    the full work limit, is better than nothing (§7.2).
     let retry: Vec<Option<&str>> = answers
@@ -1362,13 +1530,14 @@ fn solve(
         .map(|(a, f)| if matches!(a, Some(Answer::Unknown(_))) { *f } else { None })
         .collect();
     if retry.iter().any(|r| r.is_some()) {
-        for (a, r) in answers.iter_mut().zip(ask_all(user, &retry)) {
+        for ((a, w), r) in answers.iter_mut().zip(&mut weak).zip(ask_all(user, &retry)) {
             if let Some(r @ Answer::Sat(_)) = r {
                 *a = Some(r);
+                *w = true;
             }
         }
     }
-    (defs, queries, answers, proven)
+    (defs, queries, answers, weak)
 }
 
 /// Guess each recursive group's measure (#641): the first candidate, alone
@@ -1385,7 +1554,7 @@ fn guess_measures(e: &Elab, user: &str, v: &mut Verified) {
 /// Guess group `gr`'s measure (#641), as `guess_measures`: whether one is
 /// proved.
 fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, v: &mut Verified) -> bool {
-    use crate::core::{eval, quote, Lit, Prim, Tm, Val};
+    use crate::core::{eval, Lit, Prim, Tm, Val};
     use crate::elab::termination::Measure;
     // Combinations to try: one measure per member.
     let mut combos: Vec<Vec<Measure>> = Vec::new();
@@ -1428,13 +1597,13 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
     let and = |a: Tm, b: Tm| {
         Tm::Case(
             std::rc::Rc::new(a),
-            std::rc::Rc::new(crate::core::CaseTm { branches: vec![(fc, 0, Tm::ConApp(fc, vec![])), (tc, 0, b)], lits: vec![], default: None, moot: Vec::new() }),
+            std::rc::Rc::new(crate::core::CaseTm { branches: vec![(fc, 0, Tm::ConApp(fc, vec![])), (tc, 0, b)], lits: vec![], default: None, moot: Vec::new(), arms: Vec::new(), names: Default::default() }),
         )
     };
     let or = |a: Tm, b: Tm| {
         Tm::Case(
             std::rc::Rc::new(a),
-            std::rc::Rc::new(crate::core::CaseTm { branches: vec![(fc, 0, b), (tc, 0, Tm::ConApp(tc, vec![]))], lits: vec![], default: None, moot: Vec::new() }),
+            std::rc::Rc::new(crate::core::CaseTm { branches: vec![(fc, 0, b), (tc, 0, Tm::ConApp(tc, vec![]))], lits: vec![], default: None, moot: Vec::new(), arms: Vec::new(), names: Default::default() }),
         )
     };
     // The obligation at each call, for each combination.
@@ -1454,28 +1623,31 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             let n_caller = e.specs.get(&c.caller).map_or(0, |s| s.n_binders);
             let here: crate::core::Env = (0..n_caller).map(Val::var).collect::<crate::core::Env>();
             let there: crate::core::Env = crate::core::Env::from(c.args.clone());
-            let a: Vec<Tm> = theirs.0.iter().map(|t| quote(&e.g, lvl, &eval(&e.g, &there, t))).collect();
-            let b: Vec<Tm> = mine.0.iter().map(|t| quote(&e.g, lvl, &eval(&e.g, &here, t))).collect();
+            // A value a `let` holds is that local, so the measures are as
+            // big as written (the goal's `env` gives each its value).
+            let holds = c.ob.let_holds(&e.g);
+            let a: Vec<Tm> = theirs.0.iter().map(|t| c.ob.quote_held(&e.g, &holds, lvl, &eval(&e.g, &there, t))).collect();
+            let b: Vec<Tm> = mine.0.iter().map(|t| c.ob.quote_held(&e.g, &holds, lvl, &eval(&e.g, &here, t))).collect();
             if c.caller == c.callee && a.iter().zip(&b).all(|(x, y)| format!("{x:?}") == format!("{y:?}")) {
                 same_at = same_at.or(Some(c.ob.span));
                 same.push(c.ob.span);
             }
             // Each part a natural number here, and the callee's below.
             let k = a.len();
-            let mut lt = Tm::PrimApp(Prim::Lt, vec![a[k - 1].clone(), b[k - 1].clone()]);
+            let mut lt = Tm::PrimApp(Prim::Lt, vec![a[k - 1].clone(), b[k - 1].clone()], crate::core::Pos::NONE);
             for j in (0..k - 1).rev() {
-                let less = Tm::PrimApp(Prim::Lt, vec![a[j].clone(), b[j].clone()]);
-                let same = Tm::PrimApp(Prim::Eq, vec![a[j].clone(), b[j].clone()]);
+                let less = Tm::PrimApp(Prim::Lt, vec![a[j].clone(), b[j].clone()], crate::core::Pos::NONE);
+                let same = Tm::PrimApp(Prim::Eq, vec![a[j].clone(), b[j].clone()], crate::core::Pos::NONE);
                 lt = or(less, and(same, lt));
             }
             let mut goal = lt;
             for bj in b.iter().rev() {
-                goal = and(Tm::PrimApp(Prim::Le, vec![Tm::Lit(Lit::Num(0)), bj.clone()]), goal);
+                goal = and(Tm::PrimApp(Prim::Le, vec![Tm::Lit(Lit::Num(0)), bj.clone()], crate::core::Pos::NONE), goal);
             }
             let env: crate::core::Env = c.ob.ctx.iter().enumerate().map(|(l, x)| x.def.clone().unwrap_or_else(|| Val::var(l))).collect();
             let mut o = c.ob.clone();
             o.goal = eval(&e.g, &env, &goal);
-            let func = e.g.defs[c.caller.0 as usize].name.to_string();
+            let func = e.named_def(c.caller);
             let via = match &c.ob.kind {
                 ObKind::Measure { via, .. } => via.clone(),
                 _ => None,
@@ -1574,19 +1746,29 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             else {
                 return false;
             };
-            let names: Vec<String> = gr.members.iter().map(|d| format!("`{}`", e.g.defs[d.0 as usize].name)).collect();
-            let src = e.sources.get(user);
-            let line = |sp: Span| src.map(|f| f.line_col(sp.start).0).unwrap_or(0);
-            let shown: Vec<String> = tried
-                .iter()
-                .take(8)
-                .enumerate()
-                .map(|(ci, (m, f))| match f {
-                    Some(sp) if *sp != at && !sames[ci].contains(&at) => format!("{m} (not shown smaller at line {})", line(*sp)),
-                    _ => m.clone(),
-                })
-                .collect();
-            let note = format!("measures tried, none shown smaller here: {}", shown.join(", "));
+            let names: Vec<String> = gr.members.iter().map(|d| format!("`{}`", e.named_def(*d))).collect();
+            // A measure that fails at another call: labelled there.
+            let mut elsewhere: Vec<(Span, Vec<String>)> = Vec::new();
+            for (ci, (m, f)) in tried.iter().take(8).enumerate() {
+                if let Some(sp) = f.filter(|sp| *sp != at && !sames[ci].contains(&at)) {
+                    match elsewhere.iter_mut().find(|(s, _)| *s == sp) {
+                        Some((_, ms)) => ms.push(m.clone()),
+                        None => elsewhere.push((sp, vec![m.clone()])),
+                    }
+                }
+            }
+            let shown: Vec<String> = tried.iter().take(8).map(|(m, _)| m.clone()).collect();
+            let note = if elsewhere.is_empty() {
+                format!("measures tried, none shown smaller here: {}", shown.join(", "))
+            } else {
+                format!("measures tried, none shown smaller at every recursive call: {}", shown.join(", "))
+            };
+            let labelled = |mut d: Diagnostic| {
+                for (sp, ms) in &elsewhere {
+                    d = d.with_secondary(*sp, format!("{} not shown smaller here", ms.join(", ")));
+                }
+                d
+            };
             // A lemma using itself: an induction (#76).
             let lemma = gr.members.len() == 1 && e.fn_meta.get(&gr.members[0]).is_some_and(|m| !m.is_fn);
             if lemma {
@@ -1595,7 +1777,7 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
                     .with_label("the induction hypothesis")
                     .with_note(note)
                     .with_help(format!("use {name} only on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of its proof"));
-                v.diags.push(d);
+                v.diags.push(labelled(d));
                 return false;
             }
             let who = if names.len() == 1 { format!("{} terminates", names[0]) } else { format!("{} terminate", names.join(", ")) };
@@ -1604,7 +1786,7 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             if let Some(ObKind::Measure { via: Some(v), .. }) = gr.calls.iter().find(|c| c.ob.span == at).map(|c| &c.ob.kind) {
                 d = d.with_note(v.clone());
             }
-            d = d.with_note(note);
+            d = labelled(d.with_note(note));
             v.diags.push(d.with_help("add `decreasing <measure>` as the first line of the function, or mark it `partial`"));
         }
     }
@@ -1633,7 +1815,7 @@ fn vacuous(e: &Elab, user: &str) -> Vec<Diagnostic> {
             let q = smt::Builder::new(e, user).sharing(&defs).named_facts().query(&c.ob);
             let ill_typed = q.as_ref().map_or(&[][..], |q| &q.ill_typed[..]);
             conds.push((0..c.conds.len()).filter(|k| c.conds[*k].is_some() && !ill_typed.contains(k)).collect());
-            let t = q.ok().filter(|_| !conds.last().is_some_and(|ks| ks.is_empty())).map(|q| with_limit(&q.facts_only.unwrap_or(q.text), VACUITY_RLIMIT));
+            let t = q.ok().filter(|_| !conds.last().is_some_and(|ks| ks.is_empty())).map(|q| with_limit(q.facts_only.as_deref().unwrap_or(q.lean_text()), VACUITY_RLIMIT));
             if dump {
                 eprintln!(";; ── can `{}`'s conditions hold, at {:?}\n{}", c.name, c.at, t.as_deref().unwrap_or(";; outside the fragment"));
             }
@@ -1733,8 +1915,8 @@ fn unreachable(e: &Elab, user: &str) -> Vec<Diagnostic> {
         probes.len(),
         |k| {
             // Marked, so a cached answer is never taken for an obligation's.
-            let q = smt::Builder::new(e, user).sharing(&defs).query(&probes[k].ob).ok().map(|q| q.facts_only.unwrap_or(q.text));
-            q.map(|t| with_limit(&t, PROBE_RLIMIT) + ";; reachable?\n")
+            let q = smt::Builder::new(e, user).sharing(&defs).query(&probes[k].ob).ok();
+            q.map(|q| with_limit(q.facts_only.as_deref().unwrap_or(q.lean_text()), PROBE_RLIMIT) + ";; reachable?\n")
         },
         |_, _| {},
     );
@@ -1816,25 +1998,102 @@ fn known_calls(e: &Elab, o: &Obligation) -> Vec<crate::core::Val> {
         }
         t.each_sub(|x, d| collect(e, x, depth + d, out));
     }
-    let lvl = o.ctx.len();
-    let mut found = Vec::new();
-    for v in std::iter::once(&o.goal).chain(&o.facts) {
-        collect(e, &quote(&e.g, lvl, v), 0, &mut found);
+    // The goal, the facts and the values of the `let`s they use, each
+    // once (a chain of `let`s isn't its whole self again at each).
+    let mut out = Vec::new();
+    for (at, t) in o.held_terms(&e.g, std::iter::once(&o.goal).chain(&o.facts)) {
+        let mut found = Vec::new();
+        collect(e, &t, 0, &mut found);
+        let env = (0..at).map(Val::var).collect::<crate::core::Env>();
+        // Each fact as stated (`Elab::stated`), its call left a call:
+        // computed, it would be `True` wherever the type checker's
+        // evaluation computes the call (another module's constant), and
+        // tell the prover nothing of a call it can't see into (§7.1).
+        let fact = |t: Tm, n: i128| e.stated(|| crate::core::eval(&e.g, &env, &Tm::PrimApp(Prim::Eq, vec![t, Tm::Lit(Lit::Num(n))], crate::core::Pos::NONE)));
+        out.extend(found.into_iter().map(|(t, n)| fact(t, n)));
     }
-    let env = (0..lvl).map(Val::var).collect::<crate::core::Env>();
-    found.into_iter().map(|(t, n)| crate::core::eval(&e.g, &env, &Tm::PrimApp(Prim::Eq, vec![t, Tm::Lit(Lit::Num(n))]))).collect()
+    out
+}
+
+/// A fact that is a test of which constructor a value is (what a `do`
+/// block's rest knows of its line, §9.2: `match` arms giving `True`, or
+/// that a local is one of the arm's fields, every other arm `False`; the
+/// arm of a condition's `match` a call is in, `spec_calls`), as the
+/// equations it says, joined by `or`: `(som x) == (Som y _)`, each field
+/// the local is (`held`: the local holding it, of the arm's that names
+/// it) or `_`. `None` for any other fact.
+fn pattern_test<S: Scope + ?Sized>(e: &Elab, names: &S, t: &Tm, held: &dyn Fn(&Tm, crate::core::ConId, usize) -> Option<usize>) -> Option<String> {
+    use crate::core::{CaseTm, Prim};
+    let wk = &e.g.well_known;
+    let is_con = |t: &Tm, c: Option<crate::core::ConId>| matches!(t, Tm::ConApp(k, v) if Some(*k) == c && v.is_empty());
+    let (s, ct, tru) = match t {
+        Tm::PrimApp(Prim::Eq, xs, _) => match &xs[..] {
+            [Tm::Case(s, ct), tru] => (s, ct, tru),
+            _ => return None,
+        },
+        Tm::Case(s, ct) => (s, ct, &Tm::ConApp(wk.true_con?, vec![])),
+        _ => return None,
+    };
+    let ct: &CaseTm = ct;
+    if !is_con(tru, wk.true_con) || !ct.lits.iter().all(|(_, b)| is_con(b, wk.false_con)) || ct.default.as_ref().is_some_and(|b| !is_con(b, wk.false_con)) {
+        return None;
+    }
+    // `_` for a field no local is: a name past the context's.
+    let blank = [crate::core::Name::from("_")];
+    let names = crate::core::Under(names, &blank);
+    let lvl = Scope::len(&names);
+    let mut arms = Vec::new();
+    for (c, n, b) in &ct.branches {
+        if is_con(b, wk.false_con) {
+            continue;
+        }
+        // The fields, by position: the local each is, else `_` (level `lvl - 1`).
+        let mut fields: Vec<usize> = (0..*n).map(|i| held(s, *c, i).unwrap_or(lvl - 1)).collect();
+        match b {
+            _ if is_con(b, wk.true_con) => {}
+            Tm::PrimApp(Prim::Eq, ys, _) => match &ys[..] {
+                [Tm::Var(x), Tm::Var(j)] if *x >= *n && *j < *n => fields[*n - 1 - *j] = lvl - 2 - (*x - *n),
+                _ => return None,
+            },
+            _ => return None,
+        }
+        // Over the context with `_` in it: one more variable.
+        let scrut = crate::core::shift(s, 1, 0);
+        // As written: `y :: rest`, its type's parameters not shown.
+        let np = e.g.arity_ty(e.g.cons[c.0 as usize].ty);
+        let mut args = vec![Tm::Error; np];
+        args.extend(fields.into_iter().map(|l| Tm::Var(lvl - 1 - l)));
+        let con = Tm::ConApp(*c, args);
+        arms.push(crate::core::show_marked(&e.g, &names, &Tm::PrimApp(Prim::Eq, vec![scrut, con], crate::core::Pos::NONE)));
+    }
+    (!arms.is_empty()).then(|| arms.join(" or "))
 }
 
 /// The facts in scope, as Checkers source, most recent last.
 fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
-    let names: Vec<crate::core::Name> = o.ctx.iter().map(|l| l.name.clone()).collect();
-    let lvl = o.ctx.len();
+    // Named as the counterexample names them: past the context, the
+    // goal's `forall` variables, which hide locals of their names.
+    let names = o.scope(&e.g);
+    let lvl = names.names.len();
     // `x >= 0` for a `Nat` local restates its type (#609): not shown.
-    let implied: Vec<String> =
-        o.ctx.iter().filter(|l| crate::core::is_nat(&e.g, &l.ty)).map(|l| format!("{} >= 0", l.name)).collect();
+    let implied: Vec<String> = (0..o.ctx.len())
+        .filter(|l| crate::core::is_nat(&e.g, &o.ctx[*l].ty))
+        .map(|l| format!("{} >= 0", crate::core::show_marked(&e.g, &names, &Tm::Var(lvl - 1 - l))))
+        .collect();
     let mut shown: Vec<String> = implied.clone();
+    // A value a `let` holds is shown as its name: one the program names.
+    let holds = o.let_holds_where(&e.g, |l| !l.name.starts_with('$'));
     for f in &o.facts {
-        let s = crate::elab::shown_fact(crate::core::show_marked(&e.g, &names, &quote(&e.g, lvl, f)));
+        let t = crate::core::quote_held_in(&e.g, lvl, f, &holds);
+        // A field a local of the program holds (an arm's that names it).
+        let held = |s: &Tm, c: crate::core::ConId, i: usize| {
+            let field = Tm::Field(Rc::new(s.clone()), c, i, crate::core::Pos::NONE);
+            (0..o.ctx.len()).rev().find(|l| {
+                let x = &o.ctx[*l];
+                !x.name.starts_with('$') && x.def.as_ref().is_some_and(|v| crate::core::tm_eq(&crate::core::quote(&e.g, lvl, v), &field))
+            })
+        };
+        let s = pattern_test(e, &names, &t, &held).unwrap_or_else(|| crate::elab::shown_fact(crate::core::show_marked(&e.g, &names, &t)));
         // `True` says nothing (a fact about new cowns of different types).
         if !shown.contains(&s) && !s.contains('$') && crate::core::plain(&s) != "True" {
             shown.push(s);
@@ -1849,7 +2108,12 @@ fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
     Some(format!("facts in scope{}: {}", if n > 6 { " (last 6)" } else { "" }, tail.join(", ")))
 }
 
-fn headline(o: &Obligation) -> (String, String, String) {
+/// `Nat`, as a diagnostic names it (§6 rule 8).
+fn nat(e: &Elab) -> String {
+    e.g.well_known.nat.map_or("Nat".to_string(), |d| e.named_def(d))
+}
+
+fn headline(e: &Elab, o: &Obligation) -> (String, String, String) {
     // A block's first line: the rest is in a note (`in_full`).
     let o = &Obligation { text: crate::elab::first_line(&o.text), ..o.clone() };
     match &o.kind {
@@ -1882,6 +2146,13 @@ fn headline(o: &Obligation) -> (String, String, String) {
             format!("cannot prove that `{value}` is a `{alias}` (`{}`)", o.text),
             format!("this must be a `{alias}`"),
             format!("make it true first, e.g. with an `if`, or start from a value that is already a `{alias}`"),
+        ),
+        // Each way, of two that must match (§7.5): what is held, and what
+        // is expected, whichever way fails.
+        ObKind::Weaken { exact: Some(x), value, sub, sup, .. } => (
+            format!("cannot prove that every `{sub}` is a `{sup}`"),
+            format!("`{value}` holds `{}` values where exactly `{}` values are expected", x.found, x.expected),
+            x.help.clone().unwrap_or_default(),
         ),
         ObKind::Weaken { role: WeakenRole::Param, value, sub, callee, .. } => (
             format!("cannot prove that `{value}` can be called here"),
@@ -1924,8 +2195,8 @@ fn headline(o: &Obligation) -> (String, String, String) {
             },
         ),
         ObKind::NatSub => (
-            "cannot prove that this `Nat` subtraction stays at or above zero".into(),
-            "`-` on `Nat` needs the left side to be at least the right".into(),
+            format!("cannot prove that this `{}` subtraction stays at or above zero", nat(e)),
+            format!("`-` on `{}` needs the left side to be at least the right", nat(e)),
             "check it first (`if a >= b then a - b else …`), or write `a + (-b)` for a signed result".into(),
         ),
         ObKind::Div => (
@@ -2094,7 +2365,7 @@ fn merge_uncovered(mut d: Diagnostic, cases: &[String]) -> Diagnostic {
 }
 
 fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
-    let (msg, label, help) = headline(o);
+    let (msg, label, help) = headline(e, o);
     let code = match o.kind {
         ObKind::Uncovered { .. } => "E0240",
         ObKind::Refines { .. } => "E0371",
@@ -2106,23 +2377,29 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
         d = d.with_note(v.clone());
     }
     if let ObKind::Refines { class, declared, at, .. } = &o.kind {
-        d = d.with_note(format!("class `{class}` declares `{declared}`"));
+        d = d.with_secondary_in(declared.0.clone(), declared.1, format!("declared in class `{class}`"));
         if at.is_some() {
             d = d.with_note(format!("it needs `{}`", crate::elab::first_line(&o.text)));
         }
     }
-    if let ObKind::Weaken { .. } = &o.kind {
+    if let ObKind::Weaken { exact, .. } = &o.kind {
+        if let Some(x) = exact {
+            d = d.with_note(x.note.clone());
+        }
         d = d.with_note(format!("it needs `{}`", crate::elab::first_line(&o.text)));
     }
     // Where an inherited predicate comes from (`type Mid = n~Small, …`).
     for n in &o.notes {
         d = d.with_note(n.clone());
     }
+    for (m, at, text) in &o.labels {
+        d = d.with_secondary_in(m.clone(), *at, text.clone());
+    }
     if let ObKind::KnownResult { inst, member, .. } = &o.kind {
         d = d.with_note(format!("this calls `instance {inst}`'s `{member}`, whose signature requires less than the class's and doesn't promise it here"));
     }
-    if let Some(n) = returned(e, o) {
-        d = d.with_note(n);
+    if let Some((m, at)) = returned(o) {
+        d = d.with_secondary_in(m, at, "the value returned");
     }
     // A case left out: the facts are the case itself.
     if let Some(n) = facts_note(e, o).filter(|_| !matches!(o.kind, ObKind::Uncovered { .. })) {
@@ -2132,8 +2409,11 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
     // of the first it can't see into, by how its calls are translated (a
     // builtin may be translated exactly).
     let mut sealed = Vec::new();
-    let lvl = o.ctx.len();
-    crate::elab::collect_sealed(&quote(&e.g, lvl, &o.goal), &e.g, &o.module, &mut sealed);
+    // In the goal and the values of the `let`s it uses.
+    let terms = o.held_terms(&e.g, [&o.goal]);
+    for (_, t) in &terms {
+        crate::elab::collect_sealed(t, &e.g, &o.module, &mut sealed);
+    }
     sealed.retain(|s| !smt::known(e, &o.module, s.def, s.class_fn).sees_into());
     let names: Vec<crate::core::Name> = o.ctx.iter().map(|l| l.name.clone()).collect();
     // What the prover is given of a function it can't see into.
@@ -2144,10 +2424,13 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
     // A class's default another module seals (#338).
     let hidden_default = sealed
         .is_empty()
-        .then(|| e.hidden_default_in(&quote(&e.g, lvl, &o.goal)))
+        .then(|| terms.iter().find_map(|(_, t)| e.hidden_default_in(t)))
         .flatten()
         .filter(|(d, via, _)| !smt::known(e, &o.module, *d, *via).sees_into())
-        .map(|(d, via, c)| format!("`{}` at `{}` is the default of class `{}`, sealed in `{}`: {}", c.name, c.at, c.class, c.module, knows(d, via, "its")));
+        .map(|(d, via, c)| {
+            let n = e.default_named(d, c);
+            format!("`{}` at `{}` is the default of class `{}`, sealed in `{}`: {}", n.name, n.at, n.class, c.module, knows(d, via, "its"))
+        });
     let sealed_note = sealed.first().map(|s| {
         let info = &e.g.defs[s.def.0 as usize];
         let (subject, plural, hidden) = e.sealed_subject(&o.module, s, &names);
@@ -2171,14 +2454,19 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
     if let Some(n) = sealed_note {
         d = d.with_note(n);
     }
-    d.with_help(help)
+    // A headline with no obvious fix has an empty help.
+    if help.is_empty() {
+        d
+    } else {
+        d.with_help(help)
+    }
 }
 
 /// One obligation outside what the prover handles, or the same one for
 /// several values returned, each with its facts.
 fn outside(e: &Elab, os: &[&Obligation], why: &str) -> Diagnostic {
     let o = os[0];
-    let (msg, label, _) = headline(o);
+    let (msg, label, _) = headline(e, o);
     let code = if matches!(o.kind, ObKind::Uncovered { .. }) { "E0240" } else { "E0451" };
     let mut d = Diagnostic::error(code, msg, o.span)
         .with_label(label)
@@ -2188,14 +2476,25 @@ fn outside(e: &Elab, os: &[&Obligation], why: &str) -> Diagnostic {
         d = d.with_note(v.clone());
     }
     if let [o] = os {
-        d = d.with_notes(returned(e, o)).with_notes(facts_note(e, o));
+        if let Some((m, at)) = returned(o) {
+            d = d.with_secondary_in(m, at, "the value returned");
+        }
+        d = d.with_notes(facts_note(e, o));
+        for (m, at, text) in &o.labels {
+            d = d.with_secondary_in(m.clone(), *at, text.clone());
+        }
     } else {
+        // Each value returned, with its facts.
         for o in os {
-            let r = returned(e, o).unwrap_or_default();
-            d = d.with_note(match facts_note(e, o) {
-                Some(f) => format!("{r}; {f}"),
-                None => r,
-            });
+            let Some((m, at)) = returned(o) else { continue };
+            d = d.with_secondary_in(
+                m,
+                at,
+                match facts_note(e, o) {
+                    Some(f) => format!("a value returned; {f}"),
+                    None => "a value returned".to_string(),
+                },
+            );
         }
     }
     d.with_help("state the fact you need as a lemma and bring it in with `have`")
@@ -2210,13 +2509,10 @@ fn in_full(o: &Obligation) -> Option<String> {
     })
 }
 
-/// Which returned value a postcondition is about: its line and text.
-fn returned(e: &Elab, o: &Obligation) -> Option<String> {
+/// Which returned value a postcondition is about: its module and place.
+fn returned(o: &Obligation) -> Option<(String, crate::source::Span)> {
     let ObKind::Post { at, .. } = &o.kind else { return None };
-    let f = e.sources.get(&o.module)?;
-    let (line, _) = f.line_col(at.start);
-    let text: String = f.text.get(at.start as usize..at.end as usize).unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
-    Some(format!("for the value returned on line {line}: `{text}`"))
+    Some((o.module.to_string(), *at))
 }
 
 /// Check Z3's counterexample against the facts its query `asked` left out:
@@ -2229,7 +2525,12 @@ fn returned(e: &Elab, o: &Obligation) -> Option<String> {
 /// it breaks them (as where Z3 gives up on the full query, §7.2). Then the
 /// quantified query, free. The first model is the counterexample; without
 /// one, the note saying why none is shown.
-fn check_model(e: &Elab, user: &str, o: &Obligation, asked: &smt::Query, defs: &smt::Defs, model: &str) -> (Option<String>, Option<String>) {
+///
+/// A model of the query without the quantified axioms (`weak`, Z3 having
+/// given up on the full one, §7.2) is checked in that query: with the
+/// axioms, Z3 would give up again. Any other in the full query for a model
+/// (`Query::without_lemmas`), whose answers are the full query's.
+fn check_model(e: &Elab, user: &str, o: &Obligation, asked: &smt::Query, weak: bool, defs: &smt::Defs, model: &str) -> (Option<String>, Option<String>) {
     let why = |broken: bool| {
         Some(if asked.foralls {
             format!(
@@ -2248,9 +2549,20 @@ fn check_model(e: &Elab, user: &str, o: &Obligation, asked: &smt::Query, defs: &
             b
         }
     };
+    // The text Z3 is asked: the full query's (without its lemmas, which a
+    // model of the definitions satisfies, and which Z3 can't check one
+    // against), or the one without the quantified axioms that gave a
+    // `weak` model.
+    let asked_text = |q: &smt::Query| {
+        if weak {
+            q.without_axioms.clone().unwrap_or_else(|| q.text.clone())
+        } else {
+            q.without_lemmas(&q.text).unwrap_or_else(|| q.text.clone())
+        }
+    };
     let b = if asked.elements { builder().with_elements() } else { builder() };
     let Ok(q) = b.query(o) else { return (None, why(false)) };
-    let text = with_limit(&q.text, QUICK_RLIMIT);
+    let text = with_limit(&asked_text(&q), QUICK_RLIMIT);
     let broken = match ask(user, &pinned(&text, model)) {
         Answer::Sat(m) => return (Some(m), None),
         // Broken by a `forall`, unless its elements could be what broke.
@@ -2260,8 +2572,9 @@ fn check_model(e: &Elab, user: &str, o: &Obligation, asked: &smt::Query, defs: &
     let lengths: HashMap<String, usize> = model_values(model).filter_map(|(k, v)| Some((k, seq_items(&unlet(&v, &[]))?.len()))).collect();
     if asked.elements && !lengths.is_empty() {
         if let Ok(shaped) = builder().with_lengths(lengths).query(o) {
-            let full = with_limit(&shaped.text, QUICK_RLIMIT);
-            let lean = shaped.without_bodies.as_deref().map(|t| with_limit(t, QUICK_RLIMIT));
+            let full = with_limit(&asked_text(&shaped), QUICK_RLIMIT);
+            // Without the axioms, without those postconditions too.
+            let lean = shaped.without_bodies.as_deref().filter(|_| !weak).map(|t| with_limit(&shaped.without_lemmas(t).unwrap_or_else(|| t.to_string()), QUICK_RLIMIT));
             if let Answer::Sat(m) = ask(user, lean.as_deref().unwrap_or(&full)) {
                 if lean.is_none() {
                     return (Some(m), None);
@@ -2405,124 +2718,481 @@ fn parse_one(c: &[char], i: &mut usize) -> Option<Sx> {
     }
 }
 
-/// `|prelude.Cons|` → `Cons`.
-fn short(a: &str) -> String {
-    let a = a.trim_matches('|');
-    a.rsplit('.').next().unwrap_or(a).to_string()
+/// The variables a counterexample shows: (SMT name, display name, sort),
+/// which are `String`s and which arrays of anything but `U8` (#624), and
+/// each constructor with its fields' sorts (`Query::con_sorts`).
+struct ShownVars<'a> {
+    /// The query: its sorts' declarations.
+    query: &'a str,
+    shown: &'a [(String, String, Sort)],
+    strings: &'a [String],
+    arrays: &'a [String],
+    cons: &'a smt::ConSorts,
 }
 
-/// A value in a model, as Checkers source; a value of a constructor in
-/// `hide` (another package's private one, §6 rule 9) is `…`.
-fn pretty(x: &Sx, hide: &HashSet<String>) -> String {
-    let hidden = |a: &str| hide.contains(a.trim_matches('|'));
+/// What a counterexample's values are made into terms by: the program's
+/// declarations, the constructors in `hide` (another package's private
+/// ones, §6 rule 9), each constructor's fields' sorts (`ShownVars::cons`),
+/// and `std.collection.array`'s `from` where it is loaded, which an array is shown
+/// built with, from a list.
+struct Shown<'a> {
+    e: &'a Elab,
+    g: &'a crate::core::Globals,
+    hide: &'a HashSet<String>,
+    cons: &'a smt::ConSorts,
+    from: Option<crate::core::DefId>,
+    /// `not`, which a negation Z3 writes is shown with.
+    not: Option<crate::core::DefId>,
+    /// The query's sorts' declarations, which a term of the model is
+    /// simplified under.
+    decls: String,
+    /// `std.collection.bag`'s `empty` and `add`, which a bag held in a
+    /// bag's value is made with to order it (`in_value_order`).
+    bag_of: Option<(crate::core::DefId, crate::core::DefId)>,
+    /// What orders a bag's values, made when a bag has two.
+    ev: std::cell::RefCell<Option<crate::native::eval::Evaluator<'a>>>,
+}
+
+impl<'a> Shown<'a> {
+    /// `entries`, values with how many times each is in a bag, in value
+    /// order (§13.2): the runtime's own (`ops::order`), of the values as
+    /// compiled code makes them, so a counterexample's bag is in the order
+    /// `debug` shows it in. In the model's order where a value can't be
+    /// made (one no program builds).
+    fn in_value_order(&self, mut entries: Vec<(Tm, usize)>) -> Vec<(Tm, usize)> {
+        use crate::core::Shown as S;
+        if entries.len() < 2 {
+            return entries;
+        }
+        // A bag held in a value is its values added to the empty bag; a
+        // value no program builds can't be made.
+        fn made(t: &Tm, bag_of: Option<(crate::core::DefId, crate::core::DefId)>) -> Option<Tm> {
+            match t {
+                Tm::Shown(S::Bag(xs)) => {
+                    let (empty, add) = bag_of?;
+                    let mut b = Tm::Def(empty);
+                    for x in xs.iter().rev() {
+                        let x = made(x, bag_of)?;
+                        let app = |f: Tm, a: Tm| Tm::App(Rc::new(f), Rc::new(a), crate::core::Icit::Expl, crate::core::Mult::Many, crate::core::Pos::NONE);
+                        b = app(app(Tm::Def(add), x), b);
+                    }
+                    Some(b)
+                }
+                Tm::Shown(_) | Tm::PrimApp(crate::core::Prim::Builtin(_), _, _) => None,
+                _ => {
+                    let mut ok = true;
+                    let r = t.map_sub(|x, _| match made(x, bag_of) {
+                        Some(y) => y,
+                        None => {
+                            ok = false;
+                            Tm::Error
+                        }
+                    });
+                    ok.then_some(r)
+                }
+            }
+        }
+        let Some(list) = entries.iter().map(|(t, _)| made(t, self.bag_of)).collect::<Option<Vec<_>>>().and_then(|xs| self.list(xs)) else {
+            return entries;
+        };
+        let mut ev = self.ev.borrow_mut();
+        let ev = ev.get_or_insert_with(|| crate::native::eval::Evaluator::new(self.g));
+        let Ok(v) = ev.eval(&list) else { return entries };
+        let order = ev.within_program(|| {
+            let mut words = Vec::new();
+            let mut l = v;
+            while words.len() < entries.len() && checkers_rt::word::is_ptr(l) {
+                words.push(checkers_rt::word::field(l, 0));
+                l = checkers_rt::word::field(l, 1);
+            }
+            let mut ix: Vec<usize> = (0..words.len()).collect();
+            let mut ok = words.len() == entries.len();
+            ix.sort_by(|&a, &b| {
+                checkers_rt::ops::order(words[a], words[b]).unwrap_or_else(|_| {
+                    ok = false;
+                    std::cmp::Ordering::Equal
+                })
+            });
+            ok.then_some(ix)
+        });
+        ev.release(v);
+        let Some(order) = order else { return entries };
+        let mut taken: Vec<Option<(Tm, usize)>> = entries.drain(..).map(Some).collect();
+        order.into_iter().filter_map(|k| taken[k].take()).collect()
+    }
+
+    /// `x`, a term over `ARG` of sort `p`, as Z3's simplifier writes it;
+    /// `None` where Z3 can't read it (a value of an abstract sort, say).
+    fn simplify(&self, x: &Sx, p: &Sort) -> Option<Sx> {
+        let script = format!("{}(declare-const {ARG} {})\n(simplify {})\n", self.decls, p.render(self.e), print_sx(x));
+        let out = run_z3(&script);
+        if rejection(&out).is_some() {
+            return None;
+        }
+        parse_sx(&out).into_iter().next()
+    }
+
+    /// An array of `items`: `array.from [a, b]`, named as the module
+    /// refers to it; where `std.collection.array` isn't loaded, by its full name,
+    /// `std.collection.array.from [a, b]`.
+    fn array(&self, items: Vec<Tm>) -> Option<Tm> {
+        let list = self.list(items)?;
+        Some(match self.from {
+            Some(f) => Tm::App(Rc::new(Tm::Def(f)), Rc::new(list), crate::core::Icit::Expl, crate::core::Mult::Many, crate::core::Pos::NONE),
+            None => Tm::PrimApp(crate::core::Prim::Builtin(Rc::from("std.collection.array.from")), vec![list], crate::core::Pos::NONE),
+        })
+    }
+
+    /// A list of `items`.
+    fn list(&self, items: Vec<Tm>) -> Option<Tm> {
+        let (cons, nil) = (self.g.well_known.cons?, self.g.well_known.nil?);
+        let np = self.g.arity_ty(self.g.cons[cons.0 as usize].ty);
+        let mut t = Tm::ConApp(nil, vec![Tm::Error; np]);
+        for x in items.into_iter().rev() {
+            let mut args = vec![Tm::Error; np];
+            args.extend([x, t]);
+            t = Tm::ConApp(cons, args);
+        }
+        Some(t)
+    }
+
+    /// Bytes as text: a `String` where they are UTF-8 (§7.3), else `Bytes`.
+    fn text(b: Vec<u8>) -> Tm {
+        match String::from_utf8(b) {
+            Ok(t) => Tm::Lit(Lit::Str(Rc::from(t))),
+            Err(e) => Tm::Lit(Lit::Bytes(Rc::from(e.into_bytes()))),
+        }
+    }
+}
+
+/// `s` with its datatype's parameters `T0`, `T1`, … (`Query::con_sorts`)
+/// replaced by `args`.
+fn subst(s: &Sort, args: &[Sort]) -> Sort {
+    let all = |xs: &[Sort]| xs.iter().map(|x| subst(x, args)).collect();
+    match s {
+        Sort::Unin(n, xs) if xs.is_empty() => match n.strip_prefix('T').and_then(|k| k.parse::<usize>().ok()).and_then(|k| args.get(k)) {
+            Some(a) => a.clone(),
+            None => s.clone(),
+        },
+        Sort::Unin(n, xs) => Sort::Unin(n.clone(), all(xs)),
+        Sort::Int | Sort::Bool | Sort::Str => s.clone(),
+        Sort::Seq(x) => Sort::Seq(Box::new(subst(x, args))),
+        Sort::Bag(x) => Sort::Bag(Box::new(subst(x, args))),
+        Sort::Data(t, xs) => Sort::Data(*t, all(xs)),
+        Sort::Tuple(xs) => Sort::Tuple(all(xs)),
+        Sort::Fun(p, r) => Sort::Fun(Box::new(subst(p, args)), Box::new(subst(r, args))),
+    }
+}
+
+/// Whether `con`, an SMT symbol, is a tuple's constructor
+/// (`smt::tuple_con`), which Z3 writes without its quotes (`tuple2`).
+fn is_tuple(con: &str) -> bool {
+    con.trim_matches('|').strip_prefix("tuple").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Whether `con`, an SMT symbol, is a datatype's stand-in base constructor
+/// (`smt::base_sym`): no value a program can build.
+fn is_base(con: &str) -> bool {
+    con.trim_matches('|').ends_with("#base")
+}
+
+/// A value in a model, of sort `s` where that is known, as a term the
+/// compiler shows as it shows any value (`core::show_marked`): a function
+/// is `<function>` (§11), a value no program builds `…`, and a value of
+/// another package's private constructor is that constructor alone, which
+/// filing the diagnostic shows as `…` (§6 rule 9). `None` for a value
+/// that says nothing (of an abstract type), or one not understood.
+fn model_value(x: &Sx, s: Option<&Sort>, m: &Shown) -> Option<Tm> {
+    use crate::core::Shown as S;
+    match s {
+        // A function giving only a stand-in (from an empty type) is no
+        // function a program has.
+        Some(Sort::Fun(..)) => {
+            let empty = matches!(x, Sx::List(l) if l.len() == 2 && is_const(&l[0]) && matches!(model_value(&l[1], None, m), Some(Tm::Shown(S::Elided))));
+            return Some(if empty { Tm::Shown(S::Elided) } else { model_fun(x, s?, 0, m) });
+        }
+        // A sequence of anything but integers is an array (#624); one of
+        // integers may be bytes, a string or an array.
+        Some(Sort::Seq(e)) if **e != Sort::Int => {
+            let items = seq_items(x)?;
+            return m.array(items.iter().map(|x| model_value(x, Some(e), m)).collect::<Option<_>>()?);
+        }
+        Some(Sort::Bag(e)) => return model_bag(x, e, m),
+        _ => {}
+    }
     // A byte sequence: a `String` (its UTF-8 bytes, §7.3) or `Bytes`.
     if let Some(b) = seq_bytes(x) {
-        return match std::str::from_utf8(&b) {
-            Ok(t) => format!("{t:?}"),
-            Err(_) => checkers_rt::ops::show_bytes(&b),
-        };
-    }
-    if let Sx::List(l) = x {
-        if matches!(l.first(), Some(Sx::Atom(h)) if h == "seq.unit" || h == "seq.++") {
-            return "…".into();
-        }
+        return Some(Shown::text(b));
     }
     match x {
+        // Elements past a byte: no value a program builds.
+        Sx::List(l) if matches!(l.first(), Some(Sx::Atom(h)) if h == "seq.unit" || h == "seq.++") => Some(Tm::Shown(S::Elided)),
         Sx::Atom(a) => match a.as_str() {
-            "true" => "True".into(),
-            "false" => "False".into(),
-            a if a.starts_with('"') => a.replace("\"\"", "\\\""),
-            a if short(a) == "Nil" => "[]".into(),
-            // A datatype's stand-in base constructor (`smt::base_sym`): no
-            // value a program can build.
-            a if a.trim_matches('|').ends_with("#base") => "…".into(),
-            a if hidden(a) => "…".into(),
-            a => short(a),
+            "true" => Some(Tm::ConApp(m.g.well_known.true_con?, vec![])),
+            "false" => Some(Tm::ConApp(m.g.well_known.false_con?, vec![])),
+            a if a.starts_with('"') => Some(Tm::Lit(Lit::Str(Rc::from(a.strip_prefix('"')?.strip_suffix('"')?.replace("\"\"", "\""))))),
+            a if a.starts_with(|c: char| c.is_ascii_digit()) => number(a),
+            a => model_con(a, &[], s, m),
         },
-        Sx::List(items) => {
-            let head = match items.first() {
-                Some(Sx::Atom(h)) => h.as_str(),
-                Some(Sx::List(l)) if matches!(l.first(), Some(Sx::Atom(a)) if a == "as") => {
-                    if let Some(Sx::Atom(c)) = l.get(1) {
-                        if hidden(c) {
-                            return "…".into();
-                        }
-                        return pretty_con(&short(c), &items[1..], hide);
-                    }
-                    ""
-                }
-                _ => "",
-            };
-            match head {
-                "-" if items.len() == 2 => format!("-{}", pretty(&items[1], hide)),
-                "as" => match items.get(1) {
-                    Some(Sx::Atom(c)) if hidden(c) => "…".into(),
-                    Some(Sx::Atom(c)) => pretty_con(&short(c), &[], hide),
-                    _ => "?".into(),
-                },
-                h if h.starts_with("|tuple") => {
-                    format!("({})", items[1..].iter().map(|x| pretty(x, hide)).collect::<Vec<_>>().join(", "))
-                }
-                "" => "?".into(),
-                h if hidden(h) => "…".into(),
-                h => pretty_con(&short(h), &items[1..], hide),
+        Sx::List(items) => match items.first()? {
+            Sx::Atom(h) if h == "-" && items.len() == 2 => match model_value(&items[1], s, m)? {
+                Tm::Lit(Lit::Num(n)) => Some(Tm::Lit(Lit::Num(-n))),
+                Tm::Lit(Lit::Big(n)) => Some(Tm::Lit(Lit::Big(Rc::new(-(*n).clone())))),
+                _ => None,
+            },
+            // `(as C sort)`: a constructor without fields.
+            Sx::Atom(h) if h == "as" => match items.get(1)? {
+                Sx::Atom(c) => model_con(c, &[], s, m),
+                _ => None,
+            },
+            Sx::Atom(h) => model_con(h, &items[1..], s, m),
+            // `((as C sort) fields…)`.
+            Sx::List(l) if matches!(l.first(), Some(Sx::Atom(a)) if a == "as") => match l.get(1)? {
+                Sx::Atom(c) => model_con(c, &items[1..], s, m),
+                _ => None,
+            },
+            _ => None,
+        },
+    }
+}
+
+/// Whether `h` is Z3's constant array's head, `(as const (Array …))`.
+fn is_const(h: &Sx) -> bool {
+    matches!(h, Sx::List(h) if matches!(h.first(), Some(Sx::Atom(a)) if a == "as") && matches!(h.get(1), Some(Sx::Atom(c)) if c == "const"))
+}
+
+/// A function of sort `s` in a model, under `depth` lambdas: the lambda
+/// its table is (§7.2), one value for every argument but those given their
+/// own, as Z3's simplifier writes it (`Shown::simplify`):
+/// `(store (store ((as const (Array Int Int)) 7) 1 5) 2 5)` is
+/// `\x -> if x == 1 or x == 2 then 5 else 7`; or `<function>` where the
+/// model gives no table.
+fn model_fun(x: &Sx, s: &Sort, depth: usize, m: &Shown) -> Tm {
+    use crate::core::{Icit, Mult, Shown as S};
+    let table = || -> Option<Tm> {
+        let Sort::Fun(p, r) = s else { return None };
+        let (default, stored) = array_table(x)?;
+        // Its keys differ, so their order is free: those of one value
+        // together, which Z3 joins into one test.
+        let mut grouped: Vec<(&Sx, &Sx)> = Vec::with_capacity(stored.len());
+        for &(_, v) in &stored {
+            if !grouped.iter().any(|(_, w)| *w == v) {
+                grouped.extend(stored.iter().filter(|(_, w)| *w == v));
             }
+        }
+        let stored = grouped;
+        // The table as one term over the argument: Z3 doesn't simplify a
+        // `select` from a `store`, but does an `ite`.
+        let atom = |a: &str| Sx::Atom(a.to_string());
+        let mut ite = default.clone();
+        for (k, v) in stored.into_iter().rev() {
+            let test = Sx::List(vec![atom("="), atom(ARG), k.clone()]);
+            ite = Sx::List(vec![atom("ite"), test, v.clone(), ite]);
+        }
+        let body = m.simplify(&ite, p).and_then(|t| model_body(&t, Some(r), p, depth, m)).or_else(|| model_body(&ite, Some(r), p, depth, m))?;
+        // Its parameters named `x`, `y`, `z`, `w`, `x1`, … in order (§11).
+        let name = ["x", "y", "z", "w"].get(depth).map_or_else(|| format!("x{}", depth - 3), |n| n.to_string());
+        Some(Tm::Lam(crate::core::Name::from(name), Mult::Many, Icit::Expl, Rc::new(body)))
+    };
+    table().unwrap_or(Tm::Shown(S::Function))
+}
+
+/// An array in a model as its table: the value at every index but those
+/// stored, and each stored index with its value, the last stored first
+/// (the one that holds), each index once.
+fn array_table(x: &Sx) -> Option<(&Sx, Vec<(&Sx, &Sx)>)> {
+    let mut stored: Vec<(&Sx, &Sx)> = Vec::new();
+    let mut t = x;
+    loop {
+        match t {
+            Sx::List(l) if l.len() == 4 && matches!(&l[0], Sx::Atom(a) if a == "store") => {
+                if !stored.iter().any(|(k, _)| *k == &l[2]) {
+                    stored.push((&l[2], &l[3]));
+                }
+                t = &l[1];
+            }
+            Sx::List(l) if l.len() == 2 && is_const(&l[0]) => return Some((&l[1], stored)),
+            _ => return None,
         }
     }
 }
 
-fn pretty_con(c: &str, args: &[Sx], hide: &HashSet<String>) -> String {
-    // A datatype's stand-in base constructor (`smt::base_sym`), or a
-    // function giving only it (from an empty type): no value to show.
-    if c.ends_with("#base") || c == "const" && args.len() == 1 && pretty(&args[0], hide) == "…" {
-        return "…".into();
+/// A bag in a model, of elements of sort `e` (its table counts each
+/// value, §7.3): its values in value order, each as many times as it is
+/// there (§11, `<Bag {1, 3, 3}>`). A table that counts infinitely many
+/// values, or one a negative number of times, is no value a program
+/// builds: `…`.
+fn model_bag(x: &Sx, e: &Sort, m: &Shown) -> Option<Tm> {
+    use crate::core::Shown as S;
+    let (default, stored) = array_table(x)?;
+    let count = |c: &Sx| match model_value(c, Some(&Sort::Int), m) {
+        Some(Tm::Lit(Lit::Num(n))) => Some(n),
+        _ => None,
+    };
+    if count(default)? != 0 {
+        return Some(Tm::Shown(S::Elided));
     }
-    if c == "Nil" && args.is_empty() {
-        return "[]".into();
+    let mut entries: Vec<(Tm, usize)> = Vec::new();
+    for (k, c) in stored {
+        let Ok(c) = usize::try_from(count(c)?) else { return Some(Tm::Shown(S::Elided)) };
+        if c > 0 {
+            entries.push((model_value(k, Some(e), m)?, c));
+        }
     }
-    if c == "Cons" && args.len() == 2 {
-        let mut items = vec![pretty(&args[0], hide)];
-        let mut rest = args[1].clone();
-        loop {
-            match &rest {
-                Sx::List(l) if l.len() == 3 && matches!(&l[0], Sx::Atom(a) if short(a) == "Cons")
-                    || l.len() == 3 && matches!(&l[0], Sx::List(x) if matches!(x.get(1), Some(Sx::Atom(a)) if short(a) == "Cons")) =>
-                {
-                    items.push(pretty(&l[1], hide));
-                    rest = l[2].clone();
-                }
-                other => {
-                    let tail = pretty(other, hide);
-                    if tail != "[]" {
-                        return format!("{} :: {tail}", items.join(" :: "));
+    let entries = m.in_value_order(entries);
+    Some(Tm::Shown(S::Bag(entries.into_iter().flat_map(|(v, c)| std::iter::repeat_n(v, c)).collect())))
+}
+
+/// The SMT name of a function table's argument, in `model_fun`'s term:
+/// no symbol of a query is written so (`smt::sym` quotes each).
+const ARG: &str = "arg!";
+
+/// A function table's body, of sort `r`, as `model_fun` makes it and Z3's
+/// simplifier writes it: Boolean and arithmetic operations over its
+/// argument `ARG` (of sort `p`, the lambda's variable) and the model's
+/// values, where a function's values are tables of their own, under one
+/// more lambda. `None` for a form not understood.
+fn model_body(x: &Sx, r: Option<&Sort>, p: &Sort, depth: usize, m: &Shown) -> Option<Tm> {
+    use crate::core::{CaseTm, Prim};
+    let (yes, no) = (m.g.well_known.true_con?, m.g.well_known.false_con?);
+    let bool_sort = Some(&Sort::Bool);
+    // `if c then a else b`, as `and` and `or` are too.
+    let ite = |c: Tm, a: Tm, b: Tm| {
+        let arms = CaseTm { branches: vec![(no, 0, b), (yes, 0, a)], lits: Vec::new(), default: None, moot: Vec::new(), arms: Vec::new(), names: Default::default() };
+        Tm::Case(Rc::new(c), Rc::new(arms))
+    };
+    let lit = |c| Tm::ConApp(c, vec![]);
+    // An operand of a comparison: of the argument's sort where the other
+    // side is the argument.
+    let operands = |xs: &[Sx]| -> Option<Vec<Tm>> {
+        let s = xs.iter().any(|x| matches!(x, Sx::Atom(a) if a == ARG)).then_some(p);
+        xs.iter().map(|x| model_body(x, s, p, depth, m)).collect()
+    };
+    match x {
+        Sx::Atom(a) if a == ARG => return Some(Tm::Var(0)),
+        Sx::List(l) => {
+            if let Some(Sx::Atom(h)) = l.first() {
+                let args = &l[1..];
+                let all = |s: Option<&Sort>| args.iter().map(|x| model_body(x, s, p, depth, m)).collect::<Option<Vec<_>>>();
+                let fold = |xs: Vec<Tm>, f: &dyn Fn(Tm, Tm) -> Tm| xs.into_iter().rev().reduce(|acc, x| f(x, acc));
+                match (h.as_str(), args.len()) {
+                    ("ite", 3) => {
+                        let c = model_body(&args[0], bool_sort, p, depth, m)?;
+                        return Some(ite(c, model_body(&args[1], r, p, depth, m)?, model_body(&args[2], r, p, depth, m)?));
                     }
-                    break;
+                    ("not", 1) => {
+                        // `a != b` where Z3 says `(not (= a b))`.
+                        if let Sx::List(e) = &args[0] {
+                            if matches!(e.first(), Some(Sx::Atom(q)) if q == "=") && e.len() == 3 {
+                                return Some(Tm::PrimApp(Prim::Ne, operands(&e[1..])?, crate::core::Pos::NONE));
+                            }
+                        }
+                        let a = model_body(&args[0], bool_sort, p, depth, m)?;
+                        return Some(match m.not {
+                            Some(not) => Tm::App(Rc::new(Tm::Def(not)), Rc::new(a), crate::core::Icit::Expl, crate::core::Mult::Many, crate::core::Pos::NONE),
+                            None => ite(a, lit(no), lit(yes)),
+                        });
+                    }
+                    ("and", n) if n > 0 => return fold(all(bool_sort)?, &|a, b| ite(a, b, lit(no))),
+                    ("or", n) if n > 0 => return fold(all(bool_sort)?, &|a, b| ite(a, lit(yes), b)),
+                    ("=>", 2) => {
+                        let xs = all(bool_sort)?;
+                        let [a, b] = <[Tm; 2]>::try_from(xs).ok()?;
+                        return Some(ite(a, b, lit(yes)));
+                    }
+                    // Every pair of operands differs.
+                    ("distinct", n) if n > 1 => {
+                        let mut pairs = Vec::new();
+                        for i in 0..n {
+                            for j in i + 1..n {
+                                pairs.push(Tm::PrimApp(Prim::Ne, operands(&[args[i].clone(), args[j].clone()])?, crate::core::Pos::NONE));
+                            }
+                        }
+                        return fold(pairs, &|a, b| ite(a, b, lit(no)));
+                    }
+                    ("=", n) if n > 1 => {
+                        let xs = operands(args)?;
+                        let eqs = xs.windows(2).map(|w| Tm::PrimApp(Prim::Eq, w.to_vec(), crate::core::Pos::NONE)).collect();
+                        return fold(eqs, &|a, b| ite(a, b, lit(no)));
+                    }
+                    ("<" | "<=" | ">" | ">=", 2) => {
+                        let op = match h.as_str() {
+                            "<" => Prim::Lt,
+                            "<=" => Prim::Le,
+                            ">" => Prim::Gt,
+                            _ => Prim::Ge,
+                        };
+                        return Some(Tm::PrimApp(op, operands(args)?, crate::core::Pos::NONE));
+                    }
+                    // A negative literal is a value; anything else negated
+                    // is `-`.
+                    ("-", 1) if !matches!(&args[0], Sx::Atom(a) if a.starts_with(|c: char| c.is_ascii_digit())) => {
+                        return Some(Tm::PrimApp(Prim::Neg, vec![model_body(&args[0], Some(&Sort::Int), p, depth, m)?], crate::core::Pos::NONE));
+                    }
+                    ("+" | "-" | "*", n) if n > 1 => {
+                        let op = match h.as_str() {
+                            "+" => Prim::Add,
+                            "-" => Prim::Sub,
+                            _ => Prim::Mul,
+                        };
+                        return all(Some(&Sort::Int))?.into_iter().reduce(|a, b| Tm::PrimApp(op.clone(), vec![a, b], crate::core::Pos::NONE));
+                    }
+                    _ => {}
                 }
             }
         }
-        // A long list: its start and its length are what matter.
-        if items.len() > 8 {
-            let n = items.len();
-            items.truncate(3);
-            return format!("[{}, … ({n} items)]", items.join(", "));
-        }
-        return format!("[{}]", items.join(", "));
+        Sx::Atom(_) => {}
     }
-    if args.is_empty() {
-        return c.to_string();
+    // A value of the model: a function's is a table of its own.
+    match r {
+        Some(f @ Sort::Fun(..)) => Some(model_fun(x, f, depth + 1, m)),
+        _ => model_value(x, r, m),
     }
-    let parts: Vec<String> = args
-        .iter()
-        .map(|a| {
-            let p = pretty(a, hide);
-            if p.contains(' ') && !p.starts_with('[') && !p.starts_with('(') {
-                format!("({p})")
-            } else {
-                p
-            }
-        })
-        .collect();
-    format!("{c} {}", parts.join(" "))
+}
+
+/// An integer in a model.
+fn number(a: &str) -> Option<Tm> {
+    match a.parse::<i128>() {
+        Ok(n) => Some(Tm::Lit(Lit::Num(n))),
+        Err(_) => a.parse::<num_bigint::BigInt>().ok().map(|n| Tm::Lit(Lit::Big(Rc::new(n)))),
+    }
+}
+
+/// A value of the constructor whose SMT symbol is `con`, with fields
+/// `args`, of sort `s` where known.
+fn model_con(con: &str, args: &[Sx], s: Option<&Sort>, m: &Shown) -> Option<Tm> {
+    use crate::core::Shown as S;
+    if is_base(con) {
+        return Some(Tm::Shown(S::Elided));
+    }
+    if is_tuple(con) {
+        let sorts = match s {
+            Some(Sort::Tuple(xs)) => xs.as_slice(),
+            _ => &[],
+        };
+        return Some(Tm::Tuple(args.iter().enumerate().map(|(k, x)| model_value(x, sorts.get(k), m)).collect::<Option<_>>()?));
+    }
+    let key = con.trim_matches('|');
+    if m.hide.contains(key) {
+        return Some(m.cons.get(key).map_or(Tm::Shown(S::Elided), |(c, _)| Tm::Con(*c)));
+    }
+    let (c, fields) = m.cons.get(key)?;
+    let ci = &m.g.cons[c.0 as usize];
+    if fields.len() != args.len() {
+        return None;
+    }
+    let mut all: Vec<Tm> = vec![Tm::Error; m.g.arity_ty(ci.ty)];
+    // A field the solver doesn't have (a type) is shown as `…`.
+    let mut shown: Vec<Tm> = vec![Tm::Shown(S::Elided); ci.fields.len()];
+    for ((k, f), x) in fields.iter().zip(args) {
+        let f = match s {
+            Some(Sort::Data(_, a)) => subst(f, a),
+            _ => f.clone(),
+        };
+        shown[*k] = model_value(x, Some(&f), m)?;
+    }
+    all.extend(shown);
+    Some(Tm::ConApp(*c, all))
 }
 
 /// Substitute Z3's `(let ((x v) …) body)` in a model value.
@@ -2627,8 +3297,17 @@ fn is_hidden(x: &Sx, hide: &HashSet<String>) -> bool {
 /// The counterexample `text` gives, for the variables `shown`. A value of
 /// a constructor in `hide` (another package's private one, §6 rule 9) is
 /// `…`; a variable whose whole value is one isn't listed, but variables
-/// with the same such value are shown equal, as cowns are.
-fn render_model(text: &str, shown: &[(String, String)], strings: &[String], arrays: &[String], hide: &HashSet<String>) -> String {
+/// with the same such value are shown equal, as cowns are. A function
+/// is `<function>` inside another value, and a variable whose whole value
+/// is one isn't listed: it would say nothing.
+fn render_model(e: &Elab, text: &str, q: &ShownVars, hide: &HashSet<String>) -> String {
+    let (shown, strings, arrays) = (q.shown, q.strings, q.arrays);
+    let from = e.g.defs.iter().position(|d| &*d.module == "std.collection.array" && &*d.name == "from").map(|i| crate::core::DefId(i as u32));
+    let not = e.g.defs.iter().position(|d| &*d.module == "std.core" && &*d.name == "not").map(|i| crate::core::DefId(i as u32));
+    let decls = q.query.lines().filter(|l| l.starts_with("(declare-sort ") || l.starts_with("(declare-datatypes ")).map(|l| format!("{l}\n")).collect();
+    let bag_def = |n: &str| e.g.defs.iter().position(|d| &*d.module == "std.collection.bag" && &*d.name == n).map(|i| crate::core::DefId(i as u32));
+    let bag_of = bag_def("empty").zip(bag_def("add"));
+    let m = Shown { e, g: &e.g, hide, cons: q.cons, from, not, decls, bag_of, ev: Default::default() };
     let sx = parse_sx(text);
     let Some(Sx::List(pairs)) = sx.first() else { return String::new() };
     let mut found: Vec<(usize, String)> = Vec::new();
@@ -2636,22 +3315,22 @@ fn render_model(text: &str, shown: &[(String, String)], strings: &[String], arra
     for p in pairs {
         if let Sx::List(kv) = p {
             if let (Some(Sx::Atom(k)), Some(v)) = (kv.first(), kv.get(1)) {
-                if let Some(pos) = shown.iter().position(|(n, _)| n == k) {
+                if let Some(pos) = shown.iter().position(|(n, _, _)| n == k) {
                     let v = unlet(v, &[]);
-                    let items = if arrays.contains(k) { seq_items(&v) } else { None };
-                    let s = match seq_bytes(&v) {
+                    let sort = &shown[pos].2;
+                    let t = match seq_bytes(&v) {
                         // An array of anything but `U8` (#624).
-                        _ if items.is_some() => {
-                            let shown: Vec<String> = items.unwrap_or_default().iter().map(|x| pretty(x, hide)).collect();
-                            format!("array.from_list [{}]", shown.join(", "))
+                        _ if arrays.contains(k) => {
+                            let elem = match sort {
+                                Sort::Seq(e) => Some(&**e),
+                                _ => None,
+                            };
+                            seq_items(&v).and_then(|items| m.array(items.iter().map(|x| model_value(x, elem, &m)).collect::<Option<_>>()?))
                         }
                         // A `String` is its UTF-8 bytes to the solver (§7.3).
-                        Some(b) if strings.contains(k) => match String::from_utf8(b.clone()) {
-                            Ok(t) => format!("{t:?}"),
-                            Err(_) => checkers_rt::ops::show_bytes(&b),
-                        },
-                        Some(b) => checkers_rt::ops::show_bytes(&b),
-                        None => pretty(&v, hide),
+                        Some(b) if strings.contains(k) => Some(Shown::text(b)),
+                        Some(b) => Some(Tm::Lit(Lit::Bytes(Rc::from(b)))),
+                        None => model_value(&v, Some(sort), &m),
                     };
                     let lvl: usize = k.trim_matches('|').rsplit('#').next().and_then(|n| n.parse().ok()).unwrap_or(pos);
                     // Values of abstract types (capabilities, type variables)
@@ -2663,8 +3342,8 @@ fn render_model(text: &str, shown: &[(String, String)], strings: &[String], arra
                             Some((_, _, names)) => names.push(shown[pos].1.clone()),
                             None => cowns.push((raw, lvl, vec![shown[pos].1.clone()])),
                         }
-                    } else if !s.contains('!') && !s.contains('?') {
-                        found.push((lvl, format!("{} = {s}", shown[pos].1)));
+                    } else if let Some(t) = t {
+                        found.push((lvl, format!("{} = {}", shown[pos].1, crate::core::show_marked(&e.g, &[] as &[crate::core::Name], &t))));
                     }
                 }
             }
@@ -2711,11 +3390,20 @@ mod tests {
     /// only a value of another package's private constructor is left out.
     #[test]
     fn an_unshowable_value_is_listed() {
-        use std::collections::HashSet;
-        let model = "((|#xs#0| (seq.unit 300)) (|#ys#1| (seq.++ (seq.unit 300) (seq.unit 1))) (|#t#2| (|std.time.Instant| 5)))";
-        let shown = [("|#xs#0|", "xs"), ("|#ys#1|", "ys"), ("|#t#2|", "t")].map(|(k, n)| (k.to_string(), n.to_string()));
-        let hide: HashSet<String> = ["std.time.Instant".to_string()].into();
-        assert_eq!(super::render_model(model, &shown, &[], &[], &hide), "xs = …, ys = …");
+        crate::with_big_stack(|| {
+            use std::collections::HashSet;
+            let model = "((|#xs#0| (seq.unit 300)) (|#ys#1| (seq.++ (seq.unit 300) (seq.unit 1))) (|#t#2| (|std.time.Instant| 5)))";
+            let bytes = || super::Sort::Seq(Box::new(super::Sort::Int));
+            let sorts = [bytes(), bytes(), super::Sort::Int];
+            let shown = [("|#xs#0|", "xs"), ("|#ys#1|", "ys"), ("|#t#2|", "t")].map(|(k, n)| (k.to_string(), n.to_string()));
+            let shown: Vec<_> = shown.into_iter().zip(sorts).map(|((k, n), s)| (k, n, s)).collect();
+            let hide: HashSet<String> = ["std.time.Instant".to_string()].into();
+            let cons = Default::default();
+            let vars = super::ShownVars { query: "", shown: &shown, strings: &[], arrays: &[], cons: &cons };
+            let (_, e) = crate::elaborate("main.ck", "module main\n", &std::env::temp_dir());
+            let (e, _) = e.unwrap();
+            assert_eq!(super::render_model(&e, model, &vars, &hide), "xs = …, ys = …");
+        })
     }
 
     /// A module verified before (#628) is proved for the compile-time gate
@@ -2753,6 +3441,21 @@ mod tests {
             assert!(c.errors() > 0, "{name} has type errors");
             assert_eq!(super::rejected() - before, 0, "Z3 rejected a query checking {name}");
         }
+    }
+
+    /// A query with a pattern Z3 drops (an `ite` in it), solved on several
+    /// threads at once: each answer is Z3's, whatever it warns of, and
+    /// nothing crashes.
+    #[test]
+    fn a_dropped_pattern_neither_hides_the_answer_nor_crashes() {
+        const GOAL: &str = "(declare-fun h (Int) Int)\n(assert (forall ((y Int)) (! (> (h y) 0) :pattern ((h (ite (> y 0) y 0))))))\n(assert (not (> (h 1) 0)))\n(check-sat)\n";
+        let threads: Vec<_> = (0..8)
+            .map(|_| std::thread::spawn(|| (0..50).map(|_| super::answer(super::run_z3(&(super::options(super::FIRST_RLIMIT) + GOAL)))).collect::<Vec<_>>()))
+            .collect();
+        for t in threads {
+            assert!(t.join().unwrap().iter().all(|a| matches!(a, super::Answer::Unsat)));
+        }
+        assert!(matches!(super::answer("WARNING: (2,61): 'if' cannot be used in patterns.\nunsat\n".into()), super::Answer::Unsat));
     }
 
     /// Queries solved at the same time with different work limits (two

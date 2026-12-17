@@ -343,6 +343,45 @@ impl<T: Clone> FromIterator<T> for PVec<T> {
     }
 }
 
+/// Written and read back with its nodes shared as they are
+/// (`crate::persist`): a closure's environment shares its context's.
+impl<T: crate::persist::Persist + 'static> crate::persist::Persist for Node<T> {
+    fn put(&self, w: &mut crate::persist::W) {
+        match self {
+            Node::Branch(ch) => {
+                w.u64(0);
+                ch.put(w)
+            }
+            Node::Leaf(xs) => {
+                w.u64(1);
+                xs.put(w)
+            }
+        }
+    }
+    fn get(r: &mut crate::persist::R) -> Option<Node<T>> {
+        use crate::persist::Persist;
+        match r.u64()? {
+            0 => Some(Node::Branch(Persist::get(r)?)),
+            1 => Some(Node::Leaf(Persist::get(r)?)),
+            _ => None,
+        }
+    }
+}
+
+impl<T: crate::persist::Persist + 'static> crate::persist::Persist for PVec<T> {
+    fn put(&self, w: &mut crate::persist::W) {
+        let PVec { len, shift, root, tail } = self;
+        len.put(w);
+        shift.put(w);
+        root.put(w);
+        tail.put(w);
+    }
+    fn get(r: &mut crate::persist::R) -> Option<PVec<T>> {
+        use crate::persist::Persist;
+        Some(PVec { len: Persist::get(r)?, shift: Persist::get(r)?, root: Persist::get(r)?, tail: Persist::get(r)? })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

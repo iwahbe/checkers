@@ -1,0 +1,22 @@
+error[E0302]: `spin` is `partial`, so `Step Int.step` cannot call it
+  --> partial_in_member.ck:14:9
+   |
+14 |         spin x
+   |         ^^^^
+   = help: a class's functions, in every instance, must terminate, so `Step Int.step` may call only functions that terminate
+
+error[E0302]: `spin` is `partial`, so it cannot be used in a type or proof
+  --> partial_in_member.ck:19:14
+   |
+19 |         have spin n == spin n
+   |              ^^^^
+   = help: types and proofs may use only functions that terminate
+
+error[E0302]: `spin` is `partial`, so it cannot be used in a type or proof
+  --> partial_in_member.ck:19:24
+   |
+19 |         have spin n == spin n
+   |                        ^^^^
+   = help: types and proofs may use only functions that terminate
+
+partial_in_member.ck: 3 errors, 0 warnings
