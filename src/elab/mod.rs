@@ -613,6 +613,11 @@ pub struct Deferred {
     /// An operator whose operands' type wasn't known where it is (§9.8):
     /// a number's or a class's function, decided once the type is known.
     pub site: Option<OpSite>,
+    /// `==` or `!=` with `None` written as one side: the other side, as a
+    /// diagnostic quotes it, and whether it is one term (an argument as it
+    /// is, without parentheses), for the `help:` naming `is_some` or
+    /// `is_none` where what the `Option` holds can't be compared (E0263).
+    pub none_test: Option<(String, bool)>,
 }
 
 /// An operator written where its operands' type isn't known (`\p -> p + p`):

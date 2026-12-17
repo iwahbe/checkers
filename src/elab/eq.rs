@@ -553,6 +553,11 @@ impl Elab {
         };
         let why = why.unwrap_or_else(|| self.bad_why(&names, d.lvl, &d.ty, &bad));
         let mut diag = Diagnostic::error("E0263", format!("{} can't compare `{shown}`: {why}", d.what), d.span).with_label(format!("has type `{shown}`"));
+        // Compared with `None`: whether it holds a value needs no `Eq`.
+        if let Some(help) = d.none_test.as_ref().and_then(|t| self.none_test_help(&d.what, t)) {
+            self.err(diag.with_help(help));
+            return;
+        }
         match &bad {
             Bad::NoEq(f) => match self.force(f) {
                 Val::Pi(..) => diag = diag.with_help(format!("compare what the functions return instead, such as `{}`", self.prelude_example("f x == g x", false))),
@@ -578,6 +583,27 @@ impl Elab {
             _ => {}
         }
         self.err(diag);
+    }
+
+    /// The `help:` for `what` (`==` or `!=`) comparing `side` (as quoted,
+    /// and whether it is one term) with `None`, at a type that can't be
+    /// compared: `std.core`'s `is_none` or `is_some`, which need no `Eq`,
+    /// and the import that brings it into scope where it isn't.
+    fn none_test_help(&self, what: &str, (side, atom): &(String, bool)) -> Option<String> {
+        let (f, says) = if what == "`!=`" { ("is_some", "holds a value") } else { ("is_none", "holds no value") };
+        let def = match self.modules.get("std.core")?.values.get(f)? {
+            Sym::Def(d) => *d,
+            _ => return None,
+        };
+        let arg = if *atom { side.clone() } else { format!("({side})") };
+        let help = |name: &str| format!("`{name} {arg}` says whether `{side}` {says}, without comparing it");
+        Some(match self.written_sym(&self.cur, f, false) {
+            // Not in scope: as it is written once imported, and the import.
+            None => format!("{}; add `import std.core ({f})`", help(f)),
+            // In scope, or another of its name is: as this module refers
+            // to it.
+            Some(_) => help(&self.named_def(def)),
+        })
     }
 
     /// `Eq` for each of the types `d`'s comparison leaves to be decided:
@@ -729,6 +755,7 @@ impl Elab {
                     Err(bad) => Some(bad),
                     Ok(leaves) => {
                         let d = Deferred {
+                            none_test: None,
                             givens: Vec::new(),
                             scope: None,
                             ty: ft.clone(),
