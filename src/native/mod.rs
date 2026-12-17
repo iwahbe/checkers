@@ -247,7 +247,7 @@ pub fn host_return_words() -> usize {
 /// Reference counting for the functions added since the last call.
 pub(crate) fn rc_new(g: &Globals, p: &mut lower::Program) {
     let from = p.rc_done;
-    crate::phase::time("tail recursion", || tailrec::program(&mut p.funcs, from, g.well_known.nil.map(|c| c.0)));
+    crate::phase::time("tail recursion", || tailrec::program(&mut p.funcs, from, g.well_known.nil.map(|c| c.0), g.proved));
     crate::phase::time("unboxing", || unbox::program(p, from));
     crate::phase::time("reference counting", || rc_rest(g, p, from));
 }
@@ -1182,6 +1182,27 @@ mod tests {
                     .map(|f| f.name.as_str())
                     .collect();
                 assert!(cafs.is_empty(), "{name}: computed on first use: {cafs:?}");
+            }
+        })
+    }
+
+    /// A 128-bit `/` or `%` by a constant below 2^32 multiplies rather than
+    /// divides (tests/run/wide_division_constant.ck): the program's function
+    /// for each such divisor has no division instruction, where the one for
+    /// a divisor given when the program runs has.
+    #[test]
+    fn constant_divisors_have_no_division() {
+        crate::with_big_stack(|| {
+            // An instruction whose name is a division's (not a symbol named
+            // with one, `ck_div`, the runtime's, past 128 bits).
+            let divides = |code: &str| code.lines().any(|l| l.split_whitespace().next().is_some_and(|w| matches!(w.trim_end_matches(|c: char| !c.is_ascii_alphabetic()), "div" | "udiv" | "sdiv" | "idiv" | "divq" | "udiv_imm")));
+            for (triple, _) in MACHINES {
+                let code = machine_code("wide_division_constant", triple);
+                for f in ["ckw_div_by_10", "ckw_rem_by_10", "ckw_div_by_7", "ckw_div_by_4294967295"] {
+                    let c = code_of(&code, f);
+                    assert!(!divides(c), "{triple}: `{f}` divides:\n{c}");
+                }
+                assert!(divides(code_of(&code, "ckw_div")), "{triple}: `ckw_div` doesn't divide");
             }
         })
     }
