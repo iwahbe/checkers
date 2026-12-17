@@ -572,10 +572,6 @@ fn hex_char d -> c : d~Nat, d < 16, c~Char
 # rendered value read as `tokens_of` it, and `build`, those tokens read as
 # the value.
 
-# A byte that could continue a number (`1` then `.5` would read as `1.5`).
-fn continues_number b -> r : b~U8, r~Bool
-    (b >= '0' and b <= '9') or b == '.' or b == 'e' or b == 'E'
-
 # Bytes that may legally follow a JSON value.
 fn delimits post : post~Bytes
     len post == 0 or is_ws post[0] or post[0] == ',' or post[0] == ']' or post[0] == '}' or post[0] == ':'

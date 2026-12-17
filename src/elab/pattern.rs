@@ -194,7 +194,7 @@ impl Elab {
         if !self.pm.bad {
             self.obligations.extend(uncovered);
             // The standard library and dependencies aren't reported (#633).
-            let own = !self.stdlib_mode && self.package_of(&self.cur) == ".";
+            let own = self.own_code();
             for a in arms.iter().filter(|_| own) {
                 if !self.pm.reached.contains(a) && a.start < SYNTHETIC {
                     self.err(
