@@ -290,6 +290,26 @@ pub fn alloc_obj(info_word: u64, size: usize) -> W {
     p as W
 }
 
+/// `w`, an object of `old` bytes no one else refers to, moved to memory of
+/// `new` bytes (more), its first `old` bytes kept: a block of the thread's
+/// kept memory when either size is kept (small objects grow without the
+/// system allocator), else `realloc`, which may extend it where it is.
+pub fn regrow(w: W, old: usize, new: usize) -> W {
+    if class(old).is_some() || class(new).is_some() {
+        let r = alloc_obj(hdr(w).info, new);
+        unsafe { std::ptr::copy_nonoverlapping(w as *const u8, r as *mut u8, old) };
+        give_back(w);
+        return r;
+    }
+    let p = unsafe { std::alloc::realloc(w as *mut u8, Layout::from_size_align_unchecked(old, 8), new) };
+    if p.is_null() {
+        crate::fatal("out of memory");
+    }
+    // The grown object's memory, which `realloc` may have copied it to.
+    allocated(new);
+    p as W
+}
+
 #[no_mangle]
 pub extern "C" fn ck_alloc(info_word: u64, size: u64) -> W {
     alloc_obj(info_word, size as usize)

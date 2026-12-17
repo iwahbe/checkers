@@ -491,50 +491,93 @@ pub extern "C" fn ck_concat_own(a: W, b: W) -> W {
     concat_own(a, b)
 }
 
-// `f xs ++ s` made tail recursion (`f.acc`, §14) keeps what goes after the
-// call's result in an accumulator, as cheaply as the type's `++` allows: a
-// list's `++` copies at most its left side (none of it where no one else
-// refers to it), so the accumulator is the list itself, each piece put in
-// front of it; a string's, bytes' or array's copies both sides, so it is a
-// list of the pieces, appended at the end.
-
-/// The accumulator `acc` (borrowed) with the piece `s` (borrowed) in front.
+/// `a ++ b` where this is `b`'s last use but not `a`'s: `a` borrowed, `b`
+/// owned (consumed). An array or string `b` with no other reference and
+/// room for `a`'s elements gets them in front of its own, in place; a
+/// list `b` is the result's rest, not copied.
 #[no_mangle]
-pub extern "C" fn ck_concat_push(s: W, acc: W) -> W {
-    ck_concat_push_own(dup(s), acc)
+pub extern "C" fn ck_concat_into_right(a: W, b: W) -> W {
+    if crate::array::is_array(a) {
+        if let Some(r) = crate::array::prepend_in_room(a, b) {
+            return r;
+        }
+        let r = crate::array::concat(a, b);
+        drop_w(b);
+        return r;
+    }
+    if con_of(a) == prog().known.nil {
+        return b;
+    }
+    list_onto(list_items(a).into_iter().map(dup).collect(), b)
 }
 
-/// The accumulator `acc` (borrowed) with the piece `s` (owned) in front:
-/// a list's cells no one else refers to are the accumulator's.
+// `f xs ++ s` made tail recursion (`f.acc`, §14) keeps what goes after the
+// call's result in an accumulator, as cheaply as the type's `++` allows,
+// starting from the empty list: a list's `++` copies at most its left side
+// (none of it where no one else refers to it), so the accumulator is the
+// list itself, each piece put in front of it; a string's, bytes' or array's
+// copies both sides, so it is the value so far reversed, each piece written
+// after it reversed, in place (`array::push_reversed`), and reversed once
+// at the end. The accumulator is always taken: no other code refers to it.
+
+/// The accumulator `acc` (owned) with the piece `s` (borrowed) in front.
+#[no_mangle]
+pub extern "C" fn ck_concat_push(s: W, acc: W) -> W {
+    if crate::array::is_array(s) {
+        return push_piece(s, acc);
+    }
+    list_append(dup(s), acc)
+}
+
+/// The accumulator `acc` (owned) with the piece `s` (owned) in front: a
+/// list's cells no one else refers to are the accumulator's.
 #[no_mangle]
 pub extern "C" fn ck_concat_push_own(s: W, acc: W) -> W {
     if crate::array::is_array(s) {
-        return cons(s, dup(acc));
+        let r = push_piece(s, acc);
+        drop_w(s);
+        return r;
     }
-    list_append(s, dup(acc))
+    list_append(s, acc)
 }
 
-/// `base ++` what the accumulator `acc` holds (both borrowed), in time
-/// proportional to the result: a string, bytes or array is one new value,
-/// each element copied once.
+/// The array `s` (borrowed) in front of what the accumulator `acc` (owned)
+/// holds: the empty list, or the value so far reversed.
+fn push_piece(s: W, acc: W) -> W {
+    if !crate::array::is_array(acc) {
+        // The empty list: nothing yet.
+        if crate::array::len(s) == 0 {
+            return acc;
+        }
+        return crate::array::start_reversed(s);
+    }
+    crate::array::push_reversed(acc, s)
+}
+
+/// `base` (borrowed) `++` what the accumulator `acc` (owned) holds, in time
+/// proportional to the result.
 #[no_mangle]
 pub extern "C" fn ck_concat_all(base: W, acc: W) -> W {
     if !crate::array::is_array(base) {
-        return ck_concat(base, acc);
+        return list_append(dup(base), acc);
     }
-    let mut parts = vec![base];
-    parts.extend(list_items(acc));
-    crate::array::concat_all(&parts)
+    if !crate::array::is_array(acc) {
+        return dup(base);
+    }
+    crate::array::finish_reversed(acc, base)
 }
 
-/// `base` (owned) `++` what the accumulator `acc` (borrowed) holds: a list
+/// `base` (owned) `++` what the accumulator `acc` (owned) holds: a list
 /// `base`'s cells no one else refers to are the result's.
 #[no_mangle]
 pub extern "C" fn ck_concat_all_own(base: W, acc: W) -> W {
     if !crate::array::is_array(base) {
-        return list_append(base, dup(acc));
+        return list_append(base, acc);
     }
-    let r = ck_concat_all(base, acc);
+    if !crate::array::is_array(acc) {
+        return base;
+    }
+    let r = crate::array::finish_reversed(acc, base);
     drop_w(base);
     r
 }
