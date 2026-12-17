@@ -1,0 +1,41 @@
+error[E0450]: cannot prove that this `Nat` subtraction stays at or above zero
+ --> spec_obligations_conditions.ck:5:28
+  |
+5 | fn pre_sub n -> r : n~Nat, n - 1 >= 0, r~Nat
+  |                            ^^^^^ `-` on `Nat` needs the left side to be at least the right
+  = note: counterexample: n = 0, r = 0
+  = help: check it first (`if a >= b then a - b else …`), or write `a + (-b)` for a signed result
+
+error[E0450]: cannot prove that the divisor is not zero
+ --> spec_obligations_conditions.ck:8:37
+  |
+8 | fn pre_div n d -> r : n~Nat, d~Nat, n / d >= 0, r~Nat
+  |                                     ^^^^^ `/` and `%` need a non-zero right side
+  = note: counterexample: n = 0, d = 0, r = 0
+  = help: check the divisor first, e.g. `if d != 0 then n / d else …`
+
+error[E0450]: cannot prove that the index is in bounds (`i < len xs`)
+  --> spec_obligations_conditions.ck:11:47
+   |
+11 | fn pre_index xs i -> r : xs~Array Nat, i~Nat, xs[i] >= 0, r~Nat
+   |                                               ^^^^^ indexing needs `i < len xs`
+   = note: counterexample: xs = std.collection.array.from [], i = 0, r = 0
+   = help: check the index first, e.g. `if i < len xs then xs[i] else …`
+
+error[E0450]: cannot prove that this `Nat` subtraction stays at or above zero
+  --> spec_obligations_conditions.ck:14:36
+   |
+14 | fn post_sub n -> r : n~Nat, r~Nat, r - 1 + 1 == r
+   |                                    ^^^^^ `-` on `Nat` needs the left side to be at least the right
+   = note: counterexample: n = 0, r = 0
+   = help: check it first (`if a >= b then a - b else …`), or write `a + (-b)` for a signed result
+
+error[E0450]: cannot prove that the divisor is not zero
+  --> spec_obligations_conditions.ck:17:45
+   |
+17 | fn post_div n d -> r : n~Nat, d~Nat, r~Nat, r / d * 0 == 0
+   |                                             ^^^^^ `/` and `%` need a non-zero right side
+   = note: counterexample: n = 0, d = 0, r = 0
+   = help: check the divisor first, e.g. `if d != 0 then n / d else …`
+
+spec_obligations_conditions.ck: 5 errors, 0 warnings

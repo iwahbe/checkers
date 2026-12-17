@@ -134,7 +134,7 @@ lemma array_le_len xs ys i : Ord a, xs~Array a, ys~Array a, i~Nat, i <= len xs, 
 
 lemma array_le_same xs ys i : Ord a, xs~Array a, ys~Array a, i~Nat, i <= len xs, i <= len ys,
                               array_le_from xs ys i, array_le_from ys xs i
-    ensures forall k : k~Nat, i <= k, k < len xs, xs[k] == ys[k]
+    ensures forall k : k~Nat, i <= k, k < len xs, k < len ys, xs[k] == ys[k]
     proof
         decreasing len xs - i
         if len xs <= i or len ys <= i
