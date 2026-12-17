@@ -1858,7 +1858,7 @@ impl Elab {
             let v = self.eval(&cx, &ty);
             let at = cx.lvl();
             let l = cx.bind(&n.name, v, mult);
-            cx.locals[l].span = Some(n.span);
+            cx.local_mut(l).span = Some(n.span);
             // A refinement-alias field type is an invariant (§7.1).
             for (fact, text, alias, via) in self.alias_facts(&cx, at, &ty, Val::var(l)) {
                 let tm = quote(&self.g, cx.lvl(), &fact);
@@ -3195,7 +3195,7 @@ impl Elab {
             };
             let v = self.eval(&cx, &ty);
             let l = cx.bind(&p.name, v, mult);
-            cx.locals[l].param = Some(k);
+            cx.local_mut(l).param = Some(k);
             self.bound_at(&mut cx, l, p.span);
             binders.push((Rc::from(p.name.as_str()), mult, Icit::Expl, ty));
             for (j, e) in class_clauses.iter().enumerate() {
@@ -3218,7 +3218,7 @@ impl Elab {
             let mut free = std::collections::BTreeSet::new();
             free_vars(&full, 0, &mut free);
             let deps: Vec<usize> = free.iter().map(|i| nb - 1 - i).filter(|j| *j > b).collect();
-            cx.locals[b].refined = Some(self.eval(&cx, &full));
+            cx.local_mut(b).refined = Some(self.eval(&cx, &full));
             late.push(Late { binder: b, ty: full, deps, n: nb });
         }
         if let Some((e, _)) = result.and_then(|r| Self::typed_constraint(cs, &r.name)) {
@@ -3570,7 +3570,7 @@ impl Elab {
                         let pos = sig.cx.locals.iter().position(|l| *l.name == name);
                         let shown = match pos {
                             Some(pos) => {
-                                sig.cx.locals[pos].mult = Mult::One;
+                                sig.cx.local_mut(pos).mult = Mult::One;
                                 let ty = sig.cx.locals[pos].ty.clone();
                                 self.show_resource(&sig.cx, &ty)
                             }

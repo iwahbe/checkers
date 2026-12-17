@@ -902,7 +902,7 @@ fn ends_everywhere(e: &Elab, obs: &[&Obligation]) {
             continue;
         }
         let mut reduced = (*o).clone();
-        reduced.facts.drain(..n_pre);
+        reduced.facts.skip(n_pre);
         match cands.iter_mut().find(|(d, _)| *d == owner) {
             Some((_, v)) => v.push(reduced),
             None => cands.push((owner, vec![reduced])),
@@ -1014,14 +1014,16 @@ fn verify(e: &Elab, user: &str) -> Verified {
     // Those proved already, so that the module's own functions could run
     // while it was checked or for the values above: taken as proved.
     let early = e.early.borrow();
-    let obs: Vec<&Obligation> = e
+    let opened: Vec<Obligation> = e
         .obligations
         .iter()
         .enumerate()
         .filter(|(k, o)| o.module == user && !early.proved(*k, o))
         .map(|(_, o)| o)
         .filter(|o| o.only_if_nat.as_ref().is_none_or(|t| smt::is_nat(e, t)))
+        .map(|o| e.kept_obligation(o))
         .collect();
+    let obs: Vec<&Obligation> = opened.iter().collect();
     let mut v = Verified { diags: Vec::new(), proved: 0, asked: 0, reused: 0 };
     v.proved += early.counts.get(user).copied().unwrap_or(0);
     drop(early);
@@ -1153,10 +1155,10 @@ fn verify(e: &Elab, user: &str) -> Verified {
 /// proves, so that each obligation is proved once.
 fn settle_known(e: &Elab, user: &str) {
     let early = e.early.borrow();
-    let obs: Vec<&Obligation> = e.obligations.iter().enumerate().filter(|(k, o)| o.module == user && !early.proved(*k, o)).map(|(_, o)| o).collect();
+    let obs: Vec<&crate::elab::KeptOb> = e.obligations.iter().enumerate().filter(|(k, o)| o.module == user && !early.proved(*k, o)).map(|(_, o)| o).collect();
     drop(early);
     for o in obs {
-        known_calls(e, o);
+        known_calls(e, &e.kept_obligation(o));
     }
 }
 
@@ -1638,7 +1640,7 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             for bj in b.iter().rev() {
                 goal = and(Tm::PrimApp(Prim::Le, vec![Tm::Lit(Lit::Num(0)), bj.clone()], crate::core::Pos::NONE), goal);
             }
-            let env: crate::core::Env = c.ob.ctx.iter().enumerate().map(|(l, x)| x.def.clone().unwrap_or_else(|| Val::var(l))).collect();
+            let env: crate::core::Env = c.ob.ctx.iter().enumerate().map(|(l, x)| x.def.cloned().unwrap_or_else(|| Val::var(l))).collect();
             let mut o = c.ob.clone();
             o.goal = eval(&e.g, &env, &goal);
             let func = e.named_def(c.caller);
@@ -1805,7 +1807,7 @@ fn vacuous(e: &Elab, user: &str) -> Vec<Diagnostic> {
         checks.len(),
         |k| {
             let c = checks[k];
-            let q = smt::Builder::new(e, user).sharing(&defs).named_facts().query(&c.ob);
+            let q = smt::Builder::new(e, user).sharing(&defs).named_facts().query(&e.kept_obligation(&c.ob));
             let ill_typed = q.as_ref().map_or(&[][..], |q| &q.ill_typed[..]);
             conds.push((0..c.conds.len()).filter(|k| c.conds[*k].is_some() && !ill_typed.contains(k)).collect());
             let t = q.ok().filter(|_| !conds.last().is_some_and(|ks| ks.is_empty())).map(|q| with_limit(&q.facts_only.as_ref().unwrap_or(q.lean_text()).get(), VACUITY_RLIMIT));
@@ -1907,7 +1909,7 @@ fn unreachable(e: &Elab, user: &str) -> Vec<Diagnostic> {
         probes.len(),
         |k| {
             // Marked, so a cached answer is never taken for an obligation's.
-            let q = smt::Builder::new(e, user).sharing(&defs).query(&probes[k].ob).ok();
+            let q = smt::Builder::new(e, user).sharing(&defs).query(&e.kept_obligation(&probes[k].ob)).ok();
             q.map(|q| with_limit(&q.facts_only.as_ref().unwrap_or(q.lean_text()).get(), PROBE_RLIMIT) + ";; reachable?\n")
         },
         |_, _| {},
@@ -1951,7 +1953,7 @@ fn unreachable(e: &Elab, user: &str) -> Vec<Diagnostic> {
                 .with_label(format!("`{src}` can't be false here"))
                 .with_help("remove the `if`, keeping its first branch"),
         };
-        let mut before = p.ob.clone();
+        let mut before = e.kept_obligation(&p.ob);
         before.facts.truncate(p.before);
         if let Some(n) = facts_note(e, &before) {
             d = d.with_note(n);
@@ -1993,7 +1995,7 @@ fn known_calls(e: &Elab, o: &Obligation) -> Vec<crate::core::Val> {
     // The goal, the facts and the values of the `let`s they use, each
     // once (a chain of `let`s isn't its whole self again at each).
     let mut out = Vec::new();
-    for (at, t) in o.held_terms(&e.g, std::iter::once(&o.goal).chain(&o.facts)) {
+    for (at, t) in o.held_terms(&e.g, std::iter::once(&o.goal).chain(o.facts.iter())) {
         let mut found = Vec::new();
         collect(e, &t, 0, &mut found);
         let env = (0..at).map(Val::var).collect::<crate::core::Env>();
@@ -2120,7 +2122,7 @@ fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
     let lvl = names.names.len();
     // `x >= 0` for a `Nat` local restates its type (#609): not shown.
     let implied: Vec<String> = (0..o.ctx.len())
-        .filter(|l| crate::core::is_nat(&e.g, &o.ctx[*l].ty))
+        .filter(|l| crate::core::is_nat(&e.g, o.ctx.ty(*l)))
         .map(|l| format!("{} >= 0", crate::core::show_marked(&e.g, &names, &Tm::Var(lvl - 1 - l))))
         .collect();
     let mut shown: Vec<String> = implied.clone();
@@ -2130,7 +2132,7 @@ fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
     let held = |s: &Tm, c: crate::core::ConId, i: usize| {
         let field = Tm::Field(Rc::new(s.clone()), c, i, crate::core::Pos::NONE);
         (0..o.ctx.len()).rev().find(|l| {
-            let x = &o.ctx[*l];
+            let Some(x) = o.ctx.get(*l) else { return false };
             !x.name.starts_with('$') && x.def.as_ref().is_some_and(|v| crate::core::tm_eq(&crate::core::quote(&e.g, lvl, v), &field))
         })
     };
