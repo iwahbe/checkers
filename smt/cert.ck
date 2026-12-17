@@ -458,8 +458,8 @@ export transparent fn step_clause c goal s -> r : c~Context, goal~Term, s~Step, 
             match term.definition (term.defs c) n
                 Some d ->
                     if len args == len d.params and model.lambda_free d.body and model.all_lambda_free args
-                       and term.quantifier_free d.body and term.all_quantifier_free args
-                        Some [yes (eq (App (Fun n) args) (term.instance_of d.body args))]
+                        and term.quantifier_free d.body and term.all_quantifier_free args
+                            Some [yes (eq (App (Fun n) args) (term.instance_of d.body args))]
                     else
                         None
                 None   -> None
