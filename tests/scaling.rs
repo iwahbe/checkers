@@ -538,6 +538,49 @@ fn a_proved_obligation_keeps_nothing_of_its_query() {
     );
 }
 
+/// Obligations and branches asked about share the context they are in: each
+/// copied every local in scope (its name, type, value and refined type, 272
+/// bytes) and every fact, and kept the copies until the program was checked.
+/// A module of 2,000 `let`s followed by n `if`s, each asking about both its
+/// branches and a precondition inside, took 2.2 MB more at peak for each `if`
+/// (869 MB for 400 of them, 247 MB for 100; 166 MB of the 455 MB `smt/main.ck`
+/// held once its imports were loaded). Now each adds 5 KB, whatever the
+/// locals in scope: each `if` may add less than 8 bytes per local in scope.
+#[cfg(target_os = "linux")]
+#[test]
+fn obligations_share_the_locals_in_scope() {
+    let dir = std::env::temp_dir().join(format!("checkers-scaling-{}-in-scope", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let std_cache = dir.join("std");
+    let locals = 2000;
+    let sizes = [100, 400];
+    let [small, large] = sizes.map(|n| {
+        let name = format!("in_scope{n}");
+        let mut s = format!("module {name}\n\nfn pos y -> r : y~Int, r~Int, y > 0\n    y\n\nexport fn f x -> r : x~Int, r~Int, x > 0\n");
+        for i in 1..=locals {
+            s += &format!("    let a{i} = {i}\n");
+        }
+        s += "    0";
+        for j in 1..=n {
+            s += &format!(" + (if x > {j} then pos x else 0)");
+        }
+        s += "\n";
+        source_usage_with(&dir, &name, &s, &[("CHECKERS_STD_CACHE", &std_cache)]).1
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    let per = large.saturating_sub(small) as f64 / (sizes[1] - sizes[0]) as f64;
+    assert!(
+        per < 8.0 * locals as f64,
+        "{} `if`s after {locals} `let`s took a heap of {} MB at peak, {} took {} MB: {:.0} bytes per `if` added, {:.1} per local in scope",
+        sizes[0],
+        small >> 20,
+        sizes[1],
+        large >> 20,
+        per,
+        per / locals as f64
+    );
+}
+
 /// A module of n records, each with an instance of a class, a type
 /// alias, a constant and a function using them, independent of each other.
 /// Each group of the declaration order (a declaration's head, or its body)

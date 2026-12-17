@@ -8,7 +8,7 @@
 //! function with a postcondition contributes that postcondition (#538).
 
 use crate::core::{eval, force, max_var, quote, CaseTm, ConId, DefId, Lit, Mult, Prim, Tm, TyId, Val};
-use crate::elab::{has_meta, Elab, ObLocal, Obligation};
+use crate::elab::{has_meta, Elab, ObFacts, ObLocals, Obligation};
 use super::Sx;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -1471,7 +1471,7 @@ pub struct Builder<'a> {
     /// Function values given to a local function as fresh constants (`select`).
     fun_args: usize,
     ctx: Vec<Option<Ent>>,
-    ctx_src: Vec<ObLocal>,
+    ctx_src: ObLocals,
     /// The names a counterexample shows the obligation's locals and its
     /// goal's `forall` variables by (`Obligation::scope`).
     names: Option<crate::elab::ObScope>,
@@ -1595,7 +1595,7 @@ impl<'a> Builder<'a> {
             reached_defs: BTreeMap::new(),
             binder_marks: 0,
             ctx: Vec::new(),
-            ctx_src: Vec::new(),
+            ctx_src: ObLocals::default(),
             names: None,
             goal_vars: 0,
             lets: Default::default(),
@@ -2402,7 +2402,7 @@ impl<'a> Builder<'a> {
                 continue;
             }
             // The dictionary's class's arguments' sorts, as written for it.
-            let Val::TyCon(_, targs) = force(&self.e.g, self.ctx_src[l].ty.clone()) else { continue };
+            let Val::TyCon(_, targs) = force(&self.e.g, self.ctx_src.ty(l).clone()) else { continue };
             let env: Vec<Ent> = (0..l).map(|k| Ent::Opaque(format!("@{k}"))).collect();
             let mut ps = Vec::new();
             for a in targs.iter() {
@@ -2952,7 +2952,8 @@ impl<'a> Builder<'a> {
         if self.lets.holds(lvl) {
             return self.define_let(lvl);
         }
-        let l = self.ctx_src[lvl].clone();
+        let src = self.ctx_src.clone();
+        let l = src.get(lvl).expect("a local in scope");
         let env: Vec<Ent> = (0..lvl).map(|k| Ent::Opaque(format!("@{k}"))).collect();
         let ty = force(&self.e.g, l.ty.clone());
         let name = sym(&format!("{}#{lvl}", l.name));
@@ -2994,13 +2995,13 @@ impl<'a> Builder<'a> {
                 let tyt = self.quote_ctx(lvl, &ty);
                 let s = self.sort_of(&env, &tyt)?;
                 self.consts.push(format!("(declare-const {name} {})", s.render(self.e)));
-                let nat = self.is_nat_val(&l.ty).then(|| format!("(>= {name} 0)"));
+                let nat = self.is_nat_val(l.ty).then(|| format!("(>= {name} 0)"));
                 self.asserts.extend(nat.clone());
                 // What its type says beyond the sort: a refinement alias's
                 // predicates (`U8`), its parts' and fields' (`(Char,
                 // (stop~Nat, k < stop))`, `Parsed Members …`), its
                 // constructor's invariants (#505).
-                let raw = self.quote_ctx(lvl, &l.ty);
+                let raw = self.quote_ctx(lvl, l.ty);
                 let facts = self.value_terms(&env, &raw, &name, &s);
                 self.asserts.extend(facts.into_iter().filter(|t| Some(t) != nat.as_ref()));
                 if s == Sort::Str {
@@ -3050,7 +3051,8 @@ impl<'a> Builder<'a> {
         if let Some(why) = self.lets_outside.get(&lvl) {
             return Err(why.clone());
         }
-        let l = self.ctx_src[lvl].clone();
+        let src = self.ctx_src.clone();
+        let l = src.get(lvl).expect("a local in scope");
         let def = l.def.as_ref().expect("a held local is defined");
         let tm = self.quote_ctx(lvl, def);
         // The value as it is, not under the conditions of the place it is
@@ -5142,7 +5144,7 @@ impl<'a> Builder<'a> {
     /// disjunction to add to the goal, and each `forall` in scope over one
     /// `Nat` or `Int` given at `w` when `w` is an index. Z3 alone doesn't
     /// conclude that two sequences are equal from their elements.
-    fn extensional(&mut self, lvl: usize, goal: &Tm, facts: &[Val]) -> Tx<Option<(String, Vec<String>)>> {
+    fn extensional(&mut self, lvl: usize, goal: &Tm, facts: &ObFacts) -> Tx<Option<(String, Vec<String>)>> {
         let Tm::PrimApp(Prim::Eq, sides, _) = goal else { return Ok(None) };
         if sides.len() < 2 {
             return Ok(None);
@@ -5159,7 +5161,7 @@ impl<'a> Builder<'a> {
         let ext = format!("(and (= (seq.len {a}) (seq.len {b})) (=> {inside} (= (seq.nth {a} {w}) (seq.nth {b} {w}))))");
         let (nat, int) = (self.wk().nat, self.wk().int);
         let mut at = Vec::new();
-        for f in facts {
+        for f in facts.iter() {
             let Tm::PrimApp(Prim::Forall(_), fa, _) = self.quote_ctx(lvl, f) else { continue };
             let [pi] = fa.as_slice() else { continue };
             let Tm::Pi(_, _, _, dom, body, _) = pi else { continue };

@@ -321,7 +321,7 @@ pub struct Cx {
     /// module's bodies are checked keeps the one it was made in, costs
     /// nothing to keep however many locals are in scope.
     pub env: Env,
-    pub locals: PVec<Local>,
+    pub locals: PVec<Rc<Local>>,
     /// The levels of the λ-bound locals (`Local::bound`), in order: what an
     /// unknown abstracts over, and where a dictionary in scope is, without
     /// a walk over every local.
@@ -398,13 +398,19 @@ impl Cx {
     pub fn names(&self) -> Names {
         self.names.clone()
     }
+    /// Local `l`, to change: this context's own copy of it (each local is
+    /// shared, so that a copy of the context, an obligation's, costs a
+    /// pointer per local it copies).
+    pub fn local_mut(&mut self, l: usize) -> &mut Local {
+        Rc::make_mut(&mut self.locals[l])
+    }
     pub fn bind(&mut self, name: &str, ty: Val, mult: Mult) -> usize {
         let l = self.lvl();
         self.env.push(Val::var(l));
         self.bound.push(l);
         self.name_more(name, l);
         self.names.push(Rc::from(name));
-        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: true, param: None, sub: None, sub_cond: None, span: None, refined: None, def: None, part_of: None, known: Default::default(), in_place: false });
+        self.locals.push(Rc::new(Local { name: Rc::from(name), ty, mult, bound: true, param: None, sub: None, sub_cond: None, span: None, refined: None, def: None, part_of: None, known: Default::default(), in_place: false }));
         l
     }
     pub fn define(&mut self, name: &str, ty: Val, val: Val, mult: Mult) -> usize {
@@ -427,7 +433,7 @@ impl Cx {
         self.env.push(val);
         self.name_more(name, l);
         self.names.push(Rc::from(name));
-        self.locals.push(Local { name: Rc::from(name), ty, mult, bound: false, param: None, sub: None, sub_cond: None, span: None, refined: None, def: None, part_of: None, known: Default::default(), in_place: false });
+        self.locals.push(Rc::new(Local { name: Rc::from(name), ty, mult, bound: false, param: None, sub: None, sub_cond: None, span: None, refined: None, def: None, part_of: None, known: Default::default(), in_place: false }));
         l
     }
     /// `define`, by term `def` (over the locals before it) whose value is `val`.
@@ -438,7 +444,7 @@ impl Cx {
         if name.starts_with('$') {
             self.say_of(l, crate::core::Of::Is(def.clone()));
         }
-        self.locals[l].def = Some(def);
+        self.local_mut(l).def = Some(def);
         l
     }
     /// A context of locals only named, `names` (a context's, kept for a
@@ -747,7 +753,7 @@ pub enum ObKind {
 /// error when it is proved.
 #[derive(Clone)]
 pub struct Vacuity {
-    pub ob: Obligation,
+    pub ob: KeptOb,
     pub kind: VacuityKind,
     /// The declaration's name, and where it is written.
     pub name: String,
@@ -785,7 +791,7 @@ pub enum ProbeKind {
 /// A branch to report if its facts contradict each other (W022).
 #[derive(Clone)]
 pub struct Probe {
-    pub ob: Obligation,
+    pub ob: KeptOb,
     pub kind: ProbeKind,
     /// The code the branch runs: a branch inside one reported isn't reported.
     pub region: Span,
@@ -816,16 +822,109 @@ pub struct Exact {
 }
 
 /// A local in an obligation's context.
-#[derive(Clone)]
-pub struct ObLocal {
-    pub name: Name,
-    pub ty: Val,
+#[derive(Clone, Copy)]
+pub struct ObLocal<'a> {
+    pub name: &'a Name,
+    pub ty: &'a Val,
     /// The value of a `let`-bound local.
-    pub def: Option<Val>,
+    pub def: Option<&'a Val>,
     /// Its type with refinements that mention later locals (#102).
-    pub refined: Option<Val>,
+    pub refined: Option<&'a Val>,
     /// Where its name is bound, if known.
     pub at: Option<u32>,
+}
+
+/// An obligation's locals, as the prover sees them (`ObLocal`): the
+/// locals of the context it was made in and their values, shared with it.
+#[derive(Clone, Default)]
+pub struct ObLocals {
+    env: Env,
+    locals: PVec<Rc<Local>>,
+}
+
+impl ObLocals {
+    pub fn len(&self) -> usize {
+        self.locals.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.locals.is_empty()
+    }
+
+    /// Local `l`, as the prover sees it.
+    pub fn get(&self, l: usize) -> Option<ObLocal<'_>> {
+        Some(Self::local(self.locals.get(l)?, self.env.get(l)?))
+    }
+
+    fn local<'a>(x: &'a Local, v: &'a Val) -> ObLocal<'a> {
+        ObLocal { name: &x.name, ty: &x.ty, refined: x.refined.as_ref(), def: if x.bound || x.in_place { None } else { Some(v) }, at: x.span.map(|s| s.start) }
+    }
+
+    /// Local `l`'s type.
+    pub fn ty(&self, l: usize) -> &Val {
+        &self.locals[l].ty
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = ObLocal<'_>> + '_ {
+        self.locals.iter().zip(self.env.iter()).map(|(x, v)| Self::local(x, v))
+    }
+}
+
+/// An obligation's facts, as the prover sees them: those of the context it
+/// was made in, shared with it (the first `from` left out, after the first
+/// `to` too), then any given it later.
+#[derive(Clone)]
+pub struct ObFacts {
+    shared: PVec<(usize, Val)>,
+    from: usize,
+    to: usize,
+    more: Vec<Val>,
+}
+
+impl ObFacts {
+    fn new(shared: PVec<(usize, Val)>, more: Vec<Val>) -> ObFacts {
+        ObFacts { to: shared.len(), shared, from: 0, more }
+    }
+
+    pub fn len(&self) -> usize {
+        self.to - self.from + self.more.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Val> + Clone + '_ {
+        self.shared.iter().skip(self.from).take(self.to - self.from).map(|(_, v)| v).chain(&self.more)
+    }
+
+    /// Only the first `n`.
+    pub fn truncate(&mut self, n: usize) {
+        let shared = self.to - self.from;
+        if n <= shared {
+            self.to = self.from + n;
+            self.more.clear();
+        } else {
+            self.more.truncate(n - shared);
+        }
+    }
+
+    /// Without the first `n`.
+    pub fn skip(&mut self, n: usize) {
+        let shared = self.to - self.from;
+        if n <= shared {
+            self.from += n;
+        } else {
+            self.from = self.to;
+            self.more.drain(..n - shared);
+        }
+    }
+}
+
+impl Extend<Val> for ObFacts {
+    fn extend<I: IntoIterator<Item = Val>>(&mut self, vs: I) {
+        self.more.extend(vs);
+    }
 }
 
 /// `Γ ⊢ goal` (§7.1). Values are level-based over `ctx`.
@@ -836,8 +935,8 @@ pub struct Obligation {
     pub kind: ObKind,
     /// The predicate as written, for messages.
     pub text: String,
-    pub ctx: Vec<ObLocal>,
-    pub facts: Vec<Val>,
+    pub ctx: ObLocals,
+    pub facts: ObFacts,
     pub goal: Val,
     /// Only an obligation if this type turns out to be `Nat` (subtraction).
     pub only_if_nat: Option<Val>,
@@ -902,7 +1001,7 @@ impl Obligation {
     pub fn let_holds_where(&self, g: &crate::core::Globals, keep: impl Fn(&ObLocal) -> bool) -> crate::core::LetHolds {
         let mut holds = crate::core::LetHolds::default();
         for (l, x) in self.ctx.iter().enumerate() {
-            if let Some(def) = x.def.as_ref().filter(|_| keep(x)) {
+            if let Some(def) = x.def.filter(|_| keep(&x)) {
                 if !matches!(crate::core::force(g, x.ty.clone()), Val::Univ(_) | Val::Pi(..)) {
                     holds.add(l, def);
                 }
@@ -936,7 +1035,7 @@ impl Obligation {
                     continue;
                 }
                 seen[l] = true;
-                if let Some(def) = &self.ctx[l].def {
+                if let Some(def) = self.ctx.get(l).and_then(|x| x.def) {
                     out.push((l, self.quote_held(g, &holds, l, def)));
                 }
             }
@@ -946,31 +1045,60 @@ impl Obligation {
     }
 }
 
-/// An obligation kept to be made later, only if it turns out to be one: a
-/// call's measure, an obligation only if termination finds the call is
-/// recursion (§5.3). It keeps the context it is in, which is persistent: a
-/// copy shares it, so keeping one costs the same however many locals are in
-/// scope; making it an `Obligation` copies them.
+/// The parts of a context an obligation is over (`KeptOb`): its locals,
+/// their values and the facts in scope, each persistent, so a copy shares
+/// them with the context; not the context's ways of finding its locals.
+#[derive(Clone)]
+pub struct ObCx {
+    pub env: Env,
+    pub locals: PVec<Rc<Local>>,
+    pub facts: PVec<(usize, Val)>,
+    /// The levels of a `forall` goal's fresh values (`Cx::goal_vars`).
+    pub goal_vars: Vec<usize>,
+}
+
+impl ObCx {
+    pub fn lvl(&self) -> usize {
+        self.locals.len()
+    }
+}
+
+impl From<&Cx> for ObCx {
+    fn from(cx: &Cx) -> ObCx {
+        ObCx { env: cx.env.clone(), locals: cx.locals.clone(), facts: cx.facts.clone(), goal_vars: cx.goal_vars.clone() }
+    }
+}
+
+/// An obligation as kept until its module's proofs (§7.1), or until it
+/// turns out to be one (a call's measure, an obligation only if
+/// termination finds the call is recursion, §5.3). It keeps the context it
+/// is in, which is persistent: a copy shares it, so keeping one costs the
+/// same however many locals are in scope. Seen as the prover sees it, an
+/// `Obligation` (`Elab::kept_obligation`), it still shares them.
 #[derive(Clone)]
 pub struct KeptOb {
-    pub cx: Cx,
-    /// The type equations in scope (#209).
+    pub cx: ObCx,
+    /// The type equations in scope (#209), until `cx` and `goal` are given
+    /// their representatives (`Elab::with_reps`); then none.
     pub givens: Vec<tyeq::Given>,
+    /// The type equations in scope once they are: each type with a
+    /// representative, and it (`Obligation::reps`).
+    pub reps: Vec<(Val, Val)>,
     pub module: String,
     pub owner: Option<DefId>,
     pub span: Span,
     pub kind: ObKind,
     pub text: String,
     pub goal: Val,
-}
-
-/// Where an obligation is: its context, the type equations in scope there,
-/// its module and the declaration it is in.
-struct ObSite<'a> {
-    cx: &'a Cx,
-    givens: &'a [tyeq::Given],
-    module: &'a str,
-    owner: Option<DefId>,
+    /// Only an obligation if this type turns out to be `Nat` (subtraction).
+    pub only_if_nat: Option<Val>,
+    /// Facts given it after it was made (`Elab::rely_on_conditions`), as
+    /// the prover sees them: after the context's.
+    pub facts: Vec<Val>,
+    /// Notes for its message: where an inherited predicate comes from.
+    pub notes: Vec<String>,
+    /// Other places it concerns, each in its module, labelled.
+    pub labels: Vec<(String, Span, String)>,
 }
 
 /// A predicate from a header, constructor or alias, as a term over its binders.
@@ -1251,7 +1379,8 @@ pub struct Elab {
     pub def_refs: HashMap<DefId, Vec<(DefId, Span)>>,
     /// Definitions whose bodies are being elaborated in this module (termination groups).
     pub module_fns: Vec<DefId>,
-    pub obligations: Vec<Obligation>,
+    /// The obligations to prove, each kept with its context (`KeptOb`).
+    pub obligations: Vec<KeptOb>,
     /// Branches to ask about (#633 d).
     pub probes: Vec<Probe>,
     pub vacuities: Vec<Vacuity>,
@@ -3907,7 +4036,7 @@ impl Elab {
     /// Record `facts in cx ⊢ goal`.
     pub fn oblige(&mut self, cx: &Cx, span: Span, kind: ObKind, text: String, goal: Val, only_if_nat: Option<Val>) {
         if !self.spec_skips(span, &kind, &text) {
-            let o = self.obligation(cx, span, kind, text, goal, only_if_nat);
+            let o = KeptOb { only_if_nat, ..self.obligation(cx, span, kind, text, goal) };
             self.obligations.push(o);
         }
     }
@@ -3922,11 +4051,11 @@ impl Elab {
     #[allow(clippy::too_many_arguments)]
     pub fn oblige_labelled(&mut self, cx: &Cx, span: Span, kind: ObKind, text: String, goal: Val, from: refine::Inherited, labels: Vec<(Span, String)>) {
         if !self.spec_skips(span, &kind, &text) {
-            let o = self.obligation(cx, span, kind, text, goal, None);
+            let o = self.obligation(cx, span, kind, text, goal);
             let cur = self.cur.clone();
             let mut labels: Vec<(String, Span, String)> = labels.into_iter().map(|(at, t)| (cur.clone(), at, t)).collect();
             labels.extend(from.label);
-            self.obligations.push(Obligation { notes: from.notes, labels, ..o });
+            self.obligations.push(KeptOb { notes: from.notes, labels, ..o });
         }
     }
 
@@ -4024,47 +4153,82 @@ impl Elab {
                 .collect();
             for &i in &obligations[t] {
                 // Over the locals in scope where the typing was elaborated.
-                let n = self.obligations[i].ctx.len();
+                let n = self.obligations[i].cx.lvl();
                 self.obligations[i].facts.extend(facts.iter().filter(|(_, needs)| *needs <= n).map(|(v, _)| v.clone()));
             }
         }
     }
 
-    /// `facts in cx ⊢ goal`, not yet recorded.
-    pub fn obligation(&self, cx: &Cx, span: Span, kind: ObKind, text: String, goal: Val, only_if_nat: Option<Val>) -> Obligation {
-        let at = ObSite { cx, givens: &self.givens, module: &self.cur, owner: self.cur_fn };
-        self.obligation_at(at, span, kind, text, goal, only_if_nat)
-    }
-
-    /// `facts in cx ⊢ goal`, kept to be made only if needed (`KeptOb`).
+    /// `facts in cx ⊢ goal`, kept with its context (`KeptOb`).
     pub fn keep_obligation(&self, cx: &Cx, span: Span, kind: ObKind, text: String, goal: Val) -> KeptOb {
-        KeptOb { cx: cx.clone(), givens: self.givens.clone(), module: self.cur.clone(), owner: self.cur_fn, span, kind, text, goal }
+        KeptOb {
+            cx: ObCx::from(cx),
+            givens: self.givens.clone(),
+            module: self.cur.clone(),
+            owner: self.cur_fn,
+            span,
+            kind,
+            text,
+            goal,
+            only_if_nat: None,
+            facts: Vec::new(),
+            notes: Vec::new(),
+            labels: Vec::new(),
+            reps: Vec::new(),
+        }
     }
 
-    /// The obligation `k` kept.
-    pub fn kept_obligation(&self, k: &KeptOb) -> Obligation {
-        let at = ObSite { cx: &k.cx, givens: &k.givens, module: &k.module, owner: k.owner };
-        self.obligation_at(at, k.span, k.kind.clone(), k.text.clone(), k.goal.clone(), None)
+    /// `facts in cx ⊢ goal`, as the prover sees it (`with_reps`).
+    pub fn obligation(&self, cx: &Cx, span: Span, kind: ObKind, text: String, goal: Val) -> KeptOb {
+        self.with_reps(self.keep_obligation(cx, span, kind, text, goal))
     }
 
-    /// `facts ⊢ goal` where `at` is.
-    fn obligation_at(&self, at: ObSite, span: Span, kind: ObKind, text: String, goal: Val, only_if_nat: Option<Val>) -> Obligation {
-        let ObSite { cx, givens, module, owner } = at;
-        // With the type equations' representatives (#209): the prover never
-        // sees an equation.
+    /// `k` with the type equations' representatives (#209), as the prover
+    /// sees it: it never sees an equation. Its context is then its own,
+    /// unless there are none.
+    pub fn with_reps(&self, k: KeptOb) -> KeptOb {
+        if k.givens.is_empty() {
+            return k;
+        }
+        let KeptOb { cx, givens, goal, .. } = &k;
+        let lvl = cx.lvl();
         let rep = |l: usize, v: &Val| self.rep_deep_in(givens, l, v);
-        let ctx = (0..cx.lvl())
-            .map(|l| ObLocal {
-                name: cx.locals[l].name.clone(),
-                ty: rep(l, &cx.locals[l].ty),
-                refined: cx.locals[l].refined.as_ref().map(|r| rep(cx.lvl(), r)),
-                def: if cx.locals[l].bound || cx.locals[l].in_place { None } else { Some(rep(l, &cx.env[l])) },
-                at: cx.at(l),
-            })
-            .collect();
-        let facts = cx.facts.iter().map(|(_, v)| self.rep_deep_in_as(givens, cx.lvl(), v, true)).collect();
-        let goal = rep(cx.lvl(), &goal);
-        Obligation { module: module.to_string(), span, kind, text, ctx, facts, goal, only_if_nat, owner, reps: self.rep_pairs_in(givens), notes: Vec::new(), labels: Vec::new(), fresh: cx.goal_vars.clone() }
+        let mut env = cx.env.clone();
+        let mut locals = cx.locals.clone();
+        for l in 0..lvl {
+            let x = Rc::make_mut(&mut locals[l]);
+            x.ty = rep(l, &x.ty);
+            x.refined = x.refined.as_ref().map(|r| rep(lvl, r));
+            if !x.bound && !x.in_place {
+                env[l] = rep(l, &cx.env[l]);
+            }
+        }
+        let facts = cx.facts.iter().map(|(n, v)| (*n, self.rep_deep_in_as(givens, lvl, v, true))).collect();
+        let cx = ObCx { env, locals, facts, goal_vars: cx.goal_vars.clone() };
+        let goal = rep(lvl, goal);
+        KeptOb { reps: self.rep_pairs_in(givens), cx, goal, givens: Vec::new(), ..k }
+    }
+
+    /// The obligation `k` kept, as the prover sees it (`with_reps`): its
+    /// context's locals and facts, shared with it.
+    pub fn kept_obligation(&self, k: &KeptOb) -> Obligation {
+        let k = if k.givens.is_empty() { std::borrow::Cow::Borrowed(k) } else { std::borrow::Cow::Owned(self.with_reps(k.clone())) };
+        let KeptOb { cx, module, owner, span, kind, text, goal, only_if_nat, facts, notes, labels, reps, .. } = k.as_ref();
+        Obligation {
+            module: module.clone(),
+            span: *span,
+            kind: kind.clone(),
+            text: text.clone(),
+            ctx: ObLocals { env: cx.env.clone(), locals: cx.locals.clone() },
+            facts: ObFacts::new(cx.facts.clone(), facts.clone()),
+            goal: goal.clone(),
+            only_if_nat: only_if_nat.clone(),
+            owner: *owner,
+            reps: reps.clone(),
+            notes: notes.clone(),
+            labels: labels.clone(),
+            fresh: cx.goal_vars.clone(),
+        }
     }
 
     /// Whether branches here are asked about (#633 d): the program's own
@@ -4081,7 +4245,7 @@ impl Elab {
             return;
         }
         let f = self.false_val();
-        let ob = self.obligation(cx, at, ObKind::Have, String::new(), f, None);
+        let ob = self.obligation(cx, at, ObKind::Have, String::new(), f);
         // Named as written in the module: a type's name in a type.
         let cur = self.cur.clone();
         let type_pos = !matches!(kind, VacuityKind::Pre { .. } | VacuityKind::Fields);
@@ -4099,7 +4263,7 @@ impl Elab {
         let f = self.false_val();
         // An `if`'s condition, as its warning quotes it.
         let text = if matches!(kind, ProbeKind::Then | ProbeKind::Else) { self.src_marked(cx, span, false) } else { String::new() };
-        let ob = self.obligation(cx, span, ObKind::Have, text, f, None);
+        let ob = self.obligation(cx, span, ObKind::Have, text, f);
         self.probes.push(Probe { ob, kind, region, before });
     }
 
@@ -5239,10 +5403,13 @@ impl Elab {
         let inside = |m: &str, at: Span| spans.get(m).is_some_and(|v| v.iter().any(|d| d.start <= at.start && at.start < d.end));
         let g = &self.g;
         self.checks.retain(|(m, at, t)| !inside(m, *at) && !touches(t, g, &defs, &tys));
-        self.obligations.retain(|o| {
-            if inside(&o.module, o.span) {
+        let kept = std::mem::take(&mut self.obligations);
+        let kept = kept.into_iter().filter(|k| {
+            if inside(&k.module, k.span) {
                 return false;
             }
+            let o = self.kept_obligation(k);
+            let g = &self.g;
             // `touches` ignores variables, so any level above them all will
             // do. Not the context's length: a meta left unsolved in a header
             // is applied to every binder then in scope, the result's too,
@@ -5251,8 +5418,9 @@ impl Elab {
             !(bad(&o.goal)
                 || o.facts.iter().any(bad)
                 || o.only_if_nat.as_ref().is_some_and(bad)
-                || o.ctx.iter().any(|l| bad(&l.ty) || l.def.as_ref().is_some_and(bad)))
+                || o.ctx.iter().any(|l| bad(l.ty) || l.def.is_some_and(bad)))
         });
+        self.obligations = kept.collect();
         unreported
     }
 }
