@@ -150,6 +150,7 @@ pub const EFFECTS: &[&str] = &[
     "std.testing.deadline",
     "std.testing.temp_dir",
     "std.testing.remove_dir",
+    "std.testing.append_file",
 ];
 
 /// Every builtin.

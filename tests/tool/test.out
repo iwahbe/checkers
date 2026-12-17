@@ -1,4 +1,4 @@
-$ checkers test --seed 1 --timeout 1s tests/tool/props.ck
+$ checkers test --seed 1 tests/tool/props.ck
 -- stdout
 ok    tests/tool/props.ck: reverse_twice
 FAIL  tests/tool/props.ck: sum_below: failed
@@ -20,13 +20,18 @@ FAIL  tests/tool/props.ck: keeps: failed
       seed:  1
       again: checkers test --seed 1 --run '^keeps$' tests/tool/props.ck
       | wrote and read
-FAIL  tests/tool/props.ck: hangs: ran past its timeout
+FAIL  tests/tool/props.ck: never: no inputs met its preconditions
+4 passed, 5 failed
+-- stderr
+-- exit 1
+$ checkers test --seed 1 --timeout 1s tests/tool/hangs.ck
+-- stdout
+FAIL  tests/tool/hangs.ck: hangs: ran past its timeout
       input: x = -10555030274157133317
       seed:  1
-      again: checkers test --seed 1 --run '^hangs$' tests/tool/props.ck
+      again: checkers test --seed 1 --run '^hangs$' tests/tool/hangs.ck
       | checkers runtime: the test ran past its timeout
-FAIL  tests/tool/props.ck: never: no inputs met its preconditions
-4 passed, 6 failed
+0 passed, 1 failed
 -- stderr
 -- exit 1
 $ checkers test --seed 1 examples/sort.ck examples/wc.ck

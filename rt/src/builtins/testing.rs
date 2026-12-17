@@ -11,6 +11,7 @@ pub const TABLE: &[Builtin] = &[
     ("std.testing.empty_env", "ckb_testing_empty_env", ckb_testing_empty_env),
     ("std.testing.temp_dir", "ckb_testing_temp_dir", ckb_testing_temp_dir),
     ("std.testing.remove_dir", "ckb_testing_remove_dir", ckb_testing_remove_dir),
+    ("std.testing.append_file", "ckb_testing_append_file", ckb_testing_append_file),
     ("std.testing.fresh_seed", "ckb_testing_fresh_seed", ckb_testing_fresh_seed),
     ("std.testing.deadline", "ckb_testing_deadline", ckb_testing_deadline),
 ];
@@ -63,6 +64,24 @@ builtin!(ckb_testing_remove_dir, |a| match path(a[1], &b(a[0])) {
         Err(e) => err(describe_io(&e)),
     }),
     Ok(_) => err(io_err("only the whole file system removes a test's directory")),
+});
+
+// Bytes added to the end of a file, made if missing, in one write: a
+// process ended by its deadline leaves the file as it was before or after.
+builtin!(ckb_testing_append_file, |a| match path(a[2], &b(a[0])) {
+    Err(e) => err(e),
+    Ok(Place::Path(p)) => {
+        let bytes = b(a[1]).to_vec();
+        crate::fiber::blocking(move || {
+            use std::io::Write;
+            let r = std::fs::OpenOptions::new().create(true).append(true).open(&p).and_then(|mut f| f.write_all(&bytes));
+            match r {
+                Ok(()) => ok(UNIT),
+                Err(e) => err(describe_io(&e)),
+            }
+        })
+    }
+    Ok(_) => err(io_err("only the whole file system writes a test's report")),
 });
 
 // A seed no other run is likely to have: the time and the process.

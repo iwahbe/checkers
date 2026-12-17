@@ -295,8 +295,9 @@ export fn skip -> r : r~Io Verdict
 # perhaps `CHOICES`, it runs test `NAME`: SEED is a number, or `-` for one of
 # its own; TIMEOUT, in milliseconds (0: none), ends the process with exit
 # code 124 if the run takes longer. A run writes to the file REPORT its seed,
-# `seed N`, and on the next line, before each case, `case CHOICES\tINPUT`, so
-# that if the case ends the process, the parent knows which; then at the end
+# `seed N`, before its timeout starts; then adds a line before each case,
+# `case CHOICES\tINPUT`, so that if the case ends the process, the parent
+# knows which (the last such line); then at the end
 # `pass N` (N cases passed), or `fail CHOICES\tINPUT` with the failing case
 # shrunk (after a line `kept` if it is the case given), or `none`: no inputs
 # met the preconditions. CHOICES are a case's size and choices, as
@@ -323,10 +324,9 @@ export partial fn run tests args sys -> code : tests~List Test, args~List Bytes,
                 (Some t, Some n, Some ms, Some first) ->
                     do
                         s <- if seed == b"-" then fresh_seed clock else pure (number_or seed)
+                        _ <- files.write report (string.bytes ("seed " ++ debug s ++ "\n")) fs
                         _ <- if ms > 0 then deadline ms else pure ()
-                        let r = Report report ("seed " ++ debug s ++ "\n")
-                        _ <- note r "" fs
-                        run_test t s n r first caps fs
+                        run_test t s n (Report report) first caps fs
                 (None, _, _, _)                       -> unknown name term
                 _                                     -> usage term
         _                                                       -> usage term
@@ -430,14 +430,19 @@ fn deadline ms -> r : ms~Nat, r~Io ()
 fn remove_dir path fs -> r : path~Bytes, fs~Fs, r~Io (Result files.IoError ())
     __builtin
 
-# Where a run's report goes, and its first line.
+# Where a run's report goes.
 record Report
     path~Bytes
-    seed~String
 
-# The report, with `line` after its first.
+# `line` added to the report. Each line is added whole, so a run its
+# deadline ends leaves a report of whole lines.
 fn note r line fs -> u : r~Report, line~String, fs~Fs, u~Io (Result files.IoError ())
-    files.write r.path (string.bytes (r.seed ++ line)) fs
+    append_file r.path (string.bytes line) fs
+
+# `contents` added to the end of the file `path`, in one write; the file is
+# made if missing.
+fn append_file path contents fs -> r : path~Bytes, contents~Bytes, fs~Fs, r~Io (Result files.IoError ())
+    __builtin
 
 # How a case came out: passed, skipped (its inputs didn't meet the test's
 # preconditions), or failed, with its choices and its inputs shown.

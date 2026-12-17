@@ -1,5 +1,6 @@
 # Tests that `checkers test` runs (§15.7, §17): ones that pass, fail,
-# write output, run past their timeout, or never get inputs.
+# write output, or never get inputs (`hangs.ck`: one that runs past its
+# timeout).
 module props
 
 import std.terminal (Term)
@@ -21,9 +22,6 @@ fn sum xs -> n : xs~List Nat, n~Nat
     match xs
         []        -> 0
         x :: rest -> x + sum rest
-
-partial fn forever n -> r : n~Int, r~Int
-    forever (n + 1)
 
 test reverse_twice xs -> ok : xs~List Int, ok~Bool, ok
     rev (rev xs) == xs
@@ -56,9 +54,6 @@ test keeps fs t n -> r : fs~Fs, t~Term, n~Nat, r~Io (ok~Bool, ok)
         match back
             Ok b  -> pure (len b < 2)
             Err _ -> pure False
-
-test hangs x -> ok : x~Int, ok~Bool, ok
-    forever x == x
 
 test never x -> ok : x~Int, x * x == 1000000, ok~Bool, ok
     True

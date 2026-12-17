@@ -288,7 +288,7 @@ partial fn one_test name path dir exe o c -> ok : name~Bytes, path~Bytes, dir~By
                     pure True
             _ ->
                 let first = match kept
-                    Some k if not k.passed -> [k.case]
+                    Some k if not k.passed and len k.case > 0 -> [k.case]
                     _ -> []
                 let seed = match o.seed
                     Some s -> s
@@ -356,8 +356,10 @@ partial fn outcome label name path exe out written key kept kept_file report o c
             _ <- files.write kept_file (b"fail\n" ++ choices ++ b"\n" ++ seed ++ b"\n" ++ key ++ b"\n") c.fs
             terminal.print_line ("FAIL  " ++ label ++ ": " ++ why) c.term
             _ <- if len input > 0 then terminal.print_line ("      input: " ++ as_string input) c.term else pure ()
-            terminal.print_line ("      seed:  " ++ as_string seed) c.term
-            terminal.print_line ("      again: checkers test --seed " ++ as_string seed ++ " --run '^" ++ as_string name ++ "$' " ++ as_string path) c.term
+            # A run that ended before writing its seed has none to show.
+            _ <- if len seed > 0 then terminal.print_line ("      seed:  " ++ as_string seed) c.term else pure ()
+            let again = if len seed > 0 then " --seed " ++ as_string seed else ""
+            terminal.print_line ("      again: checkers test" ++ again ++ " --run '^" ++ as_string name ++ "$' " ++ as_string path) c.term
             # A failure's output is the failing case's alone: it runs once
             # more, by itself. A case that ran past its timeout or stopped
             # the process doesn't run again; the process's output is shown.
@@ -373,11 +375,11 @@ partial fn outcome label name path exe out written key kept kept_file report o c
 fn min a b -> r : a~Nat, b~Nat, r~Nat
     if a < b then a else b
 
-# The seed a run's report gives.
+# The seed a run's report gives (none if it ended before writing it).
 partial fn seed_of report -> r : report~List Bytes, r~Bytes
     match report
         first :: _ -> field first b"seed "
-        []         -> b"?"
+        []         -> b""
 
 partial fn last_line ls -> r : ls~List Bytes, r~Bytes
     match ls
