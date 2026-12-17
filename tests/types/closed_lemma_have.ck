@@ -21,3 +21,12 @@ lemma folded_twice s : s~String, s == "Straße"
 
 fn unfolded -> r : r~String, r == "strasse"
     fold_case "Straße"
+
+# A false closed lemma is reported where it is declared, whatever `have`s
+# it.
+lemma folds_to_capitals
+    ensures fold_case "Straße" == "STRASSE"
+
+fn capitals -> r : r~String, r == "STRASSE"
+    have folds_to_capitals
+    fold_case "Straße"

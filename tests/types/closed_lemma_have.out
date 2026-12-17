@@ -8,4 +8,12 @@ error[E0450]: cannot prove `r == "strasse"`, the postcondition of `unfolded`
    = note: `fold_case` is sealed in `std.string`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
-closed_lemma_have.ck: 1 error, 0 warnings
+error[E0260]: lemma `folds_to_capitals` is false
+  --> closed_lemma_have.ck:28:13
+   |
+28 |     ensures fold_case "Straße" == "STRASSE"
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluates to `False`
+   = note: left side:  `"strasse"`
+   = note: right side: `"STRASSE"`
+
+closed_lemma_have.ck: 2 errors, 0 warnings
