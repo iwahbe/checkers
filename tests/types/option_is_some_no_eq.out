@@ -3,6 +3,6 @@ error[E0263]: `!=` can't compare `Option Handler`: it contains a function, `Int 
    |
 17 |     h != None
    |     ^^^^^^^^^ has type `Option Handler`
-   = help: compare what the functions return instead, such as `f x == g x`
+   = help: `is_some h` says whether `h` holds a value, without comparing it
 
 option_is_some_no_eq.ck: 1 error, 0 warnings

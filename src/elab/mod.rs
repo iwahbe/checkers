@@ -613,6 +613,11 @@ pub struct Deferred {
     /// An operator whose operands' type wasn't known where it is (§9.8):
     /// a number's or a class's function, decided once the type is known.
     pub site: Option<OpSite>,
+    /// `==` or `!=` with `None` written as one side: the other side, as a
+    /// diagnostic quotes it, and whether it is one term (an argument as it
+    /// is, without parentheses), for the `help:` naming `is_some` or
+    /// `is_none` where what the `Option` holds can't be compared (E0263).
+    pub none_test: Option<(String, bool)>,
 }
 
 /// An operator written where its operands' type isn't known (`\p -> p + p`):
@@ -4083,13 +4088,16 @@ impl Elab {
         }
     }
 
-    /// In a specification only a callee's precondition is checked: a spec
-    /// mustn't speak of a call that can't be made (M17). A specification
-    /// elaborated twice (a lemma's `ensures`) obliges once; each of several
-    /// conditions at one place is its own obligation.
+    /// In a specification a callee's precondition, a type's conditions, a
+    /// constructor's invariant, a refined type argument and the obligations
+    /// of operations that can fail (`Nat` subtraction, division, indexing)
+    /// are checked: a spec mustn't speak of a value no program computes
+    /// (M17, §7.1). A specification elaborated twice (a
+    /// lemma's `ensures`) obliges once; each of several conditions at one
+    /// place is its own obligation.
     fn spec_skips(&self, span: Span, kind: &ObKind, text: &str) -> bool {
         self.in_spec > 0
-            && (!matches!(kind, ObKind::Pre { .. } | ObKind::TypeParams { .. })
+            && (!matches!(kind, ObKind::Pre { .. } | ObKind::TypeParams { .. } | ObKind::Invariant { .. } | ObKind::Refined { .. } | ObKind::NatSub | ObKind::Div | ObKind::Index)
                 || self.obligations.iter().any(|o| o.span == span && o.module == self.cur && o.kind == *kind && o.text == text))
     }
 

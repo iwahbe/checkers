@@ -221,7 +221,7 @@ export lemma len_insert x s : Ord a, Hash a, x~a, s~Set a
 
 # Removing an element that is there takes one off the count.
 export lemma len_remove x s : Ord a, Hash a, x~a, s~Set a
-    ensures Seq.len (remove x s) == if member x s then Seq.len s - 1 else Seq.len s
+    ensures Seq.len (remove x s) + (if member x s then 1 else 0) == Seq.len s
     proof
         have treap.len_remove x (tree s)
 

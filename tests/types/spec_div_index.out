@@ -1,0 +1,25 @@
+error[E0450]: cannot prove that the divisor is not zero
+ --> spec_div_index.ck:5:13
+  |
+5 |     ensures n / d * 0 == 0
+  |             ^^^^^ `/` and `%` need a non-zero right side
+  = note: counterexample: n = 0, d = 0
+  = help: check the divisor first, e.g. `if d != 0 then n / d else …`
+
+error[E0450]: cannot prove that the divisor is not zero
+ --> spec_div_index.ck:8:13
+  |
+8 |     ensures n % d * 0 == 0
+  |             ^^^^^ `/` and `%` need a non-zero right side
+  = note: counterexample: n = 0, d = 0
+  = help: check the divisor first, e.g. `if d != 0 then n / d else …`
+
+error[E0450]: cannot prove that the index is in bounds (`i < len xs`)
+  --> spec_div_index.ck:11:13
+   |
+11 |     ensures xs[i] * 0 == 0
+   |             ^^^^^ indexing needs `i < len xs`
+   = note: counterexample: xs = std.collection.array.from [], i = 0
+   = help: check the index first, e.g. `if i < len xs then xs[i] else …`
+
+spec_div_index.ck: 3 errors, 0 warnings
