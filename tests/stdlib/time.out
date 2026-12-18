@@ -1,8 +1,0 @@
-warning[W020]: function `nanos` is never used
-  --> stdlib/time.ck:30:13
-   |
-30 | internal fn nanos t -> n : t~Instant, n~Nat
-   |             ^^^^^ nothing exported reaches it
-   = help: remove it, or export it if other modules should use it
-
-stdlib/time.ck: 0 errors, 1 warning

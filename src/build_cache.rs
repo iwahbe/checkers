@@ -150,8 +150,8 @@ impl Cache {
                 Seen::Text(None) => field(&mut out, b"unread"),
                 Seen::File(true) => field(&mut out, b"file"),
                 Seen::File(false) => field(&mut out, b"nofile"),
-                Seen::Dir(es) => {
-                    field(&mut out, b"dir");
+                Seen::Dir(es) | Seen::Sources(es) => {
+                    field(&mut out, if matches!(seen, Seen::Dir(_)) { b"dir" } else { b"sources" });
                     field(&mut out, es.len().to_string().as_bytes());
                     for (n, d) in es {
                         field(&mut out, n.as_bytes());
@@ -260,13 +260,13 @@ impl<'a> Record<'a> {
                 b"unread" => Seen::Text(None),
                 b"file" => Seen::File(true),
                 b"nofile" => Seen::File(false),
-                b"dir" => {
+                kind @ (b"dir" | b"sources") => {
                     let n: usize = std::str::from_utf8(next()?).ok()?.parse().ok()?;
                     let mut es = Vec::new();
                     for _ in 0..n {
                         es.push((text(next()?)?, next()? == b"d"));
                     }
-                    Seen::Dir(es)
+                    if kind == b"dir" { Seen::Dir(es) } else { Seen::Sources(es) }
                 }
                 _ => return None,
             };
