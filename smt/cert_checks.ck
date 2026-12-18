@@ -1074,6 +1074,10 @@ let PLAIN_CONST = b"(set-logic ALL)(define-fun k () Int 1)(assert (not (= k 1)))
 check parses REC_CONST and parses PLAIN_CONST
 check not (checks REC_CONST [NotGoal, Unfold 0 [], Resolve [] [0, 1]])
 check checks PLAIN_CONST [NotGoal, Unfold 0 [], Resolve [] [0, 1]]
+# The refusal is `Unfold`'s: it has no clause there, and the rest of the
+# steps run.
+check cert.step_clause (context REC_CONST) (goal REC_CONST) (Unfold 0 []) == None
+check cert.run (context REC_CONST) (goal REC_CONST) [] [NotGoal] != None
 
 # A recursive definition with a parameter that has no solution: `(f 0)`
 # would be `(f 0)` plus 1. SMT-LIB reads the script as unsatisfiable, and

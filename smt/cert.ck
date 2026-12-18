@@ -159,8 +159,9 @@ export enum Step
     # `lambda` or a `forall`; and a definition without parameters is a
     # `define-fun` (`Plain`): a recursive one without parameters is refused,
     # so that for a definition without parameters `Unfold` gives a clause
-    # exactly where `Define` does (`model.constant_body`), one rule for that
-    # case. `body[a…]` is
+    # only where `Define` does (`model.constant_body`; `Unfold` also asks a
+    # body with no `lambda` or `forall`), and the same clause where both
+    # do. `body[a…]` is
     # `term.instance_of d.body args`. That the arguments are closed and of
     # their parameters' sorts is `run`'s `model.booleans`. It holds where the
     # definition's equation holds at the arguments' values. A recursive
@@ -2034,10 +2035,11 @@ export transparent fn values_among c m ts vs -> r : c~Context, m~Model, ts~List 
 # - `axioms`, `definitions`: each axiom of `c`, and each definition's
 #   equation, holds at the values of the terms `term.closed_subterms`
 #   lists for the terms `refutation` uses: each of them and, recursively,
-#   each application's arguments: nothing under a binder (a `let`'s body,
-#   a `lambda`'s) and none of a `let`'s bound terms. They are closed because `checks` requires the terms used to
-#   be, not because `closed_subterms` picks them. So a step may use an
-#   equation at a call's arguments;
+#   each application's arguments; a binder is kept whole (nothing under a
+#   `let`, a `lambda` or a `forall`, and none of a `let`'s bound terms).
+#   They are closed because `checks` requires the terms used to be, not
+#   because `closed_subterms` picks them. So a step may use an equation at
+#   a call's arguments;
 # - `arrays`: the array laws but `lambda`'s hold, and the model answers, at
 #   the values of the terms used (`model.arrays_ok_but_lambda`,
 #   `model.arrays_total_but_lambda`).

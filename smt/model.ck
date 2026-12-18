@@ -7799,10 +7799,10 @@ export lemma unfolds_within_more c m f vs k l : c~Context, m~Model, f~Nat, vs~Li
 #
 # Several lemmas below take the values' results as a list `rs` with
 # `rs == list.map (\v -> Ok v) vs` rather than writing the `map` in their
-# statement: in a lemma's statement nothing fixes the lambda's error type,
-# and the prover rejects the obligation as an unsupported type (#910). A
-# `have` of a `std` lemma at `(\v -> Ok v)` (as `list.len_map` in
-# `value_instance`) is accepted.
+# statement. There, nothing fixes the lambda's error type: such a lemma
+# proves, but the fact `have` gives is about a `map` at another type than
+# the `Result Unknown Value` its uses have, so it proves nothing there
+# (#1505). `rs`'s type fixes it.
 
 # One head applied in two environments to arguments with the same values
 # and sorts, as one term or another of the same sort, gives the same value:
@@ -7968,11 +7968,9 @@ lemma bound_weaken low mode c m e1 s1 e2 s2 bs ss : low~Lower, mode~Mode, c~Cont
                         have value_weaken low mode c m e1 s1 e2 s2 t s
                         have bound_weaken low mode c m e1 s1 e2 s2 rest sr
 
-# `list.len_map` at `rs`, for `params_values`: there, with
-# `have list.len_map (\v -> Ok v) rest` in its place (with `rr`'s
-# equation stated first, or not), Z3 answers unknown for its goal,
-# using 206268 of the 200000 work it is given (#1341). (#910: `rs` for the
-# `map`, as above.)
+# `list.len_map` at `rs`, for `params_values`: `have list.len_map
+# (\v -> Ok v) rest` there leaves the lambda's error type free, and so
+# speaks of another `map` (#1505, as above).
 lemma oks_length rs vs : rs~List (Result Unknown Value), vs~List Value, rs == list.map (\v -> Ok v) vs
     ensures len rs == len vs
     proof
@@ -8122,7 +8120,8 @@ lemma all_lambda_free_nth ts k t : ts~List Term, k~Nat, t~Term, all_lambda_free 
             []        -> auto
             _ :: rest -> if k == 0 then auto else have all_lambda_free_nth rest (k - 1) t
 
-# `map` over an append (#910: `rs` for the `map`, as above).
+# `map` over an append: `std.collection.list` has no such lemma (#1504);
+# `rs` for the `map` (#1505, as above).
 lemma oks_append rs xs ys : rs~List (Result Unknown Value), xs~List Value, ys~List Value,
                             rs == list.map (\v -> Ok v) (xs ++ ys)
     ensures rs == list.map (\v -> Ok v) xs ++ list.map (\v -> Ok v) ys
@@ -8131,7 +8130,8 @@ lemma oks_append rs xs ys : rs~List (Result Unknown Value), xs~List Value, ys~Li
             (_ :: rest, _ :: rr) -> have oks_append rr rest ys
             _                    -> auto
 
-# `map` over a reversal (#910: `rs` for the `map`, as above).
+# `map` over a reversal: `std.collection.list` has no such lemma (#1504);
+# `rs` for the `map` (#1505, as above).
 lemma oks_map_reversed rs vs : rs~List (Result Unknown Value), vs~List Value, rs == list.map (\v -> Ok v) vs
     ensures list.map (\v -> Ok v) (list.reverse vs) == list.reverse rs
     proof
@@ -8195,7 +8195,7 @@ lemma all_known_of_oks vs : vs~List Value
             _ :: rest -> have all_known_of_oks rest
 
 # The parameters of a binder list, `Var (k - 1)` … `Var 0`, have the
-# values bound to them, in order (#910: `rs` for the `map`, as above).
+# values bound to them, in order (`rs` for the `map`: #1505, as above).
 lemma params_values low mode c m rs vs e senv : low~Lower, mode~Mode, c~Context, m~Model, rs~List (Result Unknown Value),
                                                 vs~List Value, e~List (Result Unknown Value), senv~List Sort,
                                                 rs == list.map (\v -> Ok v) vs
