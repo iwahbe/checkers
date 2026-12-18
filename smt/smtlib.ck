@@ -1488,14 +1488,15 @@ fn patterns src sig plain env mine attrs -> r : src~Bytes, sig~Sig, plain~List N
         e :: _ ->
             Err (Error (at e) b"expected `:pattern (TERM …)`; other attributes are outside the subset `ckc` writes")
 
-let PATTERN = b"a `:pattern`'s terms are in the subset `ckc` writes only as applications of `select`, `seq.nth` or a function, constructor, tester or selector the query declares (not one `define-fun` defines: Z3 expands it), without `let`, `lambda` or `forall` inside"
+let PATTERN = b"a `:pattern`'s terms are in the subset `ckc` writes only as applications of `select`, `seq.nth` or a function, constructor, tester or selector the query declares (not one `define-fun` defines: Z3 expands it), without `let` or `forall` inside"
 
 # Whether `t` can be a term of a pattern: an application of `select`,
 # `seq.nth` or what the query declares, other than a `define-fun`
-# (`plain`), with no `define-fun` applied and no binder inside. Z3 rejects
-# variables and literals there, warns about `not`, `and`, `or`, `=>` and
-# `ite`, and expands a `define-fun`; it takes other built-ins without a
-# word, but `ckc` writes none: it writes `seq.nth` for an array's elements,
+# (`plain`), with no `define-fun` applied and no `let` or `forall` inside
+# (a `lambda` may be: `lets_any`). Z3 rejects variables and literals
+# there, warns about `not`, `and`, `or`, `=>` and `ite`, and expands a
+# `define-fun`; it takes other built-ins without a word, but `ckc` writes
+# none: it writes `seq.nth` for an array's elements,
 # `(seq.nth x k)` (measured on the corpus: 2,110 pattern terms apply a
 # declared function, 229 `select`, 30 `seq.nth`).
 fn pattern_term plain t -> r : plain~List Nat, t~Term, r~Bool
@@ -1509,12 +1510,24 @@ fn pattern_term plain t -> r : plain~List Nat, t~Term, r~Bool
                 Prim Select -> True
                 Prim SeqNth -> True
                 _           -> False
-            head and not (applies_any plain args) and not (binds_any args)
+            head and not (applies_any plain args) and not (lets_any args)
         _          -> False
 
-# Whether one of `ts` has a `let` or `lambda` inside.
-fn binds_any ts -> r : ts~List Term, r~Bool
-    terms_binders ts != []
+# Whether one of `ts` has a `let` or a `forall` inside (a `lambda` may be
+# there: `ckc` writes a function argument so, in a pattern of a `forall`
+# about it).
+fn lets_any ts -> r : ts~List Term, r~Bool
+    match ts
+        []        -> False
+        t :: rest -> lets_in t or lets_any rest
+
+fn lets_in t -> r : t~Term, r~Bool
+    match t
+        Var _        -> False
+        App _ args   -> lets_any args
+        Let _ _      -> True
+        Lam _ _ body -> lets_in body
+        All _ _ _    -> True
 
 # Whether each variable below `n`, from `k`, occurs in one of `ts`.
 fn covers n k ts -> r : n~Nat, k~Nat, k <= n, ts~List Term, r~Bool

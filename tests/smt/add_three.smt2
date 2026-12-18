@@ -1,0 +1,7 @@
+(set-logic ALL)
+(declare-fun x () Int)
+(declare-fun y () Int)
+(declare-fun z () Int)
+(assert (= (+ x y z) 3))
+(assert (not (<= (+ x y z 1) 4)))
+(check-sat)

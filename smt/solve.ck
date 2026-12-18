@@ -255,6 +255,7 @@ fn quantified_defs ds budget before -> r : ds~List (Nat, term.Def), budget~Nat, 
                 let b = quantified d.body before.left
                 quantified_defs rest budget (Looked b.found b.left b.done)
 
+# Patterns walked as bodies are, a `lambda` in one looked into.
 fn quantified_patterns ps budget -> r : ps~List (List Term), budget~Nat, r~Looked budget
     match ps
         []        -> Looked False budget True

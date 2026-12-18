@@ -1,0 +1,9 @@
+-- stdout
+(set-logic ALL)
+(declare-fun g ((Array Int Int)) Bool)
+(declare-const p Bool)
+(assert (=> (forall ((y Int)) (! (g (lambda ((i Int)) y)) :pattern ((g (lambda ((i Int)) y))))) p))
+(assert (not p))
+(check-sat)
+-- stderr
+-- exit 0
