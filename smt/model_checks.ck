@@ -127,6 +127,13 @@ check model.eval (context X) X_IS_3 (App (Prim term.Ge) [XT, App (Num 4) []]) ==
 check model.eval (context X) X_IS_3 (App (Prim term.Abs) [App (Prim term.Neg) [XT]]) == Ok (Integer 3)
 check model.eval (context X) X_IS_3 (App (Prim term.Abs) [App (Num 0) []]) == Ok (Integer 0)
 check model.eval (context X) X_IS_3 (App (Prim term.Abs) [XT]) == Ok (Integer 3)
+
+# `+` of three and of four arguments: their sum; with an argument that
+# isn't an integer, no value.
+check model.eval (context X) X_IS_3 (App (Prim term.Add) [XT, App (Num 4) [], XT]) == Ok (Integer 10)
+check model.eval (context X) X_IS_3 (App (Prim term.Add) [XT, App (Prim term.Neg) [App (Num 1) []], XT, App (Num 2) []]) == Ok (Integer 7)
+check model.eval (context X) X_IS_3 (App (Prim term.Add) [XT, XT, App (Boolean True) []]) == Err IllSorted
+
 # A `forall` inside a formula has no value; `or` with a true part holds
 # without it, as Kleene's connectives do.
 let ALL_Y = term.All [(b"y", term.Int)] (App (Prim term.Ge) [Var 0, XT]) []
