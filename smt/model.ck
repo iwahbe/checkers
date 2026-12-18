@@ -3088,7 +3088,11 @@ export lemma adds_meaning c m ts v : c~Context, m~Model, ts~List Term, v~Value, 
             Ok _  -> have adds_closed c m ts v
             Err _ -> auto
 
-# Whether each of `ts` has a sort with no variable bound.
+# Whether each of `ts` has a sort with no variable bound: the list form of
+# `closed`. `adds_closed`'s induction needs it as one premise that it can
+# pass to the rest of the list (`term.sorts_of_cons` splits it into the
+# first's `closed` and the rest's), which `closed` of each term, a premise
+# per term, doesn't give.
 fn sorts_closed c ts -> r : c~Context, ts~List Term, r~Bool
     match term.sorts_of (term.signature c) [] ts
         Ok _  -> True

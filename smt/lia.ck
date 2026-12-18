@@ -168,7 +168,7 @@ fn cost w -> r : w~Walked, r~Nat
 fn shape t -> r : t~Term, r~Walked
     match t
         App (Prim Add) [a, b] -> joined (shape a) (shape b) False
-        App (Prim Add) (a :: rest) if len rest >= 2 -> sum_shape (shape a) rest
+        App (Prim Add) args if len args >= 3 -> sums_shape args
         App (Prim Sub) [a, b] -> joined (shape a) (shape b) True
         App (Prim Neg) [a]    ->
             let x = shape a
@@ -190,12 +190,18 @@ fn shape t -> r : t~Term, r~Walked
             Walked 1 1 0 0 b b
         _                     -> Walked 1 1 1 0 0 0
 
-# A `+` of more than two arguments, charged as the nested `+`s it means:
-# `x` for the first, then each of `ts` added to what is before it.
-fn sum_shape x ts -> r : x~Walked, ts~List Term, r~Walked
+# A `+` of more than two arguments, as `cert.sums_of` walks it: a node,
+# then each argument's sum appended to the rest's (`xs ++ ys` walks `xs`,
+# each argument's terms once), the last to `[]`.
+fn sums_shape ts -> r : ts~List Term, r~Walked
     match ts
-        []        -> x
-        t :: rest -> sum_shape (joined x (shape t) False) rest
+        []        -> Walked 1 1 0 0 0 0
+        t :: rest ->
+            let x = shape t
+            let y = sums_shape rest
+            let bits = larger x.bits y.bits
+            let top = larger x.top y.top
+            Walked (x.nodes + y.nodes) (x.loose + y.loose) (x.terms + y.terms) (x.appended + y.appended + x.terms) bits top
 
 # Two sides added (`xs ++ ys`), or subtracted or compared (`xs ++ scale
 # (-1) ys`).
