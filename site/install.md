@@ -12,7 +12,7 @@ export PATH="$PWD/checkers-v0.0.1-x86_64-linux/bin:$PATH"
 checkers --version
 ```
 
-The archive holds `bin/ckc` (the compiler), `bin/checkers` (the build tool) and `lib/checkers/std` (the standard library, where `ckc` looks for it). Verify an archive with `gh attestation verify FILE --repo iwahbe/checkers`.
+The archive holds `bin/ckc` (the compiler), `bin/checkers` (the build tool), `lib/checkers/std` (the standard library) and `lib/checkers/libcheckers_rt.a` (the runtime library every program is linked with). `ckc` looks for both in `../lib/checkers` from its own directory, so keep the directories together. Building a program needs a C compiler, `cc`, to link it. Verify an archive with `gh attestation verify FILE --repo iwahbe/checkers`.
 
 ## From source
 

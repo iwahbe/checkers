@@ -628,6 +628,15 @@ fn find_runtime_library() -> Result<std::path::PathBuf, String> {
     }
     let mut dirs: Vec<PathBuf> = Vec::new();
     if let Some(dir) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {
+        // An installation: `bin/ckc` beside `lib/checkers/`, which holds the
+        // standard library and the runtime library built with this `ckc`.
+        // It links that one only, never one Cargo built somewhere else.
+        let installed = dir.join("..").join("lib").join("checkers");
+        if installed.is_dir() {
+            let installed = std::fs::canonicalize(&installed).unwrap_or(installed);
+            let place = format!("in `{}`", installed.display());
+            return find_in(&[installed], &symbol, &place, "install Checkers again, or set CHECKERS_RT_LIB to the library's path");
+        }
         dirs.push(dir.to_path_buf());
         dirs.push(dir.join("deps"));
     }
@@ -641,12 +650,17 @@ fn find_runtime_library() -> Result<std::path::PathBuf, String> {
             dirs.push(profile.join("deps"));
         }
     }
-    find_in(&dirs, &symbol)
+    find_in(&dirs, &symbol, CARGO_PLACE, CARGO_HELP)
 }
 
+/// Where a `ckc` that isn't installed looks, and what to do when it finds nothing.
+const CARGO_PLACE: &str = "next to `ckc` or where Cargo builds it";
+const CARGO_HELP: &str =
+    "build `ckc` again with Cargo, which builds the runtime library with it, or set CHECKERS_RT_LIB to the library's path";
+
 /// The newest `libcheckers_rt*.a` in `dirs` that defines `symbol`, or why
-/// there is none.
-fn find_in(dirs: &[std::path::PathBuf], symbol: &str) -> Result<std::path::PathBuf, String> {
+/// there is none: `place` says where `dirs` are, `help` what to do.
+fn find_in(dirs: &[std::path::PathBuf], symbol: &str, place: &str, help: &str) -> Result<std::path::PathBuf, String> {
     use std::path::PathBuf;
     let mut found: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
     for d in dirs {
@@ -670,9 +684,8 @@ fn find_in(dirs: &[std::path::PathBuf], symbol: &str) -> Result<std::path::PathB
             return Ok(p.clone());
         }
     }
-    let help = "build `ckc` again with Cargo, which builds the runtime library with it, or set CHECKERS_RT_LIB to the library's path";
     Err(match found.as_slice() {
-        [] => format!("the runtime library (libcheckers_rt.a) was not found next to `ckc` or where Cargo builds it; {help}"),
+        [] => format!("the runtime library (libcheckers_rt.a) was not found {place}; {help}"),
         [(_, p)] => format!("the runtime library built with this `ckc` was not found, only `{}`, built for another `ckc`; {help}", p.display()),
         [(_, p), rest @ ..] => format!(
             "the runtime library built with this `ckc` was not found, only libraries built for another `ckc`: `{}` and {} more; {help}",
@@ -740,19 +753,19 @@ mod tests {
         std::fs::create_dir_all(&new).unwrap();
         let dirs = [new.clone(), old.clone(), dir.join("missing")];
         assert_eq!(
-            find_in(&dirs, "ck_runtime_1"),
+            find_in(&dirs, "ck_runtime_1", CARGO_PLACE, CARGO_HELP),
             Err("the runtime library (libcheckers_rt.a) was not found next to `ckc` or where Cargo builds it; build `ckc` again with Cargo, which builds the runtime library with it, or set CHECKERS_RT_LIB to the library's path".into())
         );
         archive(&old.join("libcheckers_rt-a.a"), "ck_runtime_1");
         std::thread::sleep(std::time::Duration::from_millis(20));
         archive(&new.join("libcheckers_rt-b.a"), "ck_runtime_2");
-        assert_eq!(find_in(&dirs, "ck_runtime_1"), Ok(old.join("libcheckers_rt-a.a").canonicalize().unwrap()));
-        assert_eq!(find_in(&dirs, "ck_runtime_2"), Ok(new.join("libcheckers_rt-b.a").canonicalize().unwrap()));
+        assert_eq!(find_in(&dirs, "ck_runtime_1", CARGO_PLACE, CARGO_HELP), Ok(old.join("libcheckers_rt-a.a").canonicalize().unwrap()));
+        assert_eq!(find_in(&dirs, "ck_runtime_2", CARGO_PLACE, CARGO_HELP), Ok(new.join("libcheckers_rt-b.a").canonicalize().unwrap()));
         // A prefix of a symbol is not the symbol.
-        let err = find_in(&dirs, "ck_runtime_").unwrap_err();
+        let err = find_in(&dirs, "ck_runtime_", CARGO_PLACE, CARGO_HELP).unwrap_err();
         assert!(err.starts_with("the runtime library built with this `ckc` was not found, only libraries built for another `ckc`: `"), "{err}");
         assert!(err.contains("libcheckers_rt-b.a` and 1 more;"), "{err}");
-        let err = find_in(&dirs[1..], "ck_runtime_3").unwrap_err();
+        let err = find_in(&dirs[1..], "ck_runtime_3", CARGO_PLACE, CARGO_HELP).unwrap_err();
         assert!(err.starts_with("the runtime library built with this `ckc` was not found, only `"), "{err}");
         assert!(err.ends_with("libcheckers_rt-a.a`, built for another `ckc`; build `ckc` again with Cargo, which builds the runtime library with it, or set CHECKERS_RT_LIB to the library's path"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
