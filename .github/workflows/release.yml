@@ -80,19 +80,23 @@ jobs:
       - name: Test
         run: cargo test --release --locked --workspace
       - name: Build
+        # Cargo reports every library it built with `ckc`; the runtime's
+        # static library, `libcheckers_rt.a`, is the one `ckc` links
+        # programs with (SPEC §14, *Runtime*), so it goes in the package.
         run: |
-          cargo build --release --locked
+          cargo build --release --locked --message-format=json-render-diagnostics > target/build.json
+          jq -r 'select(.reason == "compiler-artifact" and .target.name == "checkers_rt")
+                 | .filenames[] | select(endswith(".a"))' target/build.json > target/runtime-library
+          test "$(wc -l < target/runtime-library)" -eq 1
           target/release/ckc build tools/checkers.ck -o target/release/checkers
       - name: Package
         run: |
           d="checkers-$GITHUB_REF_NAME-${{ matrix.target }}"
-          mkdir -p "$d/bin" "$d/lib/checkers"
-          cp target/release/ckc target/release/checkers "$d/bin/"
-          cp -R stdlib "$d/lib/checkers/std"
-          cp README.md SPEC.md "$d/"
-          # The packaged tools on their own: `checkers` finds `ckc` beside it,
-          # `ckc` the standard library in ../lib/checkers/std.
-          "$d/bin/checkers" check examples/wc.ck
+          scripts/package.sh "$d" target/release/ckc target/release/checkers "$(cat target/runtime-library)"
+          # The package on its own, as tests/package.rs tries it: from a new
+          # directory, with only its bin/ and the system's on the path, it
+          # builds and runs a program and runs a module's tests.
+          scripts/package_smoke.sh "$d"
           tar -czf "$d.tar.gz" "$d"
           shasum -a 256 "$d.tar.gz" > "$d.tar.gz.sha256"
       - name: Documentation
