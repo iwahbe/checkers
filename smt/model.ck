@@ -7825,6 +7825,15 @@ lemma disj_cong2 low mode c m e1 s1 e2 s2 xs ys : low~Lower, mode~Mode, c~Contex
             (_ :: xr, _ :: yr) -> have disj_cong2 low mode c m e1 s1 e2 s2 xr yr
             _                  -> auto
 
+lemma adds_cong2 low mode c m e1 s1 e2 s2 xs ys : low~Lower, mode~Mode, c~Context, m~Model, e1~List (Result Unknown Value),
+                                                  s1~List Sort, e2~List (Result Unknown Value), s2~List Sort, xs~List Term,
+                                                  ys~List Term, values low mode c m e1 s1 xs == values low mode c m e2 s2 ys
+    ensures adds low mode c m e1 s1 xs == adds low mode c m e2 s2 ys
+    proof
+        match (xs, ys)
+            (_ :: xr, _ :: yr) -> have adds_cong2 low mode c m e1 s1 e2 s2 xr yr
+            _                  -> auto
+
 lemma prim_cong2 low mode c m e1 s1 e2 s2 t1 t2 op xs ys ss : low~Lower, mode~Mode, c~Context, m~Model,
                                                               e1~List (Result Unknown Value), s1~List Sort,
                                                               e2~List (Result Unknown Value), s2~List Sort, t1~Term, t2~Term,
@@ -7836,6 +7845,7 @@ lemma prim_cong2 low mode c m e1 s1 e2 s2 t1 t2 op xs ys ss : low~Lower, mode~Mo
     ensures prim low mode c m e1 s1 t1 op xs == prim low mode c m e2 s2 t2 op ys
     proof
         let sig = term.signature c
+        have adds_cong2 low mode c m e1 s1 e2 s2 xs ys
         match op
             And -> have conj_cong2 low mode c m e1 s1 e2 s2 xs ys
             Or  -> have disj_cong2 low mode c m e1 s1 e2 s2 xs ys
