@@ -696,7 +696,7 @@ persist_struct!(ElemSub { p, cond });
 persist_struct!(ElemPromise { k, j, pred, c, s });
 persist_struct!(Local { name, ty, mult, bound, param, sub, sub_cond, span, refined, def, part_of, known, in_place });
 persist_struct!(DeferredCond { span, tid, env, cx });
-persist_struct!(Deferred { ty, kind, span, what, lvl, names, owner, givens, scope, lit, site });
+persist_struct!(Deferred { ty, kind, span, what, lvl, names, owner, givens, scope, lit, site, none_test });
 persist_struct!(OpSite { op, meta, head, cx, span, result });
 persist_enum!(SiteOp { Binary(a), Neg });
 persist_enum!(OpClass { Numeric, Ordered, Concat, HasLen, Comparable, Class });

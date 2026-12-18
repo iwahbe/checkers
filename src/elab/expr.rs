@@ -288,7 +288,7 @@ impl Elab {
                 let (lt, lown) = self.check_operand(cx, l, expected);
                 let (rt, rown) = self.check_operand(cx, r, expected);
                 self.operand_types = Some((lown.unwrap_or_else(|| expected.clone()), rown.unwrap_or_else(|| expected.clone())));
-                self.finish_arith(cx, *op, lt, rt, expected.clone(), l.span.to(r.span), e.span).0
+                self.finish_arith(cx, *op, lt, rt, expected.clone(), (l, r), e.span).0
             }
             // A branch of an `if` or `match` whose type is inferred, built of
             // parts: each part is a join of its own, whose earlier branches
@@ -751,6 +751,7 @@ impl Elab {
                     let result = self.fresh_meta_val(cx);
                     let site = OpSite { op: SiteOp::Neg, meta, head: head.clone(), cx: cx.clone(), span: e.span, result: Some(result.clone()) };
                     self.deferred.push(Deferred {
+                        none_test: None,
                         givens: self.givens.clone(),
                         scope: None,
                         ty: xty,
@@ -1140,6 +1141,7 @@ impl Elab {
                 let mv = self.fresh_meta_val(cx);
                 let t = Tm::Lit(Lit::int(n));
                 self.deferred.push(Deferred {
+                    none_test: None,
                     givens: self.givens.clone(),
                     scope: None,
                     ty: mv.clone(),
@@ -1402,6 +1404,7 @@ impl Elab {
                     // string's characters, other sequences' elements.
                     let ty_tm = quote(&self.g, cx.lvl(), &aty);
                     self.deferred.push(Deferred {
+                        none_test: None,
                         givens: self.givens.clone(),
                         scope: None,
                         ty: aty,
@@ -3329,7 +3332,7 @@ impl Elab {
                     let st = self.check_operand(cx, second, &shared).0;
                     let (lt, rt) = if swap { (st, ft) } else { (ft, st) };
                     self.operand_types = None;
-                    return self.finish_arith(cx, op, lt, rt, shared, l.span.to(r.span), span);
+                    return self.finish_arith(cx, op, lt, rt, shared, (l, r), span);
                 }
                 let mark = self.mark();
                 let seen = self.seen.clone();
@@ -3358,7 +3361,7 @@ impl Elab {
                 };
                 let (lt, rt) = if swap { (st, ft) } else { (ft, st) };
                 self.operand_types = None;
-                self.finish_arith(cx, op, lt, rt, ty, l.span.to(r.span), span)
+                self.finish_arith(cx, op, lt, rt, ty, (l, r), span)
             }
             _ => {
                 // Take the operand type from the side that is not a bare number
@@ -3389,7 +3392,7 @@ impl Elab {
                         let shared = self.shared_operand_type(&rty);
                         self.unify_at(cx, &shared, &lty, l.span, "this operand");
                         self.operand_types = Some((lty.clone(), rty.clone()));
-                        return self.finish_arith(cx, op, lt, rt, shared, l.span.to(r.span), span);
+                        return self.finish_arith(cx, op, lt, rt, shared, (l, r), span);
                     }
                     Some((lt, lty))
                 } else {
@@ -3414,7 +3417,7 @@ impl Elab {
                     (lt, rt, shared, (lty, rown))
                 };
                 self.operand_types = Some(own);
-                self.finish_arith(cx, op, lt, rt, lty, l.span.to(r.span), span)
+                self.finish_arith(cx, op, lt, rt, lty, (l, r), span)
             }
         }
     }
@@ -3540,9 +3543,41 @@ impl Elab {
         }
     }
 
+    /// For `==` or `!=` with `None` written as exactly one side (its terms
+    /// `ts`, its expressions `sides`): the other side, as a diagnostic
+    /// quotes it, and whether it is one term already, needing no
+    /// parentheses as an argument (`Deferred::none_test`).
+    fn none_test(&self, cx: &Cx, ts: (&Tm, &Tm), sides: (&Expr, &Expr)) -> Option<(String, bool)> {
+        let none = self.g.well_known.none?;
+        let is_none = |t: &Tm| matches!(t.head(), Tm::Con(c) | Tm::ConApp(c, _) if *c == none);
+        let other = match (is_none(ts.0), is_none(ts.1)) {
+            (true, false) => sides.1,
+            (false, true) => sides.0,
+            _ => return None,
+        };
+        let text = self.src_marked(cx, other.span, false);
+        let atom = matches!(
+            other.kind,
+            ExprKind::Var(_)
+                | ExprKind::Con(_)
+                | ExprKind::Lit(_)
+                | ExprKind::Unit
+                | ExprKind::Tuple(_)
+                | ExprKind::List(_)
+                | ExprKind::Field(..)
+                | ExprKind::Index(..)
+                | ExprKind::OpRef(_)
+                | ExprKind::SectionL(..)
+                | ExprKind::SectionR(..)
+                | ExprKind::Template(..)
+        );
+        Some((text, atom))
+    }
+
     /// Build a built-in operator application (#528) on operands of type `lty`.
     #[allow(clippy::too_many_arguments)]
-    fn finish_arith(&mut self, cx: &Cx, op: Op, lt: Tm, rt: Tm, lty: Val, operands: Span, span: Span) -> (Tm, Val) {
+    fn finish_arith(&mut self, cx: &Cx, op: Op, lt: Tm, rt: Tm, lty: Val, sides: (&Expr, &Expr), span: Span) -> (Tm, Val) {
+        let operands = sides.0.span.to(sides.1.span);
         {
             {
                 let (prim, class, result) = match op {
@@ -3571,6 +3606,7 @@ impl Elab {
                 });
                 if let Some(kind) = class {
                     self.deferred.push(Deferred {
+                        none_test: None,
                         givens: self.givens.clone(),
                         scope: None,
                         ty: lty.clone(),
@@ -3589,7 +3625,9 @@ impl Elab {
                 }
                 // Compiled code never compares functions (#614).
                 if matches!(op, Op::EqEq | Op::Ne) && self.in_spec == 0 && self.in_proof == 0 {
+                    let none_test = self.none_test(cx, (&lt, &rt), sides);
                     self.deferred.push(Deferred {
+                        none_test,
                         givens: self.givens.clone(),
                         scope: Some(cx.clone()),
                         ty: lty.clone(),
