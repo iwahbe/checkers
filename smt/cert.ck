@@ -22,18 +22,22 @@
 # and the other at most 0, and at least either factor where the other is
 # at least 1 and that one isn't negative), an `ite`
 # term's value by its condition (`(ite p a b)` is `a` where `p` is true,
-# `b` where false), a constant's definition (a function defined without
-# parameters is its body), or a clause that
+# `b` where false), a definition's equation at closed arguments (a
+# defined function's call is its body with the arguments put in; one
+# defined without parameters is its body), or a clause that
 # unit propagation on clauses before it shows to follow (in the style of
 # LRAT: the step names the clauses, in the order propagation uses them).
 # `checks` checks every step.
 #
 # `checks_sound` is the theorem the solver rests on (#72, design 1; the
-# statement decided on #84 and #86): if `checks` accepts a refutation, the
-# goal is true in every model of the context's facts in which the terms the
-# refutation uses have values and the context's axioms, definitions and
-# array laws hold at their values. Every satisfiable context has such a
-# model, so it says something about every query it accepts: `checks`
+# statement decided on #84 and #86, its `axioms` and `definitions`
+# premises widened on #893): if `checks` accepts a refutation, the goal is
+# true in every model of the context's facts in which the terms the
+# refutation uses have values, the context's axioms and definitions hold at
+# the values of those terms' closed subterms, and the array laws at the
+# values of the terms themselves. Every
+# satisfiable context has such a model, so it says something about every
+# query it accepts: `checks`
 # accepts nothing for a context with a `forall` inside a formula
 # (`term.All`). Evaluation never decides one, so an interpretation that
 # satisfies such a context may have no `Model` whose facts hold (one where
@@ -44,17 +48,23 @@
 # `model.refutes c goal m`, and every call of a definition finishes
 # (`terminates`), the facts hold and the goal is false in
 # `model.completed c m fuel_of`. `completed_frame` shows that model meets
-# `checks_sound`'s premises at a certificate's terms, when the completion
-# can evaluate them (`model.buildable`), and so `never_both`: no query is
-# refuted by both a model and a checked certificate.
+# `checks_sound`'s premises, when the completion can evaluate a
+# certificate's terms (`model.buildable`): the definitions' equations at
+# all values, so at those of the terms' closed subterms too. And so
+# `never_both`: no query is refuted by both a model and a checked
+# certificate.
 #
 # **Later steps.** A theory's step (arithmetic, datatypes, arrays, an
 # axiom's instance) is one more `Step` constructor adding one clause, as
 # the equality steps are: `checks` checks it, its atoms are among the terms
-# it uses, and its soundness rests on premises `checks_sound` already has
-# (values of the terms used; axioms, definitions and array laws at their
-# values). So adding one changes `checks` and the proof, not the
-# statement.
+# it uses, and its soundness rests on premises of `checks_sound`. Where the
+# premises it needs are already there (values of the terms used; axioms and
+# definitions at the values of their closed subterms), adding it changes
+# `checks` and the proof, not the statement. A step that needs a premise at
+# more values widens it, as `Unfold` widened `definitions` from the terms'
+# values to their closed subterms'. The `arrays` premise asks nothing today:
+# the terms used are closed `Bool` terms, so no array is among their values;
+# a step that needs an array law will widen it the same way.
 
 module cert
 
@@ -142,6 +152,24 @@ export enum Step
     # `wrong_sel`'s answers there (`checks_sound_everywhere`: a total model
     # gives them).
     Shape x k            : x~Term, k~Nat
+    # ── Definitions ──
+    # `[(= (f a…) body[a…])]`: `f` is the `n`-th function, defined by `d`
+    # (the first definition of `n`, `term.definition`), applied to one
+    # argument for each parameter; neither `d`'s body nor an argument has a
+    # `lambda` or a `forall`; and a definition without parameters is a
+    # `define-fun` (`Plain`): a recursive one without parameters is refused,
+    # so that for a definition without parameters `Unfold` gives a clause
+    # only where `Define` does (`model.constant_body`; `Unfold` also asks a
+    # body with no `lambda` or `forall`), and the same clause where both
+    # do. `body[a…]` is
+    # `term.instance_of d.body args`. That the arguments are closed and of
+    # their parameters' sorts is `run`'s `model.booleans`. It holds where the
+    # definition's equation holds at the arguments' values. A recursive
+    # definition with parameters that has no such solution there (one that
+    # doesn't terminate, as `f x = f x + 1`) makes the script unsatisfiable
+    # in SMT-LIB, so nothing more is asked of it; Z3 5.3.3 answers `sat` to
+    # such a script all the same (`cert_checks`' `LOOP`).
+    Unfold n args        : n~Nat, args~List Term
     # ── Sequences ──
     # The length facts. Each clause is fixed by the terms the step names.
     # That its atom is well-sorted (`s` a sequence; at least two `xs`, all
@@ -435,6 +463,15 @@ export transparent fn step_clause c goal s -> r : c~Context, goal~Term, s~Step, 
         MulMixedRev x y     -> Some [yes (App (Prim Gt) [x, App (Num 0) []]), yes (App (Prim Lt) [y, App (Num 0) []]), yes (App (Prim Le) [model.mul_of x y, App (Num 0) []])]
         MulAtLeastRight x y -> Some [yes (App (Prim Lt) [x, App (Num 1) []]), yes (App (Prim Lt) [y, App (Num 0) []]), yes (App (Prim Ge) [model.mul_of x y, y])]
         MulAtLeastLeft x y  -> Some [yes (App (Prim Lt) [y, App (Num 1) []]), yes (App (Prim Lt) [x, App (Num 0) []]), yes (App (Prim Ge) [model.mul_of x y, x])]
+        Unfold n args       ->
+            match term.definition (term.defs c) n
+                Some d ->
+                    if len args == len d.params and (len args > 0 or d.kind == term.Plain) and model.lambda_free d.body
+                        and model.all_lambda_free args and term.quantifier_free d.body and term.all_quantifier_free args
+                            Some [yes (eq (App (Fun n) args) (term.instance_of d.body args))]
+                    else
+                        None
+                None   -> None
         IteThen t           ->
             match t
                 App (Prim Ite) [p, a, _] -> Some [no p, yes (eq t a)]
@@ -1088,13 +1125,136 @@ lemma shape_sound c m x k cl : c~Context, m~Model, x~Term, k~Nat, cl~List Lit,
                                                     else
                                                         auto
 
+# ── Definitions ──────────────────────────────────────────────────────────────
+# `Unfold`'s clause is true where its atom has a value and the definition's
+# equation holds at the values of the closed subterms of the terms used:
+# the call's value gives its arguments values (`model.call_args`), the
+# arguments are among those subterms, and there the equation gives the
+# instance (`model.instance_meaning`).
+
+# A term among `ts` has its closed subterms among theirs.
+lemma subterms_within ts t x : ts~List Term, t~Term, x~Term, contains ts t,
+                               contains (term.closed_subterms [t]) x
+    ensures contains (term.closed_subterms ts) x
+    proof
+        match ts
+            []        -> auto
+            u :: rest ->
+                match u
+                    App _ args ->
+                        have list.contains_append (term.closed_subterms args) (term.closed_subterms rest) x
+                        have list.contains_append (term.closed_subterms args) (term.closed_subterms []) x
+                        if u == t then auto else have subterms_within rest t x
+                    _          -> if u == t then auto else have subterms_within rest t x
+
+# Each of `ts` is among its closed subterms.
+lemma subterms_contain ts x : ts~List Term, x~Term, contains ts x
+    ensures contains (term.closed_subterms ts) x
+    proof
+        match ts
+            []        -> auto
+            u :: rest ->
+                match u
+                    App _ args ->
+                        have list.contains_append (term.closed_subterms args) (term.closed_subterms rest) x
+                        if u == x then auto else have subterms_contain rest x
+                    _          -> if u == x then auto else have subterms_contain rest x
+
+# The arguments of a call on one side of an equation among `used` are
+# among the closed subterms of `used`.
+lemma args_among used n args r : used~List Term, n~Nat, args~List Term, r~Term,
+                                 contains used (eq (App (Fun n) args) r)
+    ensures forall a : a~Term, contains args a implies contains (term.closed_subterms used) a
+    proof
+        let call_ = App (Fun n) args
+        have term.closed_subterms [call_, r] == call_ :: term.closed_subterms args ++ term.closed_subterms [r]
+        have term.closed_subterms [eq call_ r] == eq call_ r :: term.closed_subterms [call_, r] ++ term.closed_subterms []
+        have subterms_contain args a
+        have list.contains_append (term.closed_subterms args) (term.closed_subterms [r]) a
+        have list.contains_append (term.closed_subterms [call_, r]) (term.closed_subterms []) a
+        have subterms_within used (eq call_ r) a
+
+# The value of a term among `ts` is among their values.
+lemma among_contains c m ts t v : c~Context, m~Model, ts~List Term, t~Term, v~Value, contains ts t,
+                                  model.eval c m t == Ok v
+    ensures value_among c m ts v
+    proof
+        match ts
+            []        -> auto
+            u :: rest -> if u == t then auto else have among_contains c m rest t v
+
+# The values of terms among `ts` are among their values.
+lemma among_of_evals c m ts args vs : c~Context, m~Model, ts~List Term, args~List Term, vs~List Value,
+                                      inside: (forall a : a~Term, contains args a, contains ts a),
+                                      model.evals c m args == list.map (\v -> Ok v) vs
+    ensures values_among c m ts vs
+    proof
+        match (args, vs)
+            (a :: rest, v :: vr) ->
+                have inside a
+                have among_contains c m ts a v
+                have among_of_evals c m ts rest vr
+            _                    -> auto
+
+lemma unfold_sound c m n d args used : c~Context, m~Model, n~Nat, d~Def, args~List Term, used~List Term,
+                                       term.definition (term.defs c) n == Some d,
+                                       model.lambda_free d.body, model.all_lambda_free args,
+                                       term.quantifier_free d.body, term.all_quantifier_free args,
+                                       model.booleans c (atoms [yes (eq (App (Fun n) args) (term.instance_of d.body args))]),
+                                       valued c m (atoms [yes (eq (App (Fun n) args) (term.instance_of d.body args))]),
+                                       contains used (eq (App (Fun n) args) (term.instance_of d.body args)),
+                                       definitions: (forall g e vs : g~Nat, e~Def, vs~List Value,
+                                                     contains (term.defs c) (g, e),
+                                                     values_among c m (term.closed_subterms used) vs,
+                                                     model.holds_at c m (model.definition_axiom g e) vs)
+    ensures clause_holds c m [yes (eq (App (Fun n) args) (term.instance_of d.body args))]
+    proof
+        let call_ = App (Fun n) args
+        let inst = term.instance_of d.body args
+        have term.definition_listed (term.defs c) n d
+        have model.has_value_def c m (eq call_ inst)
+        have model.eq_meaning c m call_ inst
+        match model.eval c m call_
+            Ok w  ->
+                have model.call_args c m n args w
+                match model.known_values c m args
+                    Some vs ->
+                        have args_among used n args inst
+                        have among_of_evals c m (term.closed_subterms used) args vs
+                        have definitions n d vs
+                        have model.instance_meaning c m n d args vs
+            Err _ -> auto
+
+# Terms among `xs ++ ys` that are among `used`: those of `xs`, and those of
+# `ys`. `list.contains_append` at each term, stated over all of them:
+# `run_sound`'s `inside` premise and `step_sound`'s `in_used` are
+# `forall`s, proved at a call at a fresh term the proof can't name, so
+# std's lemma, which takes the term as an argument, can't be given there;
+# these give it under the `forall`.
+lemma used_front used xs ys : used~List Term, xs~List Term, ys~List Term,
+                              inside: (forall t : t~Term, contains (xs ++ ys) t, contains used t)
+    ensures forall t : t~Term, contains xs t implies contains used t
+    proof
+        have list.contains_append xs ys t
+        have inside t
+
+lemma used_back used xs ys : used~List Term, xs~List Term, ys~List Term,
+                             inside: (forall t : t~Term, contains (xs ++ ys) t, contains used t)
+    ensures forall t : t~Term, contains ys t implies contains used t
+    proof
+        have list.contains_append xs ys t
+        have inside t
+
 # The clause a right step adds is true, where the goal isn't.
-lemma step_sound c goal m db s cl : c~Context, goal~Term, m~Model, db~List (List Lit), s~Step, cl~List Lit,
-                                    step_clause c goal s == Some cl, model.booleans c (atoms cl), step_ok c db s cl,
-                                    valued c m (atoms cl), db_holds c m db, model.holds_all c m (term.facts c),
-                                    not (model.holds c m goal),
-                                    definitions: (forall n d : n~Nat, d~Def, contains (term.defs c) (n, d),
-                                                  model.holds_at c m (model.definition_axiom n d) [])
+lemma step_sound c goal m db s cl used : c~Context, goal~Term, m~Model, db~List (List Lit), s~Step, cl~List Lit,
+                                         used~List Term, step_clause c goal s == Some cl, model.booleans c (atoms cl),
+                                         step_ok c db s cl, valued c m (atoms cl), db_holds c m db,
+                                         model.holds_all c m (term.facts c), not (model.holds c m goal),
+                                         in_used: (forall t : t~Term, contains (atoms cl) t, contains used t),
+                                         definitions: (forall g e vs : g~Nat, e~Def, vs~List Value,
+                                                       contains (term.defs c) (g, e),
+                                                       values_among c m (term.closed_subterms used) vs,
+                                                       model.holds_at c m (model.definition_axiom g e) vs)
     ensures clause_holds c m cl
     proof
         match s
@@ -1139,6 +1299,12 @@ lemma step_sound c goal m db s cl : c~Context, goal~Term, m~Model, db~List (List
                             _                -> auto
                     _                                        -> auto
             Shape x k            -> have shape_sound c m x k cl
+            Unfold n args        ->
+                match term.definition (term.defs c) n
+                    Some d ->
+                        have in_used (eq (App (Fun n) args) (term.instance_of d.body args))
+                        have unfold_sound c m n d args used
+                    None   -> auto
             LenNonneg t          -> have model.len_nonneg c m t
             LenUnit x            -> have model.len_unit c m x
             LenConcat xs         -> have model.len_concat c m xs
@@ -1169,18 +1335,25 @@ lemma step_sound c goal m db s cl : c~Context, goal~Term, m~Model, db~List (List
                     _                        -> auto
             Define n             ->
                 match model.constant_body c n
-                    Some b -> have model.constant_holds c m n b
+                    Some b ->
+                        have definitions_at_none c m (term.closed_subterms used)
+                        have model.constant_holds c m n b
                     None   -> auto
 
 # Running the steps from true clauses adds only true clauses, where the goal
 # isn't true.
-lemma run_sound c goal m db steps out : c~Context, goal~Term, m~Model, db~List (List Lit), steps~List Step,
-                                        out~List (List Lit), run c goal db steps == Some out, db_holds c m db,
-                                        model.holds_all c m (term.facts c), not (model.holds c m goal),
-                                        defined: (forall t : t~Term, contains (terms_of c goal steps) t,
-                                                  model.has_value c m t),
-                                        definitions: (forall n d : n~Nat, d~Def, contains (term.defs c) (n, d),
-                                                      model.holds_at c m (model.definition_axiom n d) [])
+lemma run_sound c goal m db steps out used : c~Context, goal~Term, m~Model, db~List (List Lit), steps~List Step,
+                                             out~List (List Lit), used~List Term, run c goal db steps == Some out,
+                                             db_holds c m db, model.holds_all c m (term.facts c),
+                                             not (model.holds c m goal),
+                                             defined: (forall t : t~Term, contains (terms_of c goal steps) t,
+                                                       model.has_value c m t),
+                                             inside: (forall t : t~Term, contains (terms_of c goal steps) t,
+                                                      contains used t),
+                                             definitions: (forall g e vs : g~Nat, e~Def, vs~List Value,
+                                                           contains (term.defs c) (g, e),
+                                                           values_among c m (term.closed_subterms used) vs,
+                                                           model.holds_at c m (model.definition_axiom g e) vs)
     ensures db_holds c m out
     proof
         match steps
@@ -1190,8 +1363,10 @@ lemma run_sound c goal m db steps out : c~Context, goal~Term, m~Model, db~List (
                     Some cl ->
                         have valued_front c m (atoms cl) (terms_of c goal rest)
                         have defined_back c m (atoms cl) (terms_of c goal rest)
-                        have step_sound c goal m db s cl
-                        have run_sound c goal m (cl :: db) rest out
+                        have used_front used (atoms cl) (terms_of c goal rest)
+                        have used_back used (atoms cl) (terms_of c goal rest)
+                        have step_sound c goal m db s cl used
+                        have run_sound c goal m (cl :: db) rest out used
                     None    -> auto
 
 # ── Linear arithmetic ────────────────────────────────────────────────────────
@@ -1858,28 +2033,37 @@ export transparent fn values_among c m ts vs -> r : c~Context, m~Model, ts~List 
 # - `defined`: every term `refutation` uses has a value of its sort (a model
 #   whose functions answer wherever these terms need them);
 # - `axioms`, `definitions`: each axiom of `c`, and each definition's
-#   equation, holds at the values of the terms `refutation` uses;
+#   equation, holds at the values of the terms `term.closed_subterms`
+#   lists for the terms `refutation` uses: each of them and, recursively,
+#   each application's arguments; a binder is kept whole (nothing under a
+#   `let`, a `lambda` or a `forall`, and none of a `let`'s bound terms).
+#   They are closed because `checks` requires the terms used to be, not
+#   because `closed_subterms` picks them. So a step may use an equation at
+#   a call's arguments;
 # - `arrays`: the array laws but `lambda`'s hold, and the model answers, at
-#   those values (`model.arrays_ok_but_lambda`,
+#   the values of the terms used (`model.arrays_ok_but_lambda`,
 #   `model.arrays_total_but_lambda`).
 #
 # Why this isn't vacuous, an argument outside Checkers (as `smt.model`'s
 # header gives it): `checks` requires every term used to be a closed `Bool`
-# term of `c`, so in any SMT-LIB model of `c` each has a value; that model,
-# restricted to the finitely many values these terms need, is a `Model`
-# meeting every premise. In Checkers, `cert_checks` builds one such model
-# for an accepted refutation, and `axiom_premises_ok` shows that no axiom of
-# `c` makes `axioms` unsatisfiable at no values; `model.definitions_ok`
-# shows the same for `definitions`, every definition's equation being
-# well-sorted. Today's steps use `facts` and `defined`, and `Define` uses
-# `definitions` at no values (a definition without parameters is its body);
-# `axioms`, `arrays` and `definitions` at other values are there for the
-# theory steps to come (S6b–S6e), so that adding them doesn't change this
-# statement. The terms
-# used are closed `Bool` terms, so the values among them are truth values:
-# today no array element is among them, and `arrays` asks nothing. A step
-# that needs a law at a subterm's value puts that subterm among `terms`; one
-# that needs `lambda`'s law adds a premise for the `lambda`s it names.
+# term of `c`, so in any SMT-LIB model of `c` each has a value, and so has
+# each of its closed subterms; there every axiom and every definition's
+# equation hold at every value. That model, restricted to the finitely many
+# values these terms and their closed subterms have, with the answers each
+# axiom's and definition's body reads when evaluated there (`holds_at`
+# takes a call's value from the model, so that is one level of reads), is
+# a `Model` meeting every premise. In Checkers, `cert_checks` builds such
+# models for accepted refutations, one of them using `Unfold`;
+# `axiom_premises_ok` shows that no axiom of `c` makes `axioms`
+# unsatisfiable at no values, and `model.definitions_ok` the same for
+# `definitions`. The `Unfold` and `Define` steps use `definitions`
+# (`Define` at no values: a definition without parameters is its body).
+# No step here uses `axioms`: it is widened with `definitions` so that the
+# axiom instance step (#1414) builds on one statement change, reviewed
+# once. `arrays` asks nothing today: the terms used are closed
+# `Bool` terms, so no array is among their values. A step that needs an
+# array law will widen `arrays` as `Unfold` widened `definitions`, and a
+# step that needs `lambda`'s law adds a premise for the `lambda`s it names.
 # Definitions' equations at the values of any terms hold at no values,
 # which are among any terms' (`Define`'s premise).
 lemma definitions_at_none c m ts : c~Context, m~Model, ts~List Term,
@@ -1894,9 +2078,11 @@ export lemma checks_sound c goal refutation m : c~Context, goal~Term, refutation
                                                 defined: (forall t : t~Term, contains (terms c goal refutation) t,
                                                           model.has_value c m t),
                                                 axioms: (forall a vs : a~Axiom, vs~List Value, contains (term.axioms c) a,
-                                                         values_among c m (terms c goal refutation) vs, model.holds_at c m a vs),
+                                                         values_among c m (term.closed_subterms (terms c goal refutation)) vs,
+                                                         model.holds_at c m a vs),
                                                 definitions: (forall n d vs : n~Nat, d~Def, vs~List Value,
-                                                              contains (term.defs c) (n, d), values_among c m (terms c goal refutation) vs,
+                                                              contains (term.defs c) (n, d),
+                                                              values_among c m (term.closed_subterms (terms c goal refutation)) vs,
                                                               model.holds_at c m (model.definition_axiom n d) vs),
                                                 arrays: (forall s a b i j x : s~Sort, a~Nat, b~Nat, i~Value, j~Value, x~Value,
                                                          values_among c m (terms c goal refutation) [ArrayElem a, ArrayElem b, i, j, x],
@@ -1908,10 +2094,10 @@ export lemma checks_sound c goal refutation m : c~Context, goal~Term, refutation
             auto
         else
             have defined_back c m [goal] (terms_of c goal refutation.steps)
-            have definitions_at_none c m (terms c goal refutation)
+            have used_back (terms c goal refutation) [goal] (terms_of c goal refutation.steps)
             match run c goal [] refutation.steps
                 Some out ->
-                    have run_sound c goal m [] refutation.steps out
+                    have run_sound c goal m [] refutation.steps out (terms c goal refutation)
                     match out
                         last :: _ -> auto
                         []        -> auto
@@ -1974,10 +2160,11 @@ export lemma not_refuted c goal refutation m n : c~Context, goal~Term, refutatio
                                                  defined: (forall t : t~Term, contains (terms c goal refutation) t,
                                                            model.has_value c n t),
                                                  axioms: (forall a vs : a~Axiom, vs~List Value, contains (term.axioms c) a,
-                                                          values_among c n (terms c goal refutation) vs, model.holds_at c n a vs),
+                                                          values_among c n (term.closed_subterms (terms c goal refutation)) vs,
+                                                          model.holds_at c n a vs),
                                                  definitions: (forall d_n d vs : d_n~Nat, d~Def, vs~List Value,
                                                                contains (term.defs c) (d_n, d),
-                                                               values_among c n (terms c goal refutation) vs,
+                                                               values_among c n (term.closed_subterms (terms c goal refutation)) vs,
                                                                model.holds_at c n (model.definition_axiom d_n d) vs),
                                                  arrays: (forall s a b i j x : s~Sort, a~Nat, b~Nat, i~Value, j~Value, x~Value,
                                                           values_among c n (terms c goal refutation) [ArrayElem a, ArrayElem b, i, j, x],
@@ -2096,7 +2283,8 @@ lemma arrays_but_lambda c m : c~Context, m~Model,
 # ── The `Invalid` theorem ────────────────────────────────────────────────────
 # A refuted query's completed model (`model.completed`) is a model of its
 # facts in which its goal is false (`invalid_sound`), and it meets
-# `checks_sound`'s premises at a certificate's terms (`completed_frame`).
+# `checks_sound`'s premises (`completed_frame`: the definitions' equations
+# at all values, so at the closed subterms' that `definitions` asks).
 # So no query is both refuted and refuted by a checked certificate
 # (`never_both`).
 

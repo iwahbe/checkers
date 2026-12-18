@@ -119,10 +119,11 @@
 # - `checks_sound`, in two statements. The first asks the premises (the
 #   facts; the axioms and definitions' equations, `holds_at`; `arrays_ok`
 #   with `arrays_total` but `lambda`'s; every function of the model total)
-#   only at the values of the finite set of terms the certificate uses:
-#   every satisfiable context has such a model, so it is never vacuous for
-#   a context `cert.checks` accepts, none of which has a `forall` inside a
-#   formula (`term.All`, which no model gives a value). The
+#   only at the values of the finite set of terms the certificate uses, the
+#   axioms and definitions' equations at the values of those terms' closed
+#   subterms (#893): every satisfiable context has such a model, so it is
+#   never vacuous for a context `cert.checks` accepts, none of which has a
+#   `forall` inside a formula (`term.All`, which no model gives a value). The
 #   second, a corollary in one step, asks them at all values. Either way the
 #   conclusion is that the goal `holds`.
 # - Monotonicity: a definite answer in a model is the answer in every model
@@ -241,13 +242,15 @@
 #
 # **At the certificate's terms** (the first statement of `checks_sound`),
 # that is all: restrict 𝔄 to the values of the finitely many terms the
-# certificate uses, with the reads the premises ask there (`differ`'s
-# index, `select` at it). That is finitely many elements, numbered
-# `Element n` or `ArrayElem k`, and finitely many answers: a finite table,
-# which is a `Model` value. It meets the premises there because 𝔄 meets
-# them everywhere, and the goal, whose subterms are among those terms, has
-# 𝔄's value because evaluation is compositional. Neither countability nor
-# computability enters.
+# certificate uses and their closed subterms, with the reads the premises
+# ask there (`differ`'s index, `select` at it, and what each axiom's and
+# definition's body reads when `holds_at` evaluates it at those values,
+# taking each call's value from the model). That is finitely many
+# elements, numbered `Element n` or `ArrayElem k`, and finitely many
+# answers: a finite table, which is a `Model` value. It meets the premises
+# there because 𝔄 meets them everywhere, and the goal, whose subterms are
+# among those terms, has 𝔄's value because evaluation is compositional.
+# Neither countability nor computability enters.
 #
 # **At all values** (the corollary), 𝔄 may be uncountable, and a `Model`'s
 # domains are countable. Downward Löwenheim–Skolem gives a countable
@@ -1442,24 +1445,10 @@ fn apply low mode c m env senv t h args -> r : low~Lower, mode~Mode, c~Context, 
                 _          -> Err IllSorted
         Fun f      -> call low mode c m senv t f (values low mode c m env senv args)
 
-# The definition of the `f`-th function, if it has one:
-# `std.collection.list.lookup`, written out (to be replaced, #1412).
-fn definition ds f -> r : ds~List (Nat, Def), f~Nat, r~Option Def
-    match ds
-        []             -> None
-        (g, d) :: rest -> if g == f then Some d else definition rest f
-
-lemma definition_listed ds f d : ds~List (Nat, Def), f~Nat, d~Def, definition ds f == Some d
-    ensures contains ds (f, d)
-    proof
-        match ds
-            []             -> auto
-            (g, e) :: rest -> if g == f then auto else have definition_listed rest f d
-
 # The `f`-th function at arguments `rs`.
 fn call low mode c m senv t f rs -> r : low~Lower, mode~Mode, c~Context, m~Model, senv~List Sort, t~Term, f~Nat,
                                         rs~List (Result Unknown Value), r~Result Unknown Value
-    match (mode, definition (term.defs c) f)
+    match (mode, term.definition (term.defs c) f)
         (Unfolding, Some d) ->
             if unfolds d then low.value (list.reverse rs) (term.binder_env d.params) d.body else Err NotTerminating
         _                   ->
@@ -1728,7 +1717,7 @@ export fn definition_axiom n d -> a : n~Nat, d~Def, a~Axiom
 # the function is. (A recursive one without parameters may have no
 # solution, `f = f + 1`; Z3 5.3.3 answers `sat` to it, so it is left out.)
 export fn constant_body c n -> r : c~Context, n~Nat, r~Option Term
-    match definition (term.defs c) n
+    match term.definition (term.defs c) n
         Some d ->
             match d.kind
                 Plain     -> if d.params == [] then Some d.body else None
@@ -1745,9 +1734,9 @@ export lemma constant_holds c m n b : c~Context, m~Model, n~Nat, b~Term, constan
                                                     holds_at c m (definition_axiom g d) [])
     ensures holds c m (App (Prim Eq) [App (Fun n) [], b])
     proof
-        match definition (term.defs c) n
+        match term.definition (term.defs c) n
             Some d ->
-                have definition_listed (term.defs c) n d
+                have term.definition_listed (term.defs c) n d
                 have definitions n d
                 have term.binder_env_def d.params
                 have params_from 0 == []
@@ -1798,7 +1787,7 @@ export fn lambda_free t -> r : t~Term, r~Bool
         Lam _ _ _      -> False
         All _ body _   -> lambda_free body
 
-fn all_lambda_free ts -> r : ts~List Term, r~Bool
+export fn all_lambda_free ts -> r : ts~List Term, r~Bool
     match ts
         []        -> True
         t :: rest -> lambda_free t and all_lambda_free rest
@@ -4711,7 +4700,7 @@ lemma apply_mono lm ln mode c m n e1 e2 senv t h args : lm~Lower, ln~Lower, mode
                 let r1 = values lm mode c m e1 senv args
                 let r2 = values ln mode c n e2 senv args
                 have known_mono r1 r2
-                match (mode, definition (term.defs c) f, all_known r1, sort_here c senv t)
+                match (mode, term.definition (term.defs c) f, all_known r1, sort_here c senv t)
                     (Unfolding, Some d, _, _) ->
                         if unfolds d
                             have reverse_mono r1 r2 [] []
@@ -5535,9 +5524,9 @@ lemma apply_sorted low mode c m env senv t h args s found : low~Lower, mode~Mode
                     _                                                       -> auto
             Fun f         ->
                 have term.apply_fun sig f found
-                match (mode, definition (term.defs c) f)
+                match (mode, term.definition (term.defs c) f)
                     (Unfolding, Some d) ->
-                        have definition_listed (term.defs c) f d
+                        have term.definition_listed (term.defs c) f d
                         have term.def_of_context c f d
                         have term.def_ok_def c f d
                         have term.def_fun_params d
@@ -7652,7 +7641,7 @@ fn sorted_or c n s got -> r : c~Context, n~Model, s~Sort, got~Option Value, r~Op
 # Whether the `f`-th function is one of `c`'s and no definition of it:
 # `term.defs c` has no entry for it, as the evaluator looks (`call`).
 fn declared c f -> r : c~Context, f~Nat, r~Bool
-    f < len (term.signature c).funs and definition (term.defs c) f == None
+    f < len (term.signature c).funs and term.definition (term.defs c) f == None
 
 fn base_fun c n f vs -> r : c~Context, n~Model, f~Nat, vs~List Value, r~Option Value
     let sig = term.signature c
@@ -7754,7 +7743,7 @@ lemma base_same c m : c~Context, m~Model
 # of those sorts. That a call of `f` evaluated at fuel `k + 1` gives this
 # value at level `k` is step (4)'s to state.
 export fn unfolded c m f vs k -> r : c~Context, m~Model, f~Nat, vs~List Value, k~Nat, r~Result Unknown Value
-    match definition (term.defs c) f
+    match term.definition (term.defs c) f
         Some d ->
             let n = completed_base c m
             if not (values_of_sorts c n (term.var_sorts d.params) vs)
@@ -7784,7 +7773,7 @@ export lemma unfolds_within_more c m f vs k l : c~Context, m~Model, f~Nat, vs~Li
     ensures unfolds_within c m f vs l and unfolded c m f vs l == unfolded c m f vs k
     proof
         let n = completed_base c m
-        match definition (term.defs c) f
+        match term.definition (term.defs c) f
             Some d ->
                 let env = list.reverse (list.map (\v -> Ok v) vs)
                 have envs_refine_self env
@@ -7797,6 +7786,561 @@ export lemma unfolds_within_more c m f vs k l : c~Context, m~Model, f~Nat, vs~Li
                     Ok v  -> have refines_ok (value lk Unfolding c n env senv d.body) (value ll Unfolding c n env senv d.body) v
                     Err _ -> auto
             None   -> auto
+
+# ── Instances of definitions ─────────────────────────────────────────────────
+# What `smt.cert`'s `Unfold` step rests on (#893): a definition's
+# body with closed arguments put in (`term.instance_of`) has, at the top,
+# the value the body has where its parameters have the arguments' values;
+# so where the definition's equation holds at those values, a call equals
+# its instance. Neither the body nor an argument has a `lambda`: a
+# `lambda`'s value is the model's array for its syntax and environment,
+# which putting arguments in changes (#895). Nor a `forall`, which has no
+# value (`Quantified`).
+#
+# Several lemmas below take the values' results as a list `rs` with
+# `rs == list.map (\v -> Ok v) vs` rather than writing the `map` in their
+# statement. There, nothing fixes the lambda's error type: such a lemma
+# proves, but the fact `have` gives is about a `map` at another type than
+# the `Result Unknown Value` its uses have, so it proves nothing there
+# (#1505). `rs`'s type fixes it.
+
+# One head applied in two environments to arguments with the same values
+# and sorts, as one term or another of the same sort, gives the same value:
+# `apply_cong` with the environments apart.
+lemma conj_cong2 low mode c m e1 s1 e2 s2 xs ys : low~Lower, mode~Mode, c~Context, m~Model, e1~List (Result Unknown Value),
+                                                  s1~List Sort, e2~List (Result Unknown Value), s2~List Sort, xs~List Term,
+                                                  ys~List Term, values low mode c m e1 s1 xs == values low mode c m e2 s2 ys
+    ensures conj low mode c m e1 s1 xs == conj low mode c m e2 s2 ys
+    proof
+        match (xs, ys)
+            (_ :: xr, _ :: yr) -> have conj_cong2 low mode c m e1 s1 e2 s2 xr yr
+            _                  -> auto
+
+lemma disj_cong2 low mode c m e1 s1 e2 s2 xs ys : low~Lower, mode~Mode, c~Context, m~Model, e1~List (Result Unknown Value),
+                                                  s1~List Sort, e2~List (Result Unknown Value), s2~List Sort, xs~List Term,
+                                                  ys~List Term, values low mode c m e1 s1 xs == values low mode c m e2 s2 ys
+    ensures disj low mode c m e1 s1 xs == disj low mode c m e2 s2 ys
+    proof
+        match (xs, ys)
+            (_ :: xr, _ :: yr) -> have disj_cong2 low mode c m e1 s1 e2 s2 xr yr
+            _                  -> auto
+
+lemma adds_cong2 low mode c m e1 s1 e2 s2 xs ys : low~Lower, mode~Mode, c~Context, m~Model, e1~List (Result Unknown Value),
+                                                  s1~List Sort, e2~List (Result Unknown Value), s2~List Sort, xs~List Term,
+                                                  ys~List Term, values low mode c m e1 s1 xs == values low mode c m e2 s2 ys
+    ensures adds low mode c m e1 s1 xs == adds low mode c m e2 s2 ys
+    proof
+        match (xs, ys)
+            (_ :: xr, _ :: yr) -> have adds_cong2 low mode c m e1 s1 e2 s2 xr yr
+            _                  -> auto
+
+lemma prim_cong2 low mode c m e1 s1 e2 s2 t1 t2 op xs ys ss : low~Lower, mode~Mode, c~Context, m~Model,
+                                                              e1~List (Result Unknown Value), s1~List Sort,
+                                                              e2~List (Result Unknown Value), s2~List Sort, t1~Term, t2~Term,
+                                                              op~Op, xs~List Term, ys~List Term, ss~List Sort,
+                                                              values low mode c m e1 s1 xs == values low mode c m e2 s2 ys,
+                                                              term.sorts_of (term.signature c) s1 xs == Ok ss,
+                                                              term.sorts_of (term.signature c) s2 ys == Ok ss,
+                                                              sort_here c s1 t1 == sort_here c s2 t2
+    ensures prim low mode c m e1 s1 t1 op xs == prim low mode c m e2 s2 t2 op ys
+    proof
+        let sig = term.signature c
+        have adds_cong2 low mode c m e1 s1 e2 s2 xs ys
+        match op
+            And -> have conj_cong2 low mode c m e1 s1 e2 s2 xs ys
+            Or  -> have disj_cong2 low mode c m e1 s1 e2 s2 xs ys
+            _   ->
+                match (xs, ys)
+                    ([_], [_])                   -> auto
+                    ([a1, a2], [b1, b2])         ->
+                        have term.sorts_of_cons sig s1 a1 [a2]
+                        have term.sorts_of_cons sig s2 b1 [b2]
+                    ([a1, a2, a3], [b1, b2, b3]) ->
+                        have term.sorts_of_cons sig s1 a1 [a2, a3]
+                        have term.sorts_of_cons sig s2 b1 [b2, b3]
+                    _                            -> auto
+
+lemma apply_cong2 low mode c m e1 s1 e2 s2 t1 t2 h xs ys ss : low~Lower, mode~Mode, c~Context, m~Model,
+                                                              e1~List (Result Unknown Value), s1~List Sort,
+                                                              e2~List (Result Unknown Value), s2~List Sort, t1~Term, t2~Term,
+                                                              h~Head, xs~List Term, ys~List Term, ss~List Sort,
+                                                              values low mode c m e1 s1 xs == values low mode c m e2 s2 ys,
+                                                              term.sorts_of (term.signature c) s1 xs == Ok ss,
+                                                              term.sorts_of (term.signature c) s2 ys == Ok ss,
+                                                              sort_here c s1 t1 == sort_here c s2 t2
+    ensures apply low mode c m e1 s1 t1 h xs == apply low mode c m e2 s2 t2 h ys
+    proof
+        match h
+            Prim op   -> have prim_cong2 low mode c m e1 s1 e2 s2 t1 t2 op xs ys ss
+            Sel _ _ _ ->
+                match (xs, ys)
+                    ([a], [b]) ->
+                        have term.sorts_of_cons (term.signature c) s1 a []
+                        have term.sorts_of_cons (term.signature c) s2 b []
+                    _          -> auto
+            _         -> auto
+
+# How many results `bound` gives: one for each binding.
+lemma bound_length low mode c m env senv bs : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
+                                              senv~List Sort, bs~List (Name, Term)
+    ensures len (bound low mode c m env senv bs) == len bs
+    proof
+        match bs
+            []        -> auto
+            _ :: rest -> have bound_length low mode c m env senv rest
+
+# A `lambda`-free term of sort `st` in `s1` has the same value with more
+# variables bound outside (`e2`, `s2`): it uses only `e1`'s.
+lemma value_weaken low mode c m e1 s1 e2 s2 t st : low~Lower, mode~Mode, c~Context, m~Model, e1~List (Result Unknown Value),
+                                                   s1~List Sort, e2~List (Result Unknown Value), s2~List Sort, t~Term,
+                                                   st~Sort, len e1 == len s1, lambda_free t, term.quantifier_free t,
+                                                   term.sort_of (term.signature c) s1 t == Ok st
+    ensures value low mode c m (e1 ++ e2) (s1 ++ s2) t == value low mode c m e1 s1 t
+    proof
+        decreasing (term.measure t, 0)
+        let sig = term.signature c
+        match t
+            Var i          ->
+                have term.sort_of_var sig s1 i
+                have list.head_drop i s1
+                have list.drop_append_within i e1 e2
+            App h args     ->
+                have app_value low mode c m (e1 ++ e2) (s1 ++ s2) h args
+                have app_value low mode c m e1 s1 h args
+                have term.sort_of_app sig s1 h args
+                have term.sort_weaken sig s1 s2 t st
+                match term.sorts_of sig s1 args
+                    Ok ss ->
+                        have term.sorts_weaken sig s1 s2 args ss
+                        have values_weaken low mode c m e1 s1 e2 s2 args ss
+                        have apply_cong2 low mode c m (e1 ++ e2) (s1 ++ s2) e1 s1 t t h args args ss
+            Let binds body ->
+                have let_value low mode c m (e1 ++ e2) (s1 ++ s2) binds body
+                have let_value low mode c m e1 s1 binds body
+                have term.sort_of_let sig s1 binds body
+                have term.bind_terms_measure binds
+                have term.binds_quantifier_free_terms binds
+                match term.sorts_of sig s1 (term.bind_terms binds)
+                    Ok ss ->
+                        let bs1 = bound low mode c m e1 s1 binds
+                        have term.sorts_weaken sig s1 s2 (term.bind_terms binds) ss
+                        have bound_weaken low mode c m e1 s1 e2 s2 binds ss
+                        have bound_length low mode c m e1 s1 binds
+                        have term.sorts_length sig s1 (term.bind_terms binds) ss
+                        have term.bind_terms_length binds
+                        have list.len_append (list.reverse bs1) e1
+                        have list.len_append (list.reverse ss) s1
+                        have list.append_assoc (list.reverse bs1) e1 e2
+                        have list.append_assoc (list.reverse ss) s1 s2
+                        have value_weaken low mode c m (list.reverse bs1 ++ e1) (list.reverse ss ++ s1) e2 s2 body st
+            All _ _ _      -> auto
+
+lemma values_weaken low mode c m e1 s1 e2 s2 ts ss : low~Lower, mode~Mode, c~Context, m~Model, e1~List (Result Unknown Value),
+                                                     s1~List Sort, e2~List (Result Unknown Value), s2~List Sort, ts~List Term,
+                                                     ss~List Sort, len e1 == len s1, all_lambda_free ts, term.all_quantifier_free ts,
+                                                     term.sorts_of (term.signature c) s1 ts == Ok ss
+    ensures values low mode c m (e1 ++ e2) (s1 ++ s2) ts == values low mode c m e1 s1 ts
+    proof
+        decreasing (term.measures ts, 1)
+        match ts
+            []        -> auto
+            t :: rest ->
+                have term.sorts_of_cons (term.signature c) s1 t rest
+                match (term.sort_of (term.signature c) s1 t, term.sorts_of (term.signature c) s1 rest)
+                    (Ok s, Ok sr) ->
+                        have value_weaken low mode c m e1 s1 e2 s2 t s
+                        have values_weaken low mode c m e1 s1 e2 s2 rest sr
+
+lemma bound_weaken low mode c m e1 s1 e2 s2 bs ss : low~Lower, mode~Mode, c~Context, m~Model, e1~List (Result Unknown Value),
+                                                    s1~List Sort, e2~List (Result Unknown Value), s2~List Sort,
+                                                    bs~List (Name, Term), ss~List Sort, len e1 == len s1,
+                                                    binds_lambda_free bs, term.binds_quantifier_free bs,
+                                                    term.sorts_of (term.signature c) s1 (term.bind_terms bs) == Ok ss
+    ensures bound low mode c m (e1 ++ e2) (s1 ++ s2) bs == bound low mode c m e1 s1 bs
+    proof
+        decreasing (term.binds_measure bs, 1)
+        match bs
+            []             -> auto
+            (_, t) :: rest ->
+                have term.sorts_of_cons (term.signature c) s1 t (term.bind_terms rest)
+                match (term.sort_of (term.signature c) s1 t, term.sorts_of (term.signature c) s1 (term.bind_terms rest))
+                    (Ok s, Ok sr) ->
+                        have value_weaken low mode c m e1 s1 e2 s2 t s
+                        have bound_weaken low mode c m e1 s1 e2 s2 rest sr
+
+# `list.len_map` at `rs`, for `params_values`: `have list.len_map
+# (\v -> Ok v) rest` there leaves the lambda's error type free, and so
+# speaks of another `map` (#1505, as above).
+lemma oks_length rs vs : rs~List (Result Unknown Value), vs~List Value, rs == list.map (\v -> Ok v) vs
+    ensures len rs == len vs
+    proof
+        match (rs, vs)
+            (_ :: rr, _ :: vr) -> have oks_length rr vr
+            _                  -> auto
+
+# As many values as terms.
+lemma values_length low mode c m env senv ts : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
+                                               senv~List Sort, ts~List Term
+    ensures len (values low mode c m env senv ts) == len ts
+    proof
+        match ts
+            []        -> auto
+            _ :: rest -> have values_length low mode c m env senv rest
+
+# The `k`-th value is the value of the `k`-th term.
+lemma values_nth low mode c m env senv ts k : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
+                                              senv~List Sort, ts~List Term, k~Nat
+    ensures match term.element k ts
+        Some t -> term.element k (values low mode c m env senv ts) == Some (value low mode c m env senv t)
+        None   -> term.element k (values low mode c m env senv ts) == None
+    proof
+        match ts
+            []        -> auto
+            _ :: rest -> if k == 0 then auto else have values_nth low mode c m env senv rest (k - 1)
+
+# Putting closed `lambda`-free arguments `rargs` (of sorts `ps`, values
+# `vs`) in for the variables past `e` gives the value the term has where
+# those variables have the arguments' values.
+lemma value_instance low mode c m e s ps rargs vs t st : low~Lower, mode~Mode, c~Context, m~Model,
+                                                         e~List (Result Unknown Value), s~List Sort, ps~List Sort,
+                                                         rargs~List Term, vs~List Value, t~Term, st~Sort,
+                                                         len e == len s,
+                                                         term.sorts_of (term.signature c) [] rargs == Ok ps,
+                                                         values low mode c m [] [] rargs == list.map (\v -> Ok v) vs, all_lambda_free rargs,
+                                                         term.all_quantifier_free rargs, lambda_free t, term.quantifier_free t,
+                                                         term.sort_of (term.signature c) (s ++ ps) t == Ok st
+    ensures value low mode c m (e ++ list.map (\v -> Ok v) vs) (s ++ ps) t == value low mode c m e s (term.instance_at (len e) rargs t)
+    proof
+        decreasing (term.measure t, 0)
+        let sig = term.signature c
+        have term.sorts_length sig [] rargs ps
+        match t
+            Var i          ->
+                have term.sort_of_var sig (s ++ ps) i
+                have list.len_append s ps
+                have list.len_append e (list.map (\v -> Ok v) vs)
+                have list.len_map (\v -> Ok v) vs
+                have values_length low mode c m [] [] rargs
+                if i < len e
+                    have list.head_drop i e
+                    have list.drop_append_within i e (list.map (\v -> Ok v) vs)
+                else
+                    let k = i - len e
+                    have list.drop_append_past i e (list.map (\v -> Ok v) vs)
+                    have list.drop_append_past i s ps
+                    have term.sorts_nth sig [] rargs ps k
+                    have values_nth low mode c m [] [] rargs k
+                    match term.element k rargs
+                        Some a ->
+                            have all_lambda_free_nth rargs k a
+                            match term.element k ps
+                                Some sa ->
+                                    have term.quantifier_free_element rargs k a
+                                    have value_weaken low mode c m [] [] e s a sa
+            App h args     ->
+                let iargs = term.instances_at (len e) rargs args
+                have app_value low mode c m (e ++ list.map (\v -> Ok v) vs) (s ++ ps) h args
+                have app_value low mode c m e s h iargs
+                have term.sort_of_app sig (s ++ ps) h args
+                have term.instance_at_sort sig s ps rargs t st
+                match term.sorts_of sig (s ++ ps) args
+                    Ok ss ->
+                        have term.instances_at_sorts sig s ps rargs args ss
+                        have values_instance low mode c m e s ps rargs vs args ss
+                        have apply_cong2 low mode c m (e ++ list.map (\v -> Ok v) vs) (s ++ ps) e s t (term.instance_at (len e) rargs t) h args iargs ss
+            Let binds body ->
+                let ibinds = term.binds_at (len e) rargs binds
+                have let_value low mode c m (e ++ list.map (\v -> Ok v) vs) (s ++ ps) binds body
+                have let_value low mode c m e s ibinds (term.instance_at (len e + len binds) rargs body)
+                have term.sort_of_let sig (s ++ ps) binds body
+                have term.bind_terms_measure binds
+                have term.bind_terms_at (len e) rargs binds
+                have term.binds_at_length (len e) rargs binds
+                have term.binds_quantifier_free_terms binds
+                match term.sorts_of sig (s ++ ps) (term.bind_terms binds)
+                    Ok ss ->
+                        let bs = bound low mode c m e s ibinds
+                        have term.instances_at_sorts sig s ps rargs (term.bind_terms binds) ss
+                        have bound_instance low mode c m e s ps rargs vs binds ss
+                        have bound_length low mode c m e s ibinds
+                        have term.sorts_length sig (s ++ ps) (term.bind_terms binds) ss
+                        have term.bind_terms_length binds
+                        have list.len_append (list.reverse bs) e
+                        have list.len_append (list.reverse ss) s
+                        have list.append_assoc (list.reverse bs) e (list.map (\v -> Ok v) vs)
+                        have list.append_assoc (list.reverse ss) s ps
+                        have value_instance low mode c m (list.reverse bs ++ e) (list.reverse ss ++ s) ps rargs vs body st
+            All _ _ _      -> auto
+
+lemma values_instance low mode c m e s ps rargs vs ts ss : low~Lower, mode~Mode, c~Context, m~Model,
+                                                           e~List (Result Unknown Value), s~List Sort, ps~List Sort,
+                                                           rargs~List Term, vs~List Value, ts~List Term, ss~List Sort,
+                                                           len e == len s,
+                                                           term.sorts_of (term.signature c) [] rargs == Ok ps,
+                                                           values low mode c m [] [] rargs == list.map (\v -> Ok v) vs, all_lambda_free rargs,
+                                                           term.all_quantifier_free rargs, all_lambda_free ts, term.all_quantifier_free ts,
+                                                           term.sorts_of (term.signature c) (s ++ ps) ts == Ok ss
+    ensures values low mode c m (e ++ list.map (\v -> Ok v) vs) (s ++ ps) ts
+        == values low mode c m e s (term.instances_at (len e) rargs ts)
+    proof
+        decreasing (term.measures ts, 1)
+        match ts
+            []        -> auto
+            t :: rest ->
+                have term.sorts_of_cons (term.signature c) (s ++ ps) t rest
+                match (term.sort_of (term.signature c) (s ++ ps) t, term.sorts_of (term.signature c) (s ++ ps) rest)
+                    (Ok st, Ok sr) ->
+                        have value_instance low mode c m e s ps rargs vs t st
+                        have values_instance low mode c m e s ps rargs vs rest sr
+
+lemma bound_instance low mode c m e s ps rargs vs bs ss : low~Lower, mode~Mode, c~Context, m~Model,
+                                                          e~List (Result Unknown Value), s~List Sort, ps~List Sort,
+                                                          rargs~List Term, vs~List Value, bs~List (Name, Term),
+                                                          ss~List Sort, len e == len s,
+                                                          term.sorts_of (term.signature c) [] rargs == Ok ps,
+                                                          values low mode c m [] [] rargs == list.map (\v -> Ok v) vs, all_lambda_free rargs,
+                                                          term.all_quantifier_free rargs, binds_lambda_free bs, term.binds_quantifier_free bs,
+                                                          term.sorts_of (term.signature c) (s ++ ps) (term.bind_terms bs) == Ok ss
+    ensures bound low mode c m (e ++ list.map (\v -> Ok v) vs) (s ++ ps) bs == bound low mode c m e s (term.binds_at (len e) rargs bs)
+    proof
+        decreasing (term.binds_measure bs, 1)
+        match bs
+            []             -> auto
+            (_, t) :: rest ->
+                have term.sorts_of_cons (term.signature c) (s ++ ps) t (term.bind_terms rest)
+                match (term.sort_of (term.signature c) (s ++ ps) t, term.sorts_of (term.signature c) (s ++ ps) (term.bind_terms rest))
+                    (Ok st, Ok sr) ->
+                        have value_instance low mode c m e s ps rargs vs t st
+                        have bound_instance low mode c m e s ps rargs vs rest sr
+
+lemma all_lambda_free_nth ts k t : ts~List Term, k~Nat, t~Term, all_lambda_free ts, term.element k ts == Some t
+    ensures lambda_free t
+    proof
+        match ts
+            []        -> auto
+            _ :: rest -> if k == 0 then auto else have all_lambda_free_nth rest (k - 1) t
+
+# `map` over an append: `std.collection.list` has no such lemma (#1504);
+# `rs` for the `map` (#1505, as above).
+lemma oks_append rs xs ys : rs~List (Result Unknown Value), xs~List Value, ys~List Value,
+                            rs == list.map (\v -> Ok v) (xs ++ ys)
+    ensures rs == list.map (\v -> Ok v) xs ++ list.map (\v -> Ok v) ys
+    proof
+        match (xs, rs)
+            (_ :: rest, _ :: rr) -> have oks_append rr rest ys
+            _                    -> auto
+
+# `map` over a reversal: `std.collection.list` has no such lemma (#1504);
+# `rs` for the `map` (#1505, as above).
+lemma oks_map_reversed rs vs : rs~List (Result Unknown Value), vs~List Value, rs == list.map (\v -> Ok v) vs
+    ensures list.map (\v -> Ok v) (list.reverse vs) == list.reverse rs
+    proof
+        match (rs, vs)
+            (r :: rr, v :: rest) ->
+                have oks_map_reversed rr rest
+                have list.reverse_cons_append rest v []
+                have list.reverse_cons_append rr r []
+                have list.append_nil (list.reverse (v :: rest))
+                have list.append_nil (list.reverse (r :: rr))
+                have oks_append (list.map (\v -> Ok v) (list.reverse rest ++ [v])) (list.reverse rest) [v]
+            _                    -> auto
+
+lemma values_append low mode c m env senv xs ys : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
+                                                  senv~List Sort, xs~List Term, ys~List Term
+    ensures values low mode c m env senv (xs ++ ys) == values low mode c m env senv xs ++ values low mode c m env senv ys
+    proof
+        match xs
+            []        -> auto
+            _ :: rest -> have values_append low mode c m env senv rest ys
+
+lemma values_reverse low mode c m env senv ts : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
+                                                senv~List Sort, ts~List Term
+    ensures values low mode c m env senv (list.reverse ts) == list.reverse (values low mode c m env senv ts)
+    proof
+        match ts
+            []        -> auto
+            t :: rest ->
+                let rs = values low mode c m env senv rest
+                let r = value low mode c m env senv t
+                have values_reverse low mode c m env senv rest
+                have list.reverse_cons_append rest t []
+                have list.reverse_cons_append rs r []
+                have list.append_nil (list.reverse (t :: rest))
+                have list.append_nil (list.reverse (r :: rs))
+                have values_append low mode c m env senv (list.reverse rest) [t]
+
+lemma all_lambda_free_append xs ys : xs~List Term, ys~List Term, all_lambda_free xs, all_lambda_free ys
+    ensures all_lambda_free (xs ++ ys)
+    proof
+        match xs
+            []        -> auto
+            _ :: rest -> have all_lambda_free_append rest ys
+
+lemma all_lambda_free_reverse ts : ts~List Term, all_lambda_free ts
+    ensures all_lambda_free (list.reverse ts)
+    proof
+        match ts
+            []        -> auto
+            t :: rest ->
+                have all_lambda_free_reverse rest
+                have list.reverse_cons_append rest t []
+                have list.append_nil (list.reverse (t :: rest))
+                have all_lambda_free_append (list.reverse rest) [t]
+
+lemma all_known_of_oks vs : vs~List Value
+    ensures all_known (list.map (\v -> Ok v) vs) == Ok vs
+    proof
+        match vs
+            []        -> auto
+            _ :: rest -> have all_known_of_oks rest
+
+# The parameters of a binder list, `Var (k - 1)` … `Var 0`, have the
+# values bound to them, in order (`rs` for the `map`: #1505, as above).
+lemma params_values low mode c m rs vs e senv : low~Lower, mode~Mode, c~Context, m~Model, rs~List (Result Unknown Value),
+                                                vs~List Value, e~List (Result Unknown Value), senv~List Sort,
+                                                rs == list.map (\v -> Ok v) vs
+    ensures values low mode c m (list.reverse rs ++ e) senv (params_from (len vs)) == rs
+    proof
+        match (rs, vs)
+            (r :: rr, _ :: rest) ->
+                have list.reverse_cons_append rr r e
+                have oks_length rr rest
+                have list.drop_append (list.reverse rr) (r :: e)
+                have params_values low mode c m rr rest (r :: e) senv
+            _                    -> auto
+
+# Closed terms' values, where they are `vs`, are of their sorts.
+lemma evals_of_sorts c m ts ss vs : c~Context, m~Model, ts~List Term, ss~List Sort, vs~List Value,
+                                    term.sorts_of (term.signature c) [] ts == Ok ss, evals c m ts == list.map (\v -> Ok v) vs
+    ensures fields_of_sort c m ss vs
+    proof
+        match (ts, vs)
+            (t :: rest, v :: vr) ->
+                have term.sorts_of_cons (term.signature c) [] t rest
+                match (term.sort_of (term.signature c) [] t, term.sorts_of (term.signature c) [] rest)
+                    (Ok s, Ok sr) ->
+                        have eval_of_sort c m t s v
+                        have evals_of_sorts c m rest sr vr
+            ([], _)              -> have term.sorts_of_nil (term.signature c) []
+            _                    -> auto
+
+# Unfolding: a call of a defined function at closed arguments, where the
+# definition's equation holds at their values, equals its body with the
+# arguments put in. Neither has a `lambda`: a `lambda`'s value is the
+# model's array for its syntax and environment, which putting arguments in
+# changes. Nor a `forall`, which a context `cert.checks` accepts never has.
+export lemma instance_meaning c m n d args vs : c~Context, m~Model, n~Nat, d~Def, args~List Term, vs~List Value,
+                                                contains (term.defs c) (n, d),
+                                                lambda_free d.body, all_lambda_free args,
+                                                term.quantifier_free d.body, term.all_quantifier_free args,
+                                                evals c m args == list.map (\v -> Ok v) vs,
+                                                boolean c (App (Prim Eq) [App (Fun n) args, term.instance_of d.body args]),
+                                                holds_at c m (definition_axiom n d) vs
+    ensures holds c m (App (Prim Eq) [App (Fun n) args, term.instance_of d.body args])
+    proof
+        let sig = term.signature c
+        let low = level AsGiven c m m.fuel
+        let ss = term.var_sorts d.params
+        let benv = term.binder_env d.params
+        let ps = params_from (len d.params)
+        let lhs = App (Fun n) ps
+        let call_ = App (Fun n) args
+        let inst = term.instance_of d.body args
+        let env = list.reverse (list.map (\v -> Ok v) vs)
+        # The sorts: the arguments' are the parameters', both calls'
+        # `d.result`, and the body's and the instance's too.
+        have term.def_of_context c n d
+        have term.def_ok_def c n d
+        have term.def_fun_params d
+        have term.binder_env_def d.params
+        have term.var_sorts_length d.params
+        have term.check_term_def sig benv d.body d.result
+        have term.sort_of_app sig [] (Prim Eq) [call_, inst]
+        have term.sorts_of_cons sig [] call_ [inst]
+        have term.sort_of_app sig [] (Fun n) args
+        match term.sorts_of sig [] args
+            Ok found ->
+                have term.apply_fun sig n found
+                have found == ss
+                have term.instance_sort sig d.params d.body args d.result
+                have params_sorted sig ss []
+                have list.append_nil (list.reverse ss)
+                have term.sort_of_app sig benv (Fun n) ps
+                have term.apply_fun sig n ss
+                # The arguments' values: `vs`, of the parameters' sorts.
+                have evals_values c m args ss
+                have evals_of_sorts c m args ss vs
+                have fields_length c m ss vs
+                # The equation at `vs`: the call of the parameters is the
+                # model's answer at `vs`, as is `call_`.
+                have definition_axiom_ok c n d
+                have eq_value low AsGiven c m env benv lhs d.body
+                have app_value low AsGiven c m env benv (Fun n) ps
+                have list.append_nil env
+                have params_values low AsGiven c m (list.map (\v -> Ok v) vs) vs [] benv
+                have all_known_of_oks vs
+                have len vs == len d.params
+                have sort_here c benv lhs == Ok d.result
+                have value low AsGiven c m env benv lhs == given c m d.result (Fun n) (m.funs n vs)
+                have eval_is c m call_
+                have closed c call_
+                have app_value low AsGiven c m [] [] (Fun n) args
+                have sort_here c [] call_ == Ok d.result
+                have eval c m call_ == given c m d.result (Fun n) (m.funs n vs)
+                # The body at `vs` is the instance.
+                have term.sorts_reverse sig [] args ss
+                have values_reverse low AsGiven c m [] [] args
+                have oks_map_reversed (list.map (\v -> Ok v) vs) vs
+                have all_lambda_free_reverse args
+                have term.all_quantifier_free_reverse args
+                have value_instance low AsGiven c m [] [] benv (list.reverse args) (list.reverse vs) d.body d.result
+                have eval_is c m inst
+                have closed c inst
+                have value low AsGiven c m env benv d.body == eval c m inst
+                have value low AsGiven c m env benv (App (Prim Eq) [lhs, d.body]) == Ok (Truth True)
+                have eq_meaning c m call_ inst
+                match (given c m d.result (Fun n) (m.funs n vs), value low AsGiven c m env benv d.body)
+                    (Ok x, Ok y)  -> have equal (Ok x) (Ok y) == Ok (Truth (x == y))
+                    (Err e, _)    -> have equal (Err e) (value low AsGiven c m env benv d.body) == Err e
+                    (Ok x, Err e) -> have equal (Ok x) (Err e) == Err e
+            Err _    -> auto
+
+# The values of `ts`, if each has one.
+export transparent fn known_values c m ts -> r : c~Context, m~Model, ts~List Term, r~Option (List Value)
+    match ts
+        []        -> Some []
+        t :: rest ->
+            match (eval c m t, known_values c m rest)
+                (Ok v, Some vs) -> Some (v :: vs)
+                _               -> None
+
+lemma known_of_all c m ts vs : c~Context, m~Model, ts~List Term, vs~List Value, all_known (evals c m ts) == Ok vs
+    ensures known_values c m ts == Some vs and evals c m ts == list.map (\v -> Ok v) vs
+    proof
+        match (ts, vs)
+            (t :: rest, _ :: vr) -> have known_of_all c m rest vr
+            _                    -> auto
+
+# A call's arguments have values where the call has one.
+export lemma call_args c m n args w : c~Context, m~Model, n~Nat, args~List Term, w~Value,
+                                      eval c m (App (Fun n) args) == Ok w
+    ensures match known_values c m args
+        Some vs -> evals c m args == list.map (\v -> Ok v) vs
+        None    -> False
+    proof
+        let sig = term.signature c
+        let low = level AsGiven c m m.fuel
+        have eval_is c m (App (Fun n) args)
+        have term.sort_of_app sig [] (Fun n) args
+        have app_value low AsGiven c m [] [] (Fun n) args
+        match term.sorts_of sig [] args
+            Ok ss ->
+                have evals_values c m args ss
+                have closed c (App (Fun n) args)
+                match all_known (values low AsGiven c m [] [] args)
+                    Ok vs ->
+                        have known_of_all c m args vs
+            Err _ -> have not (closed c (App (Fun n) args))
 
 # ── The completed model ──────────────────────────────────────────────────────
 
@@ -7859,7 +8403,7 @@ lemma oks_reversed c m rs ss : c~Context, m~Model, rs~List (Result Unknown Value
         have list.append_nil (list.reverse ss)
 
 lemma definition_keys ds f : ds~List (Nat, Def), f~Nat, not (contains (list.keys ds) f)
-    ensures definition ds f == None
+    ensures term.definition ds f == None
     proof
         match ds
             []             -> auto
@@ -7869,7 +8413,7 @@ lemma definition_keys ds f : ds~List (Nat, Def), f~Nat, not (contains (list.keys
 # `fuel_of f vs` levels, where that is a value; else the base completion's.
 fn completed_fun c m fuel_of f vs -> r : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat), f~Nat, vs~List Value,
                                          r~Option Value
-    match definition (term.defs c) f
+    match term.definition (term.defs c) f
         Some _ ->
             match unfolded c m f vs (fuel_of f vs)
                 Ok v  -> Some v
@@ -7946,7 +8490,7 @@ lemma sorted_or_sorts c m s got : c~Context, m~Model, s~Sort, got~Option Value, 
 # A definition's body, run as `unfolded` runs it, gives a value of its
 # result sort where it gives one.
 lemma unfolded_sorted c m f d vs k : c~Context, m~Model, f~Nat, d~Def, vs~List Value, k~Nat,
-                                     definition (term.defs c) f == Some d,
+                                     term.definition (term.defs c) f == Some d,
                                      fields_of_sort c (completed_base c m) (term.var_sorts d.params) vs
     ensures match unfolded c m f vs k
         Ok u  -> of_sort c (completed_base c m) d.result u
@@ -7955,7 +8499,7 @@ lemma unfolded_sorted c m f d vs k : c~Context, m~Model, f~Nat, d~Def, vs~List V
         let sig = term.signature c
         let b = completed_base c m
         let env = list.reverse (list.map (\v -> Ok v) vs)
-        have definition_listed (term.defs c) f d
+        have term.definition_listed (term.defs c) f d
         have term.def_of_context c f d
         have term.def_ok_def c f d
         have term.def_fun_params d
@@ -7974,20 +8518,20 @@ lemma unfolded_sorted c m f d vs k : c~Context, m~Model, f~Nat, d~Def, vs~List V
 # What `unfolded` gives, where it gives a value: the body's value, at
 # arguments of the parameters' sorts.
 lemma unfolded_body c m f vs k u : c~Context, m~Model, f~Nat, vs~List Value, k~Nat, u~Value, unfolded c m f vs k == Ok u
-    ensures match definition (term.defs c) f
+    ensures match term.definition (term.defs c) f
         Some d -> value (level Unfolding c (completed_base c m) k) Unfolding c (completed_base c m) (list.reverse (list.map (\v -> Ok v) vs)) (term.binder_env d.params) d.body == Ok u
         None   -> False
 
 # Where the body gives a value, the completed model answers it.
 lemma completed_fun_def c m fuel_of f d vs u : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat), f~Nat, d~Def,
-                                               vs~List Value, u~Value, definition (term.defs c) f == Some d,
+                                               vs~List Value, u~Value, term.definition (term.defs c) f == Some d,
                                                unfolded c m f vs (fuel_of f vs) == Ok u
     ensures (completed c m fuel_of).funs f vs == Some u
 
 # A definition's answer, where its body gives a value within `fuel_of`'s
 # levels, is of its result sort.
 lemma completed_gives_def c m fuel_of f d vs : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat), f~Nat, d~Def,
-                                               vs~List Value, definition (term.defs c) f == Some d,
+                                               vs~List Value, term.definition (term.defs c) f == Some d,
                                                values_of_sorts c (completed_base c m) (term.var_sorts d.params) vs,
                                                unfolds_within c m f vs (fuel_of f vs)
     ensures gives_fun c (completed c m fuel_of) f vs
@@ -7995,7 +8539,7 @@ lemma completed_gives_def c m fuel_of f d vs : c~Context, m~Model, fuel_of~(Nat 
         let sig = term.signature c
         let b = completed_base c m
         let cm = completed c m fuel_of
-        have definition_listed (term.defs c) f d
+        have term.definition_listed (term.defs c) f d
         have term.def_of_context c f d
         have term.def_ok_def c f d
         have term.def_fun_params d
@@ -8034,9 +8578,9 @@ export lemma completed_total c m fuel_of r : c~Context, m~Model, fuel_of~(Nat ->
                 have term.funs_well_sorted c f
                 if f < len sig.funs and values_of_sorts c cm sig.funs[f].params vs
                     have fields_of_sort_same c cm nm sig.funs[f].params vs
-                    match definition (term.defs c) f
+                    match term.definition (term.defs c) f
                         Some d ->
-                            have definition_listed (term.defs c) f d
+                            have term.definition_listed (term.defs c) f d
                             have term.def_of_context c f d
                             have term.def_ok_def c f d
                             have term.def_fun_params d
@@ -8345,7 +8889,7 @@ lemma given_same c m fuel_of s h got : c~Context, m~Model, fuel_of~(Nat -> List 
 # Where a call reads the model (the meaning, or a function that is no
 # definition), it is what the model answers, or an error.
 lemma call_read low mode c n senv t f rs : low~Lower, mode~Mode, c~Context, n~Model, senv~List Sort, t~Term, f~Nat,
-                                           rs~List (Result Unknown Value), mode == AsGiven or definition (term.defs c) f == None
+                                           rs~List (Result Unknown Value), mode == AsGiven or term.definition (term.defs c) f == None
     ensures match (all_known rs, sort_here c senv t)
         (Ok vs, Ok s) -> call low mode c n senv t f rs == given c n s (Fun f) (n.funs f vs)
         _             ->
@@ -8356,7 +8900,7 @@ lemma call_read low mode c n senv t f rs : low~Lower, mode~Mode, c~Context, n~Mo
 # Unfolding a call of a definition runs its body, if it is one `refutes`
 # runs.
 lemma call_unfold low c n senv t f rs d : low~Lower, c~Context, n~Model, senv~List Sort, t~Term, f~Nat,
-                                          rs~List (Result Unknown Value), d~Def, definition (term.defs c) f == Some d
+                                          rs~List (Result Unknown Value), d~Def, term.definition (term.defs c) f == Some d
     ensures call low Unfolding c n senv t f rs
         == (if unfolds d then low.value (list.reverse rs) (term.binder_env d.params) d.body else Err NotTerminating)
 
@@ -8392,7 +8936,7 @@ lemma body_levels c b j k e1 e2 senv t u : c~Context, b~Model, j~Nat, k~Nat, e1~
 # A definition's answer in `completed`, at arguments of its parameters'
 # sorts: its body's value within `fuel_of`'s levels, of its result sort.
 lemma completed_def_answer c m fuel_of f d vs : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat), f~Nat, d~Def,
-                                                vs~List Value, definition (term.defs c) f == Some d,
+                                                vs~List Value, term.definition (term.defs c) f == Some d,
                                                 fields_of_sort c (completed c m fuel_of) (term.var_sorts d.params) vs,
                                                 terminates: (forall n e ws : n~Nat, e~Def, ws~List Value, contains (term.defs c) (n, e),
                                                              values_of_sorts c (completed_base c m) (term.var_sorts e.params) ws,
@@ -8405,7 +8949,7 @@ lemma completed_def_answer c m fuel_of f d vs : c~Context, m~Model, fuel_of~(Nat
     proof
         let b = completed_base c m
         let cm = completed c m fuel_of
-        have definition_listed (term.defs c) f d
+        have term.definition_listed (term.defs c) f d
         have fields_of_sort_same c cm b (term.var_sorts d.params) vs
         have terminates f d vs
         let k = fuel_of f vs
@@ -8442,7 +8986,7 @@ lemma agree_known r1 r2 vs : r1~List (Result Unknown Value), r2~List (Result Unk
 # At a function that is no definition, `completed` answers the base
 # completion's.
 lemma completed_fun_none c m fuel_of f vs : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat), f~Nat, vs~List Value,
-                                            definition (term.defs c) f == None
+                                            term.definition (term.defs c) f == None
     ensures (completed c m fuel_of).funs f vs == (completed_base c m).funs f vs
 
 # A call of the `f`-th function: unfolding in the base completion, where
@@ -8471,13 +9015,13 @@ lemma meaning_call j lc c m fuel_of senv t f args r1 r2 s found : j~Nat, lc~Lowe
         have term.sort_of_app sig senv (Fun f) args
         have term.apply_fun sig f found
         have call_read lc AsGiven c cm senv t f r2
-        match definition (term.defs c) f
+        match term.definition (term.defs c) f
             Some d ->
                 have call_unfold lb c b senv t f r1 d
                 match all_known r2
                     Ok vs2 ->
                         have all_known_sorted c cm r2 found
-                        have definition_listed (term.defs c) f d
+                        have term.definition_listed (term.defs c) f d
                         have term.def_of_context c f d
                         have term.def_ok_def c f d
                         have term.def_fun_params d
@@ -8859,7 +9403,7 @@ lemma keys_listed ds n d : ds~List (Nat, Def), n~Nat, d~Def, contains ds (n, d)
 
 # Where no number is defined twice, a listed definition is its number's.
 lemma definition_unique ds n d : ds~List (Nat, Def), n~Nat, d~Def, list.unique (list.keys ds), contains ds (n, d)
-    ensures definition ds n == Some d
+    ensures term.definition ds n == Some d
     proof
         match ds
             []             -> auto
