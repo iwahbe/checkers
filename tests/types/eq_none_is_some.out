@@ -1,0 +1,43 @@
+error[E0263]: `!=` can't compare `Option Handler`: it contains a function, `Int -> Int`
+  --> eq_none_is_some.ck:12:5
+   |
+12 |     h != None
+   |     ^^^^^^^^^ has type `Option Handler`
+   = help: `is_some h` says whether `h` holds a value, without comparing it
+
+error[E0263]: `==` can't compare `Option Handler`: it contains a function, `Int -> Int`
+  --> eq_none_is_some.ck:15:5
+   |
+15 |     h == None
+   |     ^^^^^^^^^ has type `Option Handler`
+   = help: `is_none h` says whether `h` holds no value, without comparing it
+
+error[E0263]: `!=` can't compare `Option Handler`: it contains a function, `Int -> Int`
+  --> eq_none_is_some.ck:18:5
+   |
+18 |     None != h
+   |     ^^^^^^^^^ has type `Option Handler`
+   = help: `is_some h` says whether `h` holds a value, without comparing it
+
+error[E0263]: `==` can't compare `Option Handler`: it contains a function, `Int -> Int`
+  --> eq_none_is_some.ck:21:5
+   |
+21 |     head hs == None
+   |     ^^^^^^^^^^^^^^^ has type `Option Handler`
+   = help: `is_none (head hs)` says whether `head hs` holds no value, without comparing it
+
+error[E0263]: `!=` can't compare `Option Handler`: it contains a function, `Int -> Int`
+  --> eq_none_is_some.ck:27:5
+   |
+27 |     s.handler != None
+   |     ^^^^^^^^^^^^^^^^^ has type `Option Handler`
+   = help: `is_some s.handler` says whether `s.handler` holds a value, without comparing it
+
+error[E0263]: `!=` can't compare `Option Handler`: it contains a function, `Int -> Int`
+  --> eq_none_is_some.ck:33:5
+   |
+33 |     h != n
+   |     ^^^^^^ has type `Option Handler`
+   = help: compare what the functions return instead, such as `f x == g x`
+
+eq_none_is_some.ck: 6 errors, 0 warnings

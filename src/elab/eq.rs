@@ -553,6 +553,11 @@ impl Elab {
         };
         let why = why.unwrap_or_else(|| self.bad_why(&names, d.lvl, &d.ty, &bad));
         let mut diag = Diagnostic::error("E0263", format!("{} can't compare `{shown}`: {why}", d.what), d.span).with_label(format!("has type `{shown}`"));
+        // Compared with `None`: whether it holds a value needs no `Eq`.
+        if let Some(help) = d.none_test.as_ref().and_then(|t| self.none_test_help(&d.what, t)) {
+            self.err(diag.with_help(help));
+            return;
+        }
         match &bad {
             Bad::NoEq(f) => match self.force(f) {
                 Val::Pi(..) => diag = diag.with_help(format!("compare what the functions return instead, such as `{}`", self.prelude_example("f x == g x", false))),
@@ -578,6 +583,22 @@ impl Elab {
             _ => {}
         }
         self.err(diag);
+    }
+
+    /// The `help:` for `what` (`==` or `!=`) comparing `side` (as quoted,
+    /// and whether it is one term) with `None`, at a type that can't be
+    /// compared: `std.core`'s `is_none` or `is_some`, which need no `Eq`.
+    fn none_test_help(&self, what: &str, (side, atom): &(String, bool)) -> Option<String> {
+        let (f, says) = if what == "`!=`" { ("is_some", "holds a value") } else { ("is_none", "holds no value") };
+        let def = match self.modules.get("std.core")?.values.get(f)? {
+            Sym::Def(d) => *d,
+            _ => return None,
+        };
+        let arg = if *atom { side.clone() } else { format!("({side})") };
+        // Named as this module refers to it, by a path that resolves
+        // there: `is_some` in scope, else through `std.core` as imported
+        // (`core.is_some`), else in full (`std.core.is_some`).
+        Some(format!("`{} {arg}` says whether `{side}` {says}, without comparing it", self.named_def(def)))
     }
 
     /// `Eq` for each of the types `d`'s comparison leaves to be decided:
@@ -729,6 +750,7 @@ impl Elab {
                     Err(bad) => Some(bad),
                     Ok(leaves) => {
                         let d = Deferred {
+                            none_test: None,
                             givens: Vec::new(),
                             scope: None,
                             ty: ft.clone(),
