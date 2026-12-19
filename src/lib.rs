@@ -250,30 +250,7 @@ pub fn index_json(name: &str, text: &str, out: &mut dyn FnMut(String)) {
     for _ in 1..depth {
         root = root.parent().map(|p| p.to_path_buf()).unwrap_or(root);
     }
-    fn walk(base: &std::path::Path, dir: &std::path::Path, out: &mut Vec<String>) {
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
-        let mut entries: Vec<_> = rd.flatten().map(|e| e.path()).collect();
-        entries.sort();
-        for p in entries {
-            let file = p.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-            if file.starts_with('.') || file == "target" {
-                continue;
-            }
-            if p.is_dir() {
-                walk(base, &p, out);
-            } else if p.extension().is_some_and(|x| x == "ck") {
-                if let Ok(rel) = p.strip_prefix(base) {
-                    let parts: Vec<String> = rel.with_extension("").iter().map(|c| c.to_string_lossy().to_string()).collect();
-                    // Only names a module can have (§9.1).
-                    if parts.iter().all(|s| s.chars().next().is_some_and(|c| c.is_ascii_lowercase()) && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
-                        out.push(parts.join("."));
-                    }
-                }
-            }
-        }
-    }
-    let mut names = Vec::new();
-    walk(&root, &root, &mut names);
+    let names = elab::stdlib::package_modules(&root);
     let mut e = elab::Elab::new();
     e.base_dir = Some(root.clone());
     for core in elab::CORE_MODULES {

@@ -265,3 +265,33 @@ fn a_program_is_linked_under_its_own_name() {
     out.sort();
     assert_eq!(out, ["other", "third"], "nothing left of linking");
 }
+
+/// An `internal` declaration is unused only once every module of the
+/// package importing its module is loaded (§9.7): which modules import it
+/// is read from the package's files, and a build depends on them, but not
+/// on other files beside them.
+#[test]
+fn internal_declarations_depend_on_the_package_modules() {
+    let dir = scratch("internal");
+    std::fs::write(dir.join("a/b.ck"), "module a.b\n\nexport fn greeting -> s : s~String\n    \"one\"\n\ninternal fn twice x -> y : x~Int, y~Int\n    x + x\n").unwrap();
+    std::fs::write(dir.join("a/c.ck"), "module a.c\n\nimport a.b (twice)\n\nexport fn four -> y : y~Int\n    twice 2\n").unwrap();
+    let build = ["build", "main.ck", "-o", "prog"];
+    let first = ckc(&dir, &build, &[]);
+    assert_eq!(first.code, 0, "{}", first.stderr);
+    assert!(!first.report().contains("`twice`"), "{}", first.stderr);
+    // What the build wrote beside the modules, and a file that isn't one,
+    // change nothing it was built from.
+    std::fs::write(dir.join("notes.txt"), "").unwrap();
+    assert!(ckc(&dir, &build, &[]).reused());
+
+    // `a.b` checked by itself, by a path relative to the package.
+    let alone = ckc(&dir, &["check", "a/b.ck"], &[]);
+    assert_eq!(alone.code, 0, "{}", alone.stderr);
+    assert!(!alone.report().contains("W020"), "{}", alone.stderr);
+
+    // No module imports `a.b` but `main`, which is loaded.
+    std::fs::remove_file(dir.join("a/c.ck")).unwrap();
+    let again = ckc(&dir, &build, &[]);
+    assert!(!again.reused(), "{}", again.stderr);
+    assert!(again.report().contains("function `twice` is never used"), "{}", again.stderr);
+}
