@@ -56,6 +56,7 @@ impl Elab {
         super::kept::elaborating();
         self.deps_changes += 1;
         self.cur = name.to_string();
+        let declaring = self.declaring.take();
         self.stdlib_mode = is_stdlib;
         let instances = m.decls.iter().any(|d| matches!(d.kind, ast::DeclKind::Instance { .. })).then_some(Vis::Public);
         self.modules.insert(name.to_string(), ModuleInfo { name: name.to_string(), instances, ..Default::default() });
@@ -88,6 +89,7 @@ impl Elab {
         self.decl_spans.insert(name.to_string(), m.decls.iter().zip(&ids).map(|(d, id)| (d.span, *id)).collect());
         self.note_decls(name, m, &ids);
         self.phase_type_params(m, &ids);
+        self.declaring = None;
         self.register_module_type_bases();
         // Declarations in the order of what they use, not of the file (#557).
         // Each instance's dictionary, with its class's record if the class
@@ -187,6 +189,7 @@ impl Elab {
                 }
                 super::order::Node::Dicts(_) | super::order::Node::TypeDicts(_) => unreachable!("a plan's groups don't hold the dictionaries' node"),
             }
+            self.declaring = None;
         }
         self.elab_class_type_preds();
         self.phase_positivity(m, &ids);
@@ -249,6 +252,7 @@ impl Elab {
         }
         self.g.known_disk.borrow_mut().sealed();
         self.loading.pop();
+        self.declaring = declaring;
         self.deps_changes += 1;
         if std::env::var_os("CHECKERS_ELAB_TIME").is_some() {
             eprintln!("{name}: {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
@@ -1456,6 +1460,7 @@ impl Elab {
 
     fn phase_type_params(&mut self, m: &ast::Module, ids: &[Option<Sym>]) {
         for (d, id) in m.decls.iter().zip(ids) {
+            self.declaring = *id;
             let (tname, params, cs) = match &d.kind {
                 DeclKind::Enum { name, params, constraints, .. } | DeclKind::Record { name, params, constraints, .. } => {
                     (name, params, constraints)
@@ -1510,6 +1515,7 @@ impl Elab {
     /// `lo~Nat`, every typing's): they are conditions as the predicates are.
     fn phase_type_conds(&mut self, m: &ast::Module, sel: &Sel) {
         for &(k, ref id) in sel {
+            self.declaring = *id;
             let d = &m.decls[k];
             let (tname, params, cs) = match &d.kind {
                 DeclKind::Enum { name, params, constraints, .. } | DeclKind::Record { name, params, constraints, .. } => (name, params, constraints),
@@ -1630,6 +1636,7 @@ impl Elab {
 
     fn phase_aliases(&mut self, m: &ast::Module, sel: &Sel) {
         for &(k, ref id) in sel {
+            self.declaring = *id;
             let d = &m.decls[k];
             let DeclKind::Alias { name: alias_name, params, constraints } = &d.kind else { continue };
             let Some(Sym::Def(did)) = id else { continue };
@@ -1725,6 +1732,7 @@ impl Elab {
 
     fn phase_ctors(&mut self, m: &ast::Module, sel: &Sel) {
         for &(k, ref id) in sel {
+            self.declaring = *id;
             let d = &m.decls[k];
             let Some(Sym::Ty(tid)) = id else { continue };
             self.iface = self.iface_of(k, d, *id, super::exposed::Part::Fields);
@@ -2971,6 +2979,7 @@ impl Elab {
 
     fn phase_consts(&mut self, m: &ast::Module, sel: &Sel) {
         for &(k, ref id) in sel {
+            self.declaring = *id;
             let d = &m.decls[k];
             let DeclKind::Const { name, value } = &d.kind else { continue };
             let Some(Sym::Def(did)) = id else { continue };
@@ -3557,6 +3566,7 @@ impl Elab {
     fn phase_signatures(&mut self, m: &ast::Module, sel: &Sel) -> HashMap<usize, Sig> {
         let mut sigs = HashMap::new();
         for &(k, ref id) in sel {
+            self.declaring = *id;
             let d = &m.decls[k];
             let Some(Sym::Def(did)) = id else { continue };
             self.g.fuel.set(DEFAULT_FUEL);
@@ -3763,6 +3773,7 @@ impl Elab {
 
     fn phase_bodies(&mut self, m: &ast::Module, sel: &Sel, mut sigs: HashMap<usize, Sig>, checks: bool) {
         for &(k, ref id) in sel {
+            self.declaring = *id;
             let d = &m.decls[k];
             self.g.meta_scope(self.scope_label(*id).into());
             self.g.fuel.set(DEFAULT_FUEL);
@@ -3910,6 +3921,7 @@ impl Elab {
                 _ => {}
             }
         }
+        self.declaring = None;
         // A body's type equations hold in it alone (#209): not in what is
         // checked after it.
         self.givens.clear();
@@ -3933,6 +3945,7 @@ impl Elab {
     /// `have` may use a lemma declared later.
     fn phase_lemma_statements(&mut self, m: &ast::Module, sel: &Sel, sigs: &mut HashMap<usize, Sig>) {
         for &(k, ref id) in sel {
+            self.declaring = *id;
             let d = &m.decls[k];
             let DeclKind::Lemma { name, lets, ensures, decreasing, .. } = &d.kind else { continue };
             let Some(Sym::Def(did)) = id else { continue };
@@ -4071,6 +4084,7 @@ impl Elab {
     /// is checked with its statement, where its `let`s are in scope.
     fn phase_measures(&mut self, m: &ast::Module, sel: &Sel, sigs: &HashMap<usize, Sig>) {
         for &(k, ref id) in sel {
+            self.declaring = *id;
             let d = &m.decls[k];
             let DeclKind::Fn { decreasing: Some(e), .. } = &d.kind else { continue };
             let (Some(Sym::Def(did)), Some(sig)) = (id, sigs.get(&k)) else { continue };

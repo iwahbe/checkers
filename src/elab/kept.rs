@@ -28,6 +28,9 @@ impl Persist for Elab {
             decl_sig,
             def_class,
             diags,
+            declaring,
+            with_errors,
+            error_free,
             decl_spans,
             seen,
             cur,
@@ -244,6 +247,9 @@ impl Persist for Elab {
         decl_sig.put(w);
         def_class.put(w);
         diags.put(w);
+        declaring.put(w);
+        with_errors.put(w);
+        error_free.put(w);
         decl_spans.put(w);
         seen.put(w);
         cur.put(w);
@@ -466,6 +472,9 @@ impl Persist for Elab {
         e.decl_sig = Persist::get(r)?;
         e.def_class = Persist::get(r)?;
         e.diags = Persist::get(r)?;
+        e.declaring = Persist::get(r)?;
+        e.with_errors = Persist::get(r)?;
+        e.error_free = Persist::get(r)?;
         e.decl_spans = Persist::get(r)?;
         e.seen = Persist::get(r)?;
         e.cur = Persist::get(r)?;

@@ -134,16 +134,17 @@ impl Elab {
                 return false;
             }
         }
-        // Where they are: no error there.
+        let with_errors = self.decls_with_errors(Some(module), &[]);
+        if members.iter().any(|m| with_errors.contains(&Sym::Def(*m))) {
+            return false;
+        }
+        // Where they are.
         let spans: Vec<Span> = self
             .decl_spans
             .get(module)
             .map(|ds| ds.iter().filter(|(_, s)| matches!(s, Some(Sym::Def(x)) if set.contains(x))).map(|(sp, _)| *sp).collect())
             .unwrap_or_default();
         let inside = |s: Span| spans.iter().any(|d| d.start <= s.start && s.end <= d.end);
-        if self.diags.iter().any(|(m, d)| m == module && d.is_error() && inside(d.span)) {
-            return false;
-        }
         let owned = |o: &Option<DefId>, s: Span| o.is_some_and(|o| set.contains(&o)) || inside(s);
         let mut guesses = Vec::new();
         let mut measures: Vec<&KeptOb> = Vec::new();
