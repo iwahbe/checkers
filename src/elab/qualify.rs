@@ -59,17 +59,17 @@ impl Elab {
             let (all, exported) = if matches!(sym, Sym::Ty(_)) { (&mi.types, &mi.exported_types) } else { (&mi.values, &mi.exported_values) };
             all.get(&**name) == Some(&sym) && !exported.contains(&**name)
         }) && self.reexported_to(module, sym, name).is_none()
-            // A constructor is reached through its type too (§6 rule 15).
+            // An enum's constructor is reached through its type too (§6 rule 15).
             && !self.type_of_con(m).is_some_and(|(t, tname, open)| open && self.reexported_to(module, Sym::Ty(t), &tname).is_some())
     }
 
-    /// The type of the constructor `m`, its name, and whether it isn't
-    /// abstract.
+    /// The type an enum's constructor `m` is reached through, its name, and
+    /// whether it isn't abstract. A record's is written by its own name.
     fn type_of_con(&self, m: Marked) -> Option<(TyId, String, bool)> {
         let Marked::Con(c) = m else { return None };
         let t = self.g.cons[c.0 as usize].ty;
         let ti = &self.g.tys[t.0 as usize];
-        Some((t, ti.name.to_string(), !ti.is_abstract))
+        (!ti.is_record).then(|| (t, ti.name.to_string(), !ti.is_abstract))
     }
 
     /// The first module, in the order they were loaded, that re-exports
@@ -191,7 +191,7 @@ impl Elab {
         if let Some(n) = given.min_by_key(|n| (n.len(), *n)) {
             return (n.clone(), true);
         }
-        // A constructor through its type (§6 rule 15).
+        // An enum's constructor through its type (§6 rule 15).
         let ty = self.type_of_con(m).filter(|x| x.2).map(|(t, tname, _)| (t, self.referred_as(module, Marked::Ty(t), &tname)));
         if let Some((_, (t, true))) = &ty {
             return (format!("{t}.{name}"), false);

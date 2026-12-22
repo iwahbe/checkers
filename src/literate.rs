@@ -467,7 +467,7 @@ fn resolve(e: &Elab, user: &str, parts: &[&str]) -> Option<bool> {
             return resolve_in(e, &x, &parts[k..]);
         }
     }
-    // `Type.member`: a constructor or a field.
+    // `Type.member`: an enum's constructor, or a field.
     if parts.len() == 2 {
         let ty = m.types.get(parts[0]).or_else(|| m.import_types.get(parts[0])).copied();
         if let Some(Sym::Ty(t)) = ty {
@@ -495,10 +495,7 @@ fn resolve_in(e: &Elab, module: &str, rest: &[&str]) -> Option<bool> {
 }
 
 fn has_member(e: &Elab, t: crate::core::TyId, member: &str) -> bool {
-    e.g.tys[t.0 as usize].ctors.iter().any(|c| {
-        let ci = &e.g.cons[c.0 as usize];
-        ci.name.as_ref() == member || ci.fields.iter().any(|f| f.0.as_ref() == member)
-    })
+    e.constructor(t, member).is_some() || e.g.tys[t.0 as usize].ctors.iter().any(|c| e.g.cons[c.0 as usize].fields.iter().any(|f| f.0.as_ref() == member))
 }
 
 /// The names a link's path looks up, from where it starts.
@@ -535,11 +532,11 @@ pub fn link_targets(e: &Elab, user: &str, r: &Ref) -> Vec<(Span, Target)> {
             .copied()
     };
     let member = |t: crate::core::TyId, n: &str| -> Option<Target> {
+        if let Some(c) = e.constructor(t, n) {
+            return Some(Target::Con(c));
+        }
         for c in &e.g.tys[t.0 as usize].ctors {
             let ci = &e.g.cons[c.0 as usize];
-            if ci.name.as_ref() == n {
-                return Some(Target::Con(*c));
-            }
             if let Some(k) = ci.fields.iter().position(|f| f.0.as_ref() == n) {
                 return Some(Target::Field(*c, k));
             }
