@@ -1,0 +1,23 @@
+error[E0201]: type mismatch: expected `String`, found a number
+  --> error_debug_instance.ck:14:9
+   |
+14 |         1
+   |         ^ this is a number, not a `String`
+
+error[E0260]: lemma `shows_int` is false
+  --> error_debug_instance.ck:20:13
+   |
+20 |     ensures debug [1] == "1"
+   |             ^^^^^^^^^^^^^^^^ evaluates to `False`
+   = note: left side:  `"[1]"`
+   = note: right side: `"1"`
+
+error[E0260]: lemma `compares_boxes` is false
+  --> error_debug_instance.ck:23:13
+   |
+23 |     ensures [Box 1] == [Box 2]
+   |             ^^^^^^^^^^^^^^^^^^ evaluates to `False`
+   = note: left side:  `[Box 1]`
+   = note: right side: `[Box 2]`
+
+error_debug_instance.ck: 3 errors, 0 warnings

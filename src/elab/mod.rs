@@ -16,6 +16,7 @@ mod decls;
 mod expr;
 mod descr;
 mod eq;
+mod errors;
 pub mod exposed;
 mod interval;
 mod join;
@@ -1258,7 +1259,7 @@ pub struct Admit {
 
 /// Where elaboration's records ended (`Elab::mark`).
 pub struct Mark {
-    lens: [usize; 22],
+    lens: [usize; 23],
 }
 
 impl Mark {
@@ -1350,6 +1351,14 @@ pub struct Elab {
     /// `function`, `lemma`, `constant` or `type` (an alias).
     pub def_class: HashMap<DefId, &'static str>,
     pub diags: Vec<(String, Diagnostic)>,
+    /// The declaration being elaborated, if one is.
+    pub(super) declaring: Option<Sym>,
+    /// The declarations elaborated with an error, one for each error
+    /// (`note_error`).
+    pub(super) with_errors: Vec<Sym>,
+    /// Definitions and types that hold no code with a type error, nor
+    /// reach any (`reaches_errors`).
+    pub(super) error_free: std::cell::RefCell<HashSet<Sym>>,
     /// Each module's declarations: span and what they declare (#599).
     pub decl_spans: HashMap<String, Vec<(Span, Option<Sym>)>>,
     pub(super) seen: HashSet<(String, u32, u32, String)>,
@@ -1944,6 +1953,9 @@ impl Elab {
             reexporters: HashMap::new(),
             sources: HashMap::new(),
             diags: Vec::new(),
+            declaring: None,
+            with_errors: Vec::new(),
+            error_free: std::cell::RefCell::new(HashSet::new()),
             decl_spans: HashMap::new(),
             seen: HashSet::new(),
             cur: String::new(),
@@ -2213,6 +2225,9 @@ impl Elab {
         // An unknown name is reported at its first use only; the fix is the same for all.
         let (start, end) = if d.code == "E0204" { (0, 0) } else { (d.span.start, d.span.end) };
         let key = (self.cur.clone(), start, end, d.message.clone());
+        if d.is_error() {
+            self.note_error();
+        }
         if self.seen.insert(key) {
             self.diags.push((self.cur.clone(), d));
         }
@@ -2310,6 +2325,7 @@ impl Elab {
                 self.class_local_calls.len(),
                 self.ty_cond_defer.as_ref().map_or(0, |d| d.len()),
                 self.g.postponed.borrow().len(),
+                self.with_errors.len(),
             ],
         }
     }
@@ -2318,9 +2334,10 @@ impl Elab {
     /// diagnostics, obligations or requests behind. (The unknowns it solved
     /// stay solved: elaborating the same text again solves them the same way.)
     pub fn rollback(&mut self, m: &Mark) {
-        let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, class_call_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed] = m.lens;
+        let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, class_call_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed, with_errors] = m.lens;
         self.index.truncate(index);
         self.diags.truncate(diags);
+        self.with_errors.truncate(with_errors);
         self.deferred.truncate(deferred);
         self.arith_results.truncate(arith);
         self.calls.truncate(calls);
@@ -5396,144 +5413,6 @@ pub fn with_testing<T>(f: impl FnOnce() -> T) -> T {
     let r = f();
     TESTING.with(|t| t.set(was));
     r
-}
-
-impl Elab {
-    /// Check as far as possible past errors (#599): set aside the obligations
-    /// and closed lemmas of declarations with errors, and those that mention a
-    /// definition or type with errors (or one that uses such, transitively).
-    /// `extra` adds errors not in `diags`: the checked file's syntax errors.
-    /// Where none is reported, code with a type error anyway (an error term,
-    /// `Tm::Error`) is a checkers bug: it is set aside the same way, never
-    /// run, and each definition or closed lemma holding it is returned as an
-    /// internal error, by module, so that the program isn't run either.
-    pub fn set_aside_broken(&mut self, extra: &[(String, Span)]) -> Vec<(String, Diagnostic)> {
-        let mut errs: Vec<(String, Span)> =
-            self.diags.iter().filter(|(_, d)| d.is_error()).map(|(m, d)| (m.clone(), d.span)).collect();
-        errs.extend_from_slice(extra);
-        let mut unreported = Vec::new();
-        if errs.is_empty() {
-            let has_error = |t: &Tm| has_type_error(&self.g, t);
-            let bug = |what: &str, span: Span| {
-                Diagnostic::error("internal", format!("{what} has a type error that no error reports"), span).with_note("this is a bug in checkers: this code is not run")
-            };
-            for (k, info) in self.g.defs.iter().enumerate() {
-                if has_error(&info.ty) || info.body.as_ref().is_some_and(has_error) {
-                    let d = Sym::Def(DefId(k as u32));
-                    let at = self.decl_spans.get(&*info.module).and_then(|v| v.iter().find(|(_, s)| *s == Some(d)).map(|(sp, _)| *sp));
-                    unreported.push((info.module.to_string(), bug(&format!("`{}`", self.named_def(DefId(k as u32))), at.unwrap_or_default())));
-                }
-            }
-            for c in &self.closed_lemmas {
-                if has_error(&c.tm) || c.pres.iter().any(has_error) {
-                    unreported.push((c.module.clone(), bug(&format!("lemma `{}`", self.named_def(c.def)), c.span)));
-                }
-            }
-            if unreported.is_empty() {
-                return unreported;
-            }
-        }
-        let mut spans: HashMap<String, Vec<Span>> = HashMap::new();
-        let mut defs: HashSet<DefId> = HashSet::new();
-        let mut tys: HashSet<TyId> = HashSet::new();
-        for (m, sp) in &errs {
-            for (d, id) in self.decl_spans.get(m).map(|v| v.as_slice()).unwrap_or(&[]) {
-                if d.start <= sp.start && sp.start < d.end.max(d.start + 1) {
-                    spans.entry(m.clone()).or_default().push(*d);
-                    match id {
-                        Some(Sym::Def(x)) => {
-                            defs.insert(*x);
-                        }
-                        Some(Sym::Ty(t)) => {
-                            tys.insert(*t);
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-        // Close over uses: a definition whose type or body mentions a broken
-        // one is broken too (for closed lemmas, which run it, and proofs, which
-        // may unfold it).
-        loop {
-            let before = defs.len() + tys.len();
-            for (k, info) in self.g.defs.iter().enumerate() {
-                let d = DefId(k as u32);
-                if !defs.contains(&d) && (touches(&info.ty, &self.g, &defs, &tys) || info.body.as_ref().is_some_and(|b| touches(b, &self.g, &defs, &tys))) {
-                    defs.insert(d);
-                }
-            }
-            for c in &self.g.cons {
-                if !tys.contains(&c.ty) && c.fields.iter().any(|f| touches(&f.3, &self.g, &defs, &tys)) {
-                    tys.insert(c.ty);
-                }
-            }
-            if defs.len() + tys.len() == before {
-                break;
-            }
-        }
-        let inside = |m: &str, at: Span| spans.get(m).is_some_and(|v| v.iter().any(|d| d.start <= at.start && at.start < d.end));
-        let g = &self.g;
-        self.closed_lemmas.retain(|c| !inside(&c.module, c.span) && !defs.contains(&c.def) && !touches(&c.tm, g, &defs, &tys) && !c.pres.iter().any(|t| touches(t, g, &defs, &tys)));
-        let kept = std::mem::take(&mut self.obligations);
-        let kept = kept.into_iter().filter(|k| {
-            if inside(&k.module, k.span) {
-                return false;
-            }
-            let o = self.kept_obligation(k);
-            let g = &self.g;
-            // `touches` ignores variables, so any level above them all will
-            // do. Not the context's length: a meta left unsolved in a header
-            // is applied to every binder then in scope, the result's too,
-            // which an obligation's context leaves out.
-            let bad = |v: &Val| touches(&quote(g, ANY_LEVEL, v), g, &defs, &tys);
-            !(bad(&o.goal)
-                || o.facts.iter().any(bad)
-                || o.only_if_nat.as_ref().is_some_and(bad)
-                || o.ctx.iter().any(|l| bad(l.ty) || l.def.is_some_and(bad)))
-        });
-        self.obligations = kept.collect();
-        unreported
-    }
-}
-
-/// A level above every variable of a value, to quote it for `touches`.
-const ANY_LEVEL: usize = usize::MAX / 2;
-
-/// Whether `t` holds code with a type error: an error term, but for a
-/// `match`'s case left out.
-pub fn has_type_error(g: &Globals, t: &Tm) -> bool {
-    touches(t, g, &HashSet::new(), &HashSet::new())
-}
-
-/// Whether `t` mentions an error, one of `defs`, or one of `tys` or their constructors.
-fn touches(t: &Tm, g: &Globals, defs: &HashSet<DefId>, tys: &HashSet<TyId>) -> bool {
-    let go = |x: &Tm| touches(x, g, defs, tys);
-    let con = |c: &ConId| tys.contains(&g.cons[c.0 as usize].ty);
-    match t {
-        Tm::Error => true,
-        Tm::Def(d) => defs.contains(d),
-        Tm::TyCon(ty) => tys.contains(ty),
-        Tm::Con(c) => con(c),
-        Tm::Var(_) | Tm::Meta(_) | Tm::Univ(_) | Tm::Lit(_) | Tm::Shown(_) => false,
-        Tm::Known(k) => k.any_con(|c| con(&c)),
-        Tm::Pi(_, _, _, a, b, _) | Tm::App(a, b, ..) => go(a) || go(b),
-        Tm::Lam(_, _, _, b) => go(b),
-        Tm::Field(b, c, _, _) => con(c) || go(b),
-        Tm::Let(_, _, a, b, c) => go(a) || go(b) || go(c),
-        Tm::TyConApp(ty, v) => tys.contains(ty) || v.iter().any(go),
-        Tm::ConApp(c, v) => con(c) || v.iter().any(go),
-        Tm::PrimApp(_, v, _) => v.iter().any(go),
-        // A branch that is only `Error` is a case the `match` leaves out
-        // (#633 e), not a type error: those are reported where they are.
-        Tm::Case(s, c) => {
-            let arm = |b: &Tm| !matches!(b, Tm::Error) && go(b);
-            go(s)
-                || c.branches.iter().any(|(k, _, b)| con(k) || arm(b))
-                || c.lits.iter().any(|(_, b)| arm(b))
-                || c.default.as_ref().is_some_and(arm)
-        }
-    }
 }
 
 /// A function sealed by another module (#537) that a term depends on, and
