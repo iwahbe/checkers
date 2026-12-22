@@ -3,7 +3,7 @@
 # over any `Functor`, its dictionary passed at run time.
 module functor
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal

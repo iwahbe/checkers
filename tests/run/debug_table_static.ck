@@ -4,9 +4,10 @@ module debug_table_static
 # is static data, laid out when the program is compiled: nothing builds it
 # when the program starts. `Secret`'s own `debug` shows inside a list.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.string (Debug, debug)
+import std.terminal
 import std.terminal (Term)
 import std.hint (blackbox)
 

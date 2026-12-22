@@ -32,7 +32,7 @@ target/release/ckc build tools/checkers.ck -o target/release/checkers
 ```checkers
 module hello
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 

@@ -3,7 +3,7 @@ module main_let
 # An exported `main` declared with `let`, its value a function that a call
 # computes (#668).
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Failure)
 import std.io (Io)
 import std.collection.list
 import std.terminal

@@ -2,7 +2,7 @@
 # prelude), so these are ordinary functions the prover sees through.
 module std.char
 
-import std.core (Bool, Char, Int, Nat, U8, not)
+import std.core (Bool, True, False, Char, Int, Nat, U8, not)
 import std.seq (len)
 import std.collection.array (Array)
 import std.collection.array

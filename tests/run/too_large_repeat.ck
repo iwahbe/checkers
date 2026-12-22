@@ -2,7 +2,7 @@
 # 2^61 elements, where a Rust `Vec` panicked with `capacity overflow`.
 module too_large_repeat
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.collection.array

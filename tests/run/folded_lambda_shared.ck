@@ -6,7 +6,7 @@ module folded_lambda_shared
 # computed by itself, where it calls `onto`. Both are the same value, so
 # `pick` and `by_hand` load the same objects.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

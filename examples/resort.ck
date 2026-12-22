@@ -7,6 +7,7 @@
 
 module resort
 
+import sort
 import sort (sort)
 
 export fn sort_twice xs -> ys : xs~List Int, ys~List Int, ys == sort xs

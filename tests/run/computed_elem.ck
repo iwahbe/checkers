@@ -4,7 +4,7 @@ module computed_elem
 # known where the call is compiled, so the value is stored as a word.
 
 import std.collection.array
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

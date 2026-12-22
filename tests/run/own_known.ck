@@ -7,9 +7,10 @@ module own_known
 # sealed function, so the prover sees only that it is a `Nat`: the divisor is
 # tested before it is used.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.string (debug)
+import std.terminal
 import std.terminal (Term)
 import std.collection.array
 

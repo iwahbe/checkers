@@ -3,7 +3,7 @@ module class_type
 # A class's type at run time: each instance's options, and an array of a
 # class's type made in generic code, laid out as the instance's type is.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.collection.array

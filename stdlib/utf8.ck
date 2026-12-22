@@ -1,7 +1,7 @@
 # utf8.ck — UTF-8 encoding and decoding.
 module std.utf8
 
-import std.core (Char, Nat, Option)
+import std.core (Char, Nat, Option, Some)
 import std.seq (len)
 import std.collection.array (Bytes)
 import std.string (String)

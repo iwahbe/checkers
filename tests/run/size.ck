@@ -3,7 +3,7 @@ module size
 # Sizes computed when the program runs, by the type of what is measured:
 # the same order the prover knows, and never shown as a number.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

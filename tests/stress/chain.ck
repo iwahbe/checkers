@@ -5,9 +5,11 @@ module chain
 # more actors count in parallel. Behaviours on one cown run in the order
 # scheduled, so the trail is the same every time.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.actor
 import std.actor (Actor)
+import std.terminal
 import std.terminal (Term)
 import std.cown (Sched)
 import std.collection.list

@@ -3,7 +3,7 @@ module debug_action
 # `debug` shows an action as `<action>`, wherever it is: by itself, inside
 # another value, through generic code. What it would do isn't shown.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.string (debug)
 import std.terminal

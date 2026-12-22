@@ -3,7 +3,7 @@
 # too, is what a copy would give.
 module list_append_reuse
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal

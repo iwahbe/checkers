@@ -154,14 +154,14 @@ fn named_by_others(m: &Module, e: &Expr, sibling: &dyn Fn(&str) -> Option<Module
             None => m
                 .imports
                 .iter()
-                .find(|i| i.items.iter().flatten().any(|x| x.name == *n))
-                .is_none_or(|i| exported_in(&i.path.dotted(), n)),
+                .find_map(|i| Some((i, i.items.iter().flatten().find(|x| x.local().name == *n)?)))
+                .is_none_or(|(i, x)| exported_in(&i.path.dotted(), &x.name.name)),
         },
         ExprKind::Field(q, n) => match &q.kind {
             ExprKind::Var(q) => m
                 .imports
                 .iter()
-                .find(|i| i.alias.as_ref().or(i.path.parts.last()).is_some_and(|a| a.name == *q))
+                .find(|i| i.qualifier().is_some_and(|a| a.name == *q))
                 .is_none_or(|i| exported_in(&i.path.dotted(), &n.name)),
             _ => true,
         },
@@ -414,16 +414,17 @@ pub fn imports_of(text: &str) -> Vec<String> {
     m.imports.iter().map(|i| i.path.dotted()).collect()
 }
 
-/// Which of `targets`, modules of package `pkg` (`std`, or the program's,
-/// `.`, under `base`), a module of that package other than those `loaded`
-/// imports, as their `import` lines say (§9.7).
-pub fn imported_elsewhere(pkg: &str, base: Option<&std::path::Path>, targets: &HashSet<&str>, loaded: &[String]) -> HashSet<String> {
+/// What the modules of package `pkg` (`std`, or the program's, `.`, under
+/// `base`) other than those `loaded` import from `targets`, modules of that
+/// package: for each target one of them imports, the names those modules
+/// can use of it, as their text says (§9.7).
+pub fn used_elsewhere(pkg: &str, base: Option<&std::path::Path>, targets: &HashSet<&str>, loaded: &[String]) -> HashMap<String, HashSet<String>> {
     let modules = match (pkg, base) {
         ("std", _) => modules(),
         (".", Some(b)) => package_modules(b),
         _ => Vec::new(),
     };
-    let mut out = HashSet::new();
+    let mut out: HashMap<String, HashSet<String>> = HashMap::new();
     for m in modules {
         if loaded.contains(&m) {
             continue;
@@ -433,13 +434,61 @@ pub fn imported_elsewhere(pkg: &str, base: Option<&std::path::Path>, targets: &H
         } else {
             base.and_then(|b| crate::overlay::read(&b.join(m.split('.').collect::<PathBuf>().with_extension("ck"))).ok())
         };
-        for i in imports_of(text.as_deref().unwrap_or("")) {
-            if targets.contains(i.as_str()) {
-                out.insert(i);
+        let text = text.unwrap_or_default();
+        for i in every_import(&text) {
+            let path = i.path.dotted();
+            if !targets.contains(path.as_str()) {
+                continue;
+            }
+            let names = out.entry(path).or_default();
+            names.extend(i.items.iter().flatten().map(|x| x.name.name.clone()));
+            if let Some(q) = i.qualifier() {
+                names.extend(after_qualifier(&text, &q.name));
             }
         }
     }
     out
+}
+
+/// Every import written in `text`: a module's own, and those of the code
+/// in its doc comments. A line that only looks like one may be among them.
+fn every_import(text: &str) -> Vec<crate::syntax::ast::Import> {
+    let mut out = Vec::new();
+    // A comment's code, and its lines that aren't shown (`#!`).
+    let mut lines = text.lines().map(|l| {
+        let mut l = l.trim_start();
+        for mark in ["#", "#!"] {
+            l = l.strip_prefix(mark).unwrap_or(l).trim_start();
+        }
+        l
+    });
+    while let Some(l) = lines.next() {
+        if !["import ", "export import ", "internal import "].iter().any(|k| l.starts_with(k)) {
+            continue;
+        }
+        let code = |l: &str| l.split('#').next().unwrap_or("").to_string();
+        let mut import = code(l);
+        while import.matches('(').count() > import.matches(')').count() {
+            let Some(l) = lines.next() else { break };
+            import.push(' ');
+            import.push_str(&code(l));
+        }
+        import.push('\n');
+        out.extend(crate::syntax::parse_module(&import).0.imports);
+    }
+    out
+}
+
+/// The names written after `q.` anywhere in `text`: in code, in a
+/// template's holes, and in comments, whose links and code name
+/// declarations too.
+fn after_qualifier(text: &str, q: &str) -> Vec<String> {
+    let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+    text.match_indices(&format!("{q}."))
+        .filter(|(at, _)| !text[..*at].ends_with(ident))
+        .map(|(at, x)| text[at + x.len()..].chars().take_while(|c| ident(*c)).collect::<String>())
+        .filter(|n| !n.is_empty())
+        .collect()
 }
 
 /// Does standard-library module `from` import module `to`, directly or

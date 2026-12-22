@@ -3,7 +3,8 @@
 
 module ck.manifest
 
-import std.json (Json, ErrorKind)
+import std.json
+import std.json (Json, Str, ErrorKind)
 import std.string
 import std.bytes
 import std.char

@@ -10,7 +10,7 @@
 # Reid-Miller, *Fast set operations using treaps*, 1998).
 module std.collection.map
 
-import std.core (Bool, Eq, Functor, Option, Ord, Unit, fmap, size)
+import std.core (Bool, Eq, Functor, Option, Some, None, Ord, Unit, fmap, size)
 import std.seq (Seq, contains)
 import std.collection.list (List)
 import std.string (String)

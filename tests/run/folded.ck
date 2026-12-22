@@ -8,9 +8,10 @@ module folded
 # given through `blackbox`, known only when the program runs, from two
 # places, so it stays a function of its own.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.string (debug)
+import std.terminal
 import std.terminal (Term)
 import std.math
 import std.hint (blackbox)

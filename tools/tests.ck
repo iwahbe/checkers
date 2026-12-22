@@ -6,7 +6,7 @@
 # tried first next time.
 module tests
 
-import std.system (ExitCode)
+import std.system (ExitCode, Success, Failure)
 import std.io (Io)
 import std.terminal (Term)
 import std.files (Fs, Entry)

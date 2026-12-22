@@ -19,40 +19,28 @@ pub struct Early {
     /// Those being proved now: they don't run yet (a call of one in its own
     /// obligations, whose value would be a fact, isn't known).
     pub proving: HashSet<DefId>,
-    /// Obligations proved, by their index in `Elab::obligations`.
-    pub obs: HashSet<usize>,
-    /// Measure obligations proved, which termination checking adds to
-    /// `Elab::obligations` only at the module's end: by where and what.
-    pub measures: Vec<(Span, ObKind)>,
-    /// Recursive groups whose guessed measure was proved (#641).
-    pub guesses: HashSet<Vec<DefId>>,
-    /// How many obligations each module had proved so.
-    pub counts: HashMap<String, usize>,
+    /// Recursive groups whose guessed measure was proved (#641), each with
+    /// how many obligations that took. The other obligations proved say so
+    /// themselves (`KeptOb::proved`).
+    pub guesses: HashMap<Vec<DefId>, usize>,
 }
 
 /// What `Elab::may_run` found, kept between its calls.
 #[derive(Default)]
-pub struct Runs {
-    by: Option<Owners>,
+pub struct Runs<'a> {
+    by: Option<Owners<'a>>,
     /// Definitions found proved, with everything they reach.
     ran: HashSet<DefId>,
     /// Definitions with an obligation not proved.
     unproved: HashSet<DefId>,
 }
 
-/// Obligations by index in `Elab::obligations`: each definition's, and
-/// those of no definition, by module.
+/// The program's obligations: each definition's, and those of no
+/// definition, by module.
 #[derive(Default)]
-struct Owners {
-    owned: HashMap<DefId, Vec<usize>>,
-    loose: HashMap<String, Vec<usize>>,
-}
-
-impl Early {
-    /// Was obligation `o`, at index `k`, proved already?
-    pub fn proved(&self, k: usize, o: &KeptOb) -> bool {
-        self.obs.contains(&k) || matches!(o.kind, ObKind::Measure { .. }) && self.measures.iter().any(|(s, kind)| *s == o.span && *kind == o.kind)
-    }
+struct Owners<'a> {
+    owned: HashMap<DefId, Vec<&'a KeptOb>>,
+    loose: HashMap<String, Vec<&'a KeptOb>>,
 }
 
 impl Elab {
@@ -146,19 +134,20 @@ impl Elab {
                 return false;
             }
         }
-        // Where they are: no error there.
+        let with_errors = self.decls_with_errors(Some(module), &[]);
+        if members.iter().any(|m| with_errors.contains(&Sym::Def(*m))) {
+            return false;
+        }
+        // Where they are.
         let spans: Vec<Span> = self
             .decl_spans
             .get(module)
             .map(|ds| ds.iter().filter(|(_, s)| matches!(s, Some(Sym::Def(x)) if set.contains(x))).map(|(sp, _)| *sp).collect())
             .unwrap_or_default();
         let inside = |s: Span| spans.iter().any(|d| d.start <= s.start && s.end <= d.end);
-        if self.diags.iter().any(|(m, d)| m == module && d.is_error() && inside(d.span)) {
-            return false;
-        }
         let owned = |o: &Option<DefId>, s: Span| o.is_some_and(|o| set.contains(&o)) || inside(s);
         let mut guesses = Vec::new();
-        let mut measures: Vec<Obligation> = Vec::new();
+        let mut measures: Vec<&KeptOb> = Vec::new();
         if self.loading.last().is_some_and(|l| l == module) {
             // The module is being checked: nothing may wait for its end
             // (dictionaries settled only once every body is checked), and
@@ -184,7 +173,7 @@ impl Elab {
                 }
                 for total in &v.measured {
                     let kept = self.measure_obs.iter().filter(|(a, b, _)| total.contains(a) && total.contains(b));
-                    measures.extend(kept.map(|(_, _, o)| self.kept_obligation(o)));
+                    measures.extend(kept.map(|(_, _, o)| o));
                 }
                 guesses = v.guesses;
             }
@@ -196,31 +185,14 @@ impl Elab {
             guesses = self
                 .guess_groups
                 .iter()
-                .filter(|g| g.module == module && g.members.iter().any(|m| set.contains(m)) && !early.guesses.contains(&g.members))
+                .filter(|g| g.module == module && g.members.iter().any(|m| set.contains(m)) && !early.guesses.contains_key(&g.members))
                 .cloned()
                 .collect();
         }
         // Their obligations, those of their signatures too.
-        let early = self.early.borrow();
-        let (ks, mut opened): (Vec<usize>, Vec<Obligation>) = self
-            .obligations
-            .iter()
-            .enumerate()
-            .filter(|(k, o)| o.module == module && owned(&o.owner, o.span) && !early.proved(*k, o))
-            .map(|(k, o)| (k, self.kept_obligation(o)))
-            .unzip();
-        drop(early);
-        let n = opened.len();
-        opened.extend(measures);
-        let obs: Vec<&Obligation> = opened.iter().collect();
-        let gs: Vec<&termination::GuessGroup> = guesses.iter().collect();
-        let Some(proved) = crate::verify::prove_now(self, module, &obs, &gs) else { return false };
-        let mut early = self.early.borrow_mut();
-        early.obs.extend(ks);
-        early.measures.extend(obs[n..].iter().map(|o| (o.span, o.kind.clone())));
-        early.guesses.extend(guesses.into_iter().map(|g| g.members));
-        *early.counts.entry(module.to_string()).or_default() += proved;
-        true
+        let mut obs: Vec<&KeptOb> = self.obligations.iter().filter(|o| o.module == module && owned(&o.owner, o.span)).collect();
+        obs.extend(measures);
+        self.prove_these(module, obs, guesses.iter().collect())
     }
 
     /// Module `m`'s proofs are done (`crate::verify::proofs`): what was
@@ -228,19 +200,6 @@ impl Elab {
     /// conditions to ask whether they can hold, is let go. Its proofs are
     /// remembered (`module_proofs`), so nothing asks for them again.
     pub fn proofs_done(&mut self, m: &str) {
-        let early = self.early.get_mut();
-        let mut kept = 0;
-        let index: Vec<Option<usize>> = self
-            .obligations
-            .iter()
-            .map(|o| {
-                (o.module != m).then(|| {
-                    kept += 1;
-                    kept - 1
-                })
-            })
-            .collect();
-        early.obs = early.obs.iter().filter_map(|&k| index[k]).collect();
         self.obligations.retain(|o| o.module != m);
         self.probes.retain(|p| p.ob.module != m);
         self.vacuities.retain(|v| v.ob.module != m);
@@ -275,12 +234,12 @@ impl Elab {
     /// proofs phase takes it as proved; what isn't proved is reported
     /// there. A module proved already with no errors, or remembered so,
     /// needs nothing more.
-    pub fn may_run(&self, module: &str, span: Span, def: DefId, t: &Tm, memo: &mut Runs) -> bool {
+    pub fn may_run<'a>(&'a self, module: &str, span: Span, def: DefId, t: &Tm, memo: &mut Runs<'a>) -> bool {
         let by = memo.by.get_or_insert_with(|| self.obligations_by_owner());
         // The lemma's own obligations.
         let inside = |s: Span| span.start <= s.start && s.end <= span.end;
-        let loose = by.loose.get(module).into_iter().flatten().copied().filter(|&k| inside(self.obligations[k].span));
-        let own: Vec<usize> = loose.chain(by.owned.get(&def).into_iter().flatten().copied()).collect();
+        let loose = by.loose.get(module).into_iter().flatten().copied().filter(|o| inside(o.span));
+        let own: Vec<&KeptOb> = loose.chain(by.owned.get(&def).into_iter().flatten().copied()).collect();
         if !self.prove_these(module, own, Vec::new()) {
             return false;
         }
@@ -301,11 +260,9 @@ impl Elab {
                 continue;
             }
             // Its obligations, and its group's guessed measure.
-            let early = self.early.borrow();
-            let ks: Vec<usize> = by.owned.get(&d).into_iter().flatten().copied().collect();
-            let gs: Vec<usize> = (0..self.guess_groups.len()).filter(|&g| self.guess_groups[g].members.contains(&d) && !early.guesses.contains(&self.guess_groups[g].members)).collect();
-            drop(early);
-            if !self.prove_these(&info.module, ks, gs) {
+            let obs: Vec<&KeptOb> = by.owned.get(&d).into_iter().flatten().copied().collect();
+            let gs: Vec<&termination::GuessGroup> = self.guess_groups.iter().filter(|g| g.members.contains(&d)).collect();
+            if !self.prove_these(&info.module, obs, gs) {
                 memo.unproved.insert(d);
                 return false;
             }
@@ -316,9 +273,9 @@ impl Elab {
 
     /// Each obligation by the definition it belongs to: its owner, or the
     /// declaration it is in (a signature's); the others by module.
-    fn obligations_by_owner(&self) -> Owners {
+    fn obligations_by_owner(&self) -> Owners<'_> {
         let mut by = Owners::default();
-        for (k, o) in self.obligations.iter().enumerate() {
+        for o in &self.obligations {
             let decl = || {
                 self.decl_spans.get(&o.module)?.iter().find_map(|(s, sym)| match sym {
                     Some(Sym::Def(d)) if s.start <= o.span.start && o.span.end <= s.end => Some(*d),
@@ -326,30 +283,30 @@ impl Elab {
                 })
             };
             match o.owner.or_else(decl) {
-                Some(d) => by.owned.entry(d).or_default().push(k),
-                None => by.loose.entry(o.module.clone()).or_default().push(k),
+                Some(d) => by.owned.entry(d).or_default().push(o),
+                None => by.loose.entry(o.module.clone()).or_default().push(o),
             }
         }
         by
     }
 
-    /// Prove obligations `ks` and guessed measures `gs` of module `module`
+    /// Prove obligations `obs` and guessed measures `gs` of module `module`
     /// now, those not proved yet (`prove_now`): whether all are.
-    fn prove_these(&self, module: &str, ks: Vec<usize>, gs: Vec<usize>) -> bool {
-        let early = self.early.borrow();
-        let ks: Vec<usize> = ks.into_iter().filter(|&k| !early.proved(k, &self.obligations[k])).collect();
-        let gs: Vec<&termination::GuessGroup> = gs.into_iter().map(|g| &self.guess_groups[g]).filter(|g| !early.guesses.contains(&g.members)).collect();
-        drop(early);
-        if ks.is_empty() && gs.is_empty() {
+    fn prove_these(&self, module: &str, mut obs: Vec<&KeptOb>, mut gs: Vec<&termination::GuessGroup>) -> bool {
+        // One that isn't an obligation, its type not being `Nat`, isn't
+        // asked, so it isn't marked proved either.
+        obs.retain(|o| !o.proved.get() && o.only_if_nat.as_ref().is_none_or(|t| crate::verify::smt::is_nat(self, t)));
+        gs.retain(|g| !self.early.borrow().guesses.contains_key(&g.members));
+        if obs.is_empty() && gs.is_empty() {
             return true;
         }
-        let opened: Vec<Obligation> = ks.iter().map(|&k| self.kept_obligation(&self.obligations[k])).collect();
+        let opened: Vec<Obligation> = obs.iter().map(|o| self.kept_obligation(o)).collect();
         let these: Vec<&Obligation> = opened.iter().collect();
-        let Some(proved) = crate::verify::prove_now(self, module, &these, &gs) else { return false };
-        let mut early = self.early.borrow_mut();
-        early.obs.extend(ks);
-        early.guesses.extend(gs.into_iter().map(|g| g.members.clone()));
-        *early.counts.entry(module.to_string()).or_default() += proved;
+        let Some(counts) = crate::verify::prove_now(self, module, &these, &gs) else { return false };
+        for o in obs {
+            o.proved.set(true);
+        }
+        self.early.borrow_mut().guesses.extend(gs.into_iter().map(|g| g.members.clone()).zip(counts));
         true
     }
 

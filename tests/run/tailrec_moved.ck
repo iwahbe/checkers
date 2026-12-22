@@ -5,12 +5,13 @@
 # recursion gives, its pieces in its order.
 module tailrec_moved
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.collection.array
 import std.collection.list
+import std.string
 import std.string (debug)
 import std.char
 

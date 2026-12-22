@@ -1,15 +1,15 @@
-error[E0284]: no instance of `string.Display` for `Point`
+error[E0284]: no instance of `std.string.Display` for `Point`
   --> display_missing.ck:13:16
    |
 13 |     format"at {p}"
-   |                ^ needs `string.Display Point`, for `instance string.Hole string.Format a`
-   = help: declare `instance string.Display …` for this type, beside the type
+   |                ^ needs `std.string.Display Point`, for `instance std.string.Hole std.string.Format a`
+   = help: declare `instance std.string.Display …` for this type, beside the type
 
-error[E0284]: no instance of `string.Display` for `a`
+error[E0284]: no instance of `std.string.Display` for `a`
   --> display_missing.ck:16:16
    |
 16 |     format"at {x}"
    |                ^ `a` is a type parameter
-   = help: add `string.Display a` to the function's signature
+   = help: add `std.string.Display a` to the function's signature
 
 display_missing.ck: 2 errors, 0 warnings

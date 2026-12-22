@@ -1,0 +1,30 @@
+(module pattern_path)
+(fn walk (x) -> n
+  (: (x~(Option Shape)) (n~Nat))
+  (match x
+      ((Some (Circle r)) -> r)
+      ((Some Dot) -> 1)
+      (None -> 0)))
+
+error[E0100]: a pattern names a constructor alone, without its type or module
+ --> pattern_path.ck:6:15
+  |
+6 |         Some (Shape.Circle r)     -> r
+  |               ^^^^^^^^^^^^
+  = help: write `Circle`: it is found by the type of the value matched, imported or not
+
+error[E0100]: a pattern names a constructor alone, without its type or module
+ --> pattern_path.ck:7:9
+  |
+7 |         Option.Some (s.Shape.Dot) -> 1
+  |         ^^^^^^^^^^^
+  = help: write `Some`: it is found by the type of the value matched, imported or not
+
+error[E0100]: a pattern names a constructor alone, without its type or module
+ --> pattern_path.ck:7:22
+  |
+7 |         Option.Some (s.Shape.Dot) -> 1
+  |                      ^^^^^^^^^^^
+  = help: write `Dot`: it is found by the type of the value matched, imported or not
+
+pattern_path.ck: 3 errors, 0 warnings
