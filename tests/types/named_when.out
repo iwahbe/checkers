@@ -1,0 +1,8 @@
+error[E0450]: cannot prove `(pick c) != (pick c)`, required for a `when` to hold its cowns
+  --> named_when.ck:11:26
+   |
+11 |     when a = pick c, b = pick c using sched
+   |                          ^^^^^^ `pick c` is already held here as `a`
+   = help: a `when` holds each cown once: name `pick c` once
+
+named_when.ck: 1 error, 0 warnings
