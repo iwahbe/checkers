@@ -848,7 +848,16 @@ impl Elab {
         }
         if let Some(&first) = map.get(&name.name) {
             // Named as the first, which the name refers to.
-            let d = Diagnostic::error("E0350", text!("`{}` is defined twice in this module", self.named_sym(first)), name.span);
+            let at = self.decl_at.get(&match first {
+                Sym::Def(d) => index::Target::Def(d),
+                Sym::Ty(t) => index::Target::Ty(t),
+                Sym::Con(c) => index::Target::Con(c),
+                _ => index::Target::Univ,
+            });
+            let mut d = Diagnostic::error("E0350", text!("`{}` is defined twice in this module", self.named_sym(first)), name.span);
+            if let Some((_, at)) = at {
+                d = d.with_secondary(*at, text!("first defined here"));
+            }
             self.err(d);
             match sym {
                 Sym::Def(d) => self.redefined.insert(crate::core::Marked::Def(d)),

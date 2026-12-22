@@ -1941,15 +1941,18 @@ impl Elab {
         }
         // Each parameter once.
         for (k, p) in params.iter().enumerate() {
-            if params[..k].iter().any(|q| q.name == p.name) {
+            if let Some(first) = params[..k].iter().find(|q| q.name == p.name) {
                 let class = self.mark_written(&self.cur, &name.name, true, &[]);
-                self.err(Diagnostic::error("E0350", text!("`{}` is defined twice in class `{class}`", local_named(&p.name)), p.span));
+                self.err(
+                    Diagnostic::error("E0350", text!("`{}` is defined twice in class `{class}`", local_named(&p.name)), p.span)
+                        .with_secondary(first.span, text!("first defined here")),
+                );
             }
         }
         let mut fields = Vec::new();
         let mut type_fields = Vec::new();
         let mut clause_fields = Vec::new();
-        let mut seen = HashSet::new();
+        let mut seen: HashMap<String, Span> = HashMap::new();
         // Its types (#133): in the dictionary, a field of its own; in its
         // functions' and lemmas' signatures, `C.Name a`.
         let tnames = type_names(members);
@@ -1998,12 +2001,16 @@ impl Elab {
         }
         for mem in members {
             let (mname, mspan) = (mem.name(), mem.span());
-            if !seen.insert(mname.name.clone()) {
+            if let Some(&first) = seen.get(&mname.name) {
                 let member = self.mark_written(&self.cur, &mname.name, matches!(mem, ClassMember::Type { .. }), &[]);
                 let class = self.mark_written(&self.cur, &name.name, true, &[]);
-                self.err(Diagnostic::error("E0350", text!("`{member}` is defined twice in class `{class}`"), mname.span));
+                self.err(
+                    Diagnostic::error("E0350", text!("`{member}` is defined twice in class `{class}`"), mname.span)
+                        .with_secondary(first, text!("first defined here")),
+                );
                 continue;
             }
+            seen.insert(mname.name.clone(), mname.span);
             // A member left out of the class (its error is reported below)
             // is still declared, as a value with an error's type: its uses
             // follow from that error, and report nothing more.
