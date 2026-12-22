@@ -6,6 +6,7 @@
 //! checks, a postcondition (E0380), which a run can check (E0381).
 
 use super::decls::Sig;
+use super::making::{Origin, Plan, Slot};
 use super::*;
 use crate::syntax::ast::{Constraint, Ident};
 
@@ -24,7 +25,7 @@ pub const TEST_CAPABILITIES: &[(&str, &str)] = &[
 
 /// Why a type's values can't be made for a test's input.
 #[derive(Clone, Debug)]
-pub enum Unmade {
+pub(super) enum Unmade {
     /// An abstract type: its constructors are hidden (a capability, a
     /// resource, an action, or a type of a library).
     Abstract(TyId),
@@ -41,16 +42,15 @@ pub enum Unmade {
     Equation(ConId),
     /// A refinement whose predicate can't run (`forall`).
     Forall(DefId),
-    /// A type that holds itself at an argument made from its own (`T a`
-    /// with a field `T (List a)`): generators may have no end.
-    Endless(TyId),
+    /// A class's type, at an instance known only when the test runs.
+    Class(ConId, usize),
     /// A type function that doesn't compute to a type.
     Stuck,
 }
 
 /// A step from a test's input into a type, for a message: a field of a
 /// constructor.
-pub type Through = Vec<(ConId, usize)>;
+pub(super) type Through = Vec<(ConId, usize)>;
 
 impl Elab {
     /// The test's result type `rty` with the refinements its body isn't
@@ -161,97 +161,18 @@ impl Elab {
         true
     }
 
-    /// Why values of type `v` (over `lvl` locals) can't be made for a test's
-    /// input, and through which fields; `None` if they can. Every type it
-    /// reaches is looked at once for each list of arguments: finitely many,
-    /// as one that may hold itself at ever new ones is refused where it is
-    /// met inside itself (`endless`).
-    pub fn unmade(&self, lvl: usize, v: &Val) -> Option<(Unmade, Through)> {
-        // Each type to look at, the fields it is reached through, and the
-        // arguments of the types around it that may be ever new.
-        type Around = Vec<(super::endless::Param, String)>;
-        let mut todo: Vec<(Val, Through, Around)> = vec![(v.clone(), Vec::new(), Vec::new())];
-        let mut seen: HashSet<String> = HashSet::new();
-        let endless = self.endless(v);
-        let wk = &self.g.well_known;
-        while let Some((v, through, mut around)) = todo.pop() {
-            let mut v = force_meta(&self.g, v);
-            // Refinements: their predicates run on the values made.
-            loop {
-                if let Some((d, _)) = self.refined_alias(&v) {
-                    if self.alias_preds.get(&d).into_iter().flatten().any(|p| !Self::forall_free(&p.tm)) {
-                        return Some((Unmade::Forall(d), through));
-                    }
-                }
-                match unfold(&self.g, &v) {
-                    Some(u) => v = force_meta(&self.g, u),
-                    None => break,
-                }
-            }
-            match v {
-                Val::Pi(..) => return Some((Unmade::Function, through)),
-                Val::Univ(_) => return Some((Unmade::Type, through)),
-                Val::Neutral(Head::Var(l), _) => return Some((Unmade::Param(l), through)),
-                // Already reported.
-                Val::Error => continue,
-                Val::Neutral(..) | Val::Lam(..) | Val::Lit(_) | Val::Con(..) | Val::Known(_) => {
-                    return Some((Unmade::Stuck, through));
-                }
-                Val::TyCon(t, args) => {
-                    if Some(t) == wk.int || Some(t) == wk.string {
-                        continue;
-                    }
-                    if Some(t) == wk.array {
-                        if let Some(a) = args.first() {
-                            todo.push((a.clone(), through, around));
-                        }
-                        continue;
-                    }
-                    let info = &self.g.tys[t.0 as usize];
-                    if info.is_abstract {
-                        return Some((Unmade::Abstract(t), through));
-                    }
-                    // Each type written one way, so one met again is known.
-                    let args: Vec<Val> = args.iter().map(|a| self.plain(a)).collect();
-                    let written: Vec<String> = args.iter().map(|a| format!("{:?}", quote(&self.g, lvl, a))).collect();
-                    if !seen.insert(format!("{t:?} {written:?}")) {
-                        continue;
-                    }
-                    for (i, a) in written.into_iter().enumerate() {
-                        match around.iter().find(|(p, _)| *p == (t, i)) {
-                            Some((_, before)) if *before != a => return Some((Unmade::Endless(t), through)),
-                            Some(_) => {}
-                            None if endless.remakes((t, i)) => around.push(((t, i), a)),
-                            None => {}
-                        }
-                    }
-                    for &c in &info.ctors.clone() {
-                        if self.con_teqs.get(&c).is_some_and(|q| !q.is_empty()) {
-                            return Some((Unmade::Equation(c), through));
-                        }
-                        let ci = &self.g.cons[c.0 as usize];
-                        // The fields' types, over the type's arguments and
-                        // the fields before.
-                        let mut env: Vec<Val> = args.clone();
-                        for (k, (_, m, _, fty)) in ci.fields.iter().enumerate() {
-                            let here = env.len();
-                            let ft = eval(&self.g, &crate::core::Env::from(env.clone()), fty);
-                            let mut th = through.clone();
-                            th.push((c, k));
-                            if *m == Mult::Zero {
-                                // A type a constructor holds, or a value only
-                                // proofs see: neither is made.
-                                let why = if matches!(force(&self.g, ft), Val::Univ(_)) { Unmade::Type } else { Unmade::Ghost };
-                                return Some((why, th));
-                            }
-                            todo.push((ft, th, around.clone()));
-                            env.push(Val::var(lvl + here));
-                        }
-                    }
-                }
-            }
-        }
-        None
+    /// Why values of type `v` (over a test's parameters, of the types
+    /// `before`) can't be made for its input, and through which fields;
+    /// `None` if they can: what planning their maker finds (`making`).
+    fn unmade(&self, before: &[Val], v: &Val) -> Option<(Unmade, Through)> {
+        let scope: Vec<Slot> = before
+            .iter()
+            .enumerate()
+            .map(|(l, ty)| if crate::core::is_type_former(&quote(&self.g, l, ty)) { Slot::Type(ty.clone(), Origin::Test(l)) } else { Slot::Value(ty.clone()) })
+            .collect();
+        let mut plan = Plan::default();
+        plan.input(self, v, &scope, None);
+        plan.unmade
     }
 
     /// The checks a `test`'s signature adds (§17): its parameters are
@@ -298,7 +219,11 @@ impl Elab {
             if self.capability_of(&tv).is_some() {
                 continue;
             }
-            let Some((why, through)) = self.unmade(lvl, &tv) else { continue };
+            let env = cx.env.to_vec();
+            let before: Vec<Val> = (0..lvl).map(|j| eval(&self.g, &crate::core::Env::from(env[..j].to_vec()), &sig.binders[j].3)).collect();
+            // The instances its type's header needs, where they are known.
+            self.solve_instances(false);
+            let Some((why, through)) = self.unmade(&before, &tv) else { continue };
             let shown_ty = self.src_marked(&cx, ty_at, true);
             let path: Vec<String> = through.iter().map(|(c, f)| format!("`{}`'s field `{}`", self.named_con(*c), crate::core::local_named(&self.g.cons[c.0 as usize].fields[*f].0))).collect();
             let inside = if path.is_empty() { String::new() } else { format!(" (in {})", path.join(", in ")) };
@@ -326,9 +251,10 @@ impl Elab {
                     let a = self.named_def(d);
                     (format!("`{a}`'s predicate has `forall`{inside}, which can't run"), "take a type whose predicates run, and check the rest in the test".to_string())
                 }
-                Unmade::Endless(t) => {
-                    let ty = self.named_ty(t);
-                    (format!("`{ty}` holds itself at arguments made from its own{inside}: it may hold infinitely many types"), "take the values it is built from, and build it in the test".to_string())
+                Unmade::Class(c, i) => {
+                    let class = (0..self.g.defs.len() as u32).map(DefId).find(|d| self.g.assoc_def(*d).is_some_and(|(c2, i2, _)| (c2, i2) == (c, i)));
+                    let a = class.map(|d| self.named_def(d)).unwrap_or_default();
+                    (format!("`{a}`{inside} is a type each instance gives, and which instance is known only when the test runs"), "take the values it is built from, and build it in the test".to_string())
                 }
                 Unmade::Stuck => (format!("this type doesn't compute to a type{inside}"), "write the type out".to_string()),
             };

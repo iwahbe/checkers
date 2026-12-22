@@ -1,92 +1,85 @@
 error[E0378]: test `function` can't make its input `f~(Int -> Int)`
-  --> test_inputs.ck:46:27
+  --> test_inputs.ck:34:27
    |
-46 | test function f -> ok : f~(Int -> Int), ok~Bool, ok
+34 | test function f -> ok : f~(Int -> Int), ok~Bool, ok
    |                           ^^^^^^^^^^^^ a function: no function can be made from its type
    = help: take the values the function is built from, and build it in the test
 
 error[E0378]: test `parameter` can't make its input `xs~List a`
-  --> test_inputs.ck:49:30
+  --> test_inputs.ck:37:30
    |
-49 | test parameter xs -> ok : xs~List a, ok~Bool, ok
+37 | test parameter xs -> ok : xs~List a, ok~Bool, ok
    |                              ^^^^^^ `a` is a type parameter: inputs are made from a type written out
    = help: write the type out: `xs~List Int`
 
 error[E0378]: test `hidden` can't make its input `m~Map Int Int`
-  --> test_inputs.ck:52:25
+  --> test_inputs.ck:40:25
    |
-52 | test hidden m -> ok : m~Map Int Int, ok~Bool, ok
+40 | test hidden m -> ok : m~Map Int Int, ok~Bool, ok
    |                         ^^^^^^^^^^^ `Map` is abstract: its constructors are hidden
    = help: take the values a `Map` is built from, and build it in the test
 
 error[E0378]: test `inside` can't make its input `h~Holder`
-  --> test_inputs.ck:55:25
+  --> test_inputs.ck:43:25
    |
-55 | test inside h -> ok : h~Holder, ok~Bool, ok
+43 | test inside h -> ok : h~Holder, ok~Bool, ok
    |                         ^^^^^^ a function (in `Holder`'s field `f`): no function can be made from its type
    = help: take the values the function is built from, and build it in the test
 
 error[E0378]: test `capability_inside` can't make its input `fss~List Fs`
-  --> test_inputs.ck:58:40
+  --> test_inputs.ck:46:40
    |
-58 | test capability_inside fss -> ok : fss~List Fs, ok~Bool, ok
-   |                                        ^^^^^^^ `Fs` is a capability (in `Cons`'s field `x`): no value of it can be made
+46 | test capability_inside fss -> ok : fss~List Fs, ok~Bool, ok
+   |                                        ^^^^^^^ `Fs` is a capability: no value of it can be made
    = help: take a `Fs` as a parameter of its own
 
-error[E0378]: test `nested` can't make its input `n~Nest Int`
-  --> test_inputs.ck:61:25
+error[E0378]: test `in_one_arm` can't make its input `e~Either`
+  --> test_inputs.ck:49:29
    |
-61 | test nested n -> ok : n~Nest Int, ok~Bool, ok
-   |                         ^^^^^^^^ `Nest` holds itself at arguments made from its own (in `Deeper`'s field `n`): it may hold infinitely many types
+49 | test in_one_arm e -> ok : e~Either, ok~Bool, ok
+   |                             ^^^^^^ a function (in `Either`'s field `x`): no function can be made from its type
+   = help: take the values the function is built from, and build it in the test
+
+error[E0378]: test `later` can't make its input `l~Later Int`
+  --> test_inputs.ck:52:24
+   |
+52 | test later l -> ok : l~Later Int, ok~Bool, ok
+   |                        ^^^^^^^^^ a function (in `Then`'s field `f`): no function can be made from its type
+   = help: take the values the function is built from, and build it in the test
+
+error[E0378]: test `equation` can't make its input `s~Shown Int`
+  --> test_inputs.ck:55:27
+   |
+55 | test equation s -> ok : s~Shown Int, ok~Bool, ok
+   |                           ^^^^^^^^^ `ShownInt` has a type equation: which types it makes is a fact
    = help: take the values it is built from, and build it in the test
 
-error[E0378]: test `inside_list` can't make its input `ns~List (Nest Int)`
-  --> test_inputs.ck:64:32
+error[E0401]: `e` holds a resource (`Elems String`), so it must be used exactly once, but `class_type` never uses it
+  --> test_inputs.ck:58:17
    |
-64 | test inside_list ns -> ok : ns~List (Nest Int), ok~Bool, ok
-   |                                ^^^^^^^^^^^^^^^ `Nest` holds itself at arguments made from its own (in `Cons`'s field `x`, in `Deeper`'s field `n`): it may hold infinitely many types
-   = help: take the values it is built from, and build it in the test
+58 | test class_type e -> ok : e~Elems String, ok~Bool, ok
+   |                 ^
+   = help: close it, or pass it on
 
-error[E0378]: test `mutual` can't make its input `p~Ping Int`
-  --> test_inputs.ck:67:25
+error[E0378]: test `class_type` can't make its input `e~Elems String`
+  --> test_inputs.ck:58:29
    |
-67 | test mutual p -> ok : p~Ping Int, ok~Bool, ok
-   |                         ^^^^^^^^ `Ping` holds itself at arguments made from its own (in `PingTo`'s field `p`, in `Pong`'s field `ping`, in `Some`'s field `x`): it may hold infinitely many types
-   = help: take the values it is built from, and build it in the test
-
-error[E0378]: test `turning` can't make its input `t~Turn Int Bool`
-  --> test_inputs.ck:70:26
-   |
-70 | test turning t -> ok : t~Turn Int Bool, ok~Bool, ok
-   |                          ^^^^^^^^^^^^^ `Turn` holds itself at arguments made from its own (in `Turned`'s field `t`): it may hold infinitely many types
-   = help: take the values it is built from, and build it in the test
-
-error[E0378]: test `counting` can't make its input `c~Count 0`
-  --> test_inputs.ck:73:27
-   |
-73 | test counting c -> ok : c~Count 0, ok~Bool, ok
-   |                           ^^^^^^^ `Count` holds itself at arguments made from its own (in `Counted`'s field `c`): it may hold infinitely many types
-   = help: take the values it is built from, and build it in the test
-
-error[E0378]: test `parity` can't make its input `p~Parity 5`
-  --> test_inputs.ck:76:25
-   |
-76 | test parity p -> ok : p~Parity 5, ok~Bool, ok
-   |                         ^^^^^^^^ `Parity` holds itself at arguments made from its own (in `Halved`'s field `p`): it may hold infinitely many types
+58 | test class_type e -> ok : e~Elems String, ok~Bool, ok
+   |                             ^^^^^^^^^^^^ `Seq.Elem` (in `Elem`'s field `e`) is a type each instance gives, and which instance is known only when the test runs
    = help: take the values it is built from, and build it in the test
 
 error[E0378]: test `witnessed` can't make its input `w~Witnessed`
-  --> test_inputs.ck:82:28
+  --> test_inputs.ck:61:28
    |
-82 | test witnessed w -> ok : w~Witnessed, ok~Bool, ok
+61 | test witnessed w -> ok : w~Witnessed, ok~Bool, ok
    |                            ^^^^^^^^^ a `ghost` field (in `Witnessed`'s field `w`): no run has its value
    = help: take the values it is built from, and build it in the test
 
 error[E0378]: test `ghostly`'s input `n` is `ghost`
-  --> test_inputs.ck:85:14
+  --> test_inputs.ck:64:14
    |
-85 | test ghostly n -> ok : n~ghost Nat, ok~Bool, ok
+64 | test ghostly n -> ok : n~ghost Nat, ok~Bool, ok
    |              ^ a test's inputs are made and given to it when it runs
    = help: remove `ghost`, or make the value inside the test
 
-test_inputs.ck: 13 errors, 0 warnings
+test_inputs.ck: 12 errors, 0 warnings

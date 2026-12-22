@@ -1,22 +1,23 @@
 //! `ckc build --tests` (§17): a program of a module's tests. Its `main` is
 //! `std.testing.run` given each test: how to make its inputs from their
 //! types, how to show them, and how to run it on them. The inputs' makers
-//! are generated here from the types' structure, one generator for each type
-//! at each of its arguments (`$make.T`), as core terms: the elaborator has
-//! checked that each input's type can be made, and holds finitely many
-//! types (`Elab::unmade`). Nothing here is checked or proved: it is the
-//! compiler's own code, built from what was.
+//! are generated here as core terms, one generator for each type `making`
+//! plans (`$make.T`), as the check of the test did. Nothing here is checked
+//! or proved: it is the compiler's own code, built from what was.
 //!
 //! A generator is given a size and uses no more of it, counting one for each
 //! element of a list, an array or a string and for each constructor of a
 //! recursive type; what holds several such values shares its size among
-//! them (`std.testing`'s `share`, `list_sharing`). So which types take some
+//! them (`std.testing`'s `share`, `list_sharing`). Which types take some
 //! of the size, which constructors can hold their own type again, and which
-//! end a value soonest are found here, for each type at its arguments
-//! (`Facts`): a list of numbers needn't share anything, and `Option T`'s
-//! `Some` is recursive just when `T` holds an `Option T`.
+//! end a value soonest are the plan's `Facts`: a list of numbers needn't
+//! share anything, and `Option T`'s `Some` is recursive just when `T` holds
+//! an `Option T`. A value that may need more than its size to end (one of a
+//! given maker, or of a type not known to end) is `counted`.
 
 use super::*;
+use super::making::{ctor_ends, Arg, Arm, How, Maker, Parts, Plan, Slot};
+use super::remade::Node;
 use crate::core::{Env, Pos};
 
 /// The standard library's definitions the tests' program is made of.
@@ -27,6 +28,7 @@ struct Std {
     guard: DefId,
     such_that: DefId,
     smaller: DefId,
+    counted: DefId,
     one_of: DefId,
     int: DefId,
     string: DefId,
@@ -51,96 +53,13 @@ struct Std {
 pub struct Build<'e> {
     e: &'e mut Elab,
     std: Std,
-    /// Each type at arguments a generator is made for, and which it is by
-    /// how its type is written (`Build::made_type`).
-    made: Vec<MadeType>,
-    made_index: HashMap<String, usize>,
-    facts: Vec<Facts>,
-    /// How many of `made` have their generators' code.
-    filled: usize,
+    plan: Plan,
+    /// The generator of each of the plan's `made` so far.
+    makers: Vec<DefId>,
     /// Each type's check of the refinements its parameters bring (a
     /// result's, §17.1), made or to be made.
     checkers: HashMap<TyId, DefId>,
     check_todo: Vec<TyId>,
-}
-
-/// A type at arguments, and its generator. Its arguments may mention values
-/// made before it (`Bounded n`, after a field `n`): the generator is a
-/// function of those.
-struct MadeType {
-    id: TyId,
-    def: DefId,
-    /// The types of the values it mentions, each over those before it.
-    over: Vec<Tm>,
-    /// The type, over those values.
-    ty: Val,
-    /// Its constructors, each with how its fields are made, once looked at.
-    ctors: Vec<(ConId, Vec<Maker>)>,
-}
-
-/// How values of a type are made.
-struct Maker {
-    /// The type without its refinements.
-    ty: Val,
-    /// Its refinements, from the outermost in: their aliases, and the
-    /// arguments.
-    links: Vec<(DefId, Vec<Val>)>,
-    how: How,
-}
-
-enum How {
-    Int(crate::range::Range),
-    String,
-    /// A list, or an array (`true`), of values of the type, made as given.
-    Seq(bool, Val, Box<Maker>),
-    /// `made`'s type of this number, at the values of these levels.
-    Made(usize, Vec<usize>),
-    /// Not a type that can be made: reported before.
-    Unmade,
-}
-
-impl Maker {
-    /// The type of `made` its values hold, if any: itself, or its elements'.
-    fn holds(&self) -> Option<usize> {
-        match &self.how {
-            How::Made(i, _) => Some(*i),
-            How::Seq(_, _, m) => m.holds(),
-            _ => None,
-        }
-    }
-
-    /// Whether its values take some of the size they are given.
-    fn takes_size(&self, facts: &[Facts]) -> bool {
-        match &self.how {
-            How::Int(_) | How::Unmade => false,
-            How::String | How::Seq(..) => true,
-            How::Made(i, _) => facts[*i].takes_size,
-        }
-    }
-
-    /// How many types' constructors its smallest values have one inside the
-    /// other (none in a number or an empty list), if known.
-    fn height(&self, facts: &[Facts]) -> Option<usize> {
-        match &self.how {
-            How::Made(i, _) => facts[*i].height,
-            _ => Some(0),
-        }
-    }
-}
-
-/// What a type's constructors say of how large its values are.
-#[derive(Clone, Default, PartialEq)]
-struct Facts {
-    /// The types of `made` its values hold, through any number of fields:
-    /// itself, if it is recursive.
-    reaches: HashSet<usize>,
-    takes_size: bool,
-    height: Option<usize>,
-}
-
-/// `None` where a field's isn't known.
-fn ctor_height(fields: &[Maker], facts: &[Facts]) -> Option<usize> {
-    fields.iter().map(|m| m.height(facts)).try_fold(0, |a, h| Some(a.max(h?))).map(|h| h + 1)
 }
 
 fn app(f: Tm, a: Tm) -> Tm {
@@ -157,6 +76,15 @@ fn apps(f: Tm, args: impl IntoIterator<Item = Tm>) -> Tm {
 
 fn lam(x: &str, body: Tm) -> Tm {
     Tm::Lam(Rc::from(x), Mult::Many, Icit::Expl, Rc::new(body))
+}
+
+/// How a generator binds `slot`, at level `k`.
+fn binder(slot: &Slot, k: usize) -> (Name, Mult, Icit) {
+    match slot {
+        Slot::Value(_) => (Rc::from(format!("value{k}")), Mult::Many, Icit::Expl),
+        Slot::Type(..) => (Rc::from(format!("type{k}")), Mult::Zero, Icit::Impl),
+        Slot::Maker => (Rc::from(format!("make{k}")), Mult::Many, Icit::Expl),
+    }
 }
 
 fn var(depth: usize, level: usize) -> Tm {
@@ -197,6 +125,7 @@ impl Elab {
             guard: self.testing_def(t, "guard")?,
             such_that: self.testing_def(t, "such_that")?,
             smaller: self.testing_def(t, "smaller")?,
+            counted: self.testing_def(t, "counted")?,
             one_of: self.testing_def(t, "one_of")?,
             int: self.testing_def(t, "int")?,
             string: self.testing_def(t, "string")?,
@@ -227,7 +156,7 @@ impl Elab {
         };
         let saved = self.cur.clone();
         self.cur = user.to_string();
-        let mut b = Build { e: self, std, made: Vec::new(), made_index: HashMap::new(), facts: Vec::new(), filled: 0, checkers: HashMap::new(), check_todo: Vec::new() };
+        let mut b = Build { e: self, std, plan: Plan::default(), makers: Vec::new(), checkers: HashMap::new(), check_todo: Vec::new() };
         // A field's type computed by the module's own function computes, as
         // it did when the test was checked.
         let open = b.e.g.open_module.replace(Some(Rc::from(user)));
@@ -313,164 +242,25 @@ impl Build<'_> {
         tys.iter().fold(Tm::Def(f), |t, a| app_ty(t, self.quote(depth, a)))
     }
 
-    /// How values of type `v` are made, over values of the types `scope` (a
-    /// type for each level). `range`: constant bounds known of it beyond its
-    /// type's (a test's preconditions').
-    fn maker(&mut self, v: &Val, scope: &[Val], range: Option<crate::range::Range>) -> Maker {
-        let mut v = force_meta(&self.e.g, v.clone());
-        // Refinements: the base type's values that meet their predicates.
-        let mut links: Vec<(DefId, Vec<Val>)> = Vec::new();
-        loop {
-            if let Some(link) = self.e.refined_alias(&v) {
-                links.push(link);
-            }
-            match unfold(&self.e.g, &v) {
-                Some(u) => v = force_meta(&self.e.g, u),
-                None => break,
-            }
+    /// How an input of type `v` is made, over `scope`, and the generator of
+    /// each type it holds.
+    fn input(&mut self, v: &Val, scope: &[Slot], range: Option<crate::range::Range>) -> Maker {
+        let m = self.plan.input(self.e, v, scope, range);
+        let start = self.makers.len();
+        for made in &self.plan.made[start..] {
+            let name = match made.node {
+                Node::Ty(t) => &self.e.g.tys[t.0 as usize].name,
+                Node::Fn(d) => &self.e.g.defs[d.0 as usize].name,
+                Node::Applied => "",
+            };
+            let def = self.e.new_def(&format!("$make.{name}"));
+            self.e.g.defs[def.0 as usize].opaque = true;
+            self.makers.push(def);
         }
-        let wk = self.wk();
-        let how = match &v {
-            Val::TyCon(t, _) if Some(*t) == wk.int => {
-                // The constant bounds its predicates give.
-                let mut r = range.unwrap_or(crate::range::Range::ANY);
-                for (d, _) in &links {
-                    for p in self.e.alias_preds.get(d).into_iter().flatten() {
-                        r = r.meet(super::interval::subject_range(&p.tm, 0, &|t| self.e.constant(t)));
-                    }
-                }
-                How::Int(r)
-            }
-            Val::TyCon(t, _) if Some(*t) == wk.string => How::String,
-            Val::TyCon(t, args) if (Some(*t) == wk.array || Some(*t) == wk.list) && args.len() == 1 => {
-                let array = Some(*t) == wk.array;
-                let elem = self.maker(&args[0], scope, None);
-                How::Seq(array, args[0].clone(), Box::new(elem))
-            }
-            Val::TyCon(t, _) => {
-                let (i, over) = self.made_type(*t, &v, scope);
-                How::Made(i, over)
-            }
-            _ => How::Unmade,
-        };
-        Maker { ty: v, links, how }
-    }
-
-    /// The number in `made` of type `v`, of constructor `t`, over values of
-    /// the types `scope`; and the levels of the values it mentions. Two
-    /// types written alike, over values of the same types, are one.
-    fn made_type(&mut self, t: TyId, v: &Val, scope: &[Val]) -> (usize, Vec<usize>) {
-        let depth = scope.len();
-        let written = self.quote(depth, &self.e.plain(v));
-        // The values it mentions, and those their types mention.
-        let mut over: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
-        let mut todo = vec![written.clone()];
-        while let Some(t) = todo.pop() {
-            let mut free = std::collections::BTreeSet::new();
-            crate::core::free_vars(&t, 0, &mut free);
-            for l in free.into_iter().map(|i| depth - 1 - i) {
-                if over.insert(l) {
-                    todo.push(self.quote(depth, &scope[l]));
-                }
-            }
-        }
-        let over: Vec<usize> = over.into_iter().collect();
-        // `t`, at `depth`, over the first `n` of those values alone.
-        let alone = |t: &Tm, n: usize| {
-            crate::core::rename_free(t, 0, &|i| {
-                let l = depth - 1 - i;
-                n - 1 - over.iter().position(|o| *o == l).expect("a value the type mentions")
-            })
-        };
-        let types: Vec<Tm> = over.iter().enumerate().map(|(k, l)| alone(&self.quote(depth, &scope[*l]), k)).collect();
-        let ty = alone(&written, over.len());
-        let key = format!("{types:?} {ty:?}");
-        if let Some(i) = self.made_index.get(&key) {
-            return (*i, over);
-        }
-        let name = format!("$make.{}", self.e.g.tys[t.0 as usize].name);
-        let def = self.e.new_def(&name);
-        self.e.g.defs[def.0 as usize].opaque = true;
-        let vars: Vec<Val> = (0..over.len()).map(Val::var).collect();
-        let ty = self.eval(&vars, &ty);
-        self.made.push(MadeType { id: t, def, over: types, ty, ctors: Vec::new() });
-        self.made_index.insert(key, self.made.len() - 1);
-        (self.made.len() - 1, over)
-    }
-
-    /// Look at the constructors of every type of `made`, which adds the
-    /// types their fields hold, until there are no more; then find each
-    /// one's facts, and make its generator. What a type holds is all there
-    /// after, so its facts stay as they are when more types are added.
-    fn make_types(&mut self) {
-        let start = self.filled;
-        if start == self.made.len() {
-            return;
-        }
-        let mut i = start;
-        while i < self.made.len() {
-            self.made[i].ctors = self.ctors_of(i);
-            i += 1;
-        }
-        self.filled = self.made.len();
-        self.find_facts(start);
-        for i in start..self.made.len() {
+        for i in start..self.makers.len() {
             self.fill_maker(i);
         }
-    }
-
-    /// The constructors of `made`'s type `i`, each with how its fields are
-    /// made: over the values the type mentions, then the fields before.
-    fn ctors_of(&mut self, i: usize) -> Vec<(ConId, Vec<Maker>)> {
-        let m = &self.made[i];
-        let vars: Vec<Val> = (0..m.over.len()).map(Val::var).collect();
-        let over: Vec<Val> = m.over.iter().map(|t| self.eval(&vars, t)).collect();
-        let Val::TyCon(_, args) = m.ty.clone() else { return Vec::new() };
-        let mut out = Vec::new();
-        for c in self.e.g.tys[m.id.0 as usize].ctors.clone() {
-            let mut scope = over.clone();
-            let mut env = args.to_vec();
-            let mut makers = Vec::new();
-            for f in self.e.g.cons[c.0 as usize].fields.clone() {
-                let ty = self.eval(&env, &f.3);
-                makers.push(self.maker(&ty, &scope, None));
-                env.push(Val::var(scope.len()));
-                scope.push(ty);
-            }
-            out.push((c, makers));
-        }
-        out
-    }
-
-    /// The facts of `made`'s types from `start` on: each only grows (a
-    /// height only falls), so repeating until nothing changes ends.
-    fn find_facts(&mut self, start: usize) {
-        self.facts.resize(self.made.len(), Facts::default());
-        loop {
-            let mut changed = false;
-            for i in start..self.made.len() {
-                let mut f = self.facts[i].clone();
-                for (_, fields) in &self.made[i].ctors {
-                    for j in fields.iter().filter_map(Maker::holds) {
-                        f.reaches.insert(j);
-                        f.reaches.extend(self.facts[j].reaches.iter().copied());
-                    }
-                    f.takes_size |= fields.iter().any(|m| m.takes_size(&self.facts));
-                    f.height = match (f.height, ctor_height(fields, &self.facts)) {
-                        (Some(a), Some(b)) => Some(a.min(b)),
-                        (a, b) => a.or(b),
-                    };
-                }
-                f.takes_size |= f.reaches.contains(&i);
-                if f != self.facts[i] {
-                    self.facts[i] = f;
-                    changed = true;
-                }
-            }
-            if !changed {
-                return;
-            }
-        }
+        m
     }
 
     /// The generator `m` says, at `depth`.
@@ -486,11 +276,23 @@ impl Build<'_> {
             }
             How::String => Tm::Def(self.std.string),
             How::Seq(array, ty, elem) => {
-                let f = if elem.takes_size(&self.facts) { self.std.list_sharing } else { self.std.list };
+                let f = if elem.takes_size(&self.plan.facts) { self.std.list_sharing } else { self.std.list };
                 let list = app(self.at_types(f, &[ty], depth), self.made_by(elem, depth));
                 if *array { app(self.at_types(self.std.array, &[ty], depth), list) } else { list }
             }
-            How::Made(i, over) => apps(Tm::Def(self.made[*i].def), over.iter().map(|l| var(depth, *l))),
+            How::Made(i, args) => self.given(Tm::Def(self.makers[*i]), args, depth),
+            How::Given(l, args) => app(app_ty(Tm::Def(self.std.counted), self.quote(depth, &m.ty)), self.given(var(depth, *l), args, depth)),
+            How::Match(on, arms) => {
+                let mut c = CaseTm { branches: vec![], lits: vec![], default: None, moot: Vec::new(), arms: Vec::new(), names: Default::default() };
+                for (arm, m) in arms {
+                    match arm {
+                        Arm::Con(con, n) => c.branches.push((*con, *n, self.made_by(m, depth + n))),
+                        Arm::Lit(l) => c.lits.push((l.clone(), self.made_by(m, depth))),
+                        Arm::Default => c.default = Some(self.made_by(m, depth)),
+                    }
+                }
+                Tm::Case(Rc::new(self.quote(depth, on)), Rc::new(c))
+            }
             How::Unmade => Tm::Error,
         };
         // Each predicate, from the outermost alias's in.
@@ -507,45 +309,104 @@ impl Build<'_> {
         out
     }
 
-    /// The body of the generator of `made`'s type `i`: a function of the
-    /// values it mentions, making one of its constructors, with their fields
-    /// made in order, and its invariants met.
+    /// The body of the generator of the plan's type `i`: a function of its
+    /// scope, making one of its constructors, with their fields made in
+    /// order, and its invariants met; or as the type it gives is made.
     fn fill_maker(&mut self, i: usize) {
-        let m = &self.made[i];
-        let depth = m.over.len();
+        let m = &self.plan.made[i];
+        let depth = m.scope.len();
+        let made = match &m.how {
+            Parts::Todo => Tm::Error,
+            Parts::Is(m) => self.made_by(m, depth),
+            Parts::Ctors(ctors) => self.one_of(i, ctors, depth),
+        };
+        // A function of the size, the source and the choices, never a
+        // constant: a recursive type's generator mentions itself.
+        let made = crate::core::rename_free(&made, 0, &|v| v + 3);
+        let mut body = lam("size", lam("src", lam("drawn", apps(made, [Tm::Var(2), Tm::Var(1), Tm::Var(0)]))));
+        let mut ty = self.draw_ty(&m.ty, depth);
+        for (k, slot) in m.scope.iter().enumerate().rev() {
+            let (x, mult, icit) = binder(slot, k);
+            let dom = match slot {
+                Slot::Value(t) | Slot::Type(t, _) => self.quote(k, t),
+                Slot::Maker => match &m.scope[k - 1] {
+                    Slot::Type(kind, _) => self.maker_ty(&Val::var(k - 1), kind, k),
+                    _ => Tm::Error,
+                },
+            };
+            body = Tm::Lam(x.clone(), mult, icit, Rc::new(body));
+            ty = Tm::Pi(x, mult, icit, Rc::new(dom), Rc::new(ty), false);
+        }
+        let info = &mut self.e.g.defs[self.makers[i].0 as usize];
+        info.body = Some(body);
+        info.ty = ty;
+    }
+
+    /// Generator `f` given `args`.
+    fn given(&self, f: Tm, args: &[Arg], depth: usize) -> Tm {
+        args.iter().fold(f, |f, a| match a {
+            Arg::Value(v) => app(f, self.quote(depth, v)),
+            Arg::Type(t) => app_ty(f, self.quote(depth, t)),
+            Arg::Maker(over, m) => {
+                let made = self.made_by(m, depth + over.len());
+                app(f, over.iter().enumerate().rev().fold(made, |b, (k, slot)| {
+                    let (x, mult, icit) = binder(slot, depth + k);
+                    Tm::Lam(x, mult, icit, Rc::new(b))
+                }))
+            }
+        })
+    }
+
+    /// The type of the generator given for `t`, of kind `kind`, at `depth`:
+    /// a type constructor's is a function of its arguments, and of the
+    /// generators of those that are types.
+    fn maker_ty(&self, t: &Val, kind: &Val, depth: usize) -> Tm {
+        let g = &self.e.g;
+        let Val::Pi(x, _, icit, dom, c, _) = force(g, kind.clone()) else { return self.draw_ty(t, depth) };
+        let a = Val::var(depth);
+        let applied = crate::core::app(g, t.clone(), a.clone(), icit);
+        let rest = apply_closure(g, &c, a.clone());
+        let dom_tm = self.quote(depth, &dom);
+        let pi = |m, i, d: Tm, b: Tm| Tm::Pi(x.clone(), m, i, Rc::new(d), Rc::new(b), false);
+        if !crate::core::is_type_former(&dom_tm) {
+            return pi(Mult::Many, Icit::Expl, dom_tm, self.maker_ty(&applied, &rest, depth + 1));
+        }
+        let made = pi(Mult::Many, Icit::Expl, self.maker_ty(&a, &dom, depth + 1), self.maker_ty(&applied, &rest, depth + 2));
+        pi(Mult::Zero, Icit::Impl, dom_tm, made)
+    }
+
+    /// The generator of one of `ctors`, those of the plan's type `i`.
+    fn one_of(&self, i: usize, ctors: &[(ConId, Vec<Maker>)], depth: usize) -> Tm {
+        let (ty, facts) = (&self.plan.made[i].ty, &self.plan.facts);
         // At size 0, the constructors that can't hold the type again; where
         // there are none (`record Tree : kids~List Tree`), those whose
         // values end soonest. Either way a value of size 0 is finite: a
         // chain of fields leaves the types that hold each other, or comes
-        // each time to a type of a smaller height.
-        let recursive = |fields: &[Maker]| fields.iter().filter_map(Maker::holds).any(|j| j == i || self.facts[j].reaches.contains(&i));
-        let ends = |fields: &[Maker]| if m.ctors.iter().all(|(_, fs)| recursive(fs)) { ctor_height(fields, &self.facts) == self.facts[i].height } else { !recursive(fields) };
+        // each time to a type that ends sooner. Where a type isn't known to
+        // end, its values are counted.
+        let known = facts[i].ends.is_some();
+        let recursive = |fields: &[Maker]| self.plan.recursive(i, fields);
+        let always = ctors.iter().all(|(_, fs)| recursive(fs));
+        let ends = |fields: &[Maker]| {
+            let (ends, may_end) = ctor_ends(fields, facts);
+            match (known, always) {
+                (false, _) => may_end == facts[i].may_end,
+                (true, true) => ends == facts[i].ends,
+                (true, false) => !recursive(fields),
+            }
+        };
         let (mut least, mut others) = (Vec::new(), Vec::new());
-        for (c, fields) in &m.ctors {
-            let mut alt = self.fields_maker(*c, fields, &m.ty, depth);
-            if recursive(fields) {
-                alt = app(app_ty(Tm::Def(self.std.smaller), self.quote(depth, &m.ty)), alt);
+        for (c, fields) in ctors {
+            let mut alt = self.fields_maker(*c, fields, ty, depth);
+            if !known || recursive(fields) {
+                let f = if known { self.std.smaller } else { self.std.counted };
+                alt = app(app_ty(Tm::Def(f), self.quote(depth, ty)), alt);
             }
             if ends(fields) { least.push(alt) } else { others.push(alt) }
         }
-        let draw = self.draw_ty(&m.ty, depth);
+        let draw = self.draw_ty(ty, depth);
         let all: Vec<Tm> = least.iter().cloned().chain(others).collect();
-        let f = app_ty(Tm::Def(self.std.one_of), self.quote(depth, &m.ty));
-        let chosen = apps(f, [self.list_of(&draw, least), self.list_of(&draw, all)]);
-        // A function of the size, the source and the choices, never a
-        // constant: a recursive type's generator mentions itself.
-        let chosen = crate::core::rename_free(&chosen, 0, &|v| v + 3);
-        let mut body = lam("size", lam("src", lam("drawn", apps(chosen, [Tm::Var(2), Tm::Var(1), Tm::Var(0)]))));
-        let mut ty = draw;
-        for (k, over) in m.over.iter().enumerate().rev() {
-            let x = format!("value{k}");
-            body = lam(&x, body);
-            ty = Tm::Pi(Rc::from(x), Mult::Many, Icit::Expl, Rc::new(over.clone()), Rc::new(ty), false);
-        }
-        let def = m.def;
-        let info = &mut self.e.g.defs[def.0 as usize];
-        info.body = Some(body);
-        info.ty = ty;
+        apps(app_ty(Tm::Def(self.std.one_of), self.quote(depth, ty)), [self.list_of(&draw, least), self.list_of(&draw, all)])
     }
 
     /// The generator of constructor `c`'s values, of type `self_ty`: its
@@ -567,10 +428,10 @@ impl Build<'_> {
             let ok = self.all_of(invs.iter().map(|p| self.quote(inner, &self.eval(&env, &p.tm))).collect());
             apps(app_ty(Tm::Def(self.std.guard), ty), [ok, value])
         };
-        let last = fields.iter().rposition(|m| m.takes_size(&self.facts));
+        let last = fields.iter().rposition(|m| m.takes_size(&self.plan.facts));
         let names = &self.e.g.cons[c.0 as usize].fields;
         for (k, m) in fields.iter().enumerate().rev() {
-            let shares = m.takes_size(&self.facts) && last != Some(k);
+            let shares = m.takes_size(&self.plan.facts) && last != Some(k);
             let f = if shares { self.std.share } else { self.std.bind };
             let field_ty = self.eval(&env[..args.len() + k], &names[k].3);
             let f = self.at_types(f, &[&field_ty, self_ty], depth + k);
@@ -760,7 +621,7 @@ impl Build<'_> {
 
     /// The generator of the inputs after those of the types `scope`, made
     /// already; `vals` holds their values.
-    fn inputs_from(&mut self, binders: &[(Name, Mult, Icit, Tm)], inputs: &[usize], bounds: &[Option<crate::range::Range>], scope: &mut Vec<Val>, vals: &mut Vec<Val>) -> Tm {
+    fn inputs_from(&mut self, binders: &[(Name, Mult, Icit, Tm)], inputs: &[usize], bounds: &[Option<crate::range::Range>], scope: &mut Vec<Slot>, vals: &mut Vec<Val>) -> Tm {
         let depth = scope.len();
         if depth == inputs.len() {
             // The tuple of every input.
@@ -775,11 +636,10 @@ impl Build<'_> {
         }
         let k = inputs[depth];
         let ty = self.eval(&vals[..k], &binders[k].3);
-        let m = self.maker(&ty, scope, bounds.get(k).copied().flatten());
-        self.make_types();
+        let m = self.input(&ty, scope, bounds.get(k).copied().flatten());
         let m = self.made_by(&m, depth);
         vals[k] = Val::var(depth);
-        scope.push(ty.clone());
+        scope.push(Slot::Value(ty.clone()));
         let rest = self.inputs_from(binders, inputs, bounds, scope, vals);
         // The type of the rest: the tuple of every input.
         let mut tuple_ty = self.unit_ty();

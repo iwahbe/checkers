@@ -328,10 +328,10 @@ partial fn outcome label name path exe out written key kept kept_file report o c
     let last = last_line written
     let output = out.stdout ++ out.stderr
     if out.code == 0
-        if last == b"none"
+        if last == b"none" or last == b"unmade"
             do
                 _ <- files.write kept_file b"" c.fs
-                terminal.print_line ("FAIL  " ++ label ++ ": no inputs met its preconditions") c.term
+                terminal.print_line ("FAIL  " ++ label ++ (if last == b"none" then ": no inputs met its preconditions" else ": no inputs could be made")) c.term
                 show_output output c.term
                 pure False
         else

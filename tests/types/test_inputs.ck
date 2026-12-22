@@ -2,6 +2,7 @@
 # whose values a run can make.
 module test_inputs
 
+import std.seq (Seq)
 import std.collection.map (Map)
 import std.files (Fs, File)
 
@@ -12,36 +13,23 @@ record Witnessed
     n~Nat
     w~ghost Nat
 
-enum Nest a
-    Flat x   : x~a
-    Deeper n : n~Nest (List a)
+# A function where `b` is `False`.
+record Either
+    b~Bool
+    x~(if b then Int else (Int -> Int))
 
-# `Ping` comes back to itself with a longer argument, by way of `Pong`.
-enum Ping a
-    PingEnd x : x~a
-    PingTo p  : p~Pong (List a)
+# A function at every argument it makes for itself.
+enum Later a
+    Now
+    Then next f : next~Later (List a), f~(a -> Int)
 
-record Pong a
-    ping~Option (Ping a)
+enum Shown a
+    ShownInt n : n~Int, a == Int
 
-# Its arguments change places, and one grows.
-enum Turn a b
-    TurnEnd x : x~a
-    Turned t  : t~Turn b (List a)
-
-# A value argument made from its own: another each time, or the same again
-# for some.
-enum Count n : n~Nat
-    CountEnd
-    Counted c : c~Count (n + 1)
-
-enum Parity n : n~Nat
-    ParityEnd
-    Halved p : p~Parity (n % 2)
-
-# A larger argument only where `more` is `True`.
-enum Grow more a : more~Bool
-    Grown x next : x~a, next~(if more then Grow more (List a) else Int)
+# Which instance gives `Seq.Elem s` is known only inside each value.
+enum Elems s : Seq s
+    Elem e     : e~Seq.Elem s
+    Lists next : next~Elems (List s)
 
 test function f -> ok : f~(Int -> Int), ok~Bool, ok
     f 0 == 0
@@ -58,32 +46,20 @@ test inside h -> ok : h~Holder, ok~Bool, ok
 test capability_inside fss -> ok : fss~List Fs, ok~Bool, ok
     True
 
-test nested n -> ok : n~Nest Int, ok~Bool, ok
+test in_one_arm e -> ok : e~Either, ok~Bool, ok
     True
 
-test inside_list ns -> ok : ns~List (Nest Int), ok~Bool, ok
+test later l -> ok : l~Later Int, ok~Bool, ok
     True
 
-test mutual p -> ok : p~Ping Int, ok~Bool, ok
+test equation s -> ok : s~Shown Int, ok~Bool, ok
     True
 
-test turning t -> ok : t~Turn Int Bool, ok~Bool, ok
-    True
-
-test counting c -> ok : c~Count 0, ok~Bool, ok
-    True
-
-test parity p -> ok : p~Parity 5, ok~Bool, ok
-    True
-
-test same_parity p -> ok : p~Parity 1, ok~Bool, ok
+test class_type e -> ok : e~Elems String, ok~Bool, ok
     True
 
 test witnessed w -> ok : w~Witnessed, ok~Bool, ok
     True
 
 test ghostly n -> ok : n~ghost Nat, ok~Bool, ok
-    True
-
-test ungrown g -> ok : g~Grow False Int, ok~Bool, ok
     True

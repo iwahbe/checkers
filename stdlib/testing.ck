@@ -136,6 +136,14 @@ export partial fn smaller g size src d -> r : g~(Nat -> Source -> Draws -> Optio
                                               d~Draws, r~Option (a, Draws)
     if size == 0 then g 0 src d else g (size - 1) src (use_one d)
 
+# `g`, whose value may need more than the size it is given to end: one of a
+# type given when the test runs, or of a type not known to end. It takes one
+# of the size, past the end of it too; a case that would use more than twice
+# its size and one more in all is given up.
+export partial fn counted g size src d -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)), size~Nat, src~Source,
+                                              d~Draws, r~Option (a, Draws)
+    if size == 0 and d.used > 2 * src.scale then None else smaller g size src (if size == 0 then use_one d else d)
+
 # One of `all`; at size 0, one of `least` (constructors whose values end
 # there), which `all` starts with. The first is the simplest.
 export partial fn one_of least all size src d -> r : least~List (Nat -> Source -> Draws -> Option (a, Draws)),
@@ -363,8 +371,8 @@ export fn skip -> r : r~Io Verdict
 # one before it runs, `case CHOICES\tINPUT`, so that if either ends the
 # process, the parent knows which (the last such line); then at the end
 # `pass N` (N cases passed), or `fail CHOICES\tINPUT` with the failing case
-# shrunk (after a line `kept` if it is the case given), or `none`: no inputs
-# met the preconditions. CHOICES are a case's size and choices, as
+# shrunk (after a line `kept` if it is the case given), `none`: no inputs
+# met the preconditions, or `unmade`: no inputs could be made. CHOICES are a case's size and choices, as
 # `5:1,0,3`; given (a failing case's, kept from an earlier run), that case
 # runs first, and with ITERATIONS 0 it is the only one, not shrunk, so its
 # output is the process's. Exit code 0: passed; 1: failed.
@@ -509,10 +517,12 @@ fn append_file path contents fs -> r : path~Bytes, contents~Bytes, fs~Fs, r~Io (
     __builtin
 
 # How a case came out: passed, skipped (its inputs didn't meet the test's
-# preconditions), or failed, with its choices and its inputs shown.
+# preconditions), had no inputs (none could be made from its choices), or
+# failed, with its choices and its inputs shown.
 enum Outcome
     Passed
     Skipped
+    NotMade
     Failed tape shown : tape~Array Nat, shown~String
 
 partial fn run_test t seed iterations report first caps fs -> code : t~Test, seed~Int, iterations~Nat, report~Report,
@@ -530,7 +540,7 @@ partial fn run_test t seed iterations report first caps fs -> code : t~Test, see
                         pure (Failure 1)
                 else
                     failed t (first_size first) tape shown "kept\n" report caps fs
-            _                 -> cases t seed (if t.once then 1 else iterations) 0 0 report caps fs
+            _                 -> cases t seed (if t.once then 1 else iterations) 0 0 False report caps fs
 
 fn first_size first -> n : first~Option (Nat, Array Nat), n~Nat
     match first
@@ -540,13 +550,18 @@ fn first_size first -> n : first~Option (Nat, Array Nat), n~Nat
 # Case `i`, of which `passed` passed: each at a size of its own, from 0 up,
 # and random choices from a seed of its own. Cases whose inputs don't meet
 # the preconditions are tried ten times as often as cases are wanted, at
-# most.
-partial fn cases t seed iterations i passed report caps fs -> code : t~Test, seed~Int, iterations~Nat, i~Nat,
-                                                                     passed~Nat, report~Report, caps~Caps, fs~Fs,
-                                                                     code~Io ExitCode
+# most. `made`: whether any case so far had inputs.
+partial fn cases t seed iterations i passed made report caps fs -> code : t~Test, seed~Int, iterations~Nat, i~Nat,
+                                                                          passed~Nat, made~Bool, report~Report,
+                                                                          caps~Caps, fs~Fs, code~Io ExitCode
     if passed >= iterations or i >= 10 * iterations
         do
-            let line = if passed == 0 and iterations > 0 then "none\n" else "pass " ++ debug passed ++ "\n"
+            let line = if passed > 0 or iterations == 0
+                "pass " ++ debug passed ++ "\n"
+            else if made
+                "none\n"
+            else
+                "unmade\n"
             _ <- note report line fs
             pure Success
     else
@@ -554,8 +569,9 @@ partial fn cases t seed iterations i passed report caps fs -> code : t~Test, see
             r <- attempt t i (Random (seed * 1000003 + i)) report caps fs
             match r
                 Failed tape shown -> failed t i tape shown "" report caps fs
-                Passed            -> cases t seed iterations (i + 1) (passed + 1) report caps fs
-                Skipped           -> cases t seed iterations (i + 1) passed report caps fs
+                Passed            -> cases t seed iterations (i + 1) (passed + 1) True report caps fs
+                Skipped           -> cases t seed iterations (i + 1) passed True report caps fs
+                NotMade           -> cases t seed iterations (i + 1) passed made report caps fs
 
 # A case of the test at a size, from `choices`.
 partial fn attempt t size choices report caps fs -> r : t~Test, size~Nat, choices~Choices, report~Report, caps~Caps,
@@ -563,7 +579,7 @@ partial fn attempt t size choices report caps fs -> r : t~Test, size~Nat, choice
     do
         _ <- note report ("making " ++ making size choices ++ "\n") fs
         match t.case size choices
-            None   -> pure Skipped
+            None   -> pure NotMade
             Some c ->
                 do
                     _ <- note report ("case " ++ shown_choices size c.tape ++ "\t" ++ c.shown ++ "\n") fs

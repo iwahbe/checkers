@@ -1,5 +1,5 @@
 # Inputs of a type inside itself: as its own argument, or at arguments it
-# comes back to. Each holds finitely many types, so each is made.
+# comes back to.
 module nested_inputs
 
 enum Swap a b
