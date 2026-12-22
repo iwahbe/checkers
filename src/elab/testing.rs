@@ -60,10 +60,9 @@ impl Elab {
         self.unrefined(rty)
     }
 
-    /// `v` without refinements, at any depth: its aliases' predicates and
-    /// those of its arguments' types (`List Nat` is `List Int`). A
-    /// function type is kept as it is: a run can't check a function.
-    pub fn unrefined(&self, v: &Val) -> Val {
+    /// `v`, not a refinement of a type: that type. Its arguments stay as
+    /// they are.
+    pub fn unrefined_head(&self, v: &Val) -> Val {
         let mut v = force_meta(&self.g, v.clone());
         loop {
             if self.refined_alias(&v).is_none() {
@@ -71,9 +70,17 @@ impl Elab {
             }
             match unfold(&self.g, &v) {
                 Some(u) => v = force_meta(&self.g, u),
-                None => return v,
+                None => break,
             }
         }
+        v
+    }
+
+    /// `v` without refinements, at any depth: its aliases' predicates and
+    /// those of its arguments' types (`List Nat` is `List Int`). A
+    /// function type is kept as it is: a run can't check a function.
+    pub fn unrefined(&self, v: &Val) -> Val {
+        let v = self.unrefined_head(v);
         match force(&self.g, v.clone()) {
             Val::TyCon(t, args) => Val::TyCon(t, args.iter().map(|a| self.unrefined(a)).collect()),
             _ => v,

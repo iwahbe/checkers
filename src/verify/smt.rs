@@ -366,6 +366,22 @@ struct PostUse {
     /// sees: what the calls in its body give where this call is reached,
     /// its `reached_fn` (the name, and applied to the arguments).
     reached: Option<(String, String)>,
+    /// The call's type arguments that are closed types, by parameter: a
+    /// lambda in the postcondition that mentions one is the lambda at that
+    /// type (`known_fun`), as written where the call is.
+    tys: Vec<(usize, Tm)>,
+    /// The types put in for the unknowns of its postconditions (§7.2, *Free
+    /// types*): each closed, or one of `extra`.
+    free: Vec<(crate::core::MetaId, FreeTy)>,
+    extra: Vec<Ent>,
+}
+
+/// A type put in for an unknown (`PostUse::free`).
+#[derive(Clone)]
+enum FreeTy {
+    Closed(Tm),
+    /// Element `k` of `PostUse::extra`.
+    Extra(usize),
 }
 
 /// What it takes to reflect only some definitions: the declarations that
@@ -1545,6 +1561,9 @@ pub struct Builder<'a> {
     bodies: bool,
     /// The definitions each definition's body names (`reaches`).
     def_refs: HashMap<DefId, Vec<DefId>>,
+    /// The types the calls' postconditions are given at (`at_types`).
+    #[allow(clippy::type_complexity)]
+    post_types: HashMap<DefId, Vec<(Vec<(crate::core::MetaId, FreeTy)>, Vec<Ent>)>>,
     /// How many lambdas and `forall`s are being translated.
     lam_depth: usize,
     /// The sort of each lambda written, by its text: a reflected
@@ -1679,6 +1698,7 @@ impl<'a> Builder<'a> {
             lam_posts: None,
             bodies: false,
             def_refs: HashMap::new(),
+            post_types: HashMap::new(),
             lam_depth: 0,
             lam_sorts: HashMap::new(),
             path: Vec::new(),
@@ -2163,6 +2183,7 @@ impl<'a> Builder<'a> {
         }
         let name = format!("?{}", self.e.g.meta_name(m));
         self.sorts.insert(name.clone(), 0);
+        self.members.insert(name.clone());
         Ok(Sort::Unin(name, vec![]))
     }
 
@@ -6088,6 +6109,7 @@ impl<'a> Builder<'a> {
         let mut tables: Vec<(usize, DefId)> = Vec::new();
         let mut vals = Vec::new();
         let mut post_env = Vec::new();
+        let mut closed_tys: Vec<(usize, Tm)> = Vec::new();
         let mut inner: Vec<Ent> = Vec::new();
         let dpos = if self.e.class_methods.contains(&d) { self.dict_pos(d) } else { None };
         // The values of arguments that hold types (`ts~Types`, #662), for the
@@ -6197,6 +6219,10 @@ impl<'a> Builder<'a> {
                 let desc = self.desc_key(env, arg);
                 if described {
                     descs.push(desc.clone().ok_or_else(|| Outside(NO_DESC.into()))?);
+                }
+                let at = self.zonk(env.len(), arg);
+                if closed(&at, 0) {
+                    closed_tys.push((k, at));
                 }
                 tys.push(s.clone());
                 inner.push(Ent::Ty(s.clone(), desc.clone()));
@@ -6420,7 +6446,7 @@ impl<'a> Builder<'a> {
                     if (has_post || nat) && !self.post_gathered(&key) {
                         post_env.push(Ent::Term(app.clone(), rs.clone()));
                         let path = self.path.clone();
-                        self.gather_post(&key, PostUse { def: d, env: post_env, nat, parts: Vec::new(), path, reached: None });
+                        self.gather_post(&key, PostUse { def: d, env: post_env, nat, parts: Vec::new(), path, reached: None, tys: closed_tys.clone(), free: Vec::new(), extra: Vec::new() });
                     }
                 }
                 return Ok((app, rs));
@@ -6452,7 +6478,7 @@ impl<'a> Builder<'a> {
                     if (has_post || !parts.is_empty()) && !self.post_gathered(&key) {
                         post_env.push(Ent::Term(app.clone(), rs.clone()));
                         let path = self.path.clone();
-                        self.gather_post(&key, PostUse { def: d, env: post_env, nat: false, parts, path, reached: None });
+                        self.gather_post(&key, PostUse { def: d, env: post_env, nat: false, parts, path, reached: None, tys: closed_tys.clone(), free: Vec::new(), extra: Vec::new() });
                     }
                 }
                 return Ok((app, rs));
@@ -6525,7 +6551,7 @@ impl<'a> Builder<'a> {
             if (has_post || nat || reached.is_some() || !parts.is_empty()) && !self.post_gathered(&key) {
                 post_env.push(Ent::Term(app.clone(), rs.clone()));
                 let path = self.path.clone();
-                self.gather_post(&key, PostUse { def: d, env: post_env, nat, parts, path, reached });
+                self.gather_post(&key, PostUse { def: d, env: post_env, nat, parts, path, reached, tys: closed_tys.clone(), free: Vec::new(), extra: Vec::new() });
             }
         }
         Ok((app, rs))
@@ -7899,7 +7925,7 @@ impl<'a> Builder<'a> {
         let spec = self.e.specs.get(&def).cloned().unwrap_or_default();
         let mut penv = env.to_vec();
         penv.push(Ent::Opaque("the result".into()));
-        let mut out = self.arg_domains(&PostUse { def, env: penv.clone(), nat: false, parts: Vec::new(), path: Vec::new(), reached: None });
+        let mut out = self.arg_domains(&PostUse { def, env: penv.clone(), nat: false, parts: Vec::new(), path: Vec::new(), reached: None, tys: Vec::new(), free: Vec::new(), extra: Vec::new() });
         // Calls in the preconditions are not the body's.
         let saved = self.body_posts.take();
         let mut ok = true;
@@ -8001,7 +8027,11 @@ impl<'a> Builder<'a> {
             }
         }
         for pred in spec.preds.iter().filter(|x| x.is_post) {
-            if let Ok(t) = self.prop(&p.env, &pred.tm) {
+            // At other types, one that mentions none of them says the same.
+            if !p.free.is_empty() && !p.free.iter().any(|(m, _)| self.has_unknown(&pred.tm, *m)) {
+                continue;
+            }
+            if let Ok(t) = self.said(p, &pred.tm) {
                 goals.push(t);
             }
         }
@@ -8010,6 +8040,72 @@ impl<'a> Builder<'a> {
             goals.push(at.clone());
         }
         goals
+    }
+
+    /// Whether `t` mentions the unknown `m`, through solved ones.
+    fn has_unknown(&self, t: &Tm, m: crate::core::MetaId) -> bool {
+        if let Tm::Meta(x) = t {
+            return *x == m || self.e.g.meta(*x).is_some_and(|v| self.has_unknown(&quote(&self.e.g, 1 << 20, &v), m));
+        }
+        t.any_sub(|x, _| self.has_unknown(x, m))
+    }
+
+    /// Condition `t` of the callee of `p`, over its parameters and result, as
+    /// it is at the call.
+    fn said(&mut self, p: &PostUse, t: &Tm) -> Tx<String> {
+        fn in_lambda(t: &Tm, i: usize, under: bool) -> bool {
+            match t {
+                Tm::Var(j) => under && *j == i,
+                Tm::Lam(_, _, _, b) => in_lambda(b, i + 1, true),
+                _ => t.any_sub(|x, k| in_lambda(x, i + k, under)),
+            }
+        }
+        fn at_var(t: &Tm, i: usize, ty: &Tm) -> Tm {
+            match t {
+                Tm::Var(j) if *j == i => ty.clone(),
+                _ => t.map_sub(|x, k| at_var(x, i + k, ty)),
+            }
+        }
+        fn at_unknown(t: &Tm, depth: usize, by: &dyn Fn(crate::core::MetaId, usize) -> Option<Tm>) -> Tm {
+            if let Tm::Meta(m) = t.head() {
+                if let Some(ty) = by(*m, depth) {
+                    return ty;
+                }
+            }
+            t.map_sub(|x, k| at_unknown(x, depth + k, by))
+        }
+        let n = p.env.len();
+        let mut t = self.zonk(n, t);
+        // The types put in are closed, so no variable of theirs is caught.
+        for (k, ty) in &p.tys {
+            let i = n - 1 - k;
+            if in_lambda(&t, i, false) {
+                t = at_var(&t, i, ty);
+            }
+        }
+        if p.free.is_empty() {
+            return self.prop(&p.env, &t);
+        }
+        let total = n + p.extra.len();
+        let t = at_unknown(&t, 0, &|m, depth| {
+            p.free.iter().find(|(x, _)| *x == m).map(|(_, ty)| match ty {
+                FreeTy::Closed(ty) => ty.clone(),
+                FreeTy::Extra(k) => Tm::Var(total - 1 - k + depth),
+            })
+        });
+        let env: Vec<Ent> = p.extra.iter().chain(&p.env).cloned().collect();
+        self.prop(&env, &t)
+    }
+
+    /// `p`, and its postconditions at each type put in for their free types
+    /// (`Obligation::post_types`).
+    fn at_types(&self, p: PostUse) -> Vec<PostUse> {
+        let mut out: Vec<PostUse> = Vec::new();
+        for (free, extra) in self.post_types.get(&p.def).into_iter().flatten() {
+            out.push(PostUse { nat: false, parts: Vec::new(), reached: None, free: free.clone(), extra: extra.clone(), ..p.clone() });
+        }
+        out.insert(0, p);
+        out
     }
 
     /// `d` has a `forall` precondition (#632): proved at each call, but no
@@ -8034,7 +8130,7 @@ impl<'a> Builder<'a> {
         let spec = self.e.specs.get(&p.def).cloned().unwrap_or_default();
         let mut pres = Vec::new();
         for pred in spec.preds.iter().filter(|x| !x.is_post && !has_forall(&x.tm)) {
-            pres.push(self.prop(&p.env, &pred.tm).ok()?);
+            pres.push(self.said(p, &pred.tm).ok()?);
         }
         if self.forall_pre(p.def) {
             pres.extend(p.path.iter().cloned());
@@ -8128,7 +8224,7 @@ impl<'a> Builder<'a> {
     /// postcondition, as a call written out does (§7.1).
     fn lam_axioms(&mut self, posts: Vec<PostUse>, names: &[String], sorts: &[Sort], mark: &str) {
         let saved = std::mem::replace(&mut self.in_def, true);
-        for p in posts {
+        for p in posts.into_iter().flat_map(|p| self.at_types(p)).collect::<Vec<_>>() {
             // A callee with a `forall` precondition: its postcondition's
             // guard is where the call is reached, inside the lambda.
             if self.forall_pre(p.def) {
@@ -8215,10 +8311,10 @@ impl<'a> Builder<'a> {
 
     fn assume_posts(&mut self) {
         let mut rounds = 0;
-        while !self.posts.is_empty() && rounds < 3 {
+        while !self.posts.is_empty() && rounds < super::free::POST_ROUNDS {
             rounds += 1;
             let posts = std::mem::take(&mut self.posts);
-            for p in posts {
+            for p in posts.into_iter().flat_map(|p| self.at_types(p)).collect::<Vec<_>>() {
                 // The postcondition holds where the precondition does: a
                 // `forall` precondition is proved at the call (#632), and Z3
                 // can't use it in a guard without instantiating it, so where
@@ -8243,6 +8339,22 @@ impl<'a> Builder<'a> {
         self.lets = ob.let_holds(&self.e.g);
         self.reps = ob.reps.clone();
         let lvl = ob.ctx.len();
+        for (d, ats) in &ob.post_types {
+            for at in ats {
+                let env: Vec<Ent> = (0..lvl).map(|k| Ent::Opaque(format!("@{k}"))).collect();
+                let mut free = Vec::new();
+                let mut extra = Vec::new();
+                for (m, t) in at {
+                    free.push((*m, if closed(t, 0) {
+                        FreeTy::Closed(t.clone())
+                    } else {
+                        extra.push(Ent::Ty(self.sort_of(&env, t)?, self.desc_key(&env, t)));
+                        FreeTy::Extra(extra.len() - 1)
+                    }));
+                }
+                self.post_types.entry(*d).or_default().push((free, extra));
+            }
+        }
         let goal_tm = self.quote_ctx(lvl, &ob.goal);
         let mut facts = Vec::new();
         // Proving a `forall` (#632), the whole goal or in a positive place in

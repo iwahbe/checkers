@@ -1,5 +1,6 @@
 //! The prover pipeline (SPEC §7, M3): obligations → SMT-LIB → Z3 → diagnostics.
 
+pub mod free;
 pub mod smt;
 
 use crate::core::{Lit, Scope, Tm};
@@ -1210,7 +1211,11 @@ fn computed(e: &Elab, obs: Vec<&Obligation>) -> (usize, Vec<Obligation>, Vec<boo
         }
     }
     ends_everywhere(e, &rest.iter().collect::<Vec<_>>());
+    let posts = free::post_types(e);
     for o in &mut rest {
+        let copies = free::copies(e, o, &posts);
+        o.facts.extend(copies.facts);
+        o.post_types = copies.posts;
         let known = known_calls(e, o);
         o.facts.extend(known);
     }
