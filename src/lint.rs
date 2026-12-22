@@ -18,6 +18,20 @@ pub fn naming(m: &Module) -> Vec<Diagnostic> {
         if let Some(a) = &i.alias {
             l.snake(a, "import alias");
         }
+        // A name given to a listed one is spelled as that is: a type's or a
+        // constructor's, a constant's, or any other's. One that could be
+        // either of the first two (`A`) may be given either.
+        for x in i.items.iter().flatten() {
+            // One capitalised otherwise than the name is an error (E0133).
+            let upper = |i: &Ident| i.name.starts_with(|c: char| c.is_ascii_uppercase());
+            let Some(a) = x.alias.as_ref().filter(|a| upper(a) == upper(&x.name)) else { continue };
+            match (is_upper_camel(&x.name.name), is_screaming(&x.name.name)) {
+                (true, false) => l.camel(a, "import alias"),
+                (false, true) => l.screaming(a),
+                (false, false) => l.snake(a, "import alias"),
+                _ => {}
+            }
+        }
     }
     for d in &m.decls {
         l.decl(d);

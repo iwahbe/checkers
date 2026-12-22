@@ -6,8 +6,9 @@
 //!   comment that opens the file) and whether it gives another package
 //!   something (an `export` declaration or an instance, SPEC §6 rule 11);
 //! - `{"kind":"import","module":…,"as":…,"names":[…],"reexport":…}` for each
-//!   import: the name the module is used by, the names it brings in
-//!   unqualified, and `"export"` or `"internal"` for a re-export (SPEC §6
+//!   import: the name the module is used by (`null` with a list, which
+//!   brings none, SPEC §6 rule 15), the names its list brings in
+//!   (`{"name":…,"as":…}`: there, and here), and `"export"` or `"internal"` for a re-export (SPEC §6
 //!   rule 12), else `null`;
 //! - `{"kind":"decl","what":…,"name":…,"line":…,"signature":…,"doc":…,"items":[…]}`
 //!   for each exported declaration, in order: what it is (`fn`, `lemma`,
@@ -16,15 +17,19 @@
 //!   constructors or fields (`{"name":…,"signature":…,"doc":…}`);
 //! - for each declaration re-exported with `export import` (SPEC §6 rule
 //!   12), a `decl` line from its own module's text, with `"from"`, that
-//!   module (an `internal` one shown as `export`; a class's member
-//!   re-exported by its own name with `"class"`, its class), or, where that module can't be read (another package's
-//!   but `std`), `{"kind":"reexport","name":…,"module":…,"line":…}`;
+//!   module, and `"declared"`, its name there if it is re-exported by
+//!   another (an `internal` one shown as `export`; a class's member
+//!   re-exported by its own name with `"class"`, its class; a constructor
+//!   re-exported without its type, or by another name, `"constructor"`
+//!   with `"type"`, its type), or, where that module can't be read (another
+//!   package's but `std`), `{"kind":"reexport","name":…,"module":…,"line":…}`;
 //! - `{"kind":"private","name":…}` for each declaration not exported (or
 //!   `internal`, which isn't public documentation), so a
 //!   link to it is told apart from one to nothing (W031, #642 c).
 
 use crate::json;
-use crate::syntax::ast::{ClassMember, Decl, DeclKind, Export, Module, Reexport};
+use crate::source::Span;
+use crate::syntax::ast::{ClassMember, Ctor, Decl, DeclKind, Export, Import, ImportItem, Module, Reexport};
 
 /// The source from `start` up to the line where `body` starts (all of it
 /// without a body), without the comment lines that end it.
@@ -109,26 +114,32 @@ fn signature(sig: String, as_export: bool) -> String {
 /// The line of declaration `d`, written in `text`, said to be at `line`;
 /// `from`: the module it is re-exported from (§6 rule 12), which declares
 /// it, where its description's links resolve; it is shown as exported.
-fn decl_line(text: &str, d: &Decl, line: usize, from: Option<&str>) -> Option<String> {
+fn decl_line(text: &str, d: &Decl, line: usize, from: Option<From>) -> Option<String> {
     let line_of = |_: usize| line;
     let as_export = from.is_some();
-    let from = from.map(|f| format!(r#","from":{}"#, json::string(f))).unwrap_or_default();
+    // The name it is documented by, there and in its signature.
+    let shown_as = |name: &str| from.map_or(name, |f| f.name).to_string();
+    let renamed = |sig: String, name: &crate::syntax::ast::Ident| match from {
+        Some(f) => f.renamed(sig, d.span.start as usize, name.span),
+        None => sig,
+    };
+    let from = from.map(|f| f.fields()).unwrap_or_default();
     let start = d.span.start as usize;
     let end = d.span.end as usize;
-    let (what, name, body, items): (&str, &str, Option<usize>, Vec<String>) = match &d.kind {
+    let (what, name, body, items): (&str, &crate::syntax::ast::Ident, Option<usize>, Vec<String>) = match &d.kind {
         DeclKind::Fn { name, body, decreasing, .. } => {
             let b = decreasing.as_ref().map(|e| e.span.start).unwrap_or(body.span.start);
-            ("fn", &name.name, Some(b as usize), Vec::new())
+            ("fn", name, Some(b as usize), Vec::new())
         }
-        DeclKind::Lemma { name, proof, .. } => ("lemma", &name.name, proof.as_ref().map(|p| p.span.start as usize), Vec::new()),
-        DeclKind::Alias { name, .. } => ("type", &name.name, None, Vec::new()),
+        DeclKind::Lemma { name, proof, .. } => ("lemma", name, proof.as_ref().map(|p| p.span.start as usize), Vec::new()),
+        DeclKind::Alias { name, .. } => ("type", name, None, Vec::new()),
         DeclKind::Enum { name, ctors, .. } => {
             let items = if d.export == Export::Abstract {
                 Vec::new()
             } else {
                 ctors.iter().map(|c| item(text, &c.name.name, c.span.start as usize, c.span.end as usize)).collect()
             };
-            ("enum", &name.name, ctors.first().map(|c| c.span.start as usize), items)
+            ("enum", name, ctors.first().map(|c| c.span.start as usize), items)
         }
         DeclKind::Record { name, fields, .. } => {
             let items = if d.export == Export::Abstract {
@@ -136,20 +147,20 @@ fn decl_line(text: &str, d: &Decl, line: usize, from: Option<&str>) -> Option<St
             } else {
                 fields.iter().map(|f| item(text, &f.name.name, f.span.start as usize, f.span.end as usize)).collect()
             };
-            ("record", &name.name, fields.first().map(|f| f.span.start as usize), items)
+            ("record", name, fields.first().map(|f| f.span.start as usize), items)
         }
         DeclKind::Const { name, .. } => {
             // A long value (a table, say) is shown only by its name.
             let whole = text.get(start..end.min(text.len())).unwrap_or("").trim();
             let sig = if whole.contains('\n') || whole.len() > 100 {
                 let export = whole.split(&format!("let {}", name.name)).next().unwrap_or("");
-                format!("{export}let {} = …", name.name)
+                format!("{export}let {} = …", shown_as(&name.name))
             } else {
-                whole.to_string()
+                renamed(whole.to_string(), name)
             };
             return Some(format!(
                 r#"{{"kind":"decl","what":"let","name":{},"line":{}{from},"signature":{},"doc":{},"items":[]}}"#,
-                json::string(&name.name),
+                json::string(&shown_as(&name.name)),
                 line_of(start),
                 json::string(&signature(sig, as_export)),
                 string_or_null(crate::doc_comment(text, start)),
@@ -162,14 +173,14 @@ fn decl_line(text: &str, d: &Decl, line: usize, from: Option<&str>) -> Option<St
                 .map(|m| item(text, &m.name().name, m.span().start as usize, m.span().end as usize))
                 .collect();
             let first = members.first().map(|m| m.span().start as usize);
-            ("class", &name.name, first, items)
+            ("class", name, first, items)
         }
     };
     Some(format!(
         r#"{{"kind":"decl","what":"{what}","name":{},"line":{}{from},"signature":{},"doc":{},"items":[{}]}}"#,
-        json::string(name),
+        json::string(&shown_as(&name.name)),
         line_of(start),
-        json::string(&signature(header(text, start, end, body), as_export)),
+        json::string(&signature(renamed(header(text, start, end, body), name), as_export)),
         string_or_null(crate::doc_comment(text, start)),
         items.join(","),
     ))
@@ -190,11 +201,9 @@ pub fn lines(text: &str, module: &Module, fallback_name: &str, sibling: &dyn Fn(
         )];
     for i in &module.imports {
         let path = i.path.dotted();
-        let used_as = match &i.alias {
-            Some(a) => a.name.to_string(),
-            None => i.path.parts.last().map(|p| p.name.to_string()).unwrap_or_default(),
-        };
-        let names: Vec<String> = i.items.iter().flatten().map(|n| json::string(&n.name)).collect();
+        let used_as = string_or_null(i.qualifier().map(|q| q.name.clone()));
+        let named = |n: &ImportItem| format!(r#"{{"name":{},"as":{}}}"#, json::string(&n.name.name), json::string(&n.local().name));
+        let names: Vec<String> = i.items.iter().flatten().map(named).collect();
         let reexport = match i.reexport {
             Some((Reexport::Export, _)) => "\"export\"",
             Some((Reexport::Internal, _)) => "\"internal\"",
@@ -203,7 +212,7 @@ pub fn lines(text: &str, module: &Module, fallback_name: &str, sibling: &dyn Fn(
         out.push(format!(
             r#"{{"kind":"import","module":{},"as":{},"names":[{}],"reexport":{reexport}}}"#,
             json::string(&path),
-            json::string(&used_as),
+            used_as,
             names.join(",")
         ));
     }
@@ -213,42 +222,28 @@ pub fn lines(text: &str, module: &Module, fallback_name: &str, sibling: &dyn Fn(
     // (an `internal` one shown as `export`, since it is exported here).
     // Each once, however many times it is re-exported. One whose module
     // can't be read (another package's) is only named.
-    let mut done: Vec<(String, String)> = Vec::new();
+    let mut found: Vec<(usize, Found)> = Vec::new();
     for i in module.imports.iter().filter(|i| matches!(i.reexport, Some((Reexport::Export, _)))) {
         let line = line_of(i.span.start as usize);
-        let path = i.path.dotted();
-        let found: Vec<Found> = match &i.items {
-            Some(items) => items.iter().map(|n| declared_through(&path, &n.name, sibling, &mut Vec::new()).ok_or((path.clone(), n.name.to_string()))).collect(),
-            None => exported_by(&path, sibling, &mut Vec::new()),
-        };
-        for f in found {
-            match f {
-                Ok((home, text, shown)) => {
-                    let n = match &shown {
-                        Shown::Decl(d) => match decl_name(d) {
-                            Some(n) => n.to_string(),
-                            None => continue,
-                        },
-                        Shown::Member { member, .. } => member.name().name.to_string(),
-                    };
-                    if done.contains(&(home.clone(), n.clone())) {
-                        continue;
-                    }
-                    out.extend(match &shown {
-                        Shown::Decl(d) => decl_line(&text, d, line, Some(&home)),
-                        Shown::Member { class, member } => Some(member_line(&text, class, member, line, &home)),
-                    });
-                    done.push((home, n));
-                }
-                Err((home, n)) => {
-                    if done.contains(&(home.clone(), n.clone())) {
-                        continue;
-                    }
-                    out.push(format!(r#"{{"kind":"reexport","name":{},"module":{},"line":{line}}}"#, json::string(&n), json::string(&home)));
-                    done.push((home, n));
-                }
+        for f in reexported(i, sibling, &mut Vec::new()) {
+            if !found.iter().any(|(_, x)| (&x.home, &x.declared, &x.name) == (&f.home, &f.declared, &f.name)) {
+                found.push((line, f));
             }
         }
+    }
+    // The types documented here with their constructors.
+    let types: Vec<(String, String)> =
+        found.iter().filter(|(_, f)| matches!(f.shown, Some((_, Shown::Decl(_))))).map(|(_, f)| (f.home.clone(), f.declared.clone())).collect();
+    for (line, f) in &found {
+        let from = From { home: &f.home, declared: &f.declared, name: &f.name };
+        out.extend(match &f.shown {
+            Some((text, Shown::Decl(d))) => decl_line(text, d, *line, Some(from)),
+            Some((text, Shown::Member { class, member })) => Some(member_line(text, class, member, *line, from)),
+            // One by its own name is part of its type's documentation.
+            Some((_, Shown::Constructor { ty, .. })) if f.name == f.declared && types.contains(&(f.home.clone(), ty.clone())) => None,
+            Some((text, Shown::Constructor { ty, ctor })) => Some(constructor_line(text, ty, ctor, *line, from)),
+            None => Some(format!(r#"{{"kind":"reexport","name":{},"module":{},"line":{line}}}"#, json::string(&f.declared), json::string(&f.home))),
+        });
     }
     // The names not exported (`internal` ones too): a link to one is W031,
     // not W030 (#642 c).
@@ -270,20 +265,69 @@ pub fn lines(text: &str, module: &Module, fallback_name: &str, sibling: &dyn Fn(
 }
 
 /// What a name re-exported is: a declaration, or a class's function,
-/// lemma or type, re-exported by its own name.
+/// lemma or type, or a type's constructor, re-exported by its own name.
 enum Shown {
     Decl(Decl),
     Member { class: String, member: ClassMember },
+    Constructor { ty: String, ctor: Ctor },
 }
 
-/// A declaration re-exported: its module, that module's text and what it
-/// is; or, where its module can't be read, the module and the name.
-type Found = Result<(String, String, Shown), (String, String)>;
+/// A declaration re-exported: its module, its name there and the name it is
+/// re-exported by, and that module's text and what it is there, unless that
+/// module can't be read.
+struct Found {
+    home: String,
+    declared: String,
+    name: String,
+    shown: Option<(String, Shown)>,
+}
+
+/// Where a re-exported declaration comes from (§6 rule 12): the module that
+/// declares it, its name there, and the name it is documented by here.
+#[derive(Clone, Copy)]
+struct From<'a> {
+    home: &'a str,
+    declared: &'a str,
+    name: &'a str,
+}
+
+impl From<'_> {
+    /// The fields of a `decl` line that say it.
+    fn fields(&self) -> String {
+        let declared = if self.declared == self.name { "null".to_string() } else { json::string(self.declared) };
+        format!(r#","from":{},"declared":{declared}"#, json::string(self.home))
+    }
+
+    /// `text`, whose byte `start` is `base` of its module's, with the name
+    /// declared at `at` there as the one it is documented by.
+    fn renamed(&self, text: String, base: usize, at: Span) -> String {
+        let (a, b) = ((at.start as usize).wrapping_sub(base), (at.end as usize).wrapping_sub(base));
+        match text.get(a..b) {
+            Some(n) if n == self.declared => format!("{}{}{}", &text[..a], self.name, &text[b..]),
+            _ => text,
+        }
+    }
+}
+
+/// The line of constructor `ctor` of type `ty`, written in `text` of
+/// another module, re-exported without its type or by another name.
+fn constructor_line(text: &str, ty: &str, ctor: &Ctor, line: usize, from: From) -> String {
+    let (start, end) = (ctor.span.start as usize, ctor.span.end as usize);
+    let sig = text.get(start..end.min(text.len())).unwrap_or("").trim_end().to_string();
+    format!(
+        r#"{{"kind":"decl","what":"constructor","name":{},"line":{line}{},"type":{},"signature":{},"doc":{},"items":[]}}"#,
+        json::string(from.name),
+        from.fields(),
+        json::string(ty),
+        json::string(&from.renamed(sig, start, ctor.name.span)),
+        string_or_null(crate::doc_comment(text, start)),
+    )
+}
 
 /// The line of class `class`'s function, lemma or type `member`, written
 /// in `text` of module `from`, re-exported by its own name (§6 rule 12),
 /// at `line`: documented as the class documents it, with its class.
-fn member_line(text: &str, class: &str, member: &ClassMember, line: usize, from: &str) -> String {
+fn member_line(text: &str, class: &str, member: &ClassMember, line: usize, from: From) -> String {
     let what = match member {
         ClassMember::Fn { .. } => "fn",
         ClassMember::Lemma { .. } => "lemma",
@@ -295,11 +339,11 @@ fn member_line(text: &str, class: &str, member: &ClassMember, line: usize, from:
         _ => None,
     };
     format!(
-        r#"{{"kind":"decl","what":"{what}","name":{},"line":{line},"from":{},"class":{},"signature":{},"doc":{},"items":[]}}"#,
-        json::string(&member.name().name),
-        json::string(from),
+        r#"{{"kind":"decl","what":"{what}","name":{},"line":{line}{},"class":{},"signature":{},"doc":{},"items":[]}}"#,
+        json::string(from.name),
+        from.fields(),
         json::string(class),
-        json::string(&header(text, span.start as usize, span.end as usize, body)),
+        json::string(&from.renamed(header(text, span.start as usize, span.end as usize, body), span.start as usize, member.name().span)),
         string_or_null(crate::doc_comment(text, span.start as usize)),
     )
 }
@@ -327,32 +371,60 @@ fn module_at(path: &str, sibling: &dyn Fn(&str) -> Option<(String, Module)>) -> 
     sibling(path).or_else(|| path.starts_with("std.").then(|| crate::elab::stdlib::std_sibling_text(path)).flatten())
 }
 
-/// The declaration `name` of module `path`, through its re-exports (§6
-/// rule 12): its module, that module's text, and the declaration. `seen`
-/// holds the modules looked in already.
-fn declared_through(path: &str, name: &str, sibling: &dyn Fn(&str) -> Option<(String, Module)>, seen: &mut Vec<String>) -> Option<(String, String, Shown)> {
-    if seen.iter().any(|s| s == path) {
+/// The declaration that `name` is in module `path`, through its re-exports
+/// (§6 rule 12). `seen` holds the names looked for already, by module.
+fn declared_through(path: &str, name: &str, sibling: &dyn Fn(&str) -> Option<(String, Module)>, seen: &mut Vec<(String, String)>) -> Option<Found> {
+    let key = (path.to_string(), name.to_string());
+    if seen.contains(&key) {
         return None;
     }
-    seen.push(path.to_string());
+    seen.push(key);
     let (text, m) = module_at(path, sibling)?;
+    let found = |shown: Shown| Some(Found { home: path.to_string(), declared: name.to_string(), name: name.to_string(), shown: Some((text.clone(), shown)) });
     if let Some(d) = m.decls.iter().find(|d| decl_name(d) == Some(name)) {
-        return Some((path.to_string(), text, Shown::Decl(d.clone())));
+        return found(Shown::Decl(d.clone()));
     }
-    // A class's member, which its module exports with its class (§9.8).
     for d in &m.decls {
-        if let DeclKind::Class { name: class, members, .. } = &d.kind {
-            if let Some(member) = members.iter().find(|mb| mb.name().name == name) {
-                return Some((path.to_string(), text, Shown::Member { class: class.name.to_string(), member: member.clone() }));
+        match &d.kind {
+            // A class's member, which its module exports with its class (§9.8).
+            DeclKind::Class { name: class, members, .. } => {
+                if let Some(member) = members.iter().find(|mb| mb.name().name == name) {
+                    return found(Shown::Member { class: class.name.to_string(), member: member.clone() });
+                }
             }
+            // A constructor, which its module exports with its type.
+            DeclKind::Enum { name: ty, ctors, .. } => {
+                if let Some(ctor) = ctors.iter().find(|c| c.name.name == name) {
+                    return found(Shown::Constructor { ty: ty.name.to_string(), ctor: ctor.clone() });
+                }
+            }
+            _ => {}
         }
     }
-    let through = m.imports.iter().filter(|i| match (i.reexport, &i.items) {
-        (Some(_), Some(items)) => items.iter().any(|n| n.name == name),
-        (Some((Reexport::Export, _)), None) => true,
-        _ => false,
-    });
-    through.into_iter().find_map(|i| declared_through(&i.path.dotted(), name, sibling, seen))
+    m.imports.iter().filter(|i| i.reexport.is_some()).find_map(|i| {
+        let theirs = match &i.items {
+            Some(items) => &items.iter().find(|n| n.local().name == name)?.name.name,
+            None if matches!(i.reexport, Some((Reexport::Export, _))) => name,
+            None => return None,
+        };
+        declared_through(&i.path.dotted(), theirs, sibling, seen)
+    })
+}
+
+/// What import `i` re-exports to every importer, by the names it gives.
+/// `seen` holds the modules re-exported whole already.
+fn reexported(i: &Import, sibling: &dyn Fn(&str) -> Option<(String, Module)>, seen: &mut Vec<String>) -> Vec<Found> {
+    let path = i.path.dotted();
+    let Some(items) = &i.items else { return exported_by(&path, sibling, seen) };
+    items
+        .iter()
+        .map(|n| {
+            let theirs = &n.name.name;
+            let found = declared_through(&path, theirs, sibling, &mut Vec::new());
+            let found = found.unwrap_or_else(|| Found { home: path.clone(), declared: theirs.clone(), name: String::new(), shown: None });
+            Found { name: n.local().name.clone(), ..found }
+        })
+        .collect()
 }
 
 /// Everything module `path` exports to every importer, as `export import
@@ -364,16 +436,13 @@ fn exported_by(path: &str, sibling: &dyn Fn(&str) -> Option<(String, Module)>, s
     }
     seen.push(path.to_string());
     let Some((text, m)) = module_at(path, sibling) else { return Vec::new() };
-    let mut out: Vec<Found> =
-        m.decls.iter().filter(|d| d.export != Export::No && !d.internal && decl_name(d).is_some()).map(|d| Ok((path.to_string(), text.clone(), Shown::Decl(d.clone())))).collect();
+    let own = m.decls.iter().filter(|d| d.export != Export::No && !d.internal).filter_map(|d| {
+        let name = decl_name(d)?.to_string();
+        Some(Found { home: path.to_string(), declared: name.clone(), name, shown: Some((text.clone(), Shown::Decl(d.clone()))) })
+    });
+    let mut out: Vec<Found> = own.collect();
     for i in m.imports.iter().filter(|i| matches!(i.reexport, Some((Reexport::Export, _)))) {
-        let from = i.path.dotted();
-        match &i.items {
-            Some(items) => {
-                out.extend(items.iter().map(|n| declared_through(&from, &n.name, sibling, &mut Vec::new()).ok_or((from.clone(), n.name.to_string()))))
-            }
-            None => out.extend(exported_by(&from, sibling, seen)),
-        }
+        out.extend(reexported(i, sibling, seen));
     }
     out
 }
