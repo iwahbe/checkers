@@ -47,6 +47,8 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0129` | a declaration both `export` and `internal` |
 | `E0130` | a `test` without a result (`-> r`) |
 | `E0131` | a `test` written `export` or `internal`: no code can call a test |
+| `E0132` | an import with both a list and `as` after it: a list brings no qualifier to rename |
+| `E0133` | a name given to an import with `as` that isn't capitalised as the name is |
 
 ## Names and types
 
@@ -57,7 +59,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0203` | a parameter's type can't be inferred; give it a constraint |
 | `E0204` | an unknown name |
 | `E0205` | too many arguments: applying something that isn't a function |
-| `E0206` | a module or class has no export or member of that name |
+| `E0206` | a module, class or type has no export, member or constructor of that name |
 | `E0207` | a record has no field of that name, or the value isn't a record |
 | `E0208` | a literal in a standard-library module whose type's module that module doesn't import (never reported outside the standard library) |
 | `E0210` | an operator applied to a type it doesn't work on |

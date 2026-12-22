@@ -21,7 +21,7 @@ expr ::= 'when' lname '=' expr { ',' lname '=' expr } 'using' lname NL INDENT bl
 ```checkers
 module counter
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.cown
 import std.string (format)
@@ -60,6 +60,7 @@ A function holding cowns it is given requires them to differ, as a precondition,
 
 ```checkers
 import std.io (Io)
+import std.cown
 import std.cown (Cown, Sched)
 
 fn exchange x y sched -> u : x~Cown Nat, y~Cown Nat, x != y, sched~Sched, u~Io Unit
@@ -83,6 +84,7 @@ A cown's type never changes, even to a weaker refinement: a `Cown Nat` is never 
 
 ```checkers
 import std.io (Io)
+import std.cown
 import std.cown (Cown, Sched)
 
 type Log = entries~List String, len entries <= 100
@@ -110,9 +112,11 @@ fn add msg log sched -> u : msg~String, log~Cown Log, sched~Sched, u~Io Unit
 ```checkers
 module sums
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
+import std.future
 import std.future (Future)
 
 fn sum xs -> n : xs~List Nat, n~Nat
