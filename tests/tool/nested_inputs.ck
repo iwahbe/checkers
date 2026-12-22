@@ -14,6 +14,11 @@ enum Unheld a
     Bare
     Tagged t : t~Tag (Unheld (List a))
 
+# An argument computed from its own, the same one at 1.
+enum Parity n : n~Nat
+    ParityEnd
+    Halved rest : rest~Parity (n % 2)
+
 test triple p -> ok : p~(Int, Int, Int), ok~Bool, ok
     p == p
 
@@ -30,6 +35,9 @@ test swapped s -> ok : s~Swap Int Bool, ok~Bool, ok
     s == s
 
 test unheld u -> ok : u~Unheld Int, ok~Bool, ok
+    True
+
+test parity p -> ok : p~Parity 1, ok~Bool, ok
     True
 
 # Fails for two lists with elements: shrunk to the simplest two.

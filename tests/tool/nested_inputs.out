@@ -6,10 +6,11 @@ ok    tests/tool/nested_inputs.ck: options
 ok    tests/tool/nested_inputs.ck: arrays
 ok    tests/tool/nested_inputs.ck: swapped
 ok    tests/tool/nested_inputs.ck: unheld
+ok    tests/tool/nested_inputs.ck: parity
 FAIL  tests/tool/nested_inputs.ck: shrinks: failed
       input: xs = [[0], [0]]
       seed:  1
       again: checkers test --seed 1 --run '^shrinks$' tests/tool/nested_inputs.ck
-6 passed, 1 failed
+7 passed, 1 failed
 -- stderr
 -- exit 1

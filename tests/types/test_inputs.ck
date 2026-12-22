@@ -29,10 +29,19 @@ enum Turn a b
     TurnEnd x : x~a
     Turned t  : t~Turn b (List a)
 
-# A value argument, never the same again.
+# A value argument made from its own: another each time, or the same again
+# for some.
 enum Count n : n~Nat
     CountEnd
     Counted c : c~Count (n + 1)
+
+enum Parity n : n~Nat
+    ParityEnd
+    Halved p : p~Parity (n % 2)
+
+# A larger argument only where `more` is `True`.
+enum Grow more a : more~Bool
+    Grown x next : x~a, next~(if more then Grow more (List a) else Int)
 
 test function f -> ok : f~(Int -> Int), ok~Bool, ok
     f 0 == 0
@@ -64,8 +73,17 @@ test turning t -> ok : t~Turn Int Bool, ok~Bool, ok
 test counting c -> ok : c~Count 0, ok~Bool, ok
     True
 
+test parity p -> ok : p~Parity 5, ok~Bool, ok
+    True
+
+test same_parity p -> ok : p~Parity 1, ok~Bool, ok
+    True
+
 test witnessed w -> ok : w~Witnessed, ok~Bool, ok
     True
 
 test ghostly n -> ok : n~ghost Nat, ok~Bool, ok
+    True
+
+test ungrown g -> ok : g~Grow False Int, ok~Bool, ok
     True
