@@ -3,7 +3,7 @@ module instance_holds_itself
 # An instance known when compiling that holds itself: `List a`'s parts are
 # lists too.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.seq (len)
