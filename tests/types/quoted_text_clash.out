@@ -1,27 +1,27 @@
-error[E0450]: cannot prove `conds.ok y`, required to call `need`
+error[E0450]: cannot prove `quoted_home.conds.ok y`, required to call `need`
   --> quoted_text_clash.ck:12:5
    |
 12 |     need y
-   |     ^^^^^^ `need` requires `conds.ok y`
-   = note: `conds.ok` is sealed in `quoted_home.conds`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
+   |     ^^^^^^ `need` requires `quoted_home.conds.ok y`
+   = note: `quoted_home.conds.ok` is sealed in `quoted_home.conds`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
-error[E0450]: cannot prove `conds.ok v`, required to build `Box`
+error[E0450]: cannot prove `quoted_home.conds.ok v`, required to build `Box`
   --> quoted_text_clash.ck:15:5
    |
 15 |     Box y
-   |     ^^^^^ `Box` requires `conds.ok v`
-   = note: `conds.ok` is sealed in `quoted_home.conds`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
+   |     ^^^^^ `Box` requires `quoted_home.conds.ok v`
+   = note: `quoted_home.conds.ok` is sealed in `quoted_home.conds`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
    = help: check the value before building it, e.g. with an `if`
 
-error[E0450]: cannot prove `conds.ok r`, the postcondition of `by_alias`
+error[E0450]: cannot prove `quoted_home.conds.ok r`, the postcondition of `by_alias`
   --> quoted_text_clash.ck:17:18
    |
 17 | fn by_alias y -> r : y~Int, r~Okay
    |                  ^ promised here
 18 |     y
    |     - the value returned
-   = note: `conds.ok` is sealed in `quoted_home.conds`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
+   = note: `quoted_home.conds.ok` is sealed in `quoted_home.conds`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 quoted_text_clash.ck: 3 errors, 0 warnings
