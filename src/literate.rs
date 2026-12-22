@@ -11,6 +11,7 @@
 //! comment; W033 for a `compile_fail` block that compiles, or fails with
 //! another error). Running blocks (W034) is `checkers doc`'s.
 
+use crate::core::{module_named, verbatim, Text};
 use crate::diag::Diagnostic;
 use crate::elab::index::Target;
 use crate::elab::{Elab, Sym};
@@ -600,19 +601,19 @@ pub fn links_and_samples(text: &str, module: &Module, e: &Elab, user: &str) -> (
         let (blocks, refs) = scan(&region);
         for r in refs {
             let Some(parts) = path_of(&r.label) else { continue };
-            let shown = parts.join(".");
+            let shown = verbatim(parts.join("."));
             match resolve(e, user, &parts) {
                 Some(true) => {}
                 Some(false) => diags.push(Diagnostic::warning(
                     "W031",
-                    format!("`{shown}` isn't exported, so it has no documentation to link to"),
+                    text!("`{shown}` isn't exported, so it has no documentation to link to"),
                     r.span,
                 )
-                .with_label("not exported")),
+                .with_label(text!("not exported"))),
                 None => diags.push(
-                    Diagnostic::warning("W030", format!("no symbol `{shown}` to link to"), r.span)
-                        .with_label("not found")
-                        .with_help("a link names a declaration, a module, or a constructor or field (`Type.name`) in this module's scope; write `\\[` for a bracket that isn't one"),
+                    Diagnostic::warning("W030", text!("no symbol `{shown}` to link to"), r.span)
+                        .with_label(text!("not found"))
+                        .with_help(text!("a link names a declaration, a module, or a constructor or field (`Type.name`) in this module's scope; write `\\[` for a bracket that isn't one")),
                 ),
             }
         }
@@ -636,14 +637,14 @@ pub fn sample_diagnostics(s: &Sample, dir: &std::path::Path, user: &str) -> Vec<
     if a.contains(&"compile_fail") {
         let code = a.iter().find(|x| x.len() == 5 && x.starts_with('E')).copied();
         if c.errors() == 0 {
-            return vec![Diagnostic::warning("W033", "this example compiles, but is marked `compile_fail`", here)
-                .with_help("remove `compile_fail`, or make the example fail")];
+            return vec![Diagnostic::warning("W033", text!("this example compiles, but is marked `compile_fail`"), here)
+                .with_help(text!("remove `compile_fail`, or make the example fail"))];
         }
         if let Some(code) = code {
             if !c.diags.iter().any(|d| d.code == code) {
                 let got: Vec<&str> = c.diags.iter().filter(|d| d.is_error()).map(|d| d.code).collect();
-                return vec![Diagnostic::warning("W033", format!("this example fails, but not with {code}"), here)
-                    .with_note(format!("it fails with {}", got.join(", ")))];
+                return vec![Diagnostic::warning("W033", text!("this example fails, but not with {}", verbatim(code)), here)
+                    .with_note(text!("it fails with {}", verbatim(got.join(", "))))];
             }
         }
         return Vec::new();
@@ -654,7 +655,7 @@ pub fn sample_diagnostics(s: &Sample, dir: &std::path::Path, user: &str) -> Vec<
         .map(|d| {
             let start = s.place(d.span.start as usize);
             let end = s.place((d.span.end as usize).max(d.span.start as usize));
-            let mut w = Diagnostic::warning("W032", format!("this example has {}[{}]: {}", kind(d), d.code, d.message), Span::new(start, end));
+            let mut w = Diagnostic::warning("W032", text!("this example has {}[{}]: {}", kind(d), verbatim(d.code), d.message), Span::new(start, end));
             w.label = d.label.clone();
             w.notes = d.notes.clone();
             w.help = d.help.clone();
@@ -677,16 +678,16 @@ pub fn sample_diagnostics(s: &Sample, dir: &std::path::Path, user: &str) -> Vec<
         .collect();
     for (name, _, ds) in c.others.iter().filter(|(name, _, _)| name != user) {
         for d in ds {
-            out.push(Diagnostic::warning("W032", format!("this example's import `{name}` has {}[{}]: {}", kind(d), d.code, d.message), here));
+            out.push(Diagnostic::warning("W032", text!("this example's import `{}` has {}[{}]: {}", module_named(name), kind(d), verbatim(d.code), d.message), here));
         }
     }
     out
 }
 
-fn kind(d: &Diagnostic) -> &'static str {
+fn kind(d: &Diagnostic) -> Text {
     if d.is_error() {
-        "error"
+        text!("error")
     } else {
-        "warning"
+        text!("warning")
     }
 }

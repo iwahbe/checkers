@@ -277,9 +277,9 @@ impl Elab {
             let shown_param = crate::core::local_named(&pname);
             if mult == Mult::Zero {
                 self.err(
-                    Diagnostic::error("E0378", format!("test `{test}`'s input `{shown_param}` is `ghost`"), at)
-                        .with_label("a test's inputs are made and given to it when it runs")
-                        .with_help("remove `ghost`, or make the value inside the test"),
+                    Diagnostic::error("E0378", text!("test `{test}`'s input `{shown_param}` is `ghost`"), at)
+                        .with_label(text!("a test's inputs are made and given to it when it runs"))
+                        .with_help(text!("remove `ghost`, or make the value inside the test")),
                 );
                 continue;
             }
@@ -293,40 +293,40 @@ impl Elab {
             }
             let Some((why, through)) = self.unmade(lvl, &tv) else { continue };
             let shown_ty = self.src_marked(&cx, ty_at, true);
-            let path: Vec<String> = through.iter().map(|(c, f)| format!("`{}`'s field `{}`", self.named_con(*c), crate::core::local_named(&self.g.cons[c.0 as usize].fields[*f].0))).collect();
-            let inside = if path.is_empty() { String::new() } else { format!(" (in {})", path.join(", in ")) };
+            let path: Vec<Text> = through.iter().map(|(c, f)| text!("`{}`'s field `{}`", self.named_con(*c), crate::core::local_named(&self.g.cons[c.0 as usize].fields[*f].0))).collect();
+            let inside = if path.is_empty() { Text::new() } else { text!(" (in {})", path.joined(", in ")) };
             let (label, help) = match why {
                 Unmade::Abstract(t) => {
                     let ty = self.named_ty(t);
                     if self.capability_of(&Val::TyCon(t, Rc::from(Vec::new()))).is_some() {
-                        (format!("`{ty}` is a capability{inside}: no value of it can be made"), format!("take a `{ty}` as a parameter of its own"))
+                        (text!("`{ty}` is a capability{inside}: no value of it can be made"), text!("take a `{ty}` as a parameter of its own"))
                     } else {
-                        (format!("`{ty}` is abstract{inside}: its constructors are hidden"), format!("take the values a `{ty}` is built from, and build it in the test"))
+                        (text!("`{ty}` is abstract{inside}: its constructors are hidden"), text!("take the values a `{ty}` is built from, and build it in the test"))
                     }
                 }
-                Unmade::Function => (format!("a function{inside}: no function can be made from its type"), "take the values the function is built from, and build it in the test".to_string()),
+                Unmade::Function => (text!("a function{inside}: no function can be made from its type"), text!("take the values the function is built from, and build it in the test")),
                 Unmade::Param(l) => {
                     let a = sig.cx.locals.get(l).map(|x| crate::core::local_named(&x.name)).unwrap_or_default();
-                    (format!("`{a}` is a type parameter: inputs are made from a type written out"), format!("write the type out: `{}`", self.example("xs~List Int")))
+                    (text!("`{a}` is a type parameter: inputs are made from a type written out"), text!("write the type out: `{}`", self.example("xs~List Int")))
                 }
-                Unmade::Type => (format!("a field that holds a type{inside}"), "take the values the type is built from".to_string()),
-                Unmade::Ghost => (format!("a `ghost` field{inside}: no run has its value"), "take the values it is built from, and build it in the test".to_string()),
+                Unmade::Type => (text!("a field that holds a type{inside}"), text!("take the values the type is built from")),
+                Unmade::Ghost => (text!("a `ghost` field{inside}: no run has its value"), text!("take the values it is built from, and build it in the test")),
                 Unmade::Equation(c) => {
                     let con = self.named_con(c);
-                    (format!("`{con}` has a type equation{inside}: which types it makes is a fact"), "take the values it is built from, and build it in the test".to_string())
+                    (text!("`{con}` has a type equation{inside}: which types it makes is a fact"), text!("take the values it is built from, and build it in the test"))
                 }
                 Unmade::Forall(d) => {
                     let a = self.named_def(d);
-                    (format!("`{a}`'s predicate has `forall`{inside}, which can't run"), "take a type whose predicates run, and check the rest in the test".to_string())
+                    (text!("`{a}`'s predicate has `forall`{inside}, which can't run"), text!("take a type whose predicates run, and check the rest in the test"))
                 }
                 Unmade::Nested(t) => {
                     let ty = self.named_ty(t);
-                    (format!("`{ty}` holds itself at other arguments{inside}: its values have no bound"), "take the values it is built from, and build it in the test".to_string())
+                    (text!("`{ty}` holds itself at other arguments{inside}: its values have no bound"), text!("take the values it is built from, and build it in the test"))
                 }
-                Unmade::Stuck => (format!("this type doesn't compute to a type{inside}"), "write the type out".to_string()),
+                Unmade::Stuck => (text!("this type doesn't compute to a type{inside}"), text!("write the type out")),
             };
             self.err(
-                Diagnostic::error("E0378", format!("test `{test}` can't make its input `{shown_param}~{shown_ty}`"), ty_at)
+                Diagnostic::error("E0378", text!("test `{test}` can't make its input `{shown_param}~{shown_ty}`"), ty_at)
                     .with_label(label)
                     .with_help(help),
             );
@@ -335,9 +335,9 @@ impl Elab {
         for p in sig.preds.iter().filter(|p| !p.is_post && p.alias.is_none()) {
             if !Self::forall_free(&p.tm) {
                 self.err(
-                    Diagnostic::error("E0379", format!("test `{test}`'s precondition can't run"), p.span)
-                        .with_label("`forall` ranges over every value, which no run can check")
-                        .with_help("check it with a function of the input, which runs, or prove the property as a lemma"),
+                    Diagnostic::error("E0379", text!("test `{test}`'s precondition can't run"), p.span)
+                        .with_label(text!("`forall` ranges over every value, which no run can check"))
+                        .with_help(text!("check it with a function of the input, which runs, or prove the property as a lemma")),
                 );
             }
         }
@@ -361,16 +361,16 @@ impl Elab {
             // inline refinement, inside what a run can't look into.
             let place = typed.and_then(|e| self.refinement_written(e, d, false)).unwrap_or(at);
             let label = match why {
-                Some(Some(t)) => format!("this refinement is inside `{}`, a sealed type a run can't look into", self.named_ty(t)),
-                Some(None) => "this refinement is inside a function type: a run can't check every input".to_string(),
-                None => "this refinement's predicate has `forall`, which no run can check".to_string(),
+                Some(Some(t)) => text!("this refinement is inside `{}`, a sealed type a run can't look into", self.named_ty(t)),
+                Some(None) => text!("this refinement is inside a function type: a run can't check every input"),
+                None => text!("this refinement's predicate has `forall`, which no run can check"),
             };
             let without = self.show_runnable(&sig.cx, &rty);
             self.err(
-                Diagnostic::error("E0381", format!("cannot check `{r}~{written}` by running the test"), place)
+                Diagnostic::error("E0381", text!("cannot check `{r}~{written}` by running the test"), place)
                     .with_label(label)
-                    .with_secondary(at, format!("`{r}`'s type"))
-                    .with_help(format!("drop the refinement from `{r}`'s type, `{r}~{without}`, and state what you need of `{r}` as a postcondition, which runs")),
+                    .with_secondary(at, text!("`{r}`'s type"))
+                    .with_help(text!("drop the refinement from `{r}`'s type, `{r}~{without}`, and state what you need of `{r}` as a postcondition, which runs")),
             );
         }
         if !has_post && has_result && unrunnable.is_none() {
@@ -378,13 +378,13 @@ impl Elab {
             let rty = eval(&self.g, &sig.cx.env(), &sig.result);
             let action = matches!(force(&self.g, rty), Val::TyCon(t, _) if Some(t) == self.g.well_known.io);
             let help = if action {
-                format!("state what the action must give: `{}`", self.example(&format!("{}~Io (ok~Bool, ok)", sig.result_name)))
+                text!("state what the action must give: `{}`", self.example(&format!("{}~Io (ok~Bool, ok)", sig.result_name)))
             } else {
-                format!("state what `{r}` must be: `{}`", self.example(&format!("{0}~Bool, {0}", sig.result_name)))
+                text!("state what `{r}` must be: `{}`", self.example(&format!("{0}~Bool, {0}", sig.result_name)))
             };
             self.err(
-                Diagnostic::error("E0380", format!("test `{test}` doesn't say what it checks"), name.span)
-                    .with_label(format!("no postcondition on `{r}`"))
+                Diagnostic::error("E0380", text!("test `{test}` doesn't say what it checks"), name.span)
+                    .with_label(text!("no postcondition on `{r}`"))
                     .with_help(help),
             );
         }
@@ -394,7 +394,7 @@ impl Elab {
 impl Elab {
     /// An example of code for a `help:`, as the module refers to the names
     /// in it; a word that names nothing in scope is a local.
-    fn example(&self, text: &str) -> String {
+    fn example(&self, text: &str) -> Text {
         let cur = self.cur.clone();
         self.mark_written_with(&cur, text, true, &|w| self.written_sym(&cur, w, true).is_none().then(|| crate::core::mark(Marked::Local, w)))
     }
@@ -446,12 +446,12 @@ impl Elab {
     /// `v` with the refinements a run can't check removed, as a
     /// diagnostic shows a type: those inside a function type or a sealed
     /// type, and those with `forall`. The others are kept: a run checks them.
-    fn show_runnable(&self, cx: &Cx, v: &Val) -> String {
+    fn show_runnable(&self, cx: &Cx, v: &Val) -> Text {
         let t = quote(&self.g, cx.lvl(), v);
         let t = self.runnable_tm(&t, cx.lvl(), false);
         let shown = crate::core::show_marked(&self.g, cx, &t);
         // After `r~`, a function type is written in parentheses.
-        if matches!(t, Tm::Pi(..)) { format!("({shown})") } else { shown }
+        if matches!(t, Tm::Pi(..)) { text!("({shown})") } else { shown }
     }
 
     fn runnable_tm(&self, t: &Tm, lvl: usize, inside: bool) -> Tm {

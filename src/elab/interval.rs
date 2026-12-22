@@ -66,19 +66,19 @@ pub(super) fn subject_range(t: &Tm, subject: usize, constant: &dyn Fn(&Tm) -> Op
 /// The predicates saying a number `n` (variable 0) is in `r`, with their
 /// text: `n == c` for one value, else `lo <= n` and `n <= hi` for the
 /// bounds there are (no `0 <= n` of a `Nat`, `nat`).
-pub(super) fn range_preds(r: Range, nat: bool) -> Vec<(Tm, String)> {
+pub(super) fn range_preds(r: Range, nat: bool) -> Vec<(Tm, Text)> {
     // `n < 0` is `-(-n)`, and `-i128::MIN` is a `Big` literal.
     let lit = |n: i128| if n < 0 { Tm::PrimApp(Prim::Neg, vec![Tm::Lit(Lit::int(-num_bigint::BigInt::from(n)))], crate::core::Pos::NONE) } else { Tm::Lit(Lit::Num(n)) };
     let mut preds = Vec::new();
     match (r.lo, r.hi) {
         // One value: `n == c`.
-        (Some(lo), Some(hi)) if lo == hi => preds.push((Tm::PrimApp(Prim::Eq, vec![Tm::Var(0), lit(lo)], crate::core::Pos::NONE), format!("n == {lo}"))),
+        (Some(lo), Some(hi)) if lo == hi => preds.push((Tm::PrimApp(Prim::Eq, vec![Tm::Var(0), lit(lo)], crate::core::Pos::NONE), text!("n == {lo}"))),
         _ => {
             if let Some(lo) = r.lo.filter(|l| !nat || *l > 0) {
-                preds.push((Tm::PrimApp(Prim::Le, vec![lit(lo), Tm::Var(0)], crate::core::Pos::NONE), format!("{lo} <= n")));
+                preds.push((Tm::PrimApp(Prim::Le, vec![lit(lo), Tm::Var(0)], crate::core::Pos::NONE), text!("{lo} <= n")));
             }
             if let Some(hi) = r.hi {
-                preds.push((Tm::PrimApp(Prim::Le, vec![Tm::Var(0), lit(hi)], crate::core::Pos::NONE), format!("n <= {hi}")));
+                preds.push((Tm::PrimApp(Prim::Le, vec![Tm::Var(0), lit(hi)], crate::core::Pos::NONE), text!("n <= {hi}")));
             }
         }
     }
@@ -555,11 +555,11 @@ impl Elab {
         };
         // Its subject a local, as a diagnostic shows it.
         let n = crate::core::mark(crate::core::Marked::Local, "n");
-        let local = |t: &str| crate::core::rename_each_word(t, &[("n".to_string(), n.clone())]);
+        let local = |t: &Text| crate::core::rename_words(t, &[("n".to_string(), n.clone())]);
         let preds: Vec<Pred> = range_preds(r, nat).into_iter().map(|(tm, text)| Pred { tm, text: local(&text), span: Span::default(), is_post: false, alias: None, via: Default::default() }).collect();
-        let marked = format!("({n}~{base_text}, {})", preds.iter().map(|p| p.text.clone()).collect::<Vec<_>>().join(", "));
+        let marked = text!("({n}~{base_text}, {})", preds.iter().map(|p| p.text.clone()).collect::<Vec<_>>().joined(", "));
         let did = self.new_def(&crate::core::plain(&marked));
-        self.g.alias_text.insert(did, Rc::from(marked));
+        self.g.alias_text.insert(did, marked);
         let info = &mut self.g.defs[did.0 as usize];
         info.body = Some(base);
         info.ty = Tm::Univ(0);

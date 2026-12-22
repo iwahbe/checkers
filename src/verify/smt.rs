@@ -12,12 +12,17 @@ use crate::elab::{has_meta, Elab, ObFacts, ObLocals, Obligation};
 use super::Sx;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use crate::core::{module_named, verbatim, wording};
 use std::fmt;
 use std::rc::Rc;
 
 /// Why an obligation can't be sent to the solver (E0451).
-#[derive(Debug, Clone)]
-pub struct Outside(pub String);
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outside {
+    Phrase(&'static str),
+    /// One that names something of the program's.
+    Of(crate::core::Text),
+}
 
 /// What a term with a type error is outside the fragment for (§7.3).
 const TYPE_ERROR: &str = "code with a type error";
@@ -26,11 +31,19 @@ impl Outside {
     /// Code with a type error: an elaborated error, or a term whose parts
     /// don't have the sorts its place needs. Never given to Z3 (§7.3).
     pub fn type_error() -> Outside {
-        Outside(TYPE_ERROR.into())
+        Outside::Phrase(TYPE_ERROR)
     }
 
     pub fn is_type_error(&self) -> bool {
-        self.0 == TYPE_ERROR
+        matches!(self, Outside::Phrase(TYPE_ERROR))
+    }
+
+    /// What the obligation involves, as a diagnostic says it.
+    pub fn text(&self) -> crate::core::Text {
+        match self {
+            Outside::Phrase(why) => wording(why),
+            Outside::Of(why) => why.clone(),
+        }
     }
 }
 
@@ -152,8 +165,8 @@ pub fn known(e: &Elab, user: &str, d: DefId, class_fn: Option<DefId>) -> Known {
     }
 }
 
-fn out<T>(why: impl Into<String>) -> Tx<T> {
-    Err(Outside(why.into()))
+fn out<T>(why: &'static str) -> Tx<T> {
+    Err(Outside::Phrase(why))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -1203,7 +1216,7 @@ pub struct Query {
     /// so it never gets to the case split a premise's body needs.
     pub premised: Option<Text>,
     /// Why facts in scope could not be given to the solver.
-    pub dropped: Vec<String>,
+    pub dropped: Vec<Outside>,
     /// The obligation's facts left out for a type error (§7.3), by index.
     pub ill_typed: Vec<usize>,
     /// Some facts in scope are `forall`s, not given to the solver (#632):
@@ -1215,7 +1228,7 @@ pub struct Query {
     pub elements: bool,
     /// (SMT name, display name, sort) of the locals, for a counterexample;
     /// a local's display name is marked (`core::show_marked`).
-    pub shown: Vec<(String, String, Sort)>,
+    pub shown: Vec<(String, crate::core::Text, Sort)>,
     /// Each datatype constructor by its SMT name (without the quotes):
     /// which constructor, and its fields the solver has (their indices
     /// among its fields) with their sorts, at its datatype's parameters
@@ -1578,7 +1591,7 @@ pub struct Builder<'a> {
     in_assoc_rep: bool,
     /// Classes' types whose base types' sorts are being worked out (#360).
     in_base: Vec<(ConId, usize)>,
-    pub shown: Vec<(String, String, Sort)>,
+    pub shown: Vec<(String, crate::core::Text, Sort)>,
     /// Each constructor and its fields' sorts (`Query::con_sorts`).
     con_sorts: ConSorts,
     string_vars: Vec<String>,
@@ -2127,10 +2140,10 @@ impl<'a> Builder<'a> {
             return out("a type constructor whose header's clause has a class with types");
         }
         if Some(id) == wk.array {
-            return Ok(Sort::Seq(Box::new(sorts.into_iter().next().ok_or_else(|| Outside("an array without its element type".into()))?)));
+            return Ok(Sort::Seq(Box::new(sorts.into_iter().next().ok_or(Outside::Phrase("an array without its element type"))?)));
         }
         if self.is_bag(id) {
-            return Ok(Sort::Bag(Box::new(sorts.into_iter().next().ok_or_else(|| Outside("a bag without its element type".into()))?)));
+            return Ok(Sort::Bag(Box::new(sorts.into_iter().next().ok_or(Outside::Phrase("a bag without its element type"))?)));
         }
         // Its header's dictionaries are no sorts' arguments (`ty_sort`).
         let params: Vec<_> = self.e.g.tys[id.0 as usize].params.iter().enumerate().filter(|(k, _)| !self.e.g.is_ty_dict(id, *k)).map(|(_, p)| p.clone()).collect();
@@ -2546,11 +2559,11 @@ impl<'a> Builder<'a> {
             return Ok(Sort::Str);
         }
         if Some(id) == wk.array {
-            let a = args.first().ok_or_else(|| Outside("an array without its element type".into()))?;
+            let a = args.first().ok_or(Outside::Phrase("an array without its element type"))?;
             return Ok(Sort::Seq(Box::new(self.sort_of(env, a)?)));
         }
         if self.is_bag(id) {
-            let a = args.first().ok_or_else(|| Outside("a bag without its element type".into()))?;
+            let a = args.first().ok_or(Outside::Phrase("a bag without its element type"))?;
             return Ok(Sort::Bag(Box::new(self.sort_of(env, a)?)));
         }
         // Only type parameters (of kind `Type`) become sort parameters,
@@ -2560,22 +2573,22 @@ impl<'a> Builder<'a> {
         let mut sargs = Vec::new();
         for (k, (_, pty)) in params.iter().enumerate() {
             if self.is_type(pty) {
-                let a = args.get(k).ok_or_else(|| Outside("a partially applied type".into()))?;
+                let a = args.get(k).ok_or(Outside::Phrase("a partially applied type"))?;
                 sargs.push(self.sort_of(env, a)?);
             }
         }
         for (k, (_, pty)) in params.iter().enumerate() {
             let Some((dty, _, m)) = self.header_dict(id, k) else { continue };
-            let dict = args.get(k).ok_or_else(|| Outside("a type without its clause's dictionary".into()))?;
+            let dict = args.get(k).ok_or(Outside::Phrase("a type without its clause's dictionary"))?;
             let (_, class_args) = pty.spine_cloned();
             let Some(&c) = self.e.g.tys[dty.0 as usize].ctors.first() else { continue };
             for i in 0..m {
-                let d = self.assoc_def_of(c, i).ok_or_else(|| Outside("a class's type without its definition".into()))?;
+                let d = self.assoc_def_of(c, i).ok_or(Outside::Phrase("a class's type without its definition"))?;
                 // `C.T a… dict`, its arguments the type's at the class's.
                 let mut t = Tm::Def(d);
                 for a in &class_args {
                     let Tm::Var(v) = a else { return out("a clause on a type that isn't a parameter") };
-                    let arg = args.get(k - 1 - v).cloned().ok_or_else(|| Outside("a partially applied type".into()))?;
+                    let arg = args.get(k - 1 - v).cloned().ok_or(Outside::Phrase("a partially applied type"))?;
                     t = Tm::App(std::rc::Rc::new(t), std::rc::Rc::new(arg), crate::core::Icit::Expl, crate::core::Mult::Zero, crate::core::Pos::NONE);
                 }
                 t = Tm::App(std::rc::Rc::new(t), std::rc::Rc::new(dict.clone()), crate::core::Icit::Impl, crate::core::Mult::Zero, crate::core::Pos::NONE);
@@ -3030,10 +3043,10 @@ impl<'a> Builder<'a> {
     /// variable) as a counterexample names it: as the rest of the
     /// diagnostic does (the facts in scope), so two locals of one name are
     /// told apart when it is filed (§6 rule 8).
-    fn shown_name(&self, lvl: usize) -> String {
+    fn shown_name(&self, lvl: usize) -> crate::core::Text {
         match &self.names {
             Some(names) if lvl < names.names.len() => crate::core::show_marked(&self.e.g, names, &Tm::Var(names.names.len() - 1 - lvl)),
-            _ => self.ctx_src.get(lvl).map_or_else(String::new, |l| l.name.to_string()),
+            _ => self.ctx_src.get(lvl).map_or_else(crate::core::Text::new, |l| crate::core::local_named(l.name)),
         }
     }
 
@@ -4769,11 +4782,11 @@ impl<'a> Builder<'a> {
                 Ent::Term(n, s) => Ok((n, s)),
                 Ent::Ty(..) | Ent::TyFun(..) | Ent::TyVar(_) => out("a type used as a value"),
                 Ent::Known(k) if self.known_values.contains(&k) => {
-                    let tm = self.known.get(&k).cloned().ok_or_else(|| Outside(VALUE_TYPE.into()))?;
+                    let tm = self.known.get(&k).cloned().ok_or(Outside::Phrase(VALUE_TYPE))?;
                     self.term(&[], &tm)
                 }
                 Ent::Known(_) => out("a function used as a value"),
-                Ent::Opaque(w) => out(format!("a value the prover can't see ({w})")),
+                Ent::Opaque(w) => Err(Outside::Of(text!("a value the prover can't see ({})", verbatim(w)))),
             },
             Tm::Meta(m) => match self.e.g.meta(*m) {
                 Some(v) => {
@@ -5057,7 +5070,7 @@ impl<'a> Builder<'a> {
             Tm::Def(d) => self.def_app(env, *d, &args),
             Tm::Var(i) => match self.resolve(env, *i)? {
                 Ent::Known(k) => {
-                    let f = self.known.get(&k).cloned().ok_or_else(|| Outside("an unknown function".into()))?;
+                    let f = self.known.get(&k).cloned().ok_or(Outside::Phrase("an unknown function"))?;
                     self.apply_known(env, &[], &f, &args)
                 }
                 Ent::Term(ft, s @ Sort::Fun(..)) => self.select(env, &ft, &s, &args),
@@ -5163,7 +5176,7 @@ impl<'a> Builder<'a> {
                         self.string_vars.push(n.clone());
                     }
                 }
-                let (g, domain) = self.forall_body_at(lvl, pi, &names, &sorts)?.ok_or_else(|| Outside("a `forall`".into()))?;
+                let (g, domain) = self.forall_body_at(lvl, pi, &names, &sorts)?.ok_or(Outside::Phrase("a `forall`"))?;
                 sets.push((names, sorts));
                 if whole {
                     facts.extend(domain);
@@ -5373,7 +5386,7 @@ impl<'a> Builder<'a> {
             match self.resolve(env, *i)? {
                 Ent::Term(t, Sort::Fun(..)) => return Ok(t),
                 Ent::Known(k) => {
-                    let f = self.known.get(&k).cloned().ok_or_else(|| Outside("an unknown function".into()))?;
+                    let f = self.known.get(&k).cloned().ok_or(Outside::Phrase("an unknown function"))?;
                     return self.fun_value(&[], &f, want);
                 }
                 _ => {}
@@ -5544,7 +5557,7 @@ impl<'a> Builder<'a> {
             let e = if let Some(e) = stored.as_ref().and_then(|s| s.get(j)) {
                 e.clone()
             } else if self.is_kind(&dom) {
-                self.ty_fun(env, a).ok_or_else(|| Outside("a type constructor the prover can't see".into()))?
+                self.ty_fun(env, a).ok_or(Outside::Phrase("a type constructor the prover can't see"))?
             } else if self.is_type(&dom) {
                 Ent::Ty(self.sort_of(env, a)?, self.desc_key(env, a))
             } else if let Some(k2) = self.is_dict_ty(&dom).then(|| self.known_fun(env, a)).flatten() {
@@ -6001,13 +6014,13 @@ impl<'a> Builder<'a> {
                 // (§7.3): one applying it, given values for the parameters
                 // it is not given.
                 let partial = match self.e.hidden_home(&self.user, &qualified) {
-                    Some(home) => format!("a partial application of a private function of `{home}`"),
-                    None => format!("a partial application of `{}`", info.name),
+                    Some(home) => text!("a partial application of a private function of `{}`", module_named(&home)),
+                    None => text!("a partial application of `{}`", self.e.named_def(d)),
                 };
                 if !self.values_only(&inner, &t) {
-                    return out(partial);
+                    return Err(Outside::Of(partial));
                 }
-                let Ok(want @ Sort::Fun(..)) = self.sort_of(&inner, &t) else { return out(partial) };
+                let Ok(want @ Sort::Fun(..)) = self.sort_of(&inner, &t) else { return Err(Outside::Of(partial)) };
                 let mut tm = Tm::Def(d);
                 for (a, m) in args {
                     let icit = if *m == Mult::Zero { crate::core::Icit::Impl } else { crate::core::Icit::Expl };
@@ -6059,7 +6072,7 @@ impl<'a> Builder<'a> {
             let described = exact(self.e, d).is_none() && self.e.g.well_known.desc_params.get(&d).is_some_and(|ps| ps.contains(&k));
             if self.is_kind(&a) {
                 // A type constructor (M25): it picks the instance.
-                let mut e = self.ty_fun(env, arg).ok_or_else(|| Outside("a type constructor the prover can't see".into()))?;
+                let mut e = self.ty_fun(env, arg).ok_or(Outside::Phrase("a type constructor the prover can't see"))?;
                 let key = match &mut e {
                     Ent::TyFun(t, ps, ds) if described => {
                         if ds.iter().any(|d| d.is_none()) {
@@ -6095,7 +6108,7 @@ impl<'a> Builder<'a> {
                 // doesn't pick the instance: a call there may be given it.
                 let desc = self.desc_key(env, arg);
                 if described {
-                    descs.push(desc.clone().ok_or_else(|| Outside(NO_DESC.into()))?);
+                    descs.push(desc.clone().ok_or(Outside::Phrase(NO_DESC))?);
                 }
                 tys.push(s.clone());
                 inner.push(Ent::Ty(s.clone(), desc.clone()));
@@ -6184,7 +6197,7 @@ impl<'a> Builder<'a> {
                 // function whose types have no sorts without it: known, it
                 // picks the instance, as a known function does.
                 if occurs(&b, 0) && self.sorts_need_values(d) {
-                    let key = self.known_value(env, arg).ok_or_else(|| Outside(VALUE_TYPE.into()))?;
+                    let key = self.known_value(env, arg).ok_or(Outside::Phrase(VALUE_TYPE))?;
                     funs.push(key.clone());
                     inner.push(Ent::Known(key.clone()));
                     post_env.push(Ent::Known(key));
@@ -6257,7 +6270,7 @@ impl<'a> Builder<'a> {
             }
             // How much a value holds, counted as its type says.
             Some(Exact::Size) => {
-                let s = tys.first().cloned().ok_or_else(|| Outside("`size` without its type".into()))?;
+                let s = tys.first().cloned().ok_or(Outside::Phrase("`size` without its type"))?;
                 return Ok((self.size_term(&vals[0], &s)?, Sort::Int));
             }
             // A string is already its UTF-8 bytes.
@@ -6575,10 +6588,10 @@ impl<'a> Builder<'a> {
             }
             Prim::Par => Ok(ts[0].clone()),
             Prim::When => out("a `when`"),
-            Prim::Builtin(n) => out(match self.e.hidden_home(&self.user, n) {
-                Some(home) => format!("a private function built into `{home}`"),
-                None => format!("the builtin `{n}`"),
-            }),
+            Prim::Builtin(n) => Err(Outside::Of(match self.e.hidden_home(&self.user, n) {
+                Some(home) => text!("a private function built into `{}`", module_named(&home)),
+                None => text!("the builtin `{}`", verbatim(n)),
+            })),
             Prim::Forall(_) => out("a `forall`"),
         }
     }
@@ -7577,7 +7590,7 @@ impl<'a> Builder<'a> {
                     Some(Sort::Unin(key, _)) => self.ty_funs.get(key).cloned(),
                     _ => None,
                 };
-                env.push(e.ok_or_else(|| Outside("a type constructor".into()))?);
+                env.push(e.ok_or(Outside::Phrase("a type constructor"))?);
                 if self.e.g.well_known.desc_params.get(&inst.def).is_some_and(|ps| ps.contains(&k)) {
                     dk += 1;
                 }
@@ -7587,7 +7600,7 @@ impl<'a> Builder<'a> {
                 let described = self.e.g.well_known.desc_params.get(&inst.def).is_some_and(|ps| ps.contains(&k));
                 let sort = inst.tys.get(tk).cloned().unwrap_or(Sort::Int);
                 let desc = if described {
-                    let d = inst.descs.get(dk).cloned().ok_or_else(|| Outside(NO_DESC.into()))?;
+                    let d = inst.descs.get(dk).cloned().ok_or(Outside::Phrase(NO_DESC))?;
                     dk += 1;
                     Some(d)
                 } else {
@@ -7599,7 +7612,7 @@ impl<'a> Builder<'a> {
                 env.push(Ent::Ty(sort, desc));
                 tk += 1;
             } else if self.is_dict_ty(&a) || matches!(self.zonk(env.len(), &a), Tm::Pi(..)) {
-                let key = inst.funs.get(fk).cloned().ok_or_else(|| Outside("a function parameter".into()))?;
+                let key = inst.funs.get(fk).cloned().ok_or(Outside::Phrase("a function parameter"))?;
                 fk += 1;
                 if key == "*" {
                     let s = self.sort_of(&env, &a)?;
@@ -7616,7 +7629,7 @@ impl<'a> Builder<'a> {
                 }
             } else if occurs(&b, 0) && self.sorts_need_values(inst.def) {
                 // A value picking the instance (`def_app`).
-                let key = inst.funs.get(fk).cloned().ok_or_else(|| Outside(VALUE_TYPE.into()))?;
+                let key = inst.funs.get(fk).cloned().ok_or(Outside::Phrase(VALUE_TYPE))?;
                 fk += 1;
                 env.push(Ent::Known(key));
             } else if let Some(&(_, table)) = inst.tables.iter().find(|(p, _)| *p == k) {
@@ -7686,7 +7699,7 @@ impl<'a> Builder<'a> {
     fn define_apart(&mut self, inst: &Inst) -> Tx<Defn> {
         let name = self.inst_name(inst);
         let (env, params, r) = self.inst_sig(inst)?;
-        let mut body = self.e.g.defs[inst.def.0 as usize].body.clone().ok_or_else(|| Outside("no body".into()))?;
+        let mut body = self.e.g.defs[inst.def.0 as usize].body.clone().ok_or(Outside::Phrase("no body"))?;
         for _ in 0..env.len() {
             match body {
                 Tm::Lam(_, _, _, b) => body = (*b).clone(),
@@ -8198,8 +8211,8 @@ impl<'a> Builder<'a> {
                 Ok(_) => {}
                 Err(why) if why.is_type_error() => ill_typed.push(k),
                 Err(why) => {
-                    if !dropped.contains(&why.0) {
-                        dropped.push(why.0);
+                    if !dropped.contains(&why) {
+                        dropped.push(why);
                     }
                 }
             }

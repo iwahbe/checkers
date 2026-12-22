@@ -4,6 +4,7 @@
 //! W002  lower_snake_case    functions, lemmas, parameters, variables, fields, modules, aliases
 //! W003  SCREAMING_SNAKE     top-level `let` constants
 
+use crate::core::{verbatim, wording};
 use crate::diag::Diagnostic;
 use crate::syntax::ast::*;
 
@@ -101,22 +102,22 @@ pub fn to_screaming(name: &str) -> String {
 }
 
 impl Linter {
-    fn camel(&mut self, id: &Ident, what: &str) {
+    fn camel(&mut self, id: &Ident, what: &'static str) {
         if !is_upper_camel(&id.name) {
             let fix = to_upper_camel(&id.name);
             self.diags.push(
-                Diagnostic::warning("W001", format!("{what} `{}` should be UpperCamelCase", id.name), id.span)
-                    .with_label(format!("rename to `{fix}`")),
+                Diagnostic::warning("W001", text!("{} `{}` should be UpperCamelCase", wording(what), verbatim(&id.name)), id.span)
+                    .with_label(text!("rename to `{}`", verbatim(fix))),
             );
         }
     }
 
-    fn snake(&mut self, id: &Ident, what: &str) {
+    fn snake(&mut self, id: &Ident, what: &'static str) {
         if !is_lower_snake(&id.name) {
             let fix = to_lower_snake(&id.name);
             self.diags.push(
-                Diagnostic::warning("W002", format!("{what} `{}` should be lower_snake_case", id.name), id.span)
-                    .with_label(format!("rename to `{fix}`")),
+                Diagnostic::warning("W002", text!("{} `{}` should be lower_snake_case", wording(what), verbatim(&id.name)), id.span)
+                    .with_label(text!("rename to `{}`", verbatim(fix))),
             );
         }
     }
@@ -127,10 +128,10 @@ impl Linter {
             self.diags.push(
                 Diagnostic::warning(
                     "W003",
-                    format!("constant `{}` should be SCREAMING_SNAKE_CASE", id.name),
+                    text!("constant `{}` should be SCREAMING_SNAKE_CASE", verbatim(&id.name)),
                     id.span,
                 )
-                .with_label(format!("rename to `{fix}`")),
+                .with_label(text!("rename to `{}`", verbatim(fix))),
             );
         }
     }

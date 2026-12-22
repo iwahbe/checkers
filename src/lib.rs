@@ -5,6 +5,9 @@
 //! run closed lemmas (#532, §7.2). `build` then erases the program and compiles it to
 //! native code (§13, §14).
 
+#[macro_use]
+extern crate checkers_macros;
+
 pub mod build_cache;
 pub mod code_cache;
 pub mod core;
@@ -468,7 +471,7 @@ fn emit_new(
     }
     let from = seen.get("\0internal").copied().unwrap_or(0);
     for m in c.internal.iter().skip(from) {
-        let d = Diagnostic::error("internal", m.trim_end().to_string(), source::Span::new(0, 0));
+        let d = Diagnostic::error("internal", core::verbatim(m.trim_end()), source::Span::new(0, 0));
         out(diagnostic_json(phase, main, &c.file, &d, &path_of));
     }
     seen.insert("\0internal".into(), c.internal.len());
@@ -485,7 +488,7 @@ fn diagnostic_json(
 ) -> String {
     let (sl, sc) = f.line_byte(d.span.start);
     let (el, ec) = f.line_byte(d.span.end);
-    let notes: Vec<String> = d.notes.iter().map(|n| json::string(n)).collect();
+    let notes: Vec<String> = d.notes.iter().map(|n| json::string(&n.plain())).collect();
     let others: Vec<String> = d
         .secondary
         .iter()
@@ -499,7 +502,7 @@ fn diagnostic_json(
             };
             let ((sl, sc), (el, ec)) = (lf.line_byte(l.span.start), lf.line_byte(l.span.end));
             let at = lpath.map_or(String::new(), |p| format!(r#""path":{},"#, json::string(&p.to_string_lossy())));
-            Some(format!(r#"{{{at}"start":[{sl},{sc}],"end":[{el},{ec}],"label":{}}}"#, json::string(&l.text)))
+            Some(format!(r#"{{{at}"start":[{sl},{sc}],"end":[{el},{ec}],"label":{}}}"#, json::string(&l.text.plain())))
         })
         .collect();
     format!(
@@ -507,25 +510,22 @@ fn diagnostic_json(
         json::string(&path.to_string_lossy()),
         if d.is_error() { "error" } else { "warning" },
         d.code,
-        json::string(&d.message),
-        json::opt(d.label.as_deref()),
+        json::string(&d.message.plain()),
+        json::opt(d.label.as_ref().map(core::Text::plain).as_deref()),
         others.join(","),
         notes.join(","),
-        json::opt(d.help.as_deref()),
+        json::opt(d.help.as_ref().map(core::Text::plain).as_deref()),
     )
 }
 
 /// A runtime error's text (`runtime error in \`f\`: …`) with the
 /// definition it names marked, as `module` refers to it (§6 rule 8): the
 /// runtime gives its name alone.
-fn runtime_error_named(e: &elab::Elab, module: &str, why: String) -> String {
+fn runtime_error_named(e: &elab::Elab, module: &str, why: &str) -> core::Text {
     // Each name it quotes (the function it is in, a type: `-` on `Nat`) as
     // the module refers to it.
-    why.split('`')
-        .enumerate()
-        .map(|(i, seg)| if i % 2 == 1 { e.mark_written(module, seg, seg.starts_with(char::is_uppercase), &[]) } else { seg.to_string() })
-        .collect::<Vec<_>>()
-        .join("`")
+    let parts = why.split('`').enumerate().map(|(i, seg)| if i % 2 == 1 { e.mark_written(module, seg, seg.starts_with(char::is_uppercase), &[]) } else { core::verbatim(seg) });
+    core::Text::join(parts, &text!("`"))
 }
 
 /// Check and prove the standard library itself (its lemmas and postconditions).
@@ -598,7 +598,7 @@ fn route(c: &mut Checked, e: &elab::Elab, user: &str, m: &str, mut d: Diagnostic
             }
         }
     } else {
-        c.internal.push(format!("internal error (module `{m}`, which has no source): {}\n", d.message));
+        c.internal.push(format!("internal error (module `{m}`, which has no source): {}\n", d.message.plain()));
     }
 }
 
@@ -837,10 +837,10 @@ fn run_checks(c: &mut Checked, e: &elab::Elab, user: &str) {
             continue;
         }
         let name = e.named_def(l.def);
-        let failed = |err| {
-            diag::Diagnostic::error("E0261", format!("lemma `{name}` stopped with a runtime error"), l.span)
-                .with_label("evaluating this failed")
-                .with_note(runtime_error_named(e, m, err))
+        let failed = |err: String| {
+            diag::Diagnostic::error("E0261", text!("lemma `{name}` stopped with a runtime error"), l.span)
+                .with_label(text!("evaluating this failed"))
+                .with_note(runtime_error_named(e, m, &err))
         };
         // Its preconditions first: where one is `False`, it holds.
         let mut holds = false;
@@ -864,13 +864,13 @@ fn run_checks(c: &mut Checked, e: &elab::Elab, user: &str) {
         }
         match ev.eval(&tm) {
             Ok(v) if ev.is_false(v) => {
-                let mut d = diag::Diagnostic::error("E0260", format!("lemma `{name}` is false"), l.span)
-                    .with_label(format!("evaluates to `{}`", e.g.well_known.false_con.map_or("False".to_string(), |c| e.named_con(c))));
+                let mut d = diag::Diagnostic::error("E0260", text!("lemma `{name}` is false"), l.span)
+                    .with_label(text!("evaluates to `{}`", e.g.well_known.false_con.map_or_else(|| text!("False"), |c| e.named_con(c))));
                 if let Some((lt, rt, ty)) = &l.sides {
                     match (ev.eval(&zonk(lt)), ev.eval(&zonk(rt))) {
                         (Ok(lv), Ok(rv)) => {
                             let ty = zonk(ty);
-                            d = d.with_note(format!("left side:  `{}`", ev.show_as(lv, Some(&ty)))).with_note(format!("right side: `{}`", ev.show_as(rv, Some(&ty))));
+                            d = d.with_note(text!("left side:  `{}`", ev.show_as(lv, Some(&ty)))).with_note(text!("right side: `{}`", ev.show_as(rv, Some(&ty))));
                             ev.release(lv);
                             ev.release(rv);
                         }
@@ -962,9 +962,9 @@ pub fn prepare(name: &str, text: &str, dir: &std::path::Path, release: bool) -> 
         for a in &admits {
             // What it assumes, its names as its module refers to them.
             let what = e.named_in(&a.module, &a.what);
-            let d = Diagnostic::error("E0455", "a release build can't rely on an `admit`", a.span)
-                .with_label(format!("assumed, not proven: {}", what.trim_start_matches("admit: ")))
-                .with_help("prove it, or build without `--release`");
+            let d = Diagnostic::error("E0455", text!("a release build can't rely on an `admit`"), a.span)
+                .with_label(text!("assumed, not proven: {}", core::Text::filed(what.trim_start_matches("admit: ").to_string())))
+                .with_help(text!("prove it, or build without `--release`"));
             report += &match e.sources.get(&a.module) {
                 Some(f) => d.render(f),
                 None => format!("error[E0455]: a release build can't rely on an `admit` ({}: {what})\n", a.module),
@@ -980,7 +980,7 @@ pub fn prepare(name: &str, text: &str, dir: &std::path::Path, release: bool) -> 
 /// `ckc build --tests` (§17): check and prove the module, then make the
 /// program of its tests, ready for code generation.
 pub fn prepare_tests(name: &str, text: &str, dir: &std::path::Path, release: bool) -> Result<Ready, Ran> {
-    let made: std::cell::RefCell<Option<Result<core::DefId, String>>> = std::cell::RefCell::new(None);
+    let made: std::cell::RefCell<Option<Result<core::DefId, core::Text>>> = std::cell::RefCell::new(None);
     let roots = |e: &mut elab::Elab, user: &str| {
         let r = e.test_program(user);
         let out = r.clone().into_iter().collect();
@@ -990,7 +990,7 @@ pub fn prepare_tests(name: &str, text: &str, dir: &std::path::Path, release: boo
     let (e, user, c) = elab::with_testing(|| ready(name, text, dir, release, &roots))?;
     match made.into_inner() {
         Some(Ok(main)) => Ok(Ready { e, main, user, c, name: name.to_string() }),
-        Some(Err(msg)) => Err(Ran { report: format!("{}error: {msg}\n", shown_report(&c)), code: 2 }),
+        Some(Err(msg)) => Err(Ran { report: format!("{}error: {}\n", shown_report(&c), msg.plain()), code: 2 }),
         None => Err(Ran { report: shown_report(&c), code: 2 }),
     }
 }
@@ -1039,13 +1039,12 @@ fn file_failed(c: &mut Checked, e: &elab::Elab, user: &str, failed: Vec<native::
     for f in failed {
         let module = f.owner.map_or_else(|| user.to_string(), |d| e.g.defs[d.0 as usize].module.to_string());
         let span = f.at.or_else(|| f.owner.and_then(|d| e.fn_meta.get(&d)).map(|m| m.span)).unwrap_or_default();
-        let why = runtime_error_named(e, &module, f.why);
-        let why = why.strip_prefix("runtime error: ").unwrap_or(&why).replace("`Nat`", &format!("`{}`", e.std_named("std.core", "Nat")));
-        let mut d = Diagnostic::error("E0273", format!("compile-time evaluation failed: {why}"), span)
-            .with_label("this fails with the values it has when compiling")
-            .with_note("an operation that can fail is proved not to, so this happens only where the program relies on an `admit`");
+        let why = runtime_error_named(e, &module, f.why.strip_prefix("runtime error: ").unwrap_or(&f.why));
+        let mut d = Diagnostic::error("E0273", text!("compile-time evaluation failed: {why}"), span)
+            .with_label(text!("this fails with the values it has when compiling"))
+            .with_note(text!("an operation that can fail is proved not to, so this happens only where the program relies on an `admit`"));
         for a in &admits {
-            d = d.with_secondary_in(a.module.clone(), a.span, "assumed here, without a proof");
+            d = d.with_secondary_in(a.module.clone(), a.span, text!("assumed here, without a proof"));
         }
         route(c, e, user, &module, d);
     }

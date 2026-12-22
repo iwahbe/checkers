@@ -779,7 +779,7 @@ persist_enum!(exposed::Part { Signature, Pre, Post, Statement, Fields, Invariant
 persist_struct!(classes::ClassDef { module, name, params, members, tid, span, clauses, supers });
 persist_struct!(classes::InstRefine { class, member, result, constraints, declared });
 persist_struct!(classes::DefaultCopy { key, inst, class, module, at, header, name, hidden });
-persist_struct!(classes::AliasDict { meta, cx, span, owner, class, tys, pos, dict, members, inst_text });
+persist_struct!(classes::AliasDict { meta, cx, span, owner, class, tys, pos, dict, members });
 persist_struct!(classes::SigInst { class, heads });
 persist_struct!(classes::PendingInst { class, class_name, heads, head_names, vars, context, span, text, members });
 persist_enum!(classes::Origin { Written, ClassRecord, ClassMethod, ClassLemma, ClassDefault, InstDict(a), InstMember(a), ClassLeftOut });

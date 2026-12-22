@@ -8,7 +8,7 @@
 
 use super::codegen::Gen;
 use super::lower::{Lowerer, Program};
-use crate::core::{ConId, Globals, Lit, Tm};
+use crate::core::{mark, verbatim, wording, ConId, Globals, Lit, Marked, Text, Tm};
 use crate::known::{Builder, Node};
 use checkers_rt::word::{self as w, W};
 use cranelift_jit::JITModule;
@@ -25,6 +25,9 @@ pub struct Evaluator<'g> {
     prog: &'static checkers_rt::prog::Prog,
     /// Each lambda function's code, closed (`lam_code`), once asked for.
     lam_codes: std::cell::RefCell<HashMap<u32, Option<Arc<super::lower::LamCode>>>>,
+    /// The constructor of each name, but for a name of several
+    /// (`runtime_shown`).
+    con_named: std::cell::OnceCell<HashMap<Rc<str>, Option<ConId>>>,
     /// Whether the runtime has the program's `Debug` instances (`shows_values`).
     shows: bool,
 }
@@ -39,7 +42,7 @@ impl<'g> Evaluator<'g> {
         gen.p.keep_lambdas = true;
         let invoke = super::shared_invoke();
         let prog = checkers_rt::prog::make(&super::descriptor(g, &gen.p), invoke);
-        Evaluator { g, gen, prog, lam_codes: Default::default(), shows: false }
+        Evaluator { g, gen, prog, lam_codes: Default::default(), con_named: Default::default(), shows: false }
     }
 
     /// An evaluator for a program's own code as native code compiles it
@@ -54,7 +57,7 @@ impl<'g> Evaluator<'g> {
         let invoke = super::shared_invoke();
         let prog = checkers_rt::prog::make(&super::descriptor(g, &gen.p), invoke);
         gen.p.specs.borrow_mut().frozen = true;
-        Evaluator { g, gen, prog, lam_codes: Default::default(), shows: false }
+        Evaluator { g, gen, prog, lam_codes: Default::default(), con_named: Default::default(), shows: false }
     }
 
     /// Give the runtime the program's own `Debug` instances and the
@@ -142,29 +145,51 @@ impl<'g> Evaluator<'g> {
     /// `v` shown as a value of type `ty` where the type tells more than the
     /// value does: a `Char` as `c'a'`, not its code. Elsewhere as `show`.
     /// For a message: the constructors it names marked (`core::mark`).
-    pub fn show_as(&mut self, v: W, ty: Option<&Tm>) -> String {
+    pub fn show_as(&mut self, v: W, ty: Option<&Tm>) -> Text {
         match ty {
             Some(ty) => {
                 self.shows_values();
                 self.within(|| self.show_typed(v, ty, 0))
             }
-            None => self.show(v),
+            None => {
+                let s = self.show(v);
+                self.runtime_shown(&s)
+            }
         }
+    }
+
+    /// `s`, a value as the runtime shows it, which has the constructors'
+    /// names alone: each marked as the constructor of that name, where the
+    /// program has one.
+    fn runtime_shown(&self, s: &str) -> Text {
+        Text::quoted(s, &mut |w| {
+            let cons = self.con_named.get_or_init(|| {
+                let mut cons: HashMap<Rc<str>, Option<ConId>> = HashMap::new();
+                for (i, c) in self.g.cons.iter().enumerate() {
+                    cons.entry(c.name.clone()).and_modify(|c| *c = None).or_insert(Some(ConId(i as u32)));
+                }
+                cons
+            });
+            Some(match cons.get(w.name) {
+                Some(Some(c)) => mark(Marked::Con(*c), w.name),
+                _ => verbatim(w.name),
+            })
+        })
     }
 
     /// What is left to write is a list on the heap, not the stack: a long
     /// value takes no more stack than a short one (§13.3).
-    fn show_typed(&self, v: W, ty: &Tm, p: u8) -> String {
-        let mut out = String::new();
+    fn show_typed(&self, v: W, ty: &Tm, p: u8) -> Text {
+        let mut out = Text::new();
         let mut todo = vec![Shown::Val(v, p, Rc::new(ty.clone()))];
         while let Some(next) = todo.pop() {
             match next {
-                Shown::Text(t) => out.push_str(t),
-                Shown::Derived(v) => out.push_str(&checkers_rt::ops::show_derived(v, 1)),
+                Shown::Text(t) => out.push(&wording(t)),
+                Shown::Derived(v) => out.push(&self.runtime_shown(&checkers_rt::ops::show_derived(v, 1))),
                 Shown::List(l, elem, first) => {
                     if w::con_of(l) == self.g.well_known.cons.map(|c| c.0) && !w::is_nullary(l) {
                         if !first {
-                            out.push_str(", ");
+                            out.push(&text!(", "));
                         }
                         todo.push(Shown::List(w::field(l, 1), elem.clone(), false));
                         todo.push(Shown::Val(w::field(l, 0), 0, elem));
@@ -178,17 +203,17 @@ impl<'g> Evaluator<'g> {
     }
 
     /// Write `v`, a value of type `ty`, onto `out`, leaving its parts in `todo`.
-    fn show_step(&self, v: W, ty: &Tm, p: u8, out: &mut String, todo: &mut Vec<Shown>) {
+    fn show_step(&self, v: W, ty: &Tm, p: u8, out: &mut Text, todo: &mut Vec<Shown>) {
         let g = self.g;
         // What this function doesn't handle itself: by the type's descriptor.
-        let rt = |out: &mut String| out.push_str(&self.show_by_descriptor(v, ty, p));
+        let rt = |out: &mut Text| out.push(&self.runtime_shown(&self.show_by_descriptor(v, ty, p)));
         match ty {
             Tm::Def(d) => {
                 let info = &g.defs[d.0 as usize];
                 if info.module.as_ref() == "std.core" && info.name.as_ref() == "Char" && checkers_rt::obj::is_num(v) {
                     let n = checkers_rt::obj::num_of(v);
                     match n.to_string().parse::<u32>().ok().and_then(char::from_u32) {
-                        Some(c) => out.push_str(&char_literal(c)),
+                        Some(c) => out.push(&verbatim(char_literal(c))),
                         None => rt(out),
                     }
                     return;
@@ -220,7 +245,7 @@ impl<'g> Evaluator<'g> {
                 if parts.len() < 2 || parts.len() > n {
                     return rt(out);
                 }
-                out.push('(');
+                out.push(&text!("("));
                 todo.push(Shown::Text(")"));
                 let m = parts.len();
                 for (i, t) in parts.into_iter().enumerate().rev() {
@@ -240,7 +265,7 @@ impl<'g> Evaluator<'g> {
             // a false closed lemma may be in a module that doesn't load
             // `std.string`, whose `Debug String` writes it the same way.
             Tm::TyConApp(id, _) if Some(*id) == g.well_known.string && w::is_ptr(v) && w::kind(v) == w::K_BYTES => {
-                out.push_str(&string_literal(w::str_of(v)))
+                out.push(&verbatim(string_literal(w::str_of(v))))
             }
             Tm::TyConApp(id, args) => {
                 // Stored as its one kept field (#170): the value is that field.
@@ -248,18 +273,18 @@ impl<'g> Evaluator<'g> {
                     let ci = &g.cons[c.0 as usize];
                     let (_, m, icit, fty) = &ci.fields[k];
                     if *icit != crate::core::Icit::Expl || *m == crate::core::Mult::Zero {
-                        out.push_str(&crate::core::mark(crate::core::Marked::Con(c), &ci.name));
+                        out.push(&mark(Marked::Con(c), &ci.name));
                         return;
                     }
                     if p > 0 {
-                        out.push('(');
+                        out.push(&text!("("));
                         todo.push(Shown::Text(")"));
                     }
-                    out.push_str(&crate::core::mark(crate::core::Marked::Con(c), &ci.name));
-                    out.push(' ');
+                    out.push(&mark(Marked::Con(c), &ci.name));
+                    out.push(&text!(" "));
                     match subst_params(g, fty, args, k) {
                         Some(t) => todo.push(Shown::Val(v, 1, Rc::new(t))),
-                        None => out.push_str(&checkers_rt::ops::show_derived(v, 1)),
+                        None => out.push(&self.runtime_shown(&checkers_rt::ops::show_derived(v, 1))),
                     }
                     return;
                 }
@@ -284,10 +309,10 @@ impl<'g> Evaluator<'g> {
                         parts.extend(rest.map(Shown::Release));
                     }
                     if p > 0 {
-                        out.push('(');
+                        out.push(&text!("("));
                         todo.push(Shown::Text(")"));
                     }
-                    out.push_str(&crate::core::mark(crate::core::Marked::Con(c), &ci.name));
+                    out.push(&mark(Marked::Con(c), &ci.name));
                     todo.extend(parts.into_iter().rev());
                     return;
                 }
@@ -295,7 +320,7 @@ impl<'g> Evaluator<'g> {
                 let wk = &g.well_known;
                 if Some(*id) == wk.list && (Some(ConId(c)) == wk.nil || Some(ConId(c)) == wk.cons) {
                     let Some(elem) = args.first() else { return rt(out) };
-                    out.push('[');
+                    out.push(&text!("["));
                     todo.push(Shown::Text("]"));
                     todo.push(Shown::List(v, Rc::new(elem.clone()), true));
                     return;
@@ -319,14 +344,14 @@ impl<'g> Evaluator<'g> {
                     });
                 }
                 if parts.is_empty() {
-                    out.push_str(&crate::core::mark(crate::core::Marked::Con(ConId(c)), &ci.name));
+                    out.push(&mark(Marked::Con(ConId(c)), &ci.name));
                     return;
                 }
                 if p > 0 {
-                    out.push('(');
+                    out.push(&text!("("));
                     todo.push(Shown::Text(")"));
                 }
-                out.push_str(&crate::core::mark(crate::core::Marked::Con(ConId(c)), &ci.name));
+                out.push(&mark(Marked::Con(ConId(c)), &ci.name));
                 todo.extend(parts.into_iter().rev());
             }
             _ => rt(out),

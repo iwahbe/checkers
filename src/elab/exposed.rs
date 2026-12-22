@@ -39,20 +39,20 @@ pub enum Part {
 }
 
 impl Part {
-    fn text(self) -> &'static str {
+    fn text(self) -> Text {
         match self {
-            Part::Signature => "signature",
-            Part::Pre => "precondition",
-            Part::Post => "postcondition",
-            Part::Statement => "statement",
-            Part::Fields => "fields",
-            Part::Invariant => "invariant",
-            Part::Clause => "class clause",
-            Part::Definition => "definition",
-            Part::Type => "type",
-            Part::Base => "base type",
-            Part::Condition => "condition",
-            Part::Default => "default",
+            Part::Signature => text!("signature"),
+            Part::Pre => text!("precondition"),
+            Part::Post => text!("postcondition"),
+            Part::Statement => text!("statement"),
+            Part::Fields => text!("fields"),
+            Part::Invariant => text!("invariant"),
+            Part::Clause => text!("class clause"),
+            Part::Definition => text!("definition"),
+            Part::Type => text!("type"),
+            Part::Base => text!("base type"),
+            Part::Condition => text!("condition"),
+            Part::Default => text!("default"),
         }
     }
 }
@@ -236,31 +236,30 @@ impl Elab {
             }
         }
         let shown = vis;
-        let subject = self.named_target(iface.who);
-        let subject = subject.trim_matches('`');
-        let is = if iface.vis == Vis::Public { "exported" } else { "`internal`" };
+        let subject = self.named_in_target(iface.who);
+        let is = if iface.vis == Vis::Public { text!("exported") } else { text!("`internal`") };
         let part = iface.part.text();
-        let verb = if iface.part == Part::Fields { "name" } else { "names" };
+        let verb = if iface.part == Part::Fields { text!("name") } else { text!("names") };
         let whose = match &iface.member {
-            Some(m) => format!("the {part} of its `{}`", self.mark_written(&self.cur.clone(), m, false, &[])),
-            None => format!("its {part}"),
+            Some(m) => text!("the {part} of its `{}`", self.mark_written(&self.cur.clone(), m, false, &[])),
+            None => text!("its {part}"),
         };
         let named = match t {
-            Target::Con(c) => format!("the constructor `{}`", self.named_con(c)),
+            Target::Con(c) => text!("the constructor `{}`", self.named_con(c)),
             _ => self.named_target(t),
         };
         let which = match shown {
-            Vis::Package => "`internal` to the package".to_string(),
-            _ => format!("private to `{home}`"),
+            Vis::Package => text!("`internal` to the package"),
+            _ => text!("private to `{}`", module_named(&home)),
         };
-        let msg = format!("`{subject}` is {is}, but {whose} {verb} {named}, which is {which}");
-        let label = if shown == Vis::Package { "`internal`" } else { "private" };
+        let msg = text!("`{subject}` is {is}, but {whose} {verb} {named}, which is {which}");
+        let label = if shown == Vis::Package { text!("`internal`") } else { text!("private") };
         let mut d = Diagnostic::error("E0374", msg, span).with_label(label);
         // Where the name is declared.
         let (at, decl_label) = match t {
             Target::Con(c) | Target::Field(c, _) if self.g.tys[self.g.cons[c.0 as usize].ty.0 as usize].is_abstract => {
                 let ty = self.g.cons[c.0 as usize].ty;
-                (Target::Ty(ty), format!("`{}` is declared `abstract` here", self.named_ty(ty)))
+                (Target::Ty(ty), text!("`{}` is declared `abstract` here", self.named_ty(ty)))
             }
             Target::Field(c, _) => (Target::Con(c), self.declared_label(iface.vis, shown)),
             t => (t, self.declared_label(iface.vis, shown)),
@@ -275,53 +274,52 @@ impl Elab {
         self.err(d);
     }
 
-    fn declared_label(&self, of: Vis, named: Vis) -> String {
+    fn declared_label(&self, of: Vis, named: Vis) -> Text {
         match (of, named) {
-            (_, Vis::Package) => "declared `internal` here".to_string(),
-            (Vis::Package, _) => "declared here, without `internal`".to_string(),
-            _ => "declared here, without `export`".to_string(),
+            (_, Vis::Package) => text!("declared `internal` here"),
+            (Vis::Package, _) => text!("declared here, without `internal`"),
+            _ => text!("declared here, without `export`"),
         }
     }
 
     /// The `help:` of an E0374: show the declaration named, or hide the
     /// one whose interface names it.
-    fn exposed_help(&self, iface: &Iface, t: Target, shown: Vis) -> String {
-        let (mark, mark_it) = match (iface.vis, shown) {
-            (Vis::Public, Vis::Package) => ("export", "export `{}` instead of `internal`"),
-            (Vis::Public, _) => ("export", "export `{}`"),
-            _ => ("internal", "mark `{}` `internal`"),
+    fn exposed_help(&self, iface: &Iface, t: Target, shown: Vis) -> Text {
+        let mark = if iface.vis == Vis::Public { text!("export") } else { text!("internal") };
+        let mark_it = |n: &Text| match (iface.vis, shown) {
+            (Vis::Public, Vis::Package) => text!("export `{n}` instead of `internal`"),
+            (Vis::Public, _) => text!("export `{n}`"),
+            _ => text!("mark `{n}` `internal`"),
         };
-        let mark_it = |n: &str| mark_it.replace("{}", n);
-        let subject = self.named_target(iface.who);
-        let subject = subject.trim_matches('`');
+        let subject = self.named_in_target(iface.who);
         // The other fix: the declaration naming it kept from importers.
         let hide = match (iface.who, &iface.member) {
             (Target::Ty(who), None) if matches!(iface.part, Part::Fields | Part::Invariant) => {
-                let kw = if self.g.tys[who.0 as usize].is_record { "record" } else { "enum" };
-                format!("make `{subject}` abstract (`{} abstract {kw} {subject}`)", if iface.vis == Vis::Public { "export" } else { "internal" })
+                let kw = if self.g.tys[who.0 as usize].is_record { text!("record") } else { text!("enum") };
+                text!("make `{subject}` abstract (`{} abstract {kw} {subject}`)", if iface.vis == Vis::Public { text!("export") } else { text!("internal") })
             }
-            _ if iface.vis == Vis::Public && shown == Vis::Package => format!("make `{subject}` `internal`"),
-            _ => format!("make `{subject}` private"),
+            _ if iface.vis == Vis::Public && shown == Vis::Package => text!("make `{subject}` `internal`"),
+            _ => text!("make `{subject}` private"),
         };
         match t {
             Target::Ty(ty) => {
                 let named = self.named_ty(ty);
                 let info = &self.g.tys[ty.0 as usize];
                 if self.class_defs.contains_key(&ty) || info.ctors.is_empty() {
-                    format!("{}, or {hide}", mark_it(&named))
+                    text!("{}, or {hide}", mark_it(&named))
                 } else {
-                    let kw = if info.is_record { "record" } else { "enum" };
-                    format!("{} (`{mark} abstract {kw} {named}` keeps its {} private), or {hide}", mark_it(&named), if info.is_record { "fields" } else { "constructors" })
+                    let kw = if info.is_record { text!("record") } else { text!("enum") };
+                    text!("{} (`{mark} abstract {kw} {named}` keeps its {} private), or {hide}", mark_it(&named), if info.is_record { text!("fields") } else { text!("constructors") })
                 }
             }
             Target::Def(f) => {
                 let named = self.named_def(f);
                 if self.g.alias_subject.contains_key(&f) {
-                    format!("{}, or {hide}", mark_it(&named))
+                    text!("{}, or {hide}", mark_it(&named))
                 } else if iface.part == Part::Pre {
-                    format!("{}, so callers can state it and prove it; its body stays sealed", mark_it(&named))
+                    text!("{}, so callers can state it and prove it; its body stays sealed", mark_it(&named))
                 } else {
-                    format!("{} (its body stays sealed), or {hide}", mark_it(&named))
+                    text!("{} (its body stays sealed), or {hide}", mark_it(&named))
                 }
             }
             Target::Con(c) | Target::Field(c, _) => {
@@ -330,29 +328,33 @@ impl Elab {
                 // Its type is shown enough: only `abstract` hides it.
                 let ty_shown = self.visibility(Target::Ty(ty)).is_some_and(|(_, v)| v == Vis::Public || v == Vis::Package && iface.vis == Vis::Package);
                 if self.g.tys[ty.0 as usize].is_abstract && ty_shown {
-                    format!("drop `abstract` from `{named}`, or {hide}")
+                    text!("drop `abstract` from `{named}`, or {hide}")
                 } else {
-                    format!("{}, or {hide}", mark_it(&named))
+                    text!("{}, or {hide}", mark_it(&named))
                 }
             }
             Target::Univ => hide,
         }
     }
 
-    /// `t` as a message names it, in backticks: a field by its type.
-    fn named_target(&self, t: Target) -> String {
-        if let Target::Field(c, k) = t {
-            let ty = self.g.cons[c.0 as usize].ty;
-            let field = self.g.cons[c.0 as usize].fields.get(k).map(|f| f.0.to_string()).unwrap_or_default();
-            return format!("`{}`'s field `{field}`", self.named_ty(ty));
-        }
-        let n = match t {
+    /// The type or the function `t`, by its name alone.
+    fn named_in_target(&self, t: Target) -> Text {
+        match t {
             Target::Def(d) => self.named_def(d),
             Target::Ty(t) => self.named_ty(t),
-            Target::Con(c) => self.named_con(c),
-            Target::Field(..) | Target::Univ => "Type".to_string(),
-        };
-        format!("`{n}`")
+            Target::Con(c) | Target::Field(c, _) => self.named_con(c),
+            Target::Univ => text!("Type"),
+        }
+    }
+
+    /// `t` as a message names it, in backticks: a field by its type.
+    fn named_target(&self, t: Target) -> Text {
+        if let Target::Field(c, k) = t {
+            let ty = self.g.cons[c.0 as usize].ty;
+            let field = self.g.cons[c.0 as usize].fields.get(k).map(|f| field_named(&f.0)).unwrap_or_default();
+            return text!("`{}`'s field `{field}`", self.named_ty(ty));
+        }
+        text!("`{}`", self.named_in_target(t))
     }
 
     /// Module `module`'s re-exports to every importer of declarations
@@ -410,20 +412,20 @@ impl Elab {
                 }
                 let subject = self.named_target(who);
                 let whose = match &member {
-                    Some(m) => format!("the {} of its `{}`", part.text(), self.mark_written(&home, m, false, &[])),
-                    None => format!("its {}", part.text()),
+                    Some(m) => text!("the {} of its `{}`", part.text(), self.mark_written(&home, m, false, &[])),
+                    None => text!("its {}", part.text()),
                 };
-                let verb = if part == Part::Fields { "name" } else { "names" };
+                let verb = if part == Part::Fields { text!("name") } else { text!("names") };
                 let named = match t {
-                    Target::Con(c) => format!("the constructor `{}`", self.named_con(c)),
+                    Target::Con(c) => text!("the constructor `{}`", self.named_con(c)),
                     _ => self.named_target(t),
                 };
-                let msg = format!("{subject} is re-exported, but {whose} {verb} {named}, which is `internal` to the package");
-                let mut d = Diagnostic::error("E0374", msg, at).with_label("re-exported to every importer");
+                let msg = text!("{subject} is re-exported, but {whose} {verb} {named}, which is `internal` to the package");
+                let mut d = Diagnostic::error("E0374", msg, at).with_label(text!("re-exported to every importer"));
                 if let Some((m, sp)) = self.decl_at.get(&t).cloned() {
                     let sp = self.real_span(&m, sp);
                     if sp.end > sp.start {
-                        d = d.with_secondary_in(m, sp, "declared `internal` here");
+                        d = d.with_secondary_in(m, sp, text!("declared `internal` here"));
                     }
                 }
                 let raw = match t {
@@ -439,7 +441,7 @@ impl Elab {
                 };
                 // As the import names it: the declaration, from its module.
                 let raw = self.mark_written(&named_home, &raw, matches!(t, Target::Ty(_)), &[]);
-                d = d.with_help(format!("re-export {named} too (`export import {path} ({raw})`), or export it"));
+                d = d.with_help(text!("re-export {named} too (`export import {path} ({raw})`), or export it", path = module_named(&path)));
                 self.err(d);
                 break;
             }

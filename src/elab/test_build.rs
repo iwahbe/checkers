@@ -74,27 +74,27 @@ fn string(s: &str) -> Tm {
 }
 
 impl Elab {
-    fn testing_def(&self, module: &str, name: &str) -> Result<DefId, String> {
+    fn testing_def(&self, module: &str, name: &str) -> Result<DefId, Text> {
         self.g
             .defs
             .iter()
             .position(|d| *d.module == *module && *d.name == *name)
             .map(|i| DefId(i as u32))
-            .ok_or_else(|| format!("the standard library has no `{module}.{name}`"))
+            .ok_or_else(|| text!("the standard library has no `{}`", verbatim(format!("{module}.{name}"))))
     }
 
-    fn testing_ty(&self, module: &str, name: &str) -> Result<TyId, String> {
+    fn testing_ty(&self, module: &str, name: &str) -> Result<TyId, Text> {
         self.g
             .tys
             .iter()
             .position(|t| *t.module == *module && *t.name == *name)
             .map(|i| TyId(i as u32))
-            .ok_or_else(|| format!("the standard library has no `{module}.{name}`"))
+            .ok_or_else(|| text!("the standard library has no `{}`", verbatim(format!("{module}.{name}"))))
     }
 
     /// The program of module `user`'s tests: its `main`. `Err` holds what
     /// the standard library lacks.
-    pub fn test_program(&mut self, user: &str) -> Result<DefId, String> {
+    pub fn test_program(&mut self, user: &str) -> Result<DefId, Text> {
         let t = "std.testing";
         let std = Std {
             just: self.testing_def(t, "just")?,
@@ -120,7 +120,7 @@ impl Elab {
                 .iter()
                 .position(|d| &*d.module == "std.string" && &*d.name == "debug" && d.body.is_none())
                 .map(|i| DefId(i as u32))
-                .ok_or("the standard library has no `std.string.debug`")?,
+                .ok_or_else(|| text!("the standard library has no `std.string.debug`"))?,
             concat: self.testing_def("std.string", "concat")?,
             source: self.testing_ty(t, "Source")?,
             draws: self.testing_ty(t, "Draws")?,
@@ -443,7 +443,7 @@ impl Build<'_> {
     }
 
     /// The program: `main args sys` is `std.testing.run` given the tests.
-    fn program(&mut self, user: &str) -> Result<DefId, String> {
+    fn program(&mut self, user: &str) -> Result<DefId, Text> {
         let tests: Vec<DefId> = self.e.tests.iter().filter(|(m, _, _)| m == user).map(|(_, d, _)| *d).collect();
         let test_ty = self.e.testing_ty("std.testing", "Test")?;
         let mut made = Vec::new();
@@ -478,8 +478,8 @@ impl Build<'_> {
     /// Test `d`'s record but for its key: the code its key is of (its
     /// case), and the record given the key.
     #[allow(clippy::type_complexity)]
-    fn test(&mut self, d: DefId) -> Result<(Tm, Box<dyn Fn(String) -> Tm>), String> {
-        let spec = self.e.specs.get(&d).cloned().ok_or("a test without a signature")?;
+    fn test(&mut self, d: DefId) -> Result<(Tm, Box<dyn Fn(String) -> Tm>), Text> {
+        let spec = self.e.specs.get(&d).cloned().ok_or_else(|| text!("a test without a signature"))?;
         let ty = self.e.g.defs[d.0 as usize].ty.clone();
         let name = self.e.g.defs[d.0 as usize].name.to_string();
         // Its binders and result, from its type.
@@ -491,7 +491,7 @@ impl Build<'_> {
         }
         let result = rest;
         if binders.iter().any(|b| b.2 != Icit::Expl) {
-            return Err(format!("test `{name}` has implicit parameters"));
+            return Err(text!("test `{}` has implicit parameters", self.e.named_def(d)));
         }
         let n = binders.len();
         let bounds = self.e.signature_bounds(&binders, &result, &spec.preds);
@@ -549,7 +549,7 @@ impl Build<'_> {
                     Some(cap) => {
                         // `Caps`'s field of the capability's type: `fs` for `Fs`.
                         let fields = &self.e.g.cons[self.std.caps.0 as usize].fields;
-                        let field = fields.iter().position(|f| f.0.eq_ignore_ascii_case(cap)).ok_or_else(|| format!("`std.testing.Caps` has no `{cap}`"))?;
+                        let field = fields.iter().position(|f| f.0.eq_ignore_ascii_case(cap)).ok_or_else(|| text!("`std.testing.Caps` has no `{}`", field_named(cap)))?;
                         Tm::Field(Rc::new(var(depth, 1)), self.std.caps, field, Pos::NONE)
                     }
                     None => {

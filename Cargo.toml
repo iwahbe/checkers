@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "rt"]
+members = [".", "rt", "macros"]
 
 [package]
 name = "checkers"
@@ -33,6 +33,7 @@ z3-sys = "0.14.1"
 num-bigint = "0.4"
 num-traits = "0.2"
 checkers_rt = { path = "rt" }
+checkers_macros = { path = "macros" }
 cranelift-codegen = "0.139.0-rc.1"
 cranelift-frontend = "0.139.0-rc.1"
 cranelift-module = "0.139.0-rc.1"
