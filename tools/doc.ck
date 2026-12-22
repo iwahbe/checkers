@@ -4,13 +4,14 @@
 
 module doc
 
-import std.system (Env, ExitCode, Proc)
+import std.system (Env, ExitCode, Success, Failure, Proc)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.files (Fs, Entry)
 import std.files
 import std.proc
+import std.json
 import std.json (Json, Null, Bool, Str, Arr)
 import std.string (debug)
 import std.string
@@ -227,14 +228,16 @@ record Item
     doc~String
     items~List Item
     line~Nat
-    home~String     # the module declaring it, if it is re-exported (else "")
-    owner~String    # its class, for a class's member re-exported by its name
+    home~String      # the module declaring it, if it is re-exported (else "")
+    declared~String  # its name there, if it is re-exported by another (else "")
+    owner~String     # its class, for a class's member re-exported by its name; its type, for a constructor
 
-# An import: the module, the name it is used by, the names it brings in.
+# An import: the module, the name it is used by ("" with a list, which
+# brings none), the names it brings in: each there, and here.
 record Import
     source~String
     used~String
-    names~List String
+    names~List (String, String)
 
 # A name a module re-exports (`export import`) from a module `ckc doc`
 # can't read (another package's), so its page names it only.
@@ -264,17 +267,12 @@ partial fn item_of j -> i : j~Json, i~Item
     let line = match rpc.nat_at ["line"] j
         Some n -> n
         None   -> 1
-    Item (str "what" j) (str "name" j) (str "signature" j) (str "doc" j) items line (str "from" j) (str "class" j)
-
-partial fn strings js -> r : js~List Json, r~List String
-    match js
-        []            -> []
-        Str s :: rest -> s :: strings rest
-        _ :: rest     -> strings rest
+    let owner = if str "what" j == "constructor" then str "type" j else str "class" j
+    Item (str "what" j) (str "name" j) (str "signature" j) (str "doc" j) items line (str "from" j) (str "declared" j) owner
 
 partial fn import_of j -> i : j~Json, i~Import
     let names = match rpc.get "names" j
-        Some (Arr xs) -> strings xs
+        Some (Arr xs) -> list.map (\x -> (str "name" x, str "as" x)) xs
         _             -> []
     Import (str "module" j) (str "as" j) names
 
@@ -402,11 +400,16 @@ partial fn decl_md d -> r : d~Item, r~String
     let code = shown d.signature ++ string.concat (list.map item_code d.items)
     string.concat ["## ", d.what, " `", d.name, "`\n\n```checkers,ignore\n", code, "\n```\n\n", doc]
 
-# For a class's member re-exported by its name: the class it is of, a
-# link to its documentation.
+# For a class's member re-exported by its name, or a constructor without
+# its type: the class or type it is of, a link to its documentation.
 partial fn of_class d -> r : d~Item, r~String
     let kind = if d.what == "lemma" then "lemma" else if d.what == "type" then "type" else "function"
-    if d.owner == "" then "" else "A " ++ kind ++ " of the class [`" ++ d.owner ++ "`].\n\n"
+    if d.owner == ""
+        ""
+    else if d.what == "constructor"
+        "A constructor of the type [`" ++ d.owner ++ "`].\n\n"
+    else
+        "A " ++ kind ++ " of the class [`" ++ d.owner ++ "`].\n\n"
 
 # A module's page, and where each part of its own comes from: its start on
 # the page and the line of the module's file it describes. Its own
@@ -456,7 +459,7 @@ partial fn render_reexported ds ms here fs p -> r : ds~List Item, ms~List Module
                 Some h ->
                     let scope = module_scope h (prelude_scope ms ++ here.scope)
                     let compiler = Compiler here.compiler.ckc (module_root h) here.compiler.flags
-                    Context here.symbols scope here.base compiler here.links (Some (h.name, list.map item_name h.decls))
+                    Context here.symbols scope here.base compiler here.links (Some (h.name, exported h.decls))
                 None   -> here
             do
                 (body, _) <- lit.render (string.bytes (decl_md d)) cx fs p
@@ -508,12 +511,14 @@ partial fn flatten xss -> r : xss~List (List a), r~List a
         []         -> []
         xs :: rest -> xs ++ flatten rest
 
-# A name a signature can link to: a type, or a constructor or constant (#521).
+# A name a signature can link to: a type, or a constructor or constant
+# (#521); `within` is the type or class it is inside (else "").
 record Target
     home~String
     name~String
     anchor~String
     ty~Bool
+    within~String
 
 partial fn targets_of m -> r : m~Module, r~List Target
     flatten (list.map (\d -> decl_targets m.name d) m.decls)
@@ -521,68 +526,87 @@ partial fn targets_of m -> r : m~Module, r~List Target
 partial fn decl_targets owner d -> r : owner~String, d~Item, r~List Target
     let a = anchor d
     if d.what == "enum"
-        Target owner d.name a True :: ctor_targets owner a d.items
+        Target owner d.name a True "" :: list.map (member_target owner a d.name) d.items
     else if d.what == "record"
-        [Target owner d.name a True, Target owner d.name a False]
+        [Target owner d.name a True "", Target owner d.name a False ""]
     else if d.what == "type"
-        [Target owner d.name a True]
-    else if d.what == "let"
-        [Target owner d.name a False]
+        [Target owner d.name a True ""]
+    else if d.what == "let" or d.what == "constructor"
+        [Target owner d.name a False ""]
     else if d.what == "class"
-        Target owner d.name a True :: list.map (member_target owner a) d.items
+        Target owner d.name a True "" :: list.map (member_target owner a d.name) d.items
     else
         []
 
-# A class's function or lemma: a link to its class.
-partial fn member_target owner a i -> r : owner~String, a~String, i~Item, r~Target
-    Target owner i.name a False
+# A type's constructor, or a class's function or lemma: a link to it.
+partial fn member_target owner a within i -> r : owner~String, a~String, within~String, i~Item, r~Target
+    Target owner i.name a False within
 
-partial fn ctor_targets owner a cs -> r : owner~String, a~String, cs~List Item, r~List Target
-    match cs
-        []        -> []
-        c :: rest -> Target owner c.name a False :: ctor_targets owner a rest
+# What an unqualified name may be in `m`, in order, each a module and its
+# name there: `m`'s own, what its imports' lists bring in by that name.
+partial fn sources m name -> r : m~Module, name~String, r~List (String, String)
+    (m.name, name) :: flatten (list.map (brought name) m.imports)
 
-# The modules an unqualified name may come from in `m`, in order: `m`, the
-# imports that bring it in.
-partial fn sources m name -> r : m~Module, name~String, r~List String
-    m.name :: list.map (\i -> i.source) (bringing m.imports name)
+partial fn brought name i -> r : name~String, i~Import, r~List (String, String)
+    there i.source name i.names
 
-partial fn bringing is name -> r : is~List Import, name~String, r~List Import
-    match is
-        []        -> []
-        i :: rest -> if contains i.names name then i :: bringing rest name else bringing rest name
+partial fn there source name names -> r : source~String, name~String, names~List (String, String), r~List (String, String)
+    match names
+        []                 -> []
+        (x, local) :: rest -> if local == name then (source, x) :: there source name rest else there source name rest
 
 partial fn named is used -> r : is~List Import, used~String, r~List String
     match is
         []        -> []
         i :: rest -> if i.used == used then [i.source] else named rest used
 
-partial fn find ts mods name ty -> r : ts~List Target, mods~List String, name~String, ty~Bool, r~Option Target
-    match mods
-        []          -> None
-        mod :: rest ->
+partial fn find ts froms ty -> r : ts~List Target, froms~List (String, String), ty~Bool, r~Option Target
+    match froms
+        []                  -> None
+        (mod, name) :: rest ->
             match first_target ts mod name ty
                 Some t -> Some t
-                None   -> find ts rest name ty
+                None   -> find ts rest ty
 
 partial fn first_target ts mod name ty -> r : ts~List Target, mod~String, name~String, ty~Bool, r~Option Target
     match ts
         []        -> None
         t :: rest -> if t.home == mod and t.name == name and t.ty == ty then Some t else first_target rest mod name ty
 
+# `name` inside the type or class `t` (`Shape.Circle`).
+partial fn inside ts t name -> r : ts~List Target, t~Target, name~String, r~Option Target
+    match ts
+        []        -> None
+        x :: rest -> if x.home == t.home and x.within == t.name and x.name == name then Some x else inside rest t name
+
+# The type or class `path` names in `m`: `Shape`, or `shapes.Shape`.
+partial fn type_at ts m path -> r : ts~List Target, m~Module, path~String, r~Option Target
+    let b = string.bytes path
+    let froms = match last_of '.' b 0 None
+        Some k if k < len b ->
+            let name = as_string (bytes.slice b (k + 1) (len b))
+            list.map (\x -> (x, name)) (named m.imports (as_string (bytes.slice b 0 k)))
+        _ -> sources m path
+    find ts froms True
+
 # Where `qual.name` in a signature of `m` leads (§15.6): within the package
-# only; in a type, a type; elsewhere a constructor or constant, else a type.
+# only; in a type, a type; elsewhere a constructor or constant, else a type;
+# after a type or a class, what is inside it.
 partial fn resolve package ts m qual name ty -> r : package~PackageName, ts~List Target, m~Module, qual~Bytes,
                                                     name~Bytes, ty~Bool, r~Option Bytes
     let n = as_string name
     let q = as_string qual
-    let mods = if q == "" then sources m n else named m.imports q
-    let found = if ty
-        find ts mods n True
-    else
-        match find ts mods n False
-            Some t -> Some t
-            None   -> find ts mods n True
+    let froms = if q == "" then sources m n else list.map (\x -> (x, n)) (named m.imports q)
+    let owner = if q == "" then None else type_at ts m q
+    let found = match owner
+        Some t -> inside ts t n
+        None   ->
+            if ty
+                find ts froms True
+            else
+                match find ts froms False
+                    Some t -> Some t
+                    None   -> find ts froms True
     match found
         Some t ->
             let page = if t.home == m.name then "" else page_name package t.home ++ ".html"
@@ -662,11 +686,21 @@ partial fn module_scope m prelude -> r : m~Module, prelude~List (String, String)
 fn item_name d -> r : d~Item, r~String
     d.name
 
+# The names a module with the declarations `ds` exports: each, and the
+# constructors of the types it declares (one it re-exports gives none).
+partial fn exported ds -> r : ds~List Item, r~List String
+    match ds
+        []        -> []
+        d :: rest ->
+            let ctors = if d.what == "enum" and d.home == "" then list.map item_name d.items else []
+            d.name :: ctors ++ exported rest
+
 fn named_in owner n -> r : owner~String, n~String, r~(String, String)
     (n, owner ++ "." ++ n)
 
 partial fn import_scope i -> r : i~Import, r~List (String, String)
-    (i.used, i.source) :: list.map (named_in i.source) i.names
+    let names = list.map (\(there, here) -> (here, i.source ++ "." ++ there)) i.names
+    if i.used == "" then names else (i.used, i.source) :: names
 
 # The prelude's names: what `std.prelude`, among `ms`, re-exports. Its page
 # documents each declaration it re-exports, an enum with its constructors;
@@ -749,12 +783,13 @@ partial fn dotted b i start acc -> r : b~Bytes, i~Nat, start~Nat, acc~List Nat, 
 # The directory of a path: what is before its last `/`.
 partial fn dir_name path -> r : path~String, r~String
     let b = string.bytes path
-    match last_slash b 0 None
+    match last_of '/' b 0 None
         Some k if k <= len b -> as_string (bytes.slice b 0 k)
         _ -> "."
 
-partial fn last_slash b i best -> r : b~Bytes, i~Nat, best~Option Nat, r~Option Nat
-    if i >= len b then best else last_slash b (i + 1) (if b[i] == '/' then Some i else best)
+# Where the last `c` in `b` is, if there is one.
+partial fn last_of c b i best -> r : c~U8, b~Bytes, i~Nat, best~Option Nat, r~Option Nat
+    if i >= len b then best else last_of c b (i + 1) (if b[i] == c then Some i else best)
 
 # Each module's page; `known` are every module read, the standard
 # library's too.
@@ -775,7 +810,7 @@ partial fn write_modules out package ts ms known root label cx fs p term -> r : 
             # A module's blocks are compiled as if beside it, in its program
             # (#642 d): they may import its modules as it does.
             let compiler = Compiler cx.compiler.ckc (module_root m) cx.compiler.flags
-            let here = Context cx.symbols scope cx.base compiler links (Some (m.name, list.map item_name m.decls))
+            let here = Context cx.symbols scope cx.base compiler links (Some (m.name, exported m.decls))
             do
                 (mine, ws) <- lit.render (string.bytes first) here fs p
                 module_warnings ws m.file places term
@@ -1002,7 +1037,7 @@ partial fn page_lines src dir here names fs -> r : src~String, dir~String, here~
 # A path's last part without `.md`: `reference/types.md` is `types`.
 partial fn page_of rel -> r : rel~String, r~String
     let b = string.bytes (strip_md rel)
-    match last_slash b 0 None
+    match last_of '/' b 0 None
         Some k if k < len b -> as_string (bytes.slice b (k + 1) (len b))
         _ -> as_string b
 

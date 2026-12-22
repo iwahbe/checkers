@@ -379,23 +379,26 @@ impl Elab {
                 Target::Univ => return true,
             };
             let mi = &e.modules[module];
-            [true, false].into_iter().any(|ty_ns| {
-                let set = if ty_ns { &mi.exported_types } else { &mi.exported_values };
-                mi.reexports_sym(sym, ty_ns).is_some_and(|n| set.contains(n))
-            })
+            mi.reexports_sym(sym, "").into_iter().any(|(n, ty_ns)| if ty_ns { mi.exported_types.contains(n) } else { mi.exported_values.contains(n) })
         };
         for (_, _, sym, at) in names {
             let who = match sym {
                 Sym::Def(d) => Target::Def(d),
                 Sym::Ty(t) => Target::Ty(t),
-                // A constructor comes with its type, which is checked.
+                // Its fields are its type's interface, so its type is what
+                // it names (§6 rule 15).
+                Sym::Con(c) => Target::Con(c),
                 _ => continue,
             };
             let Some((home, Vis::Package)) = self.visibility(who) else { continue };
             if self.package_of(&home) != self.package_of(module) {
                 continue;
             }
-            for (part, member, t) in self.interface_names(who) {
+            let interface = match who {
+                Target::Con(c) => vec![(Part::Type, None, Target::Ty(self.g.cons[c.0 as usize].ty))],
+                _ => self.interface_names(who),
+            };
+            for (part, member, t) in interface {
                 if t == who || matches!(t, Target::Con(c) if Target::Ty(self.g.cons[c.0 as usize].ty) == who) {
                     continue;
                 }
@@ -437,8 +440,8 @@ impl Elab {
                     "." | "std" => named_home.to_string(),
                     p => named_home.strip_prefix(&format!("{p}.")).unwrap_or(&named_home).to_string(),
                 };
-                // As the import names it: the declaration, from its module.
-                let raw = self.mark_written(&named_home, &raw, matches!(t, Target::Ty(_)), &[]);
+                // As the import names it: by its own name, in its module.
+                let raw = crate::core::mark(crate::core::Marked::Local, &raw);
                 d = d.with_help(format!("re-export {named} too (`export import {path} ({raw})`), or export it"));
                 self.err(d);
                 break;
@@ -451,7 +454,7 @@ impl Elab {
     /// preconditions and postconditions, a lemma's statement, a type's
     /// parameters' types and, unless it is abstract, its constructors'
     /// fields and invariants; a class's functions' signatures.
-    fn interface_names(&self, who: Target) -> Vec<(Part, Option<String>, Target)> {
+    pub(super) fn interface_names(&self, who: Target) -> Vec<(Part, Option<String>, Target)> {
         let mut out = Vec::new();
         let mut add = |part: Part, member: Option<String>, tm: &Tm| {
             let mut found = Vec::new();
@@ -517,7 +520,7 @@ impl Elab {
 }
 
 /// The types and functions `t` names, in order, each once.
-fn globals_of(t: &Tm, out: &mut Vec<Target>) {
+pub(super) fn globals_of(t: &Tm, out: &mut Vec<Target>) {
     let here = match t {
         Tm::Def(d) => Some(Target::Def(*d)),
         Tm::TyCon(ty) | Tm::TyConApp(ty, _) => Some(Target::Ty(*ty)),

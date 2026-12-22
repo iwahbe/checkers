@@ -3,7 +3,7 @@ module drop_until
 # `drop_until p xs` is what is left of `xs` from the first element that
 # satisfies `p` on: empty if none does.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

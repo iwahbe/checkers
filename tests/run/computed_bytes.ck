@@ -5,7 +5,7 @@ module computed_bytes
 # `Array U8` where the type computes to `U8`: read by its header, whether
 # the value is known when compiling or only when running.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.string (debug)
 import std.terminal

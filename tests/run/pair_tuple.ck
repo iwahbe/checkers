@@ -3,7 +3,7 @@ module pair_tuple
 # A tuple is nested `Pair`s: `(1, 2, 3)` is `Pair 1 (Pair 2 3)`, written
 # either way, as a value, a type and a pattern. Both are shown as tuples.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

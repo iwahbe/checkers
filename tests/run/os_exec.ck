@@ -2,7 +2,7 @@ module os_exec
 
 # A program and its arguments, passed on as they were given: what it writes.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
 import std.string (debug)
 import std.terminal

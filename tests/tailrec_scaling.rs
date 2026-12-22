@@ -22,10 +22,11 @@ fn program(ty: &str, base: &str, piece: &str, len: &str, right: bool, n: usize) 
     format!(
         "module grow
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.collection.array
+import std.string
 import std.string (debug)
 import std.hint (blackbox)
 
@@ -170,7 +171,7 @@ fn moved_piece_runs_in_constant_stack() {
     std::fs::create_dir_all(&dir).unwrap();
     let src = "module moved
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

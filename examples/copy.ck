@@ -4,9 +4,11 @@
 
 module copy
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
+import std.files
 import std.files (Fs, File, IoError)
 import std.string
 

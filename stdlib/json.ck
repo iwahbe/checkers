@@ -14,11 +14,13 @@
 
 module std.json
 
-import std.core (Bool, Char, Int, Nat, Option, Result, U8, not, size)
+import std.core (Bool, True, False, Char, Int, Nat, Option, Some, None, Result, Ok, Err, U8, not, size)
 import std.seq (Seq, contains, len)
+import std.collection.list
 import std.collection.list (List)
 import std.collection.array (Bytes)
 import std.string (String, join)
+import std.decimal
 import std.decimal (Decimal)          # sealed: exact decimal numbers, read and rendered
 import std.utf8                       # sealed: decode_at, encode, and their lemmas
 import std.collection.array

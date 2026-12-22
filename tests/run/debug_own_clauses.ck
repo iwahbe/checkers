@@ -5,7 +5,7 @@ module debug_own_clauses
 # `debug` at the type, inside other values, through generic code, and when
 # compiling (a constant, a lemma that runs).
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (Debug, debug)

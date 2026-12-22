@@ -4,12 +4,13 @@
 # Every result is the one the recursion gives.
 module tailrec_append
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.collection.array
 import std.collection.list
+import std.string
 import std.string (debug)
 
 fn line s term : s~String, term~Term

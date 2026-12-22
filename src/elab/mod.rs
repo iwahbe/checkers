@@ -70,18 +70,23 @@ pub struct ModuleInfo {
     pub internal_types: HashSet<String>,
     pub internal_values: HashSet<String>,
     /// Names it re-exports (`export import`, `internal import`, §6 rule
-    /// 12): other modules' declarations, under the names they are
-    /// declared by. Each is in `exported_*` or `internal_*` too.
+    /// 12): other modules' declarations, under the names it gives them.
+    /// Each is in `exported_*` or `internal_*` too.
     pub reexported_types: HashMap<String, Sym>,
     pub reexported_values: HashMap<String, Sym>,
     /// Where each re-exported name is written in its `export import`, by
     /// name and namespace (`true`: a type).
     pub reexported_at: HashMap<(String, bool), Span>,
-    /// Where each name an import list brings in unqualified is written
-    /// (its type's name, for a constructor that comes with its type), by
+    /// Where each name an import list brings in unqualified is written, by
     /// name and namespace: the module's own imports, not the prelude's
     /// (§6 rule 13), which give way to them.
     pub imported_at: HashMap<(String, bool), Span>,
+    /// Its imports with lists (§6 rule 15), in order.
+    pub listed: Vec<Listed>,
+    /// Names an import list gives declarations in place of their own (`x
+    /// as y`), here or in a module this one imports the name from: where
+    /// `y` is written after `as`, by name and namespace.
+    pub alias_at: HashMap<(String, bool), (String, Span)>,
     /// Unqualified names brought in by imports.
     pub import_types: HashMap<String, Sym>,
     pub import_values: HashMap<String, Sym>,
@@ -99,6 +104,22 @@ pub struct ModuleInfo {
     pub broken: bool,
 }
 
+/// An import with a list (§6 rule 15): the module it is of, its path as
+/// written, and the names in the list.
+pub struct Listed {
+    pub module: String,
+    pub path: String,
+    pub names: Vec<ListedName>,
+}
+
+/// A name in an import's list: the name in the module it is of, where that
+/// is written, and the name here.
+pub struct ListedName {
+    pub name: String,
+    pub at: Span,
+    pub local: String,
+}
+
 impl ModuleInfo {
     /// What the type (`ty_ns`) or value `name` is to a module importing
     /// this one: its own declaration, or one it re-exports (§6 rule 12).
@@ -108,10 +129,23 @@ impl ModuleInfo {
         own.get(name).or_else(|| re.get(name)).copied()
     }
 
-    /// The name it re-exports `sym` by, if it does (a type when `ty_ns`).
-    pub fn reexports_sym(&self, sym: Sym, ty_ns: bool) -> Option<&String> {
-        let map = if ty_ns { &self.reexported_types } else { &self.reexported_values };
-        map.iter().find(|(_, s)| **s == sym).map(|(n, _)| n)
+    /// The names it re-exports `sym` by, each with whether it is a type's:
+    /// `declared`, the name it is declared by, first, then the shortest,
+    /// then in order.
+    pub fn reexports_sym(&self, sym: Sym, declared: &str) -> Vec<(&String, bool)> {
+        let types = self.reexported_types.iter().map(|(n, s)| (n, true, s));
+        let values = self.reexported_values.iter().map(|(n, s)| (n, false, s));
+        let mut names: Vec<(&String, bool)> = types.chain(values).filter(|(_, _, s)| **s == sym).map(|(n, t, _)| (n, t)).collect();
+        names.sort_by_key(|(n, t)| (n.as_str() != declared, n.len(), *n, *t));
+        names
+    }
+
+    /// Where the name `name` (a type's when `ty_ns`) was given to what it
+    /// names here by `as` (`alias_at`), if it was. The module's own
+    /// declaration of the name is by its own.
+    pub fn renamed_at(&self, name: &str, ty_ns: bool) -> Option<&(String, Span)> {
+        let own = if ty_ns { &self.types } else { &self.values };
+        self.alias_at.get(&(name.to_string(), ty_ns)).filter(|_| !own.contains_key(name))
     }
 
     /// Whether `name` (a type when `ty_ns`) is a name it re-exports.

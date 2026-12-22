@@ -3,7 +3,7 @@ module parse_combinators
 # Std.parse's combinators: each alone on bytes, then a grammar for sums with
 # brackets, whose bracketed rule refers to itself through `fix`.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.parse (consumed, suffix_trans, satisfy, at_end, map, both, or_else, optional, many, many1, sep_by1, chain_left, complete,

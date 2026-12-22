@@ -18,7 +18,7 @@ fn program(ty: &str, empty: &str, piece: &str, front: &str, len: &str) -> String
     format!(
         "module front
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.collection.array

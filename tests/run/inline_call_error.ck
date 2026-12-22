@@ -5,7 +5,7 @@ module inline_call_error
 # on an `admit`, so it is checked (§13.3); `blackbox` keeps its value
 # from being known when compiling, where its failure is an error.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

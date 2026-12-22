@@ -4,7 +4,7 @@ module instance_refined
 # called directly at a known instance, through a dictionary in generic
 # code, as a function value, and in a lemma that runs.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

@@ -7,7 +7,7 @@ module inline_call
 # order, and one the body doesn't use is still printed. Each gives what the
 # call gives.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.terminal (Term)

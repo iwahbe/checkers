@@ -3,8 +3,9 @@
 # (128 + 9). Killing it again once it has been waited for does nothing.
 module kill
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
+import std.proc
 import std.proc (Streams, Spawned, Discard)
 import std.terminal
 import std.files

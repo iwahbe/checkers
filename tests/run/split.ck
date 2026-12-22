@@ -2,7 +2,7 @@ module split
 
 # `split` cuts any `Seq` into pieces sharing its storage.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

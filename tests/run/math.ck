@@ -2,8 +2,9 @@ module math
 
 # `std.math` on small numbers and past a machine word.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 import std.math

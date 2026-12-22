@@ -4,7 +4,7 @@ module plain_product_shown
 # name: when compiling, and at run time by its type, its last field laid
 # out in place too.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

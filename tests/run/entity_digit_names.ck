@@ -4,7 +4,7 @@
 
 module entity_digit_names
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.string (debug)
 import std.terminal

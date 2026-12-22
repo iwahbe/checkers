@@ -3,9 +3,10 @@
 
 module checkers
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.cown (Sched)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.files (Fs)
 import std.system (Env, Proc)
@@ -20,6 +21,7 @@ import fmt
 import lsp
 import doc
 import tests
+import ck.packages
 import ck.packages (Caps)
 import ck.text (bytes_end_with, natural)
 

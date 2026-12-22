@@ -1,44 +1,44 @@
 error[E0204]: unknown name `nothing`
-  --> error_argument_class.ck:16:10
+  --> error_argument_class.ck:17:10
    |
-16 |     walk nothing
+17 |     walk nothing
    |          ^^^^^^^ not found
 
 error[E0213]: `parse` is a module, not a value
-  --> error_argument_class.ck:19:10
+  --> error_argument_class.ck:20:10
    |
-19 |     walk parse
+20 |     walk parse
    |          ^^^^^
    = help: `parse` is a function of the class `Parsable`: write `parse.parse`
 
 error[E0204]: unknown name `missing_a`
-  --> error_argument_class.ck:23:11
+  --> error_argument_class.ck:24:11
    |
-23 |     walk (missing_a, 1)
+24 |     walk (missing_a, 1)
    |           ^^^^^^^^^ not found
 
 error[E0204]: unknown name `missing_b`
-  --> error_argument_class.ck:27:18
+  --> error_argument_class.ck:28:18
    |
-27 |     let y = pick missing_b
+28 |     let y = pick missing_b
    |                  ^^^^^^^^^ not found
 
 error[E0204]: unknown name `missing_c`
-  --> error_argument_class.ck:31:19
+  --> error_argument_class.ck:32:19
    |
-31 |     let f = \x -> missing_c
+32 |     let f = \x -> missing_c
    |                   ^^^^^^^^^ not found
 
 error[E0204]: unknown name `missing_d`
-  --> error_argument_class.ck:35:11
+  --> error_argument_class.ck:36:11
    |
-35 |     walk (missing_d + 1)
+36 |     walk (missing_d + 1)
    |           ^^^^^^^^^ not found
 
 error[E0204]: unknown name `missing_e`
-  --> error_argument_class.ck:38:18
+  --> error_argument_class.ck:39:18
    |
-38 |     let y = pick missing_e
+39 |     let y = pick missing_e
    |                  ^^^^^^^^^ not found
 
 error_argument_class.ck: 7 errors, 0 warnings

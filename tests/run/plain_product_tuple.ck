@@ -2,7 +2,7 @@ module plain_product_tuple
 
 # The values `plain_product` builds, as tuples: given the same memory.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

@@ -3,10 +3,13 @@
 # checker makes the program close each and wait for the child.
 module processes
 
-import std.system (System, ExitCode, Proc)
+import std.system (System, ExitCode, Success, Proc)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
+import std.files
 import std.files (IoError)
+import std.proc
 import std.proc (Streams, Spawned, Inherit, Pipe, Discard)
 import std.bytes
 import std.string (debug)

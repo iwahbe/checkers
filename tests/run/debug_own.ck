@@ -4,7 +4,7 @@ module debug_own
 # shown: by `debug` at the type, through generic code that has no clause,
 # and inside other values (in parentheses where it has a space).
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (Debug, debug)

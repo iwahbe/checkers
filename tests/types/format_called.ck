@@ -5,6 +5,7 @@ module format_called
 # type error at the call, or at its first argument, says it is a tag.
 
 import std.collection.list
+import std.string
 import std.string (Template, Hole, format)
 
 record Page

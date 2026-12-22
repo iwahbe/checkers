@@ -42,7 +42,7 @@
 # entities does (`replaceCodePoint`, after HTML's table for the C1 controls).
 module std.markdown
 
-import std.core (Bool, Char, Nat, Option, fmap, not)
+import std.core (Bool, True, False, Char, Nat, Option, Some, None, fmap, not)
 import std.seq (at_least, drop, len, take)
 import std.collection.list (List)
 import std.collection.array (Bytes)
