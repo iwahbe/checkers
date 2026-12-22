@@ -5,7 +5,7 @@ module shared_closures
 # without parameters: each list's cells and one closure. Each captures a
 # value not known when compiling, so its closure is built when it runs.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.string (debug)
 import std.terminal

@@ -218,6 +218,7 @@ module page
 
 import std.html
 import std.collection.list
+import std.string
 import std.string (Template, Hole)
 
 # HTML being built: its pieces, the last first.
@@ -254,6 +255,7 @@ lemma page_hole_parameter
 module page_count
 
 import std.collection.list
+import std.string
 import std.string (Template, Hole)
 
 record Page

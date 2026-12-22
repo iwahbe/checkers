@@ -6,6 +6,7 @@ module power
 # `x * (x * (x * 1))`.
 
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.files (IoError)
 

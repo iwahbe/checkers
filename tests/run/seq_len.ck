@@ -3,7 +3,7 @@ module seq_len
 # `Seq.len` counts elements: a string's characters, as the built-in `len`
 # does; `len s.bytes` counts its bytes.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

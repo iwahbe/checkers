@@ -5,7 +5,7 @@ module minmax
 # written out by hand in the loop. `minmax generic`, `minmax mono` or
 # `minmax hand`; each prints the same.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

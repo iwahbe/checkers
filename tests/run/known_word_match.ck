@@ -4,9 +4,10 @@ module known_word_match
 # without fields, is that constructor: a `match` on it, once `is_none` is
 # put in place of its call, takes its arm when compiling.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.string (debug)
+import std.terminal
 import std.terminal (Term)
 
 fn nothing -> r : r~Option Int

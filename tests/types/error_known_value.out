@@ -1,0 +1,8 @@
+error[E0202]: expected a type, found a value of type `(a~Type) -> Type`
+ --> error_known_value.ck:6:11
+  |
+6 |     value~List
+  |           ^^^^
+  = help: after `~` write a type, such as `Nat` or `List String`
+
+error_known_value.ck: 1 error, 0 warnings

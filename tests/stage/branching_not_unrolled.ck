@@ -6,9 +6,10 @@ module branching_not_unrolled
 # through the copies of `Monad Io.bind` made for its continuations, run in
 # place), and their steps call `sum` itself.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.cown (Sched)
+import std.future
 import std.future (Future)
 
 fn sum lo n sched -> f : lo~Nat, n~Nat, sched~Sched, f~Io (Future Nat)

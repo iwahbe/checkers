@@ -3,7 +3,7 @@ module class_qualified_before
 # A class's function named by its class (`C.f`) above the class runs its
 # instance.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.string (debug)
 import std.terminal

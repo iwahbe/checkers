@@ -1,8 +1,9 @@
 # A future joined twice gives both joins its value.
 module join_twice
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.future
 import std.future (Future)
 import std.terminal
 

@@ -2,7 +2,7 @@
 # a standard library module's, or the program's own.
 module import_prelude
 
-import std.time (Unit)
+import std.time (Unit, Seconds)
 import import_prelude.a (size, not)
 
 lemma unit_imported

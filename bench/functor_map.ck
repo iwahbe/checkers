@@ -4,8 +4,9 @@ module functor_map
 # at a tree type and at `List`, and the same function written for each.
 # `functor_map generic` or `functor_map mono`; both print the same.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (format)
 import std.hint (blackbox)

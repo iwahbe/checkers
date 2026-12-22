@@ -6,7 +6,7 @@ module folded_over_applied
 # `by_let` does. `adder` is recursive, so it isn't inlined: the call is
 # folded. `x` is chosen when the program runs (`blackbox`).
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

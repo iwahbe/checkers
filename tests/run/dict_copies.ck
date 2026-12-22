@@ -3,7 +3,7 @@ module dict_copies
 # Functions called with known instances' dictionaries run as copies
 # specialized to them (§14): the results are those of the generic code.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

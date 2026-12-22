@@ -6,6 +6,7 @@ module generic_call_twice
 # lines is running it twice, and what each run gives is a value of its own.
 
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 
 fn need x y -> r : x~a, y~a, x == y, r~Unit

@@ -1,6 +1,7 @@
 module formatters.page
 
 import std.collection.list
+import std.string
 import std.string (Template, Hole)
 
 export abstract record Page

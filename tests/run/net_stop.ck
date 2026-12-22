@@ -6,9 +6,10 @@ module net_stop
 
 import std.future
 import std.cown (Sched)
-import std.system (System, ExitCode, Clock)
+import std.system (System, ExitCode, Success, Failure, Clock)
 import std.io (Io)
 import std.terminal
+import std.net
 import std.net (Accepted, NetError, SocketAddr, Stopper, LISTEN_DEFAULTS, LOOPBACK_V4)
 import std.terminal (Term)
 import std.time (sleep, millis)

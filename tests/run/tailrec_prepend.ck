@@ -5,12 +5,13 @@
 # when the program runs and when it is compiled.
 module tailrec_prepend
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.collection.array
 import std.collection.list
+import std.string
 import std.string (debug)
 import std.hint (blackbox)
 

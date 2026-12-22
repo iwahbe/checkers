@@ -5,12 +5,12 @@
 # program, one test to a process.
 module std.testing
 
-import std.core (Bool, Char, Int, Nat, Option, Result, U64, Unit)
+import std.core (Bool, True, False, Char, Int, Nat, Option, Some, None, Result, U64, Unit)
 import std.collection.list (List)
 import std.collection.array (Bytes)
 import std.string (String)
 import std.monad (pure)
-import std.system (System, ExitCode, Env, Clock, Proc, Net)
+import std.system (System, ExitCode, Success, Failure, Env, Clock, Proc, Net)
 import std.terminal (Term)
 import std.files (Fs)
 import std.cown (Sched)

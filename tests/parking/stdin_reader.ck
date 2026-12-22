@@ -3,10 +3,12 @@
 # input it waits for is only written once `ping` has been seen.
 module stdin_reader
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.files
+import std.cown
 import std.cown (Cown, Sched)
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode

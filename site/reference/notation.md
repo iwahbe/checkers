@@ -18,10 +18,11 @@ Syntax is given in a form of EBNF:
 For example, an import is
 
 ```text
-import ::= 'import' qname [ '(' name { ',' name } ')' ] [ 'as' lname ]
+import ::= 'import' qname [ 'as' lname | '(' [ item { ',' item } ] ')' ]
+item   ::= name [ 'as' name ]
 ```
 
-that is, `import`, a dotted module name, optionally a parenthesized list of names, and optionally `as` and a name.
+that is, `import`, a dotted module name, and optionally either `as` and a name or a parenthesized list of names, each of which may be followed by `as` and a name.
 
 ## Examples
 

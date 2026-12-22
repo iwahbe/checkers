@@ -3,7 +3,7 @@
 # is an array of bytes.
 module std.collection.array
 
-import std.core (Bool, Eq, Functor, Nat, Option, Ord, U8, antisym, not, refl, size, total, trans)
+import std.core (Bool, True, False, Eq, Functor, Nat, Option, Some, None, Ord, U8, antisym, not, refl, size, total, trans)
 import std.seq (Seq, all, contains, count, len)
 import std.collection.list (List)
 import std.collection.list

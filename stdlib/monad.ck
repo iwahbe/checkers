@@ -4,7 +4,7 @@
 # `map2`, `traverse`, `sequence` and `bind` without an import.
 module std.monad
 
-import std.core (Functor, Option, Result, fmap, size, the)
+import std.core (Functor, Option, Some, None, Result, Ok, Err, fmap, size, the)
 import std.seq (Seq)
 import std.collection.list (List)
 
