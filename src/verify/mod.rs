@@ -1214,7 +1214,9 @@ fn computed(e: &Elab, obs: Vec<&Obligation>) -> (usize, Vec<Obligation>, Vec<boo
     let posts = free::post_types(e);
     for o in &mut rest {
         let copies = free::copies(e, o, &posts);
+        let first = o.facts.len();
         o.facts.extend(copies.facts);
+        o.free = crate::elab::FreeFacts { copies: (first, o.facts.len()), at: copies.at, ran: copies.ran };
         o.post_types = copies.posts;
         let known = known_calls(e, o);
         o.facts.extend(known);
@@ -2147,6 +2149,8 @@ fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
     // pairs as one), not as a fact of its own.
     let tests: Vec<Option<(Tm, crate::core::ConId, usize)>> = facts.iter().map(|t| one_test(e, t)).collect();
     let mut taken = vec![false; facts.len()];
+    // A copy of a fact at another type says what it says (`free_notes`).
+    taken[o.free.copies.0..o.free.copies.1].fill(true);
     for (k, t) in facts.iter().enumerate() {
         if taken[k] {
             continue;
@@ -2178,6 +2182,61 @@ fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
     let n = shown.len();
     let tail: Vec<String> = shown.into_iter().skip(n.saturating_sub(6)).map(|s| format!("`{s}`")).collect();
     Some(format!("facts in scope{}: {}", if n > 6 { " (last 6)" } else { "" }, tail.join(", ")))
+}
+
+/// At which types each fact with a type nothing fixes is known (§7.2): a
+/// fact and a goal that read alike may be at different types.
+fn free_notes(e: &Elab, o: &Obligation) -> Vec<String> {
+    let names = o.scope(&e.g);
+    let lvl = names.names.len();
+    let holds = o.let_holds_where(&e.g, |l| !l.name.starts_with('$'));
+    let fact = |k: usize| {
+        let t = o.facts.iter().nth(k).map(|f| crate::core::quote_held_in(&e.g, lvl, f, &holds))?;
+        Some(crate::elab::shown_fact(&e.g, crate::core::show_marked(&e.g, &names, &t)))
+    };
+    let mut out = Vec::new();
+    for (k, at) in &o.free.at {
+        let Some(f) = fact(*k) else { continue };
+        let unknowns: std::collections::BTreeSet<u32> = at.iter().flatten().map(|(m, _)| m.0).collect();
+        let mut types: Vec<String> = Vec::new();
+        for given in at {
+            // `None` for one left free, or given another that nothing fixes.
+            let known = |m: u32| {
+                let (_, t) = given.iter().find(|(x, _)| x.0 == m)?;
+                (!free::has_unsolved(e, t)).then(|| crate::core::show_marked(&e.g, &names, &crate::core::shift(t, lvl - o.ctx.len(), 0)))
+            };
+            let known: Vec<Option<String>> = unknowns.iter().map(|m| known(*m)).collect();
+            let s = known.iter().map(|t| format!("`{}`", t.as_deref().unwrap_or("_"))).collect::<Vec<_>>().join(" with ");
+            if known.iter().any(Option::is_some) && !types.contains(&s) {
+                types.push(s);
+            }
+        }
+        let known = match &types[..] {
+            [] => "no other call here is made at a type it could be".to_string(),
+            _ => format!("here it is known at {}", crate::elab::and_list(&types)),
+        };
+        let s = format!("nothing fixes a type in `{f}`, so it may be any type; {known}");
+        if !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    // One known at one type only, which nothing says: a precondition, or a
+    // fact that may rest on one.
+    for (k, v) in o.facts.iter().take(o.free.copies.0).enumerate() {
+        if o.free.at.iter().any(|(x, _)| *x == k) || o.free.ran.iter().any(|(x, _)| *x == k) || !free::has_free_type(e, &crate::core::quote(&e.g, lvl, v)) {
+            continue;
+        }
+        let Some(f) = fact(k) else { continue };
+        let s = format!("nothing fixes a type in `{f}`, so it is known at one type, which may be no other type here; `the` can say which it is");
+        if !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    for (_, d) in &o.free.ran {
+        let l = e.named_def(*d);
+        out.push(format!("`{l}` was decided by running it, at one type: it shows a value by a type nothing fixes, so it says nothing of other types"));
+    }
+    out
 }
 
 /// `Nat`, as a diagnostic names it (§6 rule 8).
@@ -2481,6 +2540,9 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
     // A case left out: the facts are the case itself.
     if let Some(n) = facts_note(e, o).filter(|_| !matches!(o.kind, ObKind::Uncovered { .. })) {
         d = d.with_note(n);
+        for n in free_notes(e, o) {
+            d = d.with_note(n);
+        }
     }
     // Sealed functions from other modules (#537): what the prover knows
     // of the first it can't see into, by how its calls are translated (a

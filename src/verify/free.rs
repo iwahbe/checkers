@@ -27,8 +27,10 @@ pub struct Copies {
     /// The types each function's postconditions hold at, where they have
     /// free types.
     pub posts: Vec<(DefId, Vec<Vec<(MetaId, Tm)>>)>,
-    /// The facts with free types nothing matched, by their index.
-    pub unmatched: Vec<usize>,
+    /// The facts with free types, and what each is given at, for messages.
+    pub at: Vec<(usize, Vec<Vec<(MetaId, Tm)>>)>,
+    /// Those decided by running them at one type, with their lemmas.
+    pub ran: Vec<(usize, DefId)>,
 }
 
 /// A fact, or a function's postconditions, that can be put at other types:
@@ -278,42 +280,45 @@ impl Free<'_> {
         crate::core::tm_eq(&ty(a), &ty(b))
     }
 
-    /// Every way to give each of `free` a type, matching the calls `own`
+    /// Every way to give types to some of `free`, matching the calls `own`
     /// with calls that didn't come through `source`; each with what the
-    /// calls it matched came through.
+    /// calls it matched came through. The others stay free: what the fact
+    /// says at the types given may not need them.
     fn assignments(&self, own: &[Call], free: &BTreeSet<u32>, source: Source) -> Vec<(Types, BTreeSet<Source>)> {
-        let mut done = Vec::new();
-        let mut todo = vec![(Types::new(), BTreeSet::new())];
-        while let Some((at, from)) = todo.pop() {
-            let Some(m) = free.iter().find(|m| !at.contains_key(m)) else {
-                if !done.iter().any(|(a, f): &(Types, BTreeSet<Source>)| same_types(a, &at) && f.is_subset(&from)) {
+        let mut done: Vec<(Types, BTreeSet<Source>)> = Vec::new();
+        let mut todo = vec![(Types::new(), free.clone(), BTreeSet::new())];
+        while let Some((at, mut left, from)) = todo.pop() {
+            let Some(m) = left.pop_first() else {
+                if !at.is_empty() && !done.iter().any(|(a, f)| same_types(a, &at) && f.is_subset(&from)) {
                     done.push((at, from));
                 }
                 continue;
             };
+            // Of the unknowns, those given a type here and `left` can be
+            // matched; one passed over stays itself.
+            let open: BTreeSet<u32> = at.keys().copied().chain(left.iter().copied()).chain([m]).collect();
             for c in own {
-                let mentions = c.tys.iter().flatten().any(|t| {
-                    let mut out = BTreeSet::new();
-                    unknowns(t, &mut out);
-                    out.contains(m)
-                });
-                if !mentions {
+                let mut of = BTreeSet::new();
+                c.tys.iter().flatten().for_each(|t| unknowns(t, &mut of));
+                if !of.contains(&m) {
                     continue;
                 }
                 for x in self.calls.iter().filter(|x| x.def == c.def && !x.from.contains(&source)) {
                     let mut at = at.clone();
                     let fits = c.tys.iter().zip(&x.tys).all(|(p, t)| match (p, t) {
-                        (Some(p), Some(t)) => self.matches(&eval(&self.e.g, &self.env, p), &eval(&self.e.g, &self.env, t), self.n, free, &mut at),
+                        (Some(p), Some(t)) => self.matches(&eval(&self.e.g, &self.env, p), &eval(&self.e.g, &self.env, t), self.n, &open, &mut at),
                         _ => false,
                     });
-                    if fits && at.contains_key(m) {
-                        let next = (at, from.union(&x.from).copied().collect());
-                        if !todo.iter().any(|(a, f): &(Types, BTreeSet<Source>)| same_types(a, &next.0) && f.is_subset(&next.1)) {
-                            todo.push(next);
+                    if fits && at.contains_key(&m) {
+                        let left = left.iter().copied().filter(|m| !at.contains_key(m)).collect();
+                        let from: BTreeSet<Source> = from.union(&x.from).copied().collect();
+                        if !todo.iter().any(|(a, l, f)| *l == left && same_types(a, &at) && f.is_subset(&from)) {
+                            todo.push((at, left, from));
                         }
                     }
                 }
             }
+            todo.push((at, left, from));
         }
         done
     }
@@ -354,10 +359,33 @@ fn unsolved(e: &Elab, t: &Tm, out: &mut BTreeSet<u32>) {
     t.each_sub(|x, _| unsolved(e, x, out));
 }
 
+pub fn has_unsolved(e: &Elab, t: &Tm) -> bool {
+    let mut out = BTreeSet::new();
+    unsolved(e, t, &mut out);
+    !out.is_empty()
+}
+
+/// Whether nothing fixes a type in `t`.
+pub fn has_free_type(e: &Elab, t: &Tm) -> bool {
+    let mut out = BTreeSet::new();
+    unsolved(e, t, &mut out);
+    out.iter().any(|m| is_type(e, *m))
+}
+
 /// Whether `m` stands for a type, not a type constructor applied to
 /// arguments (`?f a`), which a type can't be put in for.
 fn is_type(e: &Elab, m: u32) -> bool {
     e.g.meta_origins.borrow().get(&MetaId(m)).is_none_or(|o| o.arity == 0)
+}
+
+/// Whether closed lemma `d` was decided by running it at one type, and
+/// could be otherwise at another.
+fn ran_at_one(e: &Elab, d: DefId) -> bool {
+    e.closed_lemmas.iter().find(|l| l.def == d).is_some_and(|l| l.pres.iter().chain([&l.tm]).any(|t| crate::elab::interval::shows_unfixed(&e.g, t)))
+}
+
+fn by_unknown(at: Types) -> Vec<(MetaId, Tm)> {
+    at.into_iter().map(|(m, t)| (MetaId(m), t)).collect()
 }
 
 /// How far the prover follows postconditions of calls in postconditions.
@@ -380,8 +408,14 @@ pub fn copies(e: &Elab, o: &Obligation, posts: &PostTypes) -> Copies {
         let mut ms = BTreeSet::new();
         unsolved(e, &t, &mut ms);
         ms.retain(|m| is_type(e, *m));
-        if !ms.is_empty() {
-            free.push((k, t, ms));
+        if ms.is_empty() {
+            continue;
+        }
+        // A closed lemma is proved by running it, at one type: at every
+        // type only where what runs can't tell which.
+        match by {
+            By::Have(Some(d)) if ran_at_one(e, d) => out.ran.push((k, d)),
+            _ => free.push((k, t, ms)),
         }
     }
     if free.is_empty() && posts.is_empty() {
@@ -393,6 +427,9 @@ pub fn copies(e: &Elab, o: &Obligation, posts: &PostTypes) -> Copies {
         // is known at that type only.
         let mut held = BTreeSet::new();
         for v in o.facts.scope() {
+            unsolved(e, &o.quote_held(g, &holds, n, v), &mut held);
+        }
+        for v in o.reps.iter().flat_map(|(a, b)| [a, b]) {
             unsolved(e, &o.quote_held(g, &holds, n, v), &mut held);
         }
         for (l, x) in o.ctx.iter().enumerate() {
@@ -455,7 +492,7 @@ pub fn copies(e: &Elab, o: &Obligation, posts: &PostTypes) -> Copies {
                 for (at, from) in f.assignments(&s.own, &ms, source) {
                     let mut from: BTreeSet<Source> = from.union(&s.from).copied().collect();
                     from.insert(source);
-                    if !at.is_empty() && adds(post_given.entry(d).or_default(), &at, &from) {
+                    if adds(post_given.entry(d).or_default(), &at, &from) {
                         f.todo.push_back((put(&s.says, &at, s.depth), s.depth, from, POST_ROUNDS));
                     }
                 }
@@ -477,17 +514,16 @@ pub fn copies(e: &Elab, o: &Obligation, posts: &PostTypes) -> Copies {
         out
     };
     for ((k, t, _), given) in free.iter().zip(given) {
-        if given.is_empty() {
-            out.unmatched.push(*k);
+        let given = distinct(given);
+        for at in &given {
+            out.facts.push(e.stated(|| eval(g, &g.id_env(n), &put(t, at, 0))));
         }
-        for at in distinct(given) {
-            out.facts.push(e.stated(|| eval(g, &g.id_env(n), &put(t, &at, 0))));
-        }
+        out.at.push((*k, given.into_iter().map(by_unknown).collect()));
     }
     for (d, given) in post_given {
         let ats = distinct(given);
         if !ats.is_empty() {
-            out.posts.push((d, ats.into_iter().map(|at| at.into_iter().map(|(m, t)| (MetaId(m), t)).collect()).collect()));
+            out.posts.push((d, ats.into_iter().map(by_unknown).collect()));
         }
     }
     out

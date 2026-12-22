@@ -649,8 +649,12 @@ fn runtime_closed(g: &Globals, t: &Tm) -> Option<Tm> {
             Tm::Def(d) => g.defs.get(d.0 as usize).map(|i| i.ty.clone()),
             _ => None,
         };
+        let described = match h {
+            Tm::Def(d) => g.well_known.desc_params.get(d),
+            _ => None,
+        };
         let mut out = erase(g, h, depth);
-        for (a, i, m, at) in args {
+        for (k, (a, i, m, at)) in args.into_iter().enumerate() {
             let m = match &ty {
                 Some(Tm::Pi(_, pm, _, _, b, _)) => {
                     let pm = *pm;
@@ -664,7 +668,10 @@ fn runtime_closed(g: &Globals, t: &Tm) -> Option<Tm> {
             };
             let mut free = std::collections::BTreeSet::new();
             crate::core::free_vars(a, depth, &mut free);
-            let a = if m == Mult::Zero && (!free.is_empty() || has_meta(a)) { Tm::Univ(0) } else { erase(g, a, depth) };
+            // A type the code is given the descriptor of (§9.11) is one its
+            // value may depend on, so it isn't closed.
+            let seen = described.is_some_and(|ps| ps.contains(&k));
+            let a = if m == Mult::Zero && !seen && (!free.is_empty() || has_meta(a)) { Tm::Univ(0) } else { erase(g, a, depth) };
             out = Tm::App(Rc::new(out), Rc::new(a), i, m, at);
         }
         out
@@ -675,4 +682,28 @@ fn runtime_closed(g: &Globals, t: &Tm) -> Option<Tm> {
     let l = crate::core::max_var(t).map_or(0, |m| m + 1);
     let t = erase(g, &crate::core::zonk_metas(g, l, t), 0);
     (crate::core::max_var(&t).is_none() && !has_meta(&t)).then_some(t)
+}
+
+/// Whether running `t` could tell the types nothing fixes in it (its
+/// unknowns) from others: it gives code the descriptor of one (§9.11), as
+/// `debug` is given its argument's type's. What running any other `t` finds
+/// is so at every type they may be.
+pub fn shows_unfixed(g: &Globals, t: &Tm) -> bool {
+    fn has_unfixed(g: &Globals, t: &Tm) -> bool {
+        match t {
+            Tm::Meta(m) => g.meta(*m).is_none_or(|v| has_unfixed(g, &quote(g, 1 << 20, &v))),
+            _ => t.any_sub(|x, _| has_unfixed(g, x)),
+        }
+    }
+    let (h, args) = t.spine();
+    let given = match h {
+        Tm::Def(d) => g.well_known.desc_params.get(d).is_some_and(|ps| ps.iter().any(|k| args.get(*k).is_some_and(|a| has_unfixed(g, a)))),
+        // A dictionary holding a type's descriptor.
+        Tm::ConApp(c, args) => {
+            let np = g.arity_ty(g.cons[c.0 as usize].ty);
+            args.iter().skip(np).enumerate().any(|(k, a)| g.is_dict_type_field(*c, k) && has_unfixed(g, a))
+        }
+        _ => false,
+    };
+    given || t.any_sub(|x, _| shows_unfixed(g, x))
 }

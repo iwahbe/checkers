@@ -17,7 +17,7 @@ mod expr;
 mod descr;
 mod eq;
 pub mod exposed;
-mod interval;
+pub mod interval;
 mod join;
 pub mod kept;
 pub use join::shown_fact;
@@ -995,6 +995,22 @@ pub struct Obligation {
     /// whose postconditions have free types (§7.2), each a type for each
     /// unknown, over its locals (`verify::free`).
     pub post_types: Vec<PostAt>,
+    /// What its facts' free types are known at (`verify::free`).
+    pub free: FreeFacts,
+}
+
+/// An obligation's facts whose statements have free types (§7.2), for its
+/// message.
+#[derive(Clone, Default)]
+pub struct FreeFacts {
+    /// Which of its facts are copies of others at other types: the first,
+    /// and the one after the last.
+    pub copies: (usize, usize),
+    /// Each of its facts with free types, by index: the types it is given
+    /// at, each a type for each unknown given one.
+    pub at: Vec<(usize, Vec<Vec<(MetaId, Tm)>>)>,
+    /// Each decided by running it, so at one type, by index, with its lemma.
+    pub ran: Vec<(usize, DefId)>,
 }
 
 /// A function, and the types put in for the unknowns of its postconditions.
@@ -3017,7 +3033,7 @@ impl Elab {
 }
 
 /// `a`, `a and b`, `a, b and c`.
-fn and_list(xs: &[String]) -> String {
+pub fn and_list(xs: &[String]) -> String {
     match xs {
         [] => String::new(),
         [x] => x.clone(),
@@ -4301,6 +4317,7 @@ impl Elab {
             labels: labels.clone(),
             fresh: cx.goal_vars.clone(),
             post_types: Vec::new(),
+            free: FreeFacts::default(),
         }
     }
 

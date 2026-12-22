@@ -1,0 +1,16 @@
+error[E0450]: `auto` cannot prove `measure (debug (empty_of t)) == 2`
+  --> known_by_type.ck:23:9
+   |
+23 |         auto
+   |         ^^^^ the goal here
+   = help: split into cases with `match`, or add facts with `have`
+
+error[E0450]: `auto` cannot prove `measure (debug (unfixed ())) == 2`
+  --> known_by_type.ck:28:9
+   |
+28 |         auto
+   |         ^^^^ the goal here
+   = note: counterexample: n = 0
+   = help: split into cases with `match`, or add facts with `have`
+
+known_by_type.ck: 2 errors, 0 warnings

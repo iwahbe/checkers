@@ -62,3 +62,63 @@ lemma by_two_free vs ws rs ss : vs~List Int, ws~List Int, rs~List (Result Bool I
     ensures len rs + len ss == len vs + len ws
     proof
         have two_free vs ws
+
+# Only one of its two free types is needed.
+lemma both vs ws : vs~List Int, ws~List Int
+    ensures len (list.map (\v -> Ok v) vs) == len vs and len (list.map (\w -> Err w) ws) == len ws
+    proof
+        have list.len_map (\v -> Ok v) vs
+        have list.len_map (\w -> Err w) ws
+
+lemma by_one vs ws rs : vs~List Int, ws~List Int, rs~List (Result Bool Int), rs == list.map (\v -> Ok v) vs
+    ensures len rs == len vs
+    proof
+        have both vs ws
+
+# Each fact gives the next its type.
+lemma first vs : vs~List Int
+    ensures len (list.map (\v -> Ok v) vs) == len (list.map (\v -> Some (Ok v)) vs)
+    proof
+        have list.len_map (\v -> Ok v) vs
+        have list.len_map (\v -> Some (Ok v)) vs
+
+lemma second vs : vs~List Int
+    ensures len (list.map (\v -> Some (Ok v)) vs) == len vs
+    proof
+        have list.len_map (\v -> Some (Ok v)) vs
+
+lemma chain vs rs : vs~List Int, rs~List (Result Bool Int), rs == list.map (\v -> Ok v) vs
+    ensures len rs == len vs
+    proof
+        have first vs
+        have second vs
+
+# A precondition about the free type: proved where the `have` is, for any type.
+lemma longer vs k : vs~List Int, k~Int, k >= len (list.map (\v -> Ok v) vs)
+    ensures k >= len vs
+    proof
+        have list.len_map (\v -> Ok v) vs
+
+lemma by_longer vs rs : vs~List Int, rs~List (Result Bool Int), rs == list.map (\v -> Ok v) vs
+    ensures len rs >= len vs
+    proof
+        have list.len_map (\v -> Ok v) vs
+        have longer vs (len rs)
+
+# Needed at a type only its own fact at another gives: a second `have`.
+# Fixes `b`'s type by `a`'s.
+fn tie a b -> r : a~List (Result e Int), b~List (Result (List e) Int), r~Bool
+    True
+
+lemma nest vs : vs~List Int
+    let a = list.map (\v -> Ok v) vs
+    let b = list.map (\v -> Ok v) vs
+    ensures len a == len b and tie a b
+    proof
+        have list.len_map (\v -> Ok v) vs
+
+lemma two vs rs ss : vs~List Int, rs~List (Result Bool Int), ss~List (Result (List (List (List Bool))) Int), rs == list.map (\v -> Ok v) vs, ss == list.map (\v -> Ok v) vs
+    ensures len rs == len ss
+    proof
+        have nest vs
+        have nest vs

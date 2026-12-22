@@ -87,6 +87,7 @@ rt/src/fiber.rs      a stack per behaviour, the switch, parking, `blocking` (M16
 rt/src/poll.rs       epoll (Linux) or kqueue (macOS): our ends of child pipes wait without a thread
 rt/src/blocking.rs   threads for calls that can't be polled
 src/verify/mod.rs    prover driver: in-process Z3, diagnostics, counterexamples (§7)
+src/verify/free.rs   types nothing fixes in a `have`'s fact or a postcondition (§7.2, #982): the types the goal's and facts' calls give them
 src/verify/smt.rs    obligations → SMT-LIB: sorts, datatypes, reflected functions, postconditions
 stdlib/*.ck          standard library, the package `std` (`stdlib/json.ck` is `std.json`)
 stdlib/testing.ck    what a program of tests is made of (§17): choices, generators, shrinking, its `main`
