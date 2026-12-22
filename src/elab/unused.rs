@@ -80,6 +80,44 @@ impl Elab {
         }
     }
 
+    /// `used`, and the types of the modules `own` that whoever uses one of
+    /// them gets values of (§9.7): those its interface names (§6 rule 2),
+    /// and theirs. A module can take such a value apart by its type alone
+    /// (§5.2, `x.f`), so nothing it writes need name the type.
+    fn given_with(&self, used: &[Target], own: &[String]) -> Vec<Target> {
+        let mut out: Vec<Target> = Vec::new();
+        let mut seen: HashSet<Target> = HashSet::new();
+        let mut todo: Vec<Target> = used.to_vec();
+        while let Some(t) = todo.pop() {
+            let home = match t {
+                Target::Def(d) => &self.g.defs[d.0 as usize].module,
+                Target::Ty(t) => &self.g.tys[t.0 as usize].module,
+                Target::Con(c) => &self.g.tys[self.g.cons[c.0 as usize].ty.0 as usize].module,
+                _ => continue,
+            };
+            if !own.iter().any(|m| **m == **home) || !seen.insert(t) {
+                continue;
+            }
+            out.push(t);
+            match t {
+                Target::Con(c) => todo.push(Target::Ty(self.g.cons[c.0 as usize].ty)),
+                Target::Def(d) => {
+                    // An alias: what it stands for.
+                    let info = &self.g.defs[d.0 as usize];
+                    if crate::core::is_type_former(&info.ty) {
+                        info.body.iter().for_each(|b| super::exposed::globals_of(b, &mut todo));
+                    }
+                }
+                _ => {}
+            }
+            todo.extend(self.interface_names(t).into_iter().map(|(_, _, t)| t).filter(|t| match t {
+                Target::Def(d) => crate::core::is_type_former(&self.g.defs[d.0 as usize].ty),
+                _ => true,
+            }));
+        }
+        out
+    }
+
     /// The fields an observed value of type `ty` has, its parts' included.
     fn observed_fields(&self, ty: &Val, seen: &mut HashSet<TyId>, read: &mut HashSet<(ConId, Rc<str>)>) {
         // High enough for any local the type mentions.
@@ -153,10 +191,10 @@ impl Elab {
             let values = mi.reexported_values.iter().filter(|(n, _)| mi.internal_values.contains(*n));
             types.chain(values).map(|(_, s)| *s).collect()
         };
-        // The modules with `internal` declarations or re-exports that a
-        // module of their package that isn't loaded imports (§9.7): those
-        // are roots, as exports are, since that module may use them.
-        let mut open: HashSet<String> = HashSet::new();
+        // What a module of their package that isn't loaded can use of the
+        // modules with `internal` declarations or re-exports (§9.7): those
+        // it names are roots, as exports are, with what it gets by them.
+        let mut elsewhere: HashMap<String, HashSet<String>> = HashMap::new();
         let mut by_pkg: HashMap<String, HashSet<&str>> = HashMap::new();
         for m in own {
             let internal = self.decl_table.get(m).is_some_and(|v| v.iter().any(|e| e.internal)) || !reexported_internal(m).is_empty();
@@ -165,7 +203,7 @@ impl Elab {
             }
         }
         for (pkg, targets) in &by_pkg {
-            open.extend(stdlib::imported_elsewhere(pkg, self.base_dir.as_deref(), targets, own));
+            elsewhere.extend(stdlib::used_elsewhere(pkg, self.base_dir.as_deref(), targets, own));
         }
         // Each class function or lemma stands for its class.
         let mut member_of: HashMap<DefId, TyId> = HashMap::new();
@@ -251,7 +289,7 @@ impl Elab {
         for m in own {
             for e in self.decl_table.get(m).map(|v| v.as_slice()).unwrap_or(&[]) {
                 let is_main = m == root && e.name.as_ref().is_some_and(|n| n.0 == "main") && (e.what == "function" || e.what == "constant" && e.export);
-                if !(is_main || e.export || (e.internal && open.contains(m)) || (scratch && m == root)) {
+                if !(is_main || e.export || (scratch && m == root)) {
                     continue;
                 }
                 if let Owner::Node(t) = node_of(e) {
@@ -269,30 +307,43 @@ impl Elab {
                 }
             }
         }
-        for m in own {
-            let internal = if open.contains(m) { reexported_internal(m) } else { Vec::new() };
-            for sym in reexported(m).into_iter().chain(internal) {
-                let t = match sym {
-                    Sym::Def(d) => member_of.get(&d).map_or(Target::Def(d), |t| Target::Ty(*t)),
-                    Sym::Ty(t) => Target::Ty(t),
-                    Sym::Con(c) => Target::Con(c),
-                    _ => continue,
-                };
-                mark(t, &mut live, &mut work);
-                match t {
-                    Target::Ty(tid) if !self.g.tys[tid.0 as usize].is_abstract => {
-                        for c in &self.g.tys[tid.0 as usize].ctors {
-                            built.insert(*c);
-                            for f in &self.g.cons[c.0 as usize].fields {
-                                read.insert((*c, f.0.clone()));
-                            }
+        let target = |sym: Sym| match sym {
+            Sym::Def(d) => Some(member_of.get(&d).map_or(Target::Def(d), |t| Target::Ty(*t))),
+            Sym::Ty(t) => Some(Target::Ty(t)),
+            Sym::Con(c) => Some(Target::Con(c)),
+            _ => None,
+        };
+        let mut used: Vec<Target> = Vec::new();
+        for (m, names) in &elsewhere {
+            let Some(mi) = self.modules.get(m) else { continue };
+            let named = names.iter().flat_map(|n| [(n, true), (n, false)]);
+            used.extend(named.filter(|(n, ty_ns)| mi.is_internal(n, *ty_ns)).filter_map(|(n, ty_ns)| target(mi.sym(n, ty_ns)?)));
+            // The types its instances give their classes' types: a value of
+            // one comes from the class's functions, whoever names them.
+            for e in self.decl_table.get(m).into_iter().flatten() {
+                if let (Origin::InstDict(_), Some(Sym::Def(d))) = (&e.origin, e.sym) {
+                    let mut found = Vec::new();
+                    self.g.defs[d.0 as usize].body.iter().for_each(|b| super::exposed::globals_of(b, &mut found));
+                    used.extend(found.into_iter().filter(|t| matches!(t, Target::Ty(_))));
+                }
+            }
+        }
+        let exported = own.iter().flat_map(|m| reexported(m)).filter_map(target);
+        for t in exported.chain(self.given_with(&used, own)) {
+            mark(t, &mut live, &mut work);
+            match t {
+                Target::Ty(tid) if !self.g.tys[tid.0 as usize].is_abstract => {
+                    for c in &self.g.tys[tid.0 as usize].ctors {
+                        built.insert(*c);
+                        for f in &self.g.cons[c.0 as usize].fields {
+                            read.insert((*c, f.0.clone()));
                         }
                     }
-                    Target::Con(c) => {
-                        built.insert(c);
-                    }
-                    _ => {}
                 }
+                Target::Con(c) => {
+                    built.insert(c);
+                }
+                _ => {}
             }
         }
         let mut done: HashSet<Owner> = HashSet::new();

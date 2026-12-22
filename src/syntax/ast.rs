@@ -35,12 +35,39 @@ impl QName {
 #[derive(Clone, Debug)]
 pub struct Import {
     pub path: QName,
-    pub items: Option<Vec<Ident>>,
+    /// The names it lists: exactly what it brings in (§6 rule 15).
+    pub items: Option<Vec<ImportItem>>,
+    /// `as`'s, for the qualifier an import without a list brings.
     pub alias: Option<Ident>,
     pub span: Span,
     /// `export import` or `internal import` (§6 rule 12): the module
     /// passes the names on, and the keyword's span.
     pub reexport: Option<(Reexport, Span)>,
+}
+
+impl Import {
+    /// The qualifier it brings: `as`'s, else the module's last part; none
+    /// with a list (§6 rule 15). (`import m (x) as q`, an error, brings
+    /// both, so that uses of either aren't errors too.)
+    pub fn qualifier(&self) -> Option<&Ident> {
+        self.alias.as_ref().or(self.path.parts.last().filter(|_| self.items.is_none()))
+    }
+}
+
+/// A name in an import's list: `x`, or `x as y` (§6 rule 15).
+#[derive(Clone, Debug)]
+pub struct ImportItem {
+    /// The name in the module imported.
+    pub name: Ident,
+    /// The name given it here, if another.
+    pub alias: Option<Ident>,
+}
+
+impl ImportItem {
+    /// The name it brings in.
+    pub fn local(&self) -> &Ident {
+        self.alias.as_ref().unwrap_or(&self.name)
+    }
 }
 
 /// Who a re-export passes its names on to (§6 rule 12).
@@ -447,6 +474,7 @@ mod kept {
     persist_struct!(Module { name, imports, decls, templates });
     persist_struct!(QName { parts, span });
     persist_struct!(Import { path, items, alias, span, reexport });
+    persist_struct!(ImportItem { name, alias });
     persist_enum!(Reexport { Export, Internal });
     persist_enum!(Export { No, Yes, Abstract, Transparent });
     persist_struct!(Decl { export, internal, kind, span });

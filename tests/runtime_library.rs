@@ -9,7 +9,7 @@ use std::process::{Command, Output};
 
 const PROGRAM: &str = "module main
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 

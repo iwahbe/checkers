@@ -3,9 +3,9 @@
 # use instead.
 module std.prelude
 
-# The built-in types.
-export import std.core (Type, Int, Nat, U8, U16, U32, U64, I8, I32, I64, Char, Bool, Unit, Pair, Option, Result, Size)
-export import std.collection.list (List)
+# The built-in types, and their constructors.
+export import std.core (Type, Int, Nat, U8, U16, U32, U64, I8, I32, I64, Char, Bool, True, False, Unit, Pair, Option, Some, None, Result, Ok, Err, Size)
+export import std.collection.list (List, Nil, Cons)
 export import std.collection.array (Bytes, Array)
 export import std.string (String)
 # Functions on them.

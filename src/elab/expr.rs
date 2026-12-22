@@ -636,7 +636,9 @@ impl Elab {
                 }
                 None => {
                     let mut d = Diagnostic::error("E0204", text!("unknown name `{}`", verbatim(n)), e.span).with_label(text!("not found"));
-                    if let Some(m) = self.private_in_imports(n) {
+                    if let Some(h) = self.listed_help(n) {
+                        d = d.with_help(h);
+                    } else if let Some(m) = self.private_in_imports(n) {
                         d = self.private_help(d, &self.cur, &m, n);
                     }
                     self.err(d);
@@ -1027,7 +1029,9 @@ impl Elab {
                     // A value is wanted: a declaration of that name before
                     // a module.
                     let mut d = Diagnostic::error("E0204", text!("unknown name `{}`", verbatim(n)), span).with_label(text!("not found"));
-                    if let Some(m) = self.private_in_imports(n) {
+                    if let Some(h) = self.listed_help(n) {
+                        d = d.with_help(h);
+                    } else if let Some(m) = self.private_in_imports(n) {
                         d = self.private_help(d, &self.cur, &m, n);
                     } else if let Some(h) = self.std_export_help(n).or_else(|| self.std_module_help(n)) {
                         d = d.with_help(h);
@@ -3792,6 +3796,18 @@ impl Elab {
                 }
             };
         }
+        // `Shape.Circle`: a constructor through its type; `m.Shape.Circle`
+        // through its module's qualifier (§6 rule 15).
+        if name.name.starts_with(|c: char| c.is_uppercase()) {
+            match self.type_named(x, Some(cx)) {
+                Some(Sym::Ty(t)) => return self.constructor_of(cx, x, t, name, span),
+                Some(Sym::Def(d)) if crate::core::is_type_former(&self.g.defs[d.0 as usize].ty) => {
+                    self.alias_constructor(d, name);
+                    return (Tm::Error, Val::Error);
+                }
+                _ => {}
+            }
+        }
         if let ExprKind::Var(q) = &x.kind {
             if cx.lookup(q).is_none() {
                 if let Some(m) = self.qualifier(q) {
@@ -3816,6 +3832,8 @@ impl Elab {
                                 // In scope without the module's name: the
                                 // prelude's, or imported.
                                 d = d.with_help(text!("`{}` is in scope here without a module's name", self.named_sym(s)));
+                            } else if let Some(h) = self.inside_help(&self.cur, &m, &name.name, Some(q)) {
+                                d = d.with_help(h);
                             }
                             self.err(d);
                             (Tm::Error, Val::Error)
@@ -3827,7 +3845,7 @@ impl Elab {
                 }
                 // A qualifier: a module of that name before a declaration.
                 if self.resolve(q, false).is_none() {
-                    if let Some(h) = self.std_module_help(q) {
+                    if let Some(h) = self.list_qualifier_help(q, Some(&name.name)).or_else(|| self.std_module_help(q)) {
                         self.err(Diagnostic::error("E0204", text!("unknown name `{}`", verbatim(q)), x.span).with_label(text!("not found")).with_help(h));
                         return (Tm::Error, Val::Error);
                     }
@@ -3928,12 +3946,69 @@ impl Elab {
                                 local_named(q),
                                 module_named(&m)
                         ));
+                    } else if cx.lookup(q).is_none() {
+                        // Or a name from a module that is only imported with
+                        // a list.
+                        if let Some(h) = self.list_qualifier_help(q, Some(&name.name)) {
+                            d = d.with_help(h);
+                        }
                     }
                 }
                 self.err(d);
                 (Tm::Error, Val::Error)
             }
         }
+    }
+
+    /// `name`, a constructor of the type `tid`, which `x` names: `x.name`,
+    /// at `span` (§6 rule 15).
+    fn constructor_of(&mut self, cx: &mut Cx, x: &Expr, tid: TyId, name: &Ident, span: Span) -> (Tm, Val) {
+        self.index_class(x, tid);
+        if self.sealed_from(tid).is_some() {
+            self.err(self.sealed_error(tid, "constructors", name.span));
+            return (Tm::Error, Val::Error);
+        }
+        let Some(c) = self.constructor(tid, &name.name) else {
+            let ty = self.named_ty(tid);
+            let mut d = Diagnostic::error("E0206", text!("type `{ty}` has no constructor `{}`", local_named(&name.name)), name.span);
+            let its: Vec<Text> =
+                self.g.tys[tid.0 as usize].ctors.iter().map(|c| text!("`{}`", local_named(&self.g.cons[c.0 as usize].name))).collect();
+            match its.as_slice() {
+                [] => {}
+                [one] => d = d.with_help(text!("its constructor is {one}")),
+                _ => d = d.with_help(text!("its constructors are {}", its.joined(", "))),
+            }
+            self.err(d);
+            return (Tm::Error, Val::Error);
+        };
+        self.index_sym(name.span, Sym::Con(c));
+        self.name_span = span;
+        let (t, ty) = self.sym_term(cx, Sym::Con(c), span);
+        let (t, ty) = self.insert(cx, t, ty);
+        if self.in_app_head || cx.type_pos {
+            return (t, ty);
+        }
+        // A constructor with invariants, as a value (§7.1).
+        let ty = self.refined_fn_type(cx, &t, ty);
+        (t, ty)
+    }
+
+    /// E0206: `name` through the alias `d`, which has no constructors of
+    /// its own: the type it stands for does (§6 rule 15).
+    fn alias_constructor(&mut self, d: DefId, name: &Ident) {
+        let as_written = local_named(&name.name);
+        let mut e = Diagnostic::error("E0206", text!("`{}` is an alias, which has no constructors", self.named_def(d)), name.span);
+        // The type it stands for, at any arguments.
+        let mut t = self.g.defs[d.0 as usize].body.clone();
+        while let Some(Tm::Lam(_, _, _, b)) = t {
+            t = Some((*b).clone());
+        }
+        if let Some(Tm::TyCon(t) | Tm::TyConApp(t, _)) = t {
+            if self.constructor(t, &name.name).is_some() && self.sealed_from(t).is_none() {
+                e = e.with_help(text!("`{as_written}` is a constructor of `{0}`, the type it stands for: write `{0}.{as_written}`", self.named_ty(t)));
+            }
+        }
+        self.err(e);
     }
 
     // ── blocks and statements ───────────────────────────────────────────────

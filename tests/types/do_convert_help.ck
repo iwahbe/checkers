@@ -2,6 +2,7 @@
 # it to the block's monad, where its module or the line's has one.
 module do_convert_help
 
+import std.io
 import std.io (Io, IoResult)
 import std.terminal (Term)
 import std.terminal

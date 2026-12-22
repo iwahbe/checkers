@@ -2,7 +2,7 @@
 
 use super::ast::*;
 use super::token::{Assoc, Kw, Op, TemplatePart, Tok, Token};
-use crate::core::{verbatim, wording, Text};
+use crate::core::{module_named, verbatim, wording, Joined, Text};
 use crate::diag::Diagnostic;
 use crate::source::Span;
 
@@ -418,7 +418,7 @@ impl Parser {
             if !self.at(&Tok::RParen) {
                 loop {
                     self.mark(PlaceKind::ImportItem(path.parts.iter().map(|p| p.name.clone()).collect()));
-                    v.push(self.ident("an imported name")?);
+                    v.push(self.import_item()?);
                     if !self.eat(&Tok::Comma) {
                         break;
                     }
@@ -428,9 +428,43 @@ impl Parser {
             items = Some(v);
         }
         let alias = if self.eat_kw(Kw::As) { Some(self.ident("an alias")?) } else { None };
+        // A list brings no qualifier, so there is none to rename (§6 rule 15).
+        if let (Some(list), Some(a)) = (&items, &alias) {
+            let kw = reexport.map_or_else(Text::new, |(r, _)| text!("{} ", if r == Reexport::Export { Kw::Export } else { Kw::Internal }));
+            let names: Vec<Text> = list
+                .iter()
+                .map(|i| match &i.alias {
+                    Some(a) => text!("{} as {}", verbatim(&i.name.name), verbatim(&a.name)),
+                    None => verbatim(&i.name.name),
+                })
+                .collect();
+            let (module, name) = (module_named(&path.dotted()), module_named(&a.name));
+            let list = text!("{kw}import {module} ({})", names.joined(", "));
+            let d = Diagnostic::error("E0132", text!("an import with a list brings no qualifier, so `as {name}` has nothing to rename"), a.span)
+                .with_label(text!("the module's name isn't brought in by this import"))
+                .with_help(text!("write two imports: `{list}` for the names, and `import {module} as {name}` for the qualifier"));
+            self.diags.push(d);
+        }
         let span = start.to(self.prev_span());
         self.end_line()?;
         Ok(Import { path, items, alias, span, reexport })
+    }
+
+    /// A name in an import's list, `x` or `x as y`: `y` spelled as `x` is,
+    /// capitalised or not, since the two kinds of name mean different things
+    /// where they are used (§9.1).
+    fn import_item(&mut self) -> PResult<ImportItem> {
+        let name = self.ident("an imported name")?;
+        let alias = if self.eat_kw(Kw::As) { Some(self.ident("a name after `as`")?) } else { None };
+        let upper = |i: &Ident| i.name.starts_with(|c: char| c.is_ascii_uppercase());
+        if let Some(a) = alias.as_ref().filter(|a| upper(a) != upper(&name)) {
+            let (is, should) = if upper(&name) { (text!("is"), text!("with a capital letter")) } else { (text!("isn't"), text!("with a lower-case letter")) };
+            self.diags.push(
+                Diagnostic::error("E0133", text!("`{}` can't be another name for `{}`, which {is} capitalised", verbatim(&a.name), verbatim(&name.name)), a.span)
+                    .with_help(text!("start the new name {should}")),
+            );
+        }
+        Ok(ImportItem { name, alias })
     }
 
     fn decl(&mut self) -> PResult<Decl> {
@@ -2006,7 +2040,31 @@ impl Parser {
         self.starts_simple()
     }
 
+    /// A constructor written in a pattern through its type or module
+    /// (`Shape.Circle r`): an error, since a pattern names it alone and the
+    /// type it matches finds it (§5.2), and then read as if it did.
+    fn through_type(&mut self) {
+        let start = self.span();
+        let mut k = 0;
+        while matches!(self.peek_at(k), Tok::UName(_) | Tok::LName(_)) && matches!(self.peek_at(k + 1), Tok::Op(Op::Dot)) {
+            k += 2;
+        }
+        let Tok::UName(n) = self.peek_at(k).clone() else { return };
+        if k == 0 {
+            return;
+        }
+        for _ in 0..k {
+            self.bump();
+        }
+        let span = start.to(self.span());
+        self.diags.push(
+            Diagnostic::error("E0100", text!("a pattern names a constructor alone, without its type or module"), span)
+                .with_help(text!("write `{}`: it is found by the type of the value matched, imported or not", verbatim(&n))),
+        );
+    }
+
     fn cpat(&mut self) -> PResult<Pattern> {
+        self.through_type();
         let head = if let Tok::UName(n) = self.peek().clone() {
             let span = self.bump().span;
             if self.at(&Tok::LBrace) {
@@ -2045,6 +2103,7 @@ impl Parser {
     }
 
     fn apat(&mut self) -> PResult<Pattern> {
+        self.through_type();
         let start = self.span();
         self.mark(PlaceKind::Pattern);
         let kind = match self.peek().clone() {

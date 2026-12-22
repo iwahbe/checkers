@@ -682,6 +682,8 @@ persist_struct!(ModuleInfo {
     reexported_values,
     reexported_at,
     imported_at,
+    listed,
+    alias_at,
     import_types,
     import_values,
     qualifiers,
@@ -689,6 +691,8 @@ persist_struct!(ModuleInfo {
     instances,
     broken
 });
+persist_struct!(Listed { module, path, names });
+persist_struct!(ListedName { name, at, local });
 persist_struct!(FnMeta { name, span, partial, decreasing, is_fn, member, params, n_implicit, inner, builtin, result });
 persist_struct!(ClosedLemma { module, span, def, pres, tm, sides });
 persist_struct!(CallRec { caller, callee, args, same, span, conds, through });

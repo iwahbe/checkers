@@ -9,6 +9,7 @@ module std.actor
 import std.core (Unit)
 import std.monad (bind, pure)
 import std.io (Io)
+import std.cown
 import std.cown (Cown, Sched)
 
 # An actor whose state has type `s`: a cown holding it.

@@ -48,7 +48,7 @@ pub struct Sample {
     pub starts: Vec<usize>,
     pub info: String,
     /// The lines it was given, which aren't the file's: a `module` line, and
-    /// the import of the documented module (#650).
+    /// the imports of the documented module (#650).
     pub given: Vec<usize>,
 }
 
@@ -326,8 +326,8 @@ pub struct Own {
 }
 
 impl Own {
-    /// From the module's syntax: the names it exports (a type's
-    /// constructors come with it, #530).
+    /// From the module's syntax: the names it exports, a type's
+    /// constructors after it.
     pub fn of(module: &Module) -> Option<Own> {
         use crate::syntax::ast::Export;
         let name = module.name.as_ref()?.dotted();
@@ -347,19 +347,27 @@ impl Own {
                 | DeclKind::Class { name, .. } => name.name.clone(),
                 _ => continue,
             };
-            if !names.contains(&n) {
-                names.push(n);
+            let ctors = match &d.kind {
+                DeclKind::Enum { ctors, .. } if d.export != Export::Abstract => ctors.as_slice(),
+                _ => &[],
+            };
+            for n in std::iter::once(n).chain(ctors.iter().map(|c| c.name.name.clone())) {
+                if !names.contains(&n) {
+                    names.push(n);
+                }
             }
         }
         Some(Own { module: name, names })
     }
 
-    fn import(&self) -> String {
-        if self.names.is_empty() {
-            format!("import {}", self.module)
-        } else {
-            format!("import {} ({})", self.module, self.names.join(", "))
+    /// The lines that import it: for its qualifier, and for its names (§6
+    /// rule 15).
+    fn imports(&self) -> Vec<String> {
+        let mut out = vec![format!("import {}", self.module)];
+        if !self.names.is_empty() {
+            out.push(format!("import {} ({})", self.module, self.names.join(", ")));
         }
+        out
     }
 }
 
@@ -400,8 +408,10 @@ pub fn sample(b: &Block, k: usize, own: Option<&Own>) -> Sample {
         if !imports_it {
             // Just after the `module` line.
             let at = lines.iter().position(|(t, _)| t.trim().starts_with("module ")).map_or(0, |i| i + 1);
-            lines.insert(at, (o.import(), b.fence));
-            given.push(at);
+            for (k, line) in o.imports().into_iter().enumerate() {
+                lines.insert(at + k, (line, b.fence));
+                given.push(at + k);
+            }
         }
     }
     let text = lines.iter().map(|(t, _)| format!("{t}\n")).collect::<String>();

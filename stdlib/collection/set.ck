@@ -11,7 +11,7 @@
 # treaps*, 1998).
 module std.collection.set
 
-import std.core (Bool, Eq, Option, Ord, Unit, not, refl, size, total)
+import std.core (Bool, Eq, Option, Some, None, Ord, Unit, not, refl, size, total)
 import std.seq (Seq, contains)
 import std.collection.list (List)
 import std.string (String)

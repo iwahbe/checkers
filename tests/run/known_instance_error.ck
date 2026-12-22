@@ -4,7 +4,7 @@ module known_instance_error
 # instance (§14) names that function. The subtraction rests on an
 # `admit`, so it is checked (§13.3).
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

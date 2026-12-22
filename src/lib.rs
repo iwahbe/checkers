@@ -408,11 +408,18 @@ fn emit_names(e: &elab::Elab, user: &str, main: &std::path::Path, out: &mut dyn 
             },
             None => "null".into(),
         };
+        // The name `as` gives it, where it is written by that one.
+        let alias = e.alias_of(u);
+        let alias_at = match &alias {
+            Some((m, span)) => pos(m, *span).map(|p| format!(r#","alias":{{"path":{},{p}}}"#, json::string(&path_of(m).to_string_lossy()))).unwrap_or_default(),
+            None => String::new(),
+        };
+        let own = |m: &str| m == user || e.index_all.as_ref().is_some_and(|a| a.contains(m));
         out(format!(
-            r#"{{"kind":"name","path":{},{at},"class":"{}","def":{def},"type_def":{type_def},"renamable":{},"hover":{},"doc":{}}}"#,
+            r#"{{"kind":"name","path":{},{at},"class":"{}","def":{def}{alias_at},"type_def":{type_def},"renamable":{},"hover":{},"doc":{}}}"#,
             json::string(&path_of(&u.module).to_string_lossy()),
             e.class_of(&u.what),
-            e.renamable(&u.what, &|m: &str| m == user || e.index_all.as_ref().is_some_and(|a| a.contains(m))),
+            alias.as_ref().map_or_else(|| e.renamable(&u.what, &own), |a| e.alias_renamable(a, &own)),
             json::string(&e.hover_of(&u.what)),
             doc.map(|d| json::string(&d)).unwrap_or_else(|| "null".into()),
         ));

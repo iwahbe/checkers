@@ -1,6 +1,7 @@
 module template_errors
 
 import std.collection.list
+import std.string
 import std.string (Template, Hole, debug)
 
 record Page

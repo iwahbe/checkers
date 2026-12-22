@@ -3,7 +3,7 @@ module class_default
 # A class's function with a body is a default: an instance that leaves
 # the function out takes it, and one that writes it overrides it.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

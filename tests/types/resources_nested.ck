@@ -5,7 +5,9 @@
 # is still used as often as the parameter allows.
 module resources_nested
 
+import std.files
 import std.files (File)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 import std.io (Io)

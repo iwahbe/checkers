@@ -1584,21 +1584,26 @@ impl Elab {
     /// `m`, as `m.T` names a type. In an expression (`cx`), a local named
     /// `m` hides the qualifier.
     pub fn class_named(&self, e: &Expr, cx: Option<&Cx>) -> Option<TyId> {
-        let sym = match &e.kind {
+        match self.type_named(e, cx) {
+            Some(Sym::Ty(t)) if self.class_defs.contains_key(&t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// What `e`, `T` or `m.T`, names where a type is wanted, as
+    /// `class_named` names a class.
+    pub fn type_named(&self, e: &Expr, cx: Option<&Cx>) -> Option<Sym> {
+        match &e.kind {
             ExprKind::Con(n) => self.resolve(n, true),
             ExprKind::Field(q, n) => match &q.kind {
                 ExprKind::Var(q) if cx.is_none_or(|cx| cx.lookup(q).is_none()) => self.resolve_qualified(&self.qualifier(q)?, &n.name, true),
                 _ => None,
             },
             _ => None,
-        };
-        match sym {
-            Some(Sym::Ty(t)) if self.class_defs.contains_key(&t) => Some(t),
-            _ => None,
         }
     }
 
-    /// Index a use of the class `tid` written as `e` (`C` or `m.C`).
+    /// Index a use of the class or type `tid` written as `e` (`C` or `m.C`).
     pub fn index_class(&mut self, e: &Expr, tid: TyId) {
         match &e.kind {
             ExprKind::Field(x, n) => {
@@ -2888,7 +2893,9 @@ impl Elab {
                     // An unknown type: nothing of the instance can be checked.
                     None if !self.local_names.contains_key(n) => {
                         let mut e = Diagnostic::error("E0204", text!("unknown name `{}`", verbatim(n)), h.span).with_label(text!("not found"));
-                        if let Some(m) = self.private_in_imports(n) {
+                        if let Some(h) = self.listed_help(n) {
+                            e = e.with_help(h);
+                        } else if let Some(m) = self.private_in_imports(n) {
                             e = self.private_help(e, &self.cur, &m, n);
                         }
                         self.err(e);
@@ -3008,7 +3015,7 @@ impl Elab {
                 match self.qualifier(q) {
                     None => {
                         let mut d = Diagnostic::error("E0204", text!("unknown name `{}`", verbatim(q)), x.span).with_label(text!("not found"));
-                        if let Some(h) = self.std_module_help(q) {
+                        if let Some(h) = self.list_qualifier_help(q, Some(&n.name)).or_else(|| self.std_module_help(q)) {
                             d = d.with_help(h);
                         }
                         self.err(d);

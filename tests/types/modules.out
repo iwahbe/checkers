@@ -5,28 +5,28 @@ error[E0220]: unknown module `nothing_here`
   |        ^^^^^^^^^^^^ no file `nothing_here.ck` beside this program
 
 error[E0221]: module `std.collection.list` has no export named `no_such_thing`
- --> modules.ck:4:29
+ --> modules.ck:5:29
   |
-4 | import std.collection.list (no_such_thing)
+5 | import std.collection.list (no_such_thing)
   |                             ^^^^^^^^^^^^^
 
 error[E0204]: unknown name `string`
- --> modules.ck:7:5
+ --> modules.ck:8:5
   |
-7 |     string.from_chars []
+8 |     string.from_chars []
   |     ^^^^^^ not found
   = help: `string` is a standard library module; add `import std.string`
 
 error[E0206]: module `std.collection.list` has no export named `nope`
-  --> modules.ck:10:10
+  --> modules.ck:11:10
    |
-10 |     list.nope
+11 |     list.nope
    |          ^^^^
 
 error[E0356]: `__builtin` bodies are only allowed in the standard library
-  --> modules.ck:13:5
+  --> modules.ck:14:5
    |
-13 |     __builtin
+14 |     __builtin
    |     ^^^^^^^^^
 
 modules.ck: 5 errors, 0 warnings

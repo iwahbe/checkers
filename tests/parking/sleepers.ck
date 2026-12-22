@@ -3,8 +3,9 @@
 # after they start, not four seconds, as they would one after another.
 module sleepers
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.future
 import std.time (now, since, sleep, secs)

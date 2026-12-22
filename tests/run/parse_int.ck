@@ -4,8 +4,9 @@ module parse_int
 # and how many tokens are left after each; and numbers written with
 # `display` read back.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.collection.list
 import std.parse (Parsable)

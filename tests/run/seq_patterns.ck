@@ -3,7 +3,7 @@ module seq_patterns
 # One function over lists, arrays, bytes and strings, through their `Seq`
 # instances; long arrays and strings are taken apart in linear time.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.collection.array

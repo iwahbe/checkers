@@ -3,7 +3,7 @@
 # reported.
 module unused
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import unused_parts (used_part)
 import std.io (Io)
 

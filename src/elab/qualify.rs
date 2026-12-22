@@ -1,8 +1,10 @@
 //! Names in messages: two different declarations of the same name in one
 //! diagnostic (`T` from two modules) are each shown as the module the
-//! diagnostic is in refers to it: unqualified if that name is it there,
-//! else through the qualifier of an import of its module (`b.T`), else by
-//! its module's full name. Other names are shown as declared, except
+//! diagnostic is in refers to it: unqualified if that name is it there
+//! (or by the name an import list gives it), a constructor through its
+//! type (`Shape.Circle`), else through the qualifier of an import of its
+//! module (`b.T`), else by its module's full name. Other names are shown
+//! as declared, if the module refers to them so, except
 //! another package's private declarations, which are never named (§6
 //! rule 9).
 //!
@@ -57,17 +59,31 @@ impl Elab {
             let (all, exported) = if matches!(sym, Sym::Ty(_)) { (&mi.types, &mi.exported_types) } else { (&mi.values, &mi.exported_values) };
             all.get(&**name) == Some(&sym) && !exported.contains(&**name)
         }) && self.reexported_to(module, sym, name).is_none()
+            // A constructor is reached through its type too (§6 rule 15).
+            && !self.type_of_con(m).is_some_and(|(t, tname, open)| open && self.reexported_to(module, Sym::Ty(t), &tname).is_some())
+    }
+
+    /// The type of the constructor `m`, its name, and whether it isn't
+    /// abstract.
+    fn type_of_con(&self, m: Marked) -> Option<(TyId, String, bool)> {
+        let Marked::Con(c) = m else { return None };
+        let t = self.g.cons[c.0 as usize].ty;
+        let ti = &self.g.tys[t.0 as usize];
+        Some((t, ti.name.to_string(), !ti.is_abstract))
     }
 
     /// The first module, in the order they were loaded, that re-exports
-    /// `sym` (declared as `name`) to `module` (§6 rule 12).
-    pub fn reexported_to(&self, module: &str, sym: Sym, name: &str) -> Option<&str> {
-        let ty_ns = matches!(sym, Sym::Ty(_));
-        self.reexporters
-            .get(&sym)?
-            .iter()
-            .find(|r| self.modules.get(*r).is_some_and(|mi| mi.sym(name, ty_ns) == Some(sym)) && self.sees(module, r, name, ty_ns))
-            .map(|r| r.as_str())
+    /// `sym` (declared as `name`) to `module`, and the name it gives it
+    /// (§6 rule 12).
+    pub fn reexported_to(&self, module: &str, sym: Sym, name: &str) -> Option<(&str, &str)> {
+        self.reexporters.get(&sym)?.iter().find_map(|r| Some((r.as_str(), self.reexported_as(module, r, sym, name)?)))
+    }
+
+    /// The name module `r` re-exports `sym` (declared as `name`) to
+    /// `module` by, if it does.
+    fn reexported_as(&self, module: &str, r: &str, sym: Sym, name: &str) -> Option<&str> {
+        let mi = self.modules.get(r)?;
+        mi.reexports_sym(sym, name).into_iter().find(|(n, ty_ns)| self.sees(module, r, n, *ty_ns)).map(|(n, _)| n.as_str())
     }
 
     /// Record, for native code, the functions a runtime error in a program
@@ -152,8 +168,9 @@ impl Elab {
         self.class_methods.contains(&d) || self.class_lemmas.contains(&d) || self.inst_fns.contains(&d) || self.inst_member_of.contains_key(&d) || self.dict_defs.contains(&d)
     }
 
-    /// How `module` refers to `m`, named `name`: unqualified, or with a
-    /// qualifier, and whether that is unqualified.
+    /// How `module` refers to `m`, named `name` (§6 rule 8): unqualified,
+    /// by the name an import list gives it if not its own, a constructor
+    /// through its type, or with a qualifier; and whether that is one name.
     pub(super) fn referred_as(&self, module: &str, m: Marked, name: &str) -> (String, bool) {
         let home = self.home_of(m).to_string();
         let Some(mut mi) = self.modules.get(module) else { return (format!("{home}.{name}"), false) };
@@ -174,23 +191,42 @@ impl Elab {
         if home == module {
             return (name.to_string(), true);
         }
+        // The name an import list gives it (`x as y`).
+        let given = mi.alias_at.keys().filter(|(n, ty_ns)| in_scope(mi, n, *ty_ns) == Some(sym)).map(|(n, _)| n);
+        if let Some(n) = given.min_by_key(|n| (n.len(), *n)) {
+            return (n.clone(), true);
+        }
+        // A constructor through its type (§6 rule 15).
+        let ty = self.type_of_con(m).filter(|x| x.2).map(|(t, tname, _)| (t, self.referred_as(module, Marked::Ty(t), &tname)));
+        if let Some((_, (t, true))) = &ty {
+            return (format!("{t}.{name}"), false);
+        }
         // The shortest qualifier for its module, or a module re-exporting
         // it there (§6 rule 12), then the first.
-        let ty_ns = matches!(sym, Sym::Ty(_));
-        let through = |to: &str| {
-            to == home || self.modules.get(to).is_some_and(|r| r.reexports(name, ty_ns) && r.sym(name, ty_ns) == Some(sym) && self.sees(module, to, name, ty_ns))
-        };
-        let q = mi.qualifiers.iter().filter(|(_, to)| through(to)).map(|(q, _)| q).min_by_key(|q| (q.len(), (*q).clone()));
-        match q {
-            Some(q) => (format!("{q}.{name}"), false),
-            // By its module's full name, or, where its module doesn't show
-            // it to `module`, by one re-exporting it there.
-            None if !self.sees(module, &home, name, ty_ns) && home != module => match self.reexported_to(module, sym, name) {
-                Some(r) => (format!("{r}.{name}"), false),
-                None => (format!("{home}.{name}"), false),
-            },
-            None => (format!("{home}.{name}"), false),
+        let through = |to: &str| if to == home { Some(name) } else { self.reexported_as(module, to, sym, name) };
+        let q = mi.qualifiers.iter().filter_map(|(q, to)| Some((q, through(to)?))).min_by_key(|(q, _)| (q.len(), *q));
+        if let Some((q, n)) = q {
+            return (format!("{q}.{n}"), false);
         }
+        // Its type through one.
+        if let Some((t, (r, _))) = &ty {
+            if mi.qualifiers.values().any(|to| *to == home || self.reexported_as(module, to, Sym::Ty(*t), "").is_some()) {
+                return (format!("{r}.{name}"), false);
+            }
+        }
+        // By its module's full name, or, where its module doesn't show it
+        // to `module`, by one re-exporting it, or its type, there.
+        if !self.sees(module, &home, name, true) && !self.sees(module, &home, name, false) {
+            if let Some((r, n)) = self.reexported_to(module, sym, name) {
+                return (format!("{r}.{n}"), false);
+            }
+            if let Some((t, (r, _))) = &ty {
+                if self.reexported_to(module, Sym::Ty(*t), "").is_some() {
+                    return (format!("{r}.{name}"), false);
+                }
+            }
+        }
+        (format!("{home}.{name}"), false)
     }
 
     /// How each marked global in `texts` is shown in `module`: the name
@@ -252,15 +288,15 @@ impl Elab {
                     // A class's type (`Seq.Elem`): through its class.
                     if let Some((class, member)) = self.class_type_of(*m) {
                         let cname = self.g.tys[class.0 as usize].name.to_string();
-                        let (r, plain) = self.referred_as(module, Marked::Ty(class), &cname);
-                        if !plain {
+                        let (r, _) = self.referred_as(module, Marked::Ty(class), &cname);
+                        if r != cname {
                             shown.insert(*m, format!("{r}.{member}"));
                         }
                         continue;
                     }
                     if *self.marked_name(*m) == **name && !self.is_member(*m) {
-                        let (r, plain) = self.referred_as(module, *m, name);
-                        if !plain {
+                        let (r, _) = self.referred_as(module, *m, name);
+                        if r != *name {
                             shown.insert(*m, r);
                         }
                     }

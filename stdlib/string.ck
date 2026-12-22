@@ -1,7 +1,7 @@
 # string.ck — UTF-8 strings.
 module std.string
 
-import std.core (Bool, Char, Int, Nat, Option, Ord, Result, not, size, the)
+import std.core (Bool, True, False, Char, Int, Nat, Option, Some, None, Ord, Result, Ok, Err, not, size, the)
 import std.seq (Seq, at_least, len, take, uncons)
 import std.collection.array (Bytes, array_slice)
 import std.collection.array

@@ -16,7 +16,11 @@ pub fn module(m: &Module) -> String {
         };
         out += &format!("({kw} {}", i.path.dotted());
         if let Some(items) = &i.items {
-            out += &format!(" ({})", names(items));
+            let shown = |i: &ImportItem| match &i.alias {
+                Some(a) => format!("({} as {})", i.name.name, a.name),
+                None => i.name.name.clone(),
+            };
+            out += &format!(" ({})", items.iter().map(shown).collect::<Vec<_>>().join(" "));
         }
         if let Some(a) = &i.alias {
             out += &format!(" as {}", a.name);

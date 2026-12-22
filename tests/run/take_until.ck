@@ -3,7 +3,7 @@ module take_until
 # `take_until p xs` is the elements of `xs` before the first that satisfies
 # `p`: all of them if none does.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

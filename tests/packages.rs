@@ -100,7 +100,7 @@ const COUNT_1_1: &str = "module count\n\nexport fn double n -> m : n~Nat, m~Nat,
 
 const SHARED: &str = "module text.greet\n\nimport util.count\nimport std.string (format)\n\nexport fn greeting name n -> s : name~String, n~Nat, s~String\n    format\"hello, {name} {count.double n}\"\n\nexport fn at_least n -> m : n~Nat, m~Nat, m >= n\n    n + 1\n";
 
-const MAIN: &str = "module main\n\nimport std.system (System, ExitCode)\nimport std.io (Io)\nimport std.terminal\nimport shared.text.greet\n\nexport fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode\n    let System { term } = sys\n    do\n        terminal.print_line (greet.greeting \"you\" 2) term\n        pure Success\n";
+const MAIN: &str = "module main\n\nimport std.system (System, ExitCode, Success)\nimport std.io (Io)\nimport std.terminal\nimport shared.text.greet\n\nexport fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode\n    let System { term } = sys\n    do\n        terminal.print_line (greet.greeting \"you\" 2) term\n        pure Success\n";
 
 fn manifest(name: &str, deps: &[String]) -> String {
     format!(
@@ -487,7 +487,7 @@ fn a_runtime_error_names_the_function_the_program_called() {
     // the first also calls `first` on an array where it holds.
     let program = |elems: &str, call: &str| {
         format!(
-            "module p\n\nimport std.system (System, ExitCode)\nimport std.io (Io)\nimport std.terminal\nimport std.string (debug)\nimport std.collection.array\nimport lib.pick\n\n\
+            "module p\n\nimport std.system (System, ExitCode, Success)\nimport std.io (Io)\nimport std.terminal\nimport std.string (debug)\nimport std.collection.array\nimport lib.pick\n\n\
              lemma assumed xs : xs~Array Int\n    ensures len xs > 5\n    proof\n        admit\n\n\
              export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode\n    let xs = array.from {elems}\n    have assumed xs\n    do\n        terminal.print_line (debug ({call})) sys.term\n        pure Success\n"
         )

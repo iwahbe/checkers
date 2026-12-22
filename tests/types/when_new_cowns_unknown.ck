@@ -4,6 +4,7 @@ module when_new_cowns_unknown
 # it holds is known only later, or never.
 
 import std.io (Io)
+import std.cown
 import std.cown (Cown, Sched)
 
 fn exchange x y sched -> r : x~Cown (List Nat), y~Cown (List Nat), x != y, sched~Sched, r~Io Unit
