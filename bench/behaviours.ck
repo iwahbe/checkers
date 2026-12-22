@@ -4,10 +4,12 @@ module behaviours
 # two numbers. Run with `--threads 1` and `--threads 2`; compare before and
 # after a scheduler change.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.cown (Sched)
+import std.future
 import std.future (Future)
+import std.terminal
 import std.terminal (Term)
 import std.string (format)
 

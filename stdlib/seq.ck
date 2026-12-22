@@ -4,7 +4,7 @@
 # `std.collection.list`), so this module needs none of them.
 module std.seq
 
-import std.core (Bool, Eq, Nat, Option, Size, not, size)
+import std.core (Bool, True, False, Eq, Nat, Option, Some, None, Size, not, size)
 
 # ── Sequences ────────────────────────────────────────────────────────────────
 # On a type with a `Seq` instance other than `List`, `[]` in a `match` means
