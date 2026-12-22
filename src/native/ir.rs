@@ -538,44 +538,43 @@ impl<'g> Compiler<'g> {
     /// in turn, and so on: each field read from the one flat object,
     /// `(a, b, c)` taking `s` apart into `a`, `b` and `c`, not into `a` and
     /// a tuple of `b` and `c`. A last field taken apart so is taken out of
-    /// `s` only where something else uses it. `go` compiles the innermost
-    /// body.
+    /// `s` only where something else uses it. A product without fields
+    /// (`()`) has no last field, so it ends the chain: variable 0 under it
+    /// is one bound before it. `go` compiles the innermost body.
     fn flat_case(&self, s: &Tm, n: usize, body: &Tm, go: &dyn Fn(&Self, &Tm) -> Ir) -> Ir {
-        // Each level's number of fields, and whether its last is used
-        // besides being matched by the next.
-        let mut levels: Vec<(usize, bool)> = vec![(n, true)];
+        // Each level's first word in the object, its number of fields, and
+        // whether its last is used besides being matched by the next.
+        let mut levels: Vec<(usize, usize, bool)> = vec![(0, n, true)];
         let mut inner = body;
-        while let Tm::Case(x, c) = inner {
+        while let (Tm::Case(x, c), Some((start, k @ 1.., last_used))) = (inner, levels.last_mut()) {
             let ([(con, m, b)], true, None) = (&c.branches[..], c.lits.is_empty(), &c.default) else { break };
             if !self.g.is_plain_con(*con) || !matches!(**x, Tm::Var(0)) {
                 break;
             }
             let mut free = std::collections::BTreeSet::new();
             crate::core::free_vars(b, *m, &mut free);
-            if let Some(last) = levels.last_mut() {
-                last.1 = free.contains(&0);
-            }
-            levels.push((*m, true));
+            // `m` binders in, variable 0 here is still the level's last field.
+            *last_used = free.contains(&0);
+            let next = *start + *k - 1;
+            levels.push((next, *m, true));
             inner = b;
         }
-        let total: usize = levels.iter().map(|l| l.0).sum();
+        let total: usize = levels.iter().map(|l| l.1).sum();
         // `s` is bound first, then each level's fields: binding `m` sees
         // `s` at index `m`.
         let mut parts = Vec::new();
-        let mut offset = 0;
-        for (j, (k, used)) in levels.iter().enumerate() {
+        for (j, (start, k, used)) in levels.iter().enumerate() {
             for i in 0..*k {
                 let m = parts.len();
                 let last = i + 1 == *k;
                 parts.push(if !last {
-                    Ir::Proj(Arc::new(Ir::Var(m)), offset + i, false)
+                    Ir::Proj(Arc::new(Ir::Var(m)), start + i, false)
                 } else if j + 1 == levels.len() || *used {
-                    Ir::Proj(Arc::new(Ir::Var(m)), offset + i, true)
+                    Ir::Proj(Arc::new(Ir::Var(m)), start + i, true)
                 } else {
                     Ir::Erased
                 });
             }
-            offset += k - 1;
         }
         let mut ir = shift(&go(&self.under(total), inner), 1, total);
         for part in parts.into_iter().rev() {
