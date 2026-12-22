@@ -1,0 +1,26 @@
+error[E0450]: `auto` cannot prove `rs == list.map (the (Int -> Int) (\v -> v + 2)) vs`
+  --> the_lambda_differs.ck:12:9
+   |
+12 |         auto
+   |         ^^^^ the goal here
+   = note: facts in scope: `rs == (list.map (\v -> v + 1) vs)`
+   = note: counterexample: vs = [0], rs = [1]
+   = help: split into cases with `match`, or add facts with `have`
+
+error[E0450]: `auto` cannot prove `(the (String -> String) (\x -> debug x)) s == (the (Bytes -> String) (\x -> debug x)) (bytes s)`
+  --> the_lambda_differs.ck:18:9
+   |
+18 |         auto
+   |         ^^^^ the goal here
+   = note: counterexample: s = "\u{4}"
+   = help: split into cases with `match`, or add facts with `have`
+
+error[E0450]: `auto` cannot prove `(the (Int -> Int) (\x -> name x)) n == (the (Bool -> Int) (\x -> name x)) b`
+  --> the_lambda_differs.ck:34:9
+   |
+34 |         auto
+   |         ^^^^ the goal here
+   = note: counterexample: n = 3, b = False
+   = help: split into cases with `match`, or add facts with `have`
+
+the_lambda_differs.ck: 3 errors, 0 warnings
