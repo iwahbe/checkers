@@ -1,0 +1,7 @@
+error[E0204]: unknown name `nothing`
+ --> early_proof_error.ck:7:5
+  |
+7 |     nothing
+  |     ^^^^^^^ not found
+
+early_proof_error.ck: 1 error, 0 warnings

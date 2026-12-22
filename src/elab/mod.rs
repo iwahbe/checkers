@@ -1125,6 +1125,10 @@ pub struct KeptOb {
     pub notes: Vec<String>,
     /// Other places it concerns, each in its module, labelled.
     pub labels: Vec<(String, Span, String)>,
+    /// Proved already, before the proofs phase (`Elab::settle`), which
+    /// takes it as proved. Kept in the obligation itself: others are
+    /// dropped from `Elab::obligations`, so a position there doesn't last.
+    pub proved: std::cell::Cell<bool>,
 }
 
 /// A predicate from a header, constructor or alias, as a term over its binders.
@@ -4207,6 +4211,7 @@ impl Elab {
             notes: Vec::new(),
             labels: Vec::new(),
             reps: Vec::new(),
+            proved: Default::default(),
         }
     }
 
