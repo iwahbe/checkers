@@ -13,7 +13,7 @@
 
 use super::*;
 use crate::core::{eval, force, quote, shift, DefId, Elim, Env, Head, MetaId, Tm, Val};
-use crate::elab::By;
+use crate::elab::{By, PostAt, TypesAt};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// A type for each of a fact's free types, over the obligation's locals.
@@ -26,9 +26,9 @@ pub struct Copies {
     pub facts: Vec<Val>,
     /// The types each function's postconditions hold at, where they have
     /// free types.
-    pub posts: Vec<(DefId, Vec<Vec<(MetaId, Tm)>>)>,
+    pub posts: Vec<PostAt>,
     /// The facts with free types, and what each is given at, for messages.
-    pub at: Vec<(usize, Vec<Vec<(MetaId, Tm)>>)>,
+    pub at: Vec<(usize, Vec<TypesAt>)>,
     /// Those decided by running them at one type, with their lemmas.
     pub ran: Vec<(usize, DefId)>,
 }
@@ -379,12 +379,13 @@ fn is_type(e: &Elab, m: u32) -> bool {
 }
 
 /// Whether closed lemma `d` was decided by running it at one type, and
-/// could be otherwise at another.
+/// could be otherwise at another. One that holds as a precondition is
+/// `False` says nothing.
 fn ran_at_one(e: &Elab, d: DefId) -> bool {
-    e.closed_lemmas.iter().find(|l| l.def == d).is_some_and(|l| l.pres.iter().chain([&l.tm]).any(|t| crate::elab::interval::shows_unfixed(&e.g, t)))
+    e.closed_lemmas.iter().find(|l| l.def == d).is_some_and(|l| !e.true_at_every_type(&l.tm))
 }
 
-fn by_unknown(at: Types) -> Vec<(MetaId, Tm)> {
+fn by_unknown(at: Types) -> TypesAt {
     at.into_iter().map(|(m, t)| (MetaId(m), t)).collect()
 }
 
@@ -392,8 +393,9 @@ fn by_unknown(at: Types) -> Vec<(MetaId, Tm)> {
 pub const POST_ROUNDS: usize = 3;
 
 /// The copies obligation `o` is given of its facts with free types, and of
-/// its calls' postconditions with them (`posts`: `post_types`).
-pub fn copies(e: &Elab, o: &Obligation, posts: &PostTypes) -> Copies {
+/// its calls' postconditions with them (`posts`: `post_types`). `ran`: what
+/// `ran_at_one` said, kept between obligations.
+pub fn copies(e: &Elab, o: &Obligation, posts: &PostTypes, ran: &mut HashMap<DefId, bool>) -> Copies {
     let g = &e.g;
     let n = o.ctx.len();
     let holds = o.let_holds(g);
@@ -414,7 +416,7 @@ pub fn copies(e: &Elab, o: &Obligation, posts: &PostTypes) -> Copies {
         // A closed lemma is proved by running it, at one type: at every
         // type only where what runs can't tell which.
         match by {
-            By::Have(Some(d)) if ran_at_one(e, d) => out.ran.push((k, d)),
+            By::Have(Some(d)) if *ran.entry(d).or_insert_with(|| ran_at_one(e, d)) => out.ran.push((k, d)),
             _ => free.push((k, t, ms)),
         }
     }

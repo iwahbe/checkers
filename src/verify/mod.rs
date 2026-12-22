@@ -1212,8 +1212,9 @@ fn computed(e: &Elab, obs: Vec<&Obligation>) -> (usize, Vec<Obligation>, Vec<boo
     }
     ends_everywhere(e, &rest.iter().collect::<Vec<_>>());
     let posts = free::post_types(e);
+    let mut ran = std::collections::HashMap::new();
     for o in &mut rest {
-        let copies = free::copies(e, o, &posts);
+        let copies = free::copies(e, o, &posts, &mut ran);
         let first = o.facts.len();
         o.facts.extend(copies.facts);
         o.free = crate::elab::FreeFacts { copies: (first, o.facts.len()), at: copies.at, ran: copies.ran };
@@ -2227,14 +2228,14 @@ fn free_notes(e: &Elab, o: &Obligation) -> Vec<String> {
             continue;
         }
         let Some(f) = fact(k) else { continue };
-        let s = format!("nothing fixes a type in `{f}`, so it is known at one type, which may be no other type here; `the` can say which it is");
+        let s = format!("nothing fixes a type in `{f}`, so it is known at one type, which may be no other type here; write the type to fix it");
         if !out.contains(&s) {
             out.push(s);
         }
     }
     for (_, d) in &o.free.ran {
         let l = e.named_def(*d);
-        out.push(format!("`{l}` was decided by running it, at one type: it shows a value by a type nothing fixes, so it says nothing of other types"));
+        out.push(format!("`{l}` was decided by running it, at one type nothing fixes, and could be otherwise at another, so it says nothing of other types"));
     }
     out
 }

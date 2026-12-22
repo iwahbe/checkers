@@ -649,12 +649,8 @@ fn runtime_closed(g: &Globals, t: &Tm) -> Option<Tm> {
             Tm::Def(d) => g.defs.get(d.0 as usize).map(|i| i.ty.clone()),
             _ => None,
         };
-        let described = match h {
-            Tm::Def(d) => g.well_known.desc_params.get(d),
-            _ => None,
-        };
         let mut out = erase(g, h, depth);
-        for (k, (a, i, m, at)) in args.into_iter().enumerate() {
+        for (a, i, m, at) in args {
             let m = match &ty {
                 Some(Tm::Pi(_, pm, _, _, b, _)) => {
                     let pm = *pm;
@@ -668,42 +664,65 @@ fn runtime_closed(g: &Globals, t: &Tm) -> Option<Tm> {
             };
             let mut free = std::collections::BTreeSet::new();
             crate::core::free_vars(a, depth, &mut free);
-            // A type the code is given the descriptor of (§9.11) is one its
-            // value may depend on, so it isn't closed.
-            let seen = described.is_some_and(|ps| ps.contains(&k));
-            let a = if m == Mult::Zero && !seen && (!free.is_empty() || has_meta(a)) { Tm::Univ(0) } else { erase(g, a, depth) };
+            let a = if m == Mult::Zero && (!free.is_empty() || has_unknown(a)) { open_type(g, a, depth) } else { erase(g, a, depth) };
             out = Tm::App(Rc::new(out), Rc::new(a), i, m, at);
         }
         out
     }
-    fn has_meta(t: &Tm) -> bool {
-        matches!(t, Tm::Meta(_)) || t.any_sub(|x, _| has_meta(x))
-    }
     let l = crate::core::max_var(t).map_or(0, |m| m + 1);
     let t = erase(g, &crate::core::zonk_metas(g, l, t), 0);
-    (crate::core::max_var(&t).is_none() && !has_meta(&t)).then_some(t)
+    (crate::core::max_var(&t).is_none() && !has_unknown(&t)).then_some(t)
 }
 
-/// Whether running `t` could tell the types nothing fixes in it (its
-/// unknowns) from others: it gives code the descriptor of one (§9.11), as
-/// `debug` is given its argument's type's. What running any other `t` finds
-/// is so at every type they may be.
-pub fn shows_unfixed(g: &Globals, t: &Tm) -> bool {
-    fn has_unfixed(g: &Globals, t: &Tm) -> bool {
-        match t {
-            Tm::Meta(m) => g.meta(*m).is_none_or(|v| has_unfixed(g, &quote(g, 1 << 20, &v))),
-            _ => t.any_sub(|x, _| has_unfixed(g, x)),
+fn has_unknown(t: &Tm) -> bool {
+    matches!(t, Tm::Meta(_)) || t.any_sub(|x, _| has_unknown(x))
+}
+
+/// An erased argument that isn't closed: a type with `OPEN_TYPE` for each
+/// part not known, so that code given its descriptor (§9.11) has a value
+/// only where it doesn't look at one. Anything else is that whole.
+fn open_type(g: &Globals, a: &Tm, depth: usize) -> Tm {
+    let closed = |a: &Tm| {
+        let mut free = std::collections::BTreeSet::new();
+        crate::core::free_vars(a, depth, &mut free);
+        free.is_empty() && !has_unknown(a)
+    };
+    let open = Tm::Univ(crate::core::OPEN_TYPE);
+    if closed(a) {
+        return a.clone();
+    }
+    let Tm::TyConApp(id, args) = a else { return open };
+    let params = &g.tys[id.0 as usize].params;
+    let mut out = Vec::with_capacity(args.len());
+    for (k, x) in args.iter().enumerate() {
+        if params.get(k).is_some_and(|(_, t)| crate::core::is_type_former(t)) {
+            out.push(open_type(g, x, depth));
+        } else if closed(x) {
+            out.push(x.clone());
+        } else {
+            return open;
         }
     }
-    let (h, args) = t.spine();
-    let given = match h {
-        Tm::Def(d) => g.well_known.desc_params.get(d).is_some_and(|ps| ps.iter().any(|k| args.get(*k).is_some_and(|a| has_unfixed(g, a)))),
-        // A dictionary holding a type's descriptor.
-        Tm::ConApp(c, args) => {
-            let np = g.arity_ty(g.cons[c.0 as usize].ty);
-            args.iter().skip(np).enumerate().any(|(k, a)| g.is_dict_type_field(*c, k) && has_unfixed(g, a))
+    Tm::TyConApp(*id, out)
+}
+
+/// `t`, solved unknowns put in, with `OPEN_TYPE` for those nothing fixes.
+fn unknowns_open(t: &Tm) -> Tm {
+    match t.head() {
+        Tm::Meta(_) => Tm::Univ(crate::core::OPEN_TYPE),
+        _ => t.map_sub(|x, _| unknowns_open(x)),
+    }
+}
+
+impl Elab {
+    /// Does running closed `Bool` term `t` give `True` whatever the types
+    /// nothing fixes in it are? Not where it shows or measures a value by
+    /// one, or where it can't run yet.
+    pub fn true_at_every_type(&self, t: &Tm) -> bool {
+        let t = crate::core::zonk_metas(&self.g, 0, t);
+        !has_unknown(&t) || {
+            let t = unknowns_open(&t);
+            self.functions_proved(&t) && self.known_bool(&t, 0, u64::MAX) == Some(true)
         }
-        _ => false,
-    };
-    given || t.any_sub(|x, _| shows_unfixed(g, x))
+    }
 }

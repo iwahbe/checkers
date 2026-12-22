@@ -1,7 +1,7 @@
 module known_by_type
 
-# A call that shows values by a type parameter is no known value: its
-# answer is each type's own.
+# A call that shows a value by a type parameter is no known value where
+# the type decides how.
 
 import std.collection.array
 import std.string (debug)
@@ -35,3 +35,12 @@ lemma absurd n : n~Int
     proof
         have at_every U8 n
         have at_bytes
+
+# Every empty list is shown as `[]`.
+fn none_of t -> r : t~ghost Type, r~List t
+    []
+
+lemma list_at_every t n : t~ghost Type, n~Int
+    ensures measure (debug (none_of t)) == 2
+    proof
+        auto

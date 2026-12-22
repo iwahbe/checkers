@@ -5,6 +5,7 @@ module free_type
 # which the goal and the other facts make the same calls.
 
 import std.collection.list
+import std.string (debug)
 
 lemma by_have vs : vs~List Int
     ensures len (list.map (\v -> Ok v) vs) == len vs
@@ -122,3 +123,12 @@ lemma two vs rs ss : vs~List Int, rs~List (Result Bool Int), ss~List (Result (Li
     proof
         have nest vs
         have nest vs
+
+# Decided by running it, with an answer that is every type's.
+lemma none_shown
+    ensures debug (list.map (\x -> x) []) == "[]"
+
+lemma by_none_shown xs : xs~List Bytes, xs == list.map (\x -> x) []
+    ensures debug xs == "[]"
+    proof
+        have none_shown

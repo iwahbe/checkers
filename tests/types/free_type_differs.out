@@ -24,7 +24,7 @@ error[E0450]: `auto` cannot prove `debug b == "[]"`
 30 |         have shown
    |         ^^^^ the goal here
    = note: facts in scope: `b == (array.concat [])`, `(debug (array.concat [])) == "[]"`
-   = note: `shown` was decided by running it, at one type: it shows a value by a type nothing fixes, so it says nothing of other types
+   = note: `shown` was decided by running it, at one type nothing fixes, and could be otherwise at another, so it says nothing of other types
    = note: counterexample: b = b"["
    = help: split into cases with `match`, or add facts with `have`
 
@@ -34,7 +34,7 @@ error[E0450]: `auto` cannot prove `len rs == n`
 36 |         auto
    |         ^^^^ the goal here
    = note: facts in scope: `n == (len (list.map (\v -> Ok v) vs))`, `rs == (list.map (\v -> Ok v) vs)`
-   = note: nothing fixes a type in `n == (len (list.map (\v -> Ok v) vs))`, so it is known at one type, which may be no other type here; `the` can say which it is
+   = note: nothing fixes a type in `n == (len (list.map (\v -> Ok v) vs))`, so it is known at one type, which may be no other type here; write the type to fix it
    = note: Z3 gave up (unknown)
    = help: split into cases with `match`, or add facts with `have`
 
@@ -44,7 +44,7 @@ error[E0450]: cannot prove `have n == len (list.map (\v -> Ok v) vs) + 1`
 42 |         have n == len (list.map (\v -> Ok v) vs) + 1
    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ asserted here
    = note: facts in scope: `n == ((len (list.map (\v -> Ok v) vs)) + 1)`, `rs == (list.map (\v -> Ok v) vs)`
-   = note: nothing fixes a type in `n == ((len (list.map (\v -> Ok v) vs)) + 1)`, so it is known at one type, which may be no other type here; `the` can say which it is
+   = note: nothing fixes a type in `n == ((len (list.map (\v -> Ok v) vs)) + 1)`, so it is known at one type, which may be no other type here; write the type to fix it
    = note: Z3 gave up (unknown)
    = help: prove it with a lemma, or add the facts it needs first
 

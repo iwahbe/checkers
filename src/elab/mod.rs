@@ -17,7 +17,7 @@ mod expr;
 mod descr;
 mod eq;
 pub mod exposed;
-pub mod interval;
+mod interval;
 mod join;
 pub mod kept;
 pub use join::shown_fact;
@@ -1008,13 +1008,16 @@ pub struct FreeFacts {
     pub copies: (usize, usize),
     /// Each of its facts with free types, by index: the types it is given
     /// at, each a type for each unknown given one.
-    pub at: Vec<(usize, Vec<Vec<(MetaId, Tm)>>)>,
+    pub at: Vec<(usize, Vec<TypesAt>)>,
     /// Each decided by running it, so at one type, by index, with its lemma.
     pub ran: Vec<(usize, DefId)>,
 }
 
+/// A type for each of some unknowns.
+pub type TypesAt = Vec<(MetaId, Tm)>;
+
 /// A function, and the types put in for the unknowns of its postconditions.
-pub type PostAt = (DefId, Vec<Vec<(MetaId, Tm)>>);
+pub type PostAt = (DefId, Vec<TypesAt>);
 
 /// The names an obligation's diagnostic shows its locals by (§6 rule 8):
 /// its context's, then the variables of the goal's `forall`s it is proved
