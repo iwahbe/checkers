@@ -28,6 +28,9 @@ impl Persist for Elab {
             decl_sig,
             def_class,
             diags,
+            declaring,
+            with_errors,
+            error_free,
             decl_spans,
             seen,
             cur,
@@ -244,6 +247,9 @@ impl Persist for Elab {
         decl_sig.put(w);
         def_class.put(w);
         diags.put(w);
+        declaring.put(w);
+        with_errors.put(w);
+        error_free.put(w);
         decl_spans.put(w);
         seen.put(w);
         cur.put(w);
@@ -466,6 +472,9 @@ impl Persist for Elab {
         e.decl_sig = Persist::get(r)?;
         e.def_class = Persist::get(r)?;
         e.diags = Persist::get(r)?;
+        e.declaring = Persist::get(r)?;
+        e.with_errors = Persist::get(r)?;
+        e.error_free = Persist::get(r)?;
         e.decl_spans = Persist::get(r)?;
         e.seen = Persist::get(r)?;
         e.cur = Persist::get(r)?;
@@ -739,7 +748,7 @@ persist_struct!(ObLocals { env, locals });
 persist_struct!(ObFacts { shared, from, to, more });
 persist_struct!(Obligation { module, span, kind, text, ctx, facts, goal, only_if_nat, owner, notes, labels, reps, fresh });
 persist_struct!(ObCx { env, locals, facts, goal_vars });
-persist_struct!(KeptOb { cx, givens, reps, module, owner, span, kind, text, goal, only_if_nat, facts, notes, labels });
+persist_struct!(KeptOb { cx, givens, reps, module, owner, span, kind, text, goal, only_if_nat, facts, notes, labels, proved });
 persist_struct!(ArithResult { result, operands, lvl, op, left, right, left_ty, right_ty, cx, span, givens, owner, site });
 persist_struct!(Pred { tm, text, span, is_post, alias, via });
 persist_struct!(Spec { preds, n_binders, n_implicit, lets, ensures, measure, late, elems, inner, teqs, ty_teqs, binder_names });
@@ -767,7 +776,7 @@ persist_struct!(tyeq::TypeTeq { tid, args, q });
 persist_struct!(join::JoinBranch { ty, cx, tm, span });
 persist_struct!(reach::Origin { ty, con, field });
 persist_enum!(eq::Bad { NoEq(a), Unsure(a), Unknown(a, b), Var(a) });
-persist_struct!(settle::Early { settled, unsettled, proving, obs, measures, guesses, counts });
+persist_struct!(settle::Early { settled, unsettled, proving, guesses });
 persist_struct!(crate::verify::Verified { diags, proved, asked, reused });
 persist_struct!(termination::NotedCall { caller, callee, args, at });
 persist_struct!(termination::GuessGroup { module, members, candidates, calls, prefer });

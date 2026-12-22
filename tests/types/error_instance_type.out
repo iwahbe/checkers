@@ -1,0 +1,8 @@
+error[E0202]: expected a type, found a value of type `(a1~Type) -> Type`
+  --> error_instance_type.ck:12:17
+   |
+12 |     type Part = List
+   |                 ^^^^
+   = help: after `~` write a type, such as `Nat` or `List String`
+
+error_instance_type.ck: 1 error, 0 warnings
