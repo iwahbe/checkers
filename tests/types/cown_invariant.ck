@@ -6,6 +6,7 @@ module cown_invariant
 
 import std.system (System, ExitCode)
 import std.io (Io)
+import std.cown
 import std.cown (Cown, Sched)
 
 type Small = n~Nat, n < 10

@@ -3,7 +3,7 @@ module class_ghost_param
 # A class's function may take a `ghost` parameter: its field in the
 # dictionary takes it erased, so the function is chosen by the type alone.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

@@ -3,8 +3,11 @@
 # state, which is a cown's. A resource stays with one owner.
 module cown_resource
 
+import std.files
 import std.files (File)
+import std.cown
 import std.cown (Cown, Sched)
+import std.actor
 import std.actor (Actor)
 import std.io (Io)
 

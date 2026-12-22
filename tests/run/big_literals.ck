@@ -2,8 +2,9 @@ module big_literals
 
 # Number literals of any size: `Int` and `Nat` have no fixed size.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 

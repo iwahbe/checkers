@@ -3,8 +3,9 @@ module when_admitted
 # A `when` whose cowns are distinct only by an `admit` is checked when it
 # is scheduled: naming one cown twice stops the program.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.cown
 import std.cown (Cown, Sched)
 
 lemma differ x y : x~Cown Nat, y~Cown Nat

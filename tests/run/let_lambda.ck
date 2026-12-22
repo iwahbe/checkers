@@ -5,7 +5,7 @@ module let_lambda
 # called with them, it gives the closure; with one more, the closure is
 # applied to it.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

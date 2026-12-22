@@ -3,10 +3,13 @@ module file_errors
 # `read_line` tells the end of a file from a read that failed, keeping the
 # file either way, and `close` reports what it couldn't write out.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
+import std.files
 import std.files (File, IoError)
+import std.proc
 import std.proc (Streams, Spawned, Pipe, Discard)
 import std.string (debug)
 

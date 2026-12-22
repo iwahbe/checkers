@@ -3,6 +3,7 @@ module debug_by_type
 # `debug` shows a value as its type says: at two types of one sort (a
 # `String` and its bytes), it is two functions.
 
+import std.string
 import std.string (debug)
 
 lemma direct s : s~String

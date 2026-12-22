@@ -2,6 +2,7 @@ module resources
 
 # Resources are linear by type (#533): no `own` needed on these binders.
 
+import std.files
 import std.files (Fs, File, IoError)
 import std.io (Io)
 

@@ -3,7 +3,7 @@ module display_money
 # A program's own `Display`, with options of its own, through `display`
 # and through `format`'s holes.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (Display, display, format)
