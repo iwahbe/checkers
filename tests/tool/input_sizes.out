@@ -1,0 +1,19 @@
+$ checkers test --seed 1 --timeout 60s tests/tool/input_sizes.ck
+-- stdout
+ok    tests/tool/input_sizes.ck: bounded
+ok    tests/tool/input_sizes.ck: lists_bounded
+ok    tests/tool/input_sizes.ck: trees
+ok    tests/tool/input_sizes.ck: options
+ok    tests/tool/input_sizes.ck: mutual
+ok    tests/tool/input_sizes.ck: strings
+FAIL  tests/tool/input_sizes.ck: wide: failed
+      input: t = Branch [Leaf, Leaf, Leaf, Leaf, Leaf, Leaf, Leaf, Leaf, Leaf, Leaf, Leaf, Leaf]
+      seed:  1
+      again: checkers test --seed 1 --run '^wide$' tests/tool/input_sizes.ck
+FAIL  tests/tool/input_sizes.ck: deep: failed
+      input: t = Branch [Branch [Branch [Branch [Branch []]]]]
+      seed:  1
+      again: checkers test --seed 1 --run '^deep$' tests/tool/input_sizes.ck
+6 passed, 2 failed
+-- stderr
+-- exit 1

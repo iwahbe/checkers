@@ -32,27 +32,36 @@ import std.collection.array
 # given is made from its choices, each a number below a bound its maker
 # gives: a smaller choice makes a simpler value. Past the end of a case's
 # choices, each is 0.
-export enum Source
+export enum Choices
     Random seed : seed~Int
     Replay tape : tape~Array Nat
+
+# What a case is made from: its size, which says how large its numbers are
+# (`scale`), and its choices.
+export record Source
+    scale~Nat
+    choices~Choices
 
 # The choice at `pos`, random: the same for the same seed and position.
 fn random seed pos -> r : seed~Int, pos~Nat, r~U64
     __builtin
 
-# The choices made so far: how many, and each, the last first.
+# What has been made of a case so far: how many choices, and each, the last
+# first; and how much of the size is used, one for each element of a list,
+# an array or a string, and for each constructor of a recursive type.
 export record Draws
     pos~Nat
     taken~List Nat
+    used~Nat
 
 # A choice below `n`, and the choices with it.
 export fn draw n src d -> r : n~Nat, n > 0, src~Source, d~Draws, r~(Nat, Draws)
-    let Draws { pos, taken } = d
-    let raw = match src
+    let Draws { pos, taken, used } = d
+    let raw = match src.choices
         Random seed -> random seed pos
         Replay tape -> if pos < len tape then tape[pos] else 0
     let c = raw % n
-    (c, Draws (pos + 1) (c :: taken))
+    (c, Draws (pos + 1) (c :: taken) used)
 
 # The choices made, in order, without the zeros at the end, which a case
 # replayed makes past the end of its choices: each no larger than the
@@ -68,9 +77,11 @@ partial fn drop_zeros ns -> r : ns~List Nat, r~List Nat
 # ── Generators ───────────────────────────────────────────────────────────────
 
 # A generator of values of type `a` is a function of the size (how large a
-# value to make), the source, and the choices made before: the value and the
-# choices with its own, or `None` when the value made doesn't meet its
-# type's predicates.
+# value to make), the source, and what was made before: the value and what
+# is made with it, or `None` when the value doesn't meet its type's
+# predicates. A value uses no more of the size than it is given, and what
+# holds several values shares its size among them, so the size bounds how
+# many parts a value has, however its types are nested.
 
 # `x`, from no choice: generators' `pure`.
 export partial fn just x size src d -> r : x~a, size~Nat, src~Source, d~Draws, r~Option (a, Draws)
@@ -95,19 +106,42 @@ export partial fn such_that p g size src d -> r : p~(a -> Bool), g~(Nat -> Sourc
         None        -> None
         Some (x, e) -> if p x then Some (x, e) else None
 
-# `g` at a smaller size: one of `k` parts of what is left of the size, for
-# a constructor with `k` fields of its own type, so a value's size bounds
-# how many constructors it has.
-export partial fn smaller k g size src d -> r : k~Nat, k > 0, g~(Nat -> Source -> Draws -> Option (a, Draws)),
-                                                size~Nat, src~Source, d~Draws, r~Option (a, Draws)
-    g (if size == 0 then 0 else (size - 1) / k) src d
+# As `bind`, for a field with others after it that take some of the size
+# too: `g` is given a part of it, any from none to all, and `k` what `g`
+# didn't use.
+export partial fn share g k size src d -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)),
+                                              k~(a -> Nat -> Source -> Draws -> Option (b, Draws)),
+                                              size~Nat, src~Source, d~Draws, r~Option (b, Draws)
+    let (part, e) = if size == 0 then (0, d) else draw (size + 1) src d
+    match g part src e
+        None        -> None
+        Some (x, f) -> k x (unused size e f) src f
 
-# One of `all`; at size 0, one of `simple` (the constructors with no field of
-# their type), which `all` starts with. The first is the simplest.
-export partial fn one_of simple all size src d -> r : simple~List (Nat -> Source -> Draws -> Option (a, Draws)),
-                                                      all~List (Nat -> Source -> Draws -> Option (a, Draws)),
-                                                      size~Nat, src~Source, d~Draws, r~Option (a, Draws)
-    let choices = if size == 0 then simple else all
+# What is left of `size` after what was made between `before` and `after`.
+fn unused size before after -> n : size~Nat, before~Draws, after~Draws, n~Nat, n <= size
+    if after.used <= before.used
+        size
+    else if after.used - before.used >= size
+        0
+    else
+        size - (after.used - before.used)
+
+# `d` with one more of the size used.
+fn use_one d -> r : d~Draws, r~Draws
+    Draws d.pos d.taken (d.used + 1)
+
+# `g`, a constructor of a recursive type: it takes one of the size, and its
+# fields the rest.
+export partial fn smaller g size src d -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)), size~Nat, src~Source,
+                                              d~Draws, r~Option (a, Draws)
+    if size == 0 then g 0 src d else g (size - 1) src (use_one d)
+
+# One of `all`; at size 0, one of `least` (constructors whose values end
+# there), which `all` starts with. The first is the simplest.
+export partial fn one_of least all size src d -> r : least~List (Nat -> Source -> Draws -> Option (a, Draws)),
+                                                     all~List (Nat -> Source -> Draws -> Option (a, Draws)),
+                                                     size~Nat, src~Source, d~Draws, r~Option (a, Draws)
+    let choices = if size == 0 then least else all
     match choices
         []         -> None
         first :: _ ->
@@ -129,19 +163,19 @@ let EDGES = [0, 1, -1, 2, 127, 128, 255, 256, 65535, 65536, 2147483647, -2147483
 let WORD = 18446744073709551616
 
 # An integer, between `lo` and `hi` where they are given: mostly small (no
-# further from 0 than one more than the size), sometimes any 64-bit number, sometimes a
-# limit of fixed-width numbers. Shrinks toward 0, or toward the bound nearer
-# it.
+# further from 0 than one more than the case's size, wherever in the input it
+# is), sometimes any 64-bit number, sometimes a limit of fixed-width numbers.
+# Shrinks toward 0, or toward the bound nearer it.
 export partial fn int lo hi size src d -> r : lo~Option Int, hi~Option Int, size~Nat, src~Source, d~Draws,
                                               r~Option (Int, Draws)
     let (kind, e) = draw 8 src d
     let (negative, f) = draw 2 src e
-    let (choice, g) = if kind < 6 then draw (size + 2) src f else if kind == 6 then draw WORD src f else draw (len EDGES) src f
+    let (choice, g) = if kind < 6 then draw (src.scale + 2) src f else if kind == 6 then draw WORD src f else draw (len EDGES) src f
     let v = if kind < 7 then signed (negative == 1) choice else edge choice
     let fitted = match (lo, hi)
         (None, None)     -> Some v
-        (Some l, None)   -> Some (if v >= l then v else l + (l - v) % (size + 1))
-        (None, Some h)   -> Some (if v <= h then v else h - (v - h) % (size + 1))
+        (Some l, None)   -> Some (if v >= l then v else l + (l - v) % (src.scale + 1))
+        (None, Some h)   -> Some (if v <= h then v else h - (v - h) % (src.scale + 1))
         (Some l, Some h) ->
             if h < l
                 None
@@ -178,27 +212,56 @@ export partial fn char size src d -> r : size~Nat, src~Source, d~Draws, r~Option
         draw 0x110000 src e
     if n < 0xD800 or 0xE000 <= n and n < 0x110000 then Some (n, f) else None
 
-# Elements of `g` until a choice of 0 (one in eight) or the size: a choice
-# before each element says whether there is one, so leaving out a choice
-# and an element's shrinks a list.
+# A list of values of `g`, which take none of the size themselves (numbers):
+# as many as the size at most.
 export partial fn list g size src d -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)), size~Nat, src~Source,
                                            d~Draws, r~Option (List a, Draws)
-    elements g size src d 0 []
+    elements g 0 size src d []
 
-partial fn elements g size src d n acc -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)), size~Nat,
-                                              src~Source, d~Draws, n~Nat, acc~List a, r~Option (List a, Draws)
-    let (more, e) = draw 8 src d
-    if n >= size or more == 0
-        Some (list.reverse acc, e)
+# A list of values of `g`, which take some of the size themselves: each is
+# given as much of it as a choice made for the whole list says, from none
+# (a long list of small elements) to all (a short list of large ones).
+export partial fn list_sharing g size src d -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)), size~Nat,
+                                                   src~Source, d~Draws, r~Option (List a, Draws)
+    if size == 0
+        Some ([], d)
     else
-        match g size src e
-            None        -> None
-            Some (x, f) -> elements g size src f (n + 1) (x :: acc)
+        let (k, e) = draw (halvings (size - 1) + 1) src d
+        elements g (part k (size - 1)) size src e []
 
-# An array of the elements `list g` makes.
-export partial fn array g size src d -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)), size~Nat, src~Source,
-                                            d~Draws, r~Option (Array a, Draws)
-    match list g size src d
+# How many times `n` is halved until it is 0.
+partial fn halvings n -> r : n~Nat, r~Nat
+    if n == 0 then 0 else 1 + halvings (n / 2)
+
+# The `k`th of 0, 1, 3, 7, ..., `most`, each about twice the one before.
+partial fn part k most -> r : k~Nat, most~Nat, r~Nat
+    if k == 0
+        0
+    else
+        let half = part (k - 1) most
+        if half * 2 + 1 < most then half * 2 + 1 else most
+
+# Elements of `g`, each of size `each` or what is left, until a choice of 0
+# (one in eight) or the size is used, one for each element and what it uses
+# itself: a choice before each element says whether there is one, so leaving
+# out a choice and an element's shrinks a list.
+partial fn elements g each size src d acc -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)), each~Nat, size~Nat,
+                                                 src~Source, d~Draws, acc~List a, r~Option (List a, Draws)
+    if size == 0
+        Some (list.reverse acc, d)
+    else
+        let (more, e) = draw 8 src d
+        if more == 0
+            Some (list.reverse acc, e)
+        else
+            match g (if each < size then each else size - 1) src (use_one e)
+                None        -> None
+                Some (x, f) -> elements g each (unused size e f) src f (x :: acc)
+
+# An array of the elements the list `g` makes.
+export partial fn array g size src d -> r : g~(Nat -> Source -> Draws -> Option (List a, Draws)), size~Nat,
+                                            src~Source, d~Draws, r~Option (Array a, Draws)
+    match g size src d
         None         -> None
         Some (xs, e) -> Some (array.from xs, e)
 
@@ -257,19 +320,19 @@ export record Test
     name~String
     key~String
     once~Bool
-    case~(Nat -> Source -> Option Case)
+    case~(Nat -> Choices -> Option Case)
 
 # A test whose inputs, of type `a`, are made by `inputs`, shown by `show`
 # and run by `run`.
 export partial fn make name key once inputs show run -> t : name~String, key~String, once~Bool,
                                                             inputs~(Nat -> Source -> Draws -> Option (a, Draws)),
                                                             show~(a -> String), run~(a -> Caps -> Io Verdict), t~Test
-    Test name key once (\size src -> case_of inputs show run size src)
+    Test name key once (\size choices -> case_of inputs show run size choices)
 
-partial fn case_of inputs show run size src -> r : inputs~(Nat -> Source -> Draws -> Option (a, Draws)),
-                                                   show~(a -> String), run~(a -> Caps -> Io Verdict), size~Nat,
-                                                   src~Source, r~Option Case
-    match inputs size src (Draws 0 [])
+partial fn case_of inputs show run size choices -> r : inputs~(Nat -> Source -> Draws -> Option (a, Draws)),
+                                                       show~(a -> String), run~(a -> Caps -> Io Verdict), size~Nat,
+                                                       choices~Choices, r~Option Case
+    match inputs size (Source size choices) (Draws 0 [] 0)
         None        -> None
         Some (x, d) -> Some (Case (show x) (run x) (tape_of d))
 
@@ -295,9 +358,10 @@ export fn skip -> r : r~Io Verdict
 # perhaps `CHOICES`, it runs test `NAME`: SEED is a number, or `-` for one of
 # its own; TIMEOUT, in milliseconds (0: none), ends the process with exit
 # code 124 if the run takes longer. A run writes to the file REPORT its seed,
-# `seed N`, before its timeout starts; then adds a line before each case,
-# `case CHOICES\tINPUT`, so that if the case ends the process, the parent
-# knows which (the last such line); then at the end
+# `seed N`, before its timeout starts; then adds a line before each case's
+# inputs are made, `making SIZE:CHOICES` (no CHOICES if they are random), and
+# one before it runs, `case CHOICES\tINPUT`, so that if either ends the
+# process, the parent knows which (the last such line); then at the end
 # `pass N` (N cases passed), or `fail CHOICES\tINPUT` with the failing case
 # shrunk (after a line `kept` if it is the case given), or `none`: no inputs
 # met the preconditions. CHOICES are a case's size and choices, as
@@ -493,19 +557,27 @@ partial fn cases t seed iterations i passed report caps fs -> code : t~Test, see
                 Passed            -> cases t seed iterations (i + 1) (passed + 1) report caps fs
                 Skipped           -> cases t seed iterations (i + 1) passed report caps fs
 
-# A case of the test at a size, from `src`.
-partial fn attempt t size src report caps fs -> r : t~Test, size~Nat, src~Source, report~Report, caps~Caps, fs~Fs,
-                                                    r~Io Outcome
-    match t.case size src
-        None   -> pure Skipped
-        Some c ->
-            do
-                _ <- note report ("case " ++ shown_choices size c.tape ++ "\t" ++ c.shown ++ "\n") fs
-                v <- in_temp_dir c.run caps fs
-                match v
-                    Fail -> pure (Failed c.tape c.shown)
-                    Pass -> pure Passed
-                    Skip -> pure Skipped
+# A case of the test at a size, from `choices`.
+partial fn attempt t size choices report caps fs -> r : t~Test, size~Nat, choices~Choices, report~Report, caps~Caps,
+                                                        fs~Fs, r~Io Outcome
+    do
+        _ <- note report ("making " ++ making size choices ++ "\n") fs
+        match t.case size choices
+            None   -> pure Skipped
+            Some c ->
+                do
+                    _ <- note report ("case " ++ shown_choices size c.tape ++ "\t" ++ c.shown ++ "\n") fs
+                    v <- in_temp_dir c.run caps fs
+                    match v
+                        Fail -> pure (Failed c.tape c.shown)
+                        Pass -> pure Passed
+                        Skip -> pure Skipped
+
+# The size and the choices a case is to be made from, if they are known.
+partial fn making size choices -> s : size~Nat, choices~Choices, s~String
+    match choices
+        Random _    -> debug size ++ ":"
+        Replay tape -> shown_choices size tape
 
 # `run` given capabilities whose file system is a new directory, removed after.
 partial fn in_temp_dir run caps fs -> r : run~(Caps -> Io Verdict), caps~Caps, fs~Fs, r~Io Verdict
