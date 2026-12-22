@@ -6,8 +6,9 @@ module combinators
 # reader that reads the grammar by index. `combinators generic`,
 # `combinators mono` or `combinators index`; each prints the same.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (format)
 import std.bytes

@@ -4,7 +4,7 @@ module copy_params
 # dictionary nor the type it is made for (§14): the results are those of
 # the generic code, and nothing is left live at exit.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

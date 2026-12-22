@@ -2,7 +2,7 @@ module os_executable
 
 # The last part of the running program's path, as the operating system has it.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.string (debug)
 import std.bytes

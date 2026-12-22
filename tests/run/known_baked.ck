@@ -4,8 +4,9 @@ module known_baked
 # record computed by functions are laid out when the program is compiled,
 # so nothing is allocated for them and none is live at exit.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 

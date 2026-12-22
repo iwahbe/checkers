@@ -1,7 +1,7 @@
 # list.ck — immutable singly linked lists, and functions on them.
 module std.collection.list
 
-import std.core (Bool, Eq, Functor, Nat, Option, Ord, antisym, fmap, fmap_comp, fmap_id, le, not, size, total, trans)
+import std.core (Bool, True, False, Eq, Functor, Nat, Option, Some, None, Ord, antisym, fmap, fmap_comp, fmap_id, le, not, size, total, trans)
 import std.seq (Seq, contains, drop, len, take)
 import std.collection.bag (Bag, sum)
 import std.collection.bag

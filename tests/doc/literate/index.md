@@ -17,7 +17,7 @@ A block with `main` runs, and its output follows it:
 ```checkers
 module hello
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 
@@ -70,7 +70,7 @@ fn f x -> y : x~Nat, y~Nat
 ```checkers
 module failing
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Failure)
 import std.io (Io)
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
@@ -80,7 +80,7 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
 ```checkers,no_run
 module waits
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
 import std.terminal
 

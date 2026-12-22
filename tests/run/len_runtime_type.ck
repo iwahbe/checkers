@@ -4,7 +4,7 @@ module len_runtime_type
 # program runs: `len [x]` calls the list instance's `len`, which shows
 # nothing of `x`.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

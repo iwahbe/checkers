@@ -489,12 +489,12 @@ impl Elab {
     /// code (a body, or a builtin of the runtime), is total (not
     /// `partial`), and is proved (`def_proved`), so it ends and calls only
     /// what its callees accept; and nothing in it waits on a cown.
-    /// Nor does it hold code with a type error, whether or not one is
-    /// reported (§13).
+    /// Nor does it reach code with a type error, whether or not one is
+    /// reported (§12).
     fn runnable(&self, t: &Tm) -> bool {
         let mut todo = Vec::new();
         crate::core::defs_in(t, &mut todo);
-        if has_when(t) || super::has_type_error(&self.g, t) {
+        if has_when(t) {
             return false;
         }
         let mut seen = HashSet::new();
@@ -511,7 +511,7 @@ impl Elab {
             todo.extend(self.g.runtime_callees(d));
             match &info.body {
                 Some(b) => {
-                    if has_when(b) || super::has_type_error(&self.g, b) {
+                    if has_when(b) {
                         return false;
                     }
                     crate::core::defs_in(b, &mut todo);
@@ -523,6 +523,9 @@ impl Elab {
                     }
                 }
             }
+        }
+        if self.reaches_errors(t) {
+            return false;
         }
         // Each definition reached is in a proved module: it stays runnable.
         // Unless one reached is called from the runtime's code, as a module

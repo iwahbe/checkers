@@ -2,9 +2,11 @@ module exchange
 
 # A `when` holding two different cowns swaps their contents.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.cown
 import std.cown (Cown, Sched)
+import std.terminal
 import std.terminal (Term)
 
 fn exchange x y sched -> r : x~Cown String, y~Cown String, x != y, sched~Sched, r~Io Unit

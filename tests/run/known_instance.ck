@@ -6,7 +6,7 @@ module known_instance
 # parameter; each gives what the instance's function gives, at run time
 # and in a lemma that runs.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.collection.array

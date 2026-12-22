@@ -1014,20 +1014,12 @@ fn verify(e: &Elab, user: &str) -> Verified {
     settle_known(e, user);
     // Those proved already, so that the module's own functions could run
     // while it was checked or for the values above: taken as proved.
-    let early = e.early.borrow();
-    let opened: Vec<Obligation> = e
-        .obligations
-        .iter()
-        .enumerate()
-        .filter(|(k, o)| o.module == user && !early.proved(*k, o))
-        .map(|(_, o)| o)
-        .filter(|o| o.only_if_nat.as_ref().is_none_or(|t| smt::is_nat(e, t)))
-        .map(|o| e.kept_obligation(o))
-        .collect();
+    let (early, open): (Vec<&crate::elab::KeptOb>, Vec<&crate::elab::KeptOb>) =
+        e.obligations.iter().filter(|o| o.module == user && o.only_if_nat.as_ref().is_none_or(|t| smt::is_nat(e, t))).partition(|o| o.proved.get());
+    let opened: Vec<Obligation> = open.into_iter().map(|o| e.kept_obligation(o)).collect();
     let obs: Vec<&Obligation> = opened.iter().collect();
     let mut v = Verified { diags: Vec::new(), proved: 0, asked: 0, reused: 0 };
-    v.proved += early.counts.get(user).copied().unwrap_or(0);
-    drop(early);
+    v.proved += early.len();
     let (asked0, reused0) = (ASKED.load(std::sync::atomic::Ordering::Relaxed), REUSED.load(std::sync::atomic::Ordering::Relaxed));
     v.diags.extend(vacuous(e, user));
     guess_measures(e, user, &mut v);
@@ -1155,10 +1147,7 @@ fn verify(e: &Elab, user: &str) -> Verified {
 /// once they are (`known_calls`): before the proofs phase chooses what it
 /// proves, so that each obligation is proved once.
 fn settle_known(e: &Elab, user: &str) {
-    let early = e.early.borrow();
-    let obs: Vec<&crate::elab::KeptOb> = e.obligations.iter().enumerate().filter(|(k, o)| o.module == user && !early.proved(*k, o)).map(|(_, o)| o).collect();
-    drop(early);
-    for o in obs {
+    for o in e.obligations.iter().filter(|o| o.module == user && !o.proved.get()) {
         known_calls(e, &e.kept_obligation(o));
     }
 }
@@ -1227,32 +1216,30 @@ fn computed(e: &Elab, obs: Vec<&Obligation>) -> (usize, Vec<Obligation>, Vec<boo
 
 /// Prove `obs` and the measures of `guesses`, of module `user`, now,
 /// before the proofs phase, so that its functions can run while it is
-/// checked (§8.9): how many were proved, if every one is; else None (the
-/// proofs phase then asks again, and reports what fails).
-pub fn prove_now(e: &Elab, user: &str, obs: &[&Obligation], guesses: &[&crate::elab::termination::GuessGroup]) -> Option<usize> {
+/// checked (§8.9): how many obligations each guess took, if everything is
+/// proved; else None (the proofs phase then asks again, and reports what
+/// fails).
+pub fn prove_now(e: &Elab, user: &str, obs: &[&Obligation], guesses: &[&crate::elab::termination::GuessGroup]) -> Option<Vec<usize>> {
     let _proving = Proving::module(user);
-    let mut v = Verified { diags: Vec::new(), proved: 0, asked: 0, reused: 0 };
+    let mut counts = Vec::with_capacity(guesses.len());
     for g in guesses {
+        let mut v = Verified { diags: Vec::new(), proved: 0, asked: 0, reused: 0 };
         if !guess_group(e, user, g, &mut v) {
             return None;
         }
+        counts.push(v.proved);
     }
-    let obs: Vec<&Obligation> = obs.iter().copied().filter(|o| o.only_if_nat.as_ref().is_none_or(|t| smt::is_nat(e, t))).collect();
-    let (trivial, with_values, fails) = computed(e, obs);
-    v.proved += trivial;
+    let (_, with_values, fails) = computed(e, obs.to_vec());
     if with_values.is_empty() {
-        return Some(v.proved);
+        return Some(counts);
     }
     let obs: Vec<&Obligation> = with_values.iter().collect();
     let (_, queries, answers, _) = solve(e, user, &obs);
     if refuted(e, user, &obs, &answers, fails).contains(&true) {
         return None;
     }
-    for (q, a) in queries.iter().zip(answers) {
-        let (Ok(_), Some(Answer::Unsat)) = (q, a) else { return None };
-        v.proved += 1;
-    }
-    Some(v.proved)
+    let all = queries.iter().zip(answers).all(|(q, a)| matches!((q, a), (Ok(_), Some(Answer::Unsat))));
+    all.then_some(counts)
 }
 
 /// Ask Z3 about `obs`, of module `user`: each one's query (or why it has
@@ -1550,8 +1537,13 @@ fn solve(
 /// none is.
 fn guess_measures(e: &Elab, user: &str, v: &mut Verified) {
     let early = e.early.borrow();
-    for gr in e.guess_groups.iter().filter(|g| g.module == user && !early.guesses.contains(&g.members)) {
-        guess_group(e, user, gr, v);
+    for gr in e.guess_groups.iter().filter(|g| g.module == user) {
+        match early.guesses.get(&gr.members) {
+            Some(n) => v.proved += n,
+            None => {
+                guess_group(e, user, gr, v);
+            }
+        }
     }
 }
 

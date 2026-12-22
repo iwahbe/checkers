@@ -5,7 +5,7 @@ module split_pieces
 # their own, cut as they are taken off: `k` separators give `k + 1`
 # pieces, empty ones included, and `list.from` makes a list of them.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

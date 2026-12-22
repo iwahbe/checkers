@@ -3,8 +3,9 @@ module terminal_lines
 # `terminal.read_line` gives each line's bytes as they are, without the
 # `\n`, and `None` at the end of input.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.files
 import std.string (debug)

@@ -5,9 +5,11 @@
 
 module log
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
+import std.cown
 import std.cown (Cown, Sched)
 import std.string (format)
 

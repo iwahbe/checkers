@@ -8,10 +8,12 @@ module net_waiters
 import std.future (Future)
 import std.future
 import std.cown (Sched)
-import std.system (System, ExitCode, Net)
+import std.system (System, ExitCode, Success, Net)
 import std.io (Io)
 import std.terminal
+import std.net
 import std.net (Accepted, Conn, Listener, SocketAddr, LISTEN_DEFAULTS, LOOPBACK_V4)
+import std.string
 import std.string (debug)
 import std.time
 import std.collection.list

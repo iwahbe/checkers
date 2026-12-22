@@ -7,10 +7,12 @@ module decimal
 # `ckc build --release` and compare; Checkers code should be close to the
 # builtin.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.char
+import std.string
 import std.string (format, display)
 
 # `n` in decimal, each digit a string literal.

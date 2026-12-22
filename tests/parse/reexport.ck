@@ -2,7 +2,8 @@
 # is an import, so one after a declaration is E0103.
 module m
 
-export import a.b (x, Y) as c
+export import a.b (x, Y)
+export import a.b as c
 internal import d (z)
 import e
 

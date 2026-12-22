@@ -7,8 +7,9 @@ module loop_code
 # at `Bytes`, is a copy for `U8`: the same code. `sum` reads the elements
 # of an array of words.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 import std.collection.array

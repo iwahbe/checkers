@@ -5,7 +5,7 @@ module plain_product
 # of that field a word further on. `plain_product_tuple` builds the same
 # values as tuples, and is given the same memory.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

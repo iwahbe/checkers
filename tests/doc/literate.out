@@ -43,7 +43,7 @@ below, <a href="docs/latest/std/prelude.html#enum-option">Option</a> and <a href
 <p>A block with <code>main</code> runs, and its output follows it:</p>
 <pre><code class="language-checkers"><span class="kw">module</span> hello
 
-<span class="kw">import</span> std.system (<span class="ty">System</span>, <span class="ty">ExitCode</span>)
+<span class="kw">import</span> std.system (<span class="ty">System</span>, <span class="ty">ExitCode</span>, <span class="ty">Success</span>)
 <span class="kw">import</span> std.io (<span class="ty">Io</span>)
 <span class="kw">import</span> std.terminal
 
@@ -103,7 +103,7 @@ other.ck: 1 error, 0 warnings
 </code></pre>
 <pre><code class="language-checkers"><span class="kw">module</span> failing
 
-<span class="kw">import</span> std.system (<span class="ty">System</span>, <span class="ty">ExitCode</span>)
+<span class="kw">import</span> std.system (<span class="ty">System</span>, <span class="ty">ExitCode</span>, <span class="ty">Failure</span>)
 <span class="kw">import</span> std.io (<span class="ty">Io</span>)
 
 <span class="kw">export</span> <span class="kw">fn</span> main args sys -&gt; code : args~<span class="ty">List</span> <span class="ty">Bytes</span>, sys~<span class="ty">System</span>, code~<span class="ty">Io</span> <span class="ty">ExitCode</span>
@@ -111,7 +111,7 @@ other.ck: 1 error, 0 warnings
 </code></pre>
 <pre><code class="language-checkers"><span class="kw">module</span> waits
 
-<span class="kw">import</span> std.system (<span class="ty">System</span>, <span class="ty">ExitCode</span>)
+<span class="kw">import</span> std.system (<span class="ty">System</span>, <span class="ty">ExitCode</span>, <span class="ty">Success</span>, <span class="ty">Failure</span>)
 <span class="kw">import</span> std.io (<span class="ty">Io</span>)
 <span class="kw">import</span> std.terminal
 
@@ -158,7 +158,7 @@ A block with `main` runs, and its output follows it:
 ```checkers
 module hello
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 
@@ -210,7 +210,7 @@ fn f x -> y : x~Nat, y~Nat
 ```checkers
 module failing
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Failure)
 import std.io (Io)
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
@@ -220,7 +220,7 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
 ```checkers,no_run
 module waits
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
 import std.terminal
 

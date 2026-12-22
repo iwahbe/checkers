@@ -4,7 +4,7 @@ module known_fails_lemma
 # relies on an `admit` (SPEC §8.9): `ckc check` reports the error at the
 # operation, as `ckc build` does.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

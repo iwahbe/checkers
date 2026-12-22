@@ -5,10 +5,13 @@
 module waits
 
 import std.future
-import std.system (System, ExitCode, Proc)
+import std.system (System, ExitCode, Success, Failure, Proc)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
+import std.files
 import std.files (File)
+import std.proc
 import std.proc (Streams, Spawned, Pipe, Inherit, Child)
 import std.string (debug)
 

@@ -1,14 +1,14 @@
 error[E0450]: cannot prove `c != c`, required for a `when` to hold its cowns
-  --> when_same_cown_unknown.ck:12:25
+  --> when_same_cown_unknown.ck:13:25
    |
-12 |         when a = c, b = c using sched
+13 |         when a = c, b = c using sched
    |                         ^ `c` is already held here as `a`
    = help: a `when` holds each cown once: name `c` once
 
 error[E0450]: cannot prove `c != d`, required for a `when` to hold its cowns
-  --> when_same_cown_unknown.ck:19:9
+  --> when_same_cown_unknown.ck:20:9
    |
-19 |         when a = c, b = d using sched
+20 |         when a = c, b = d using sched
    |         ^^^^^^^^^^^^^^^^^ this `when` holds `c` and `d`
    = help: show that they differ where they come from: a precondition such as `c != d`, or a cown made here with `cown.new`, which differs from every cown in scope
 

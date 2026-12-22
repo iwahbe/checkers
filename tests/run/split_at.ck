@@ -5,7 +5,7 @@ module split_at
 # walking at most `n` elements. `take`, `drop` and the `_while` functions
 # are built on `split_at`.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

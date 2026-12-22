@@ -10,11 +10,16 @@ module lsp
 
 import std.future
 import std.io (Io)
-import std.system (ExitCode, Proc)
+import std.system (ExitCode, Success, Failure, Proc)
+import std.terminal
 import std.terminal (Term)
+import std.files
 import std.files (Fs, File)
+import std.proc
 import std.proc (Streams, Spawned, Pipe, Discard, Child, Killer)
+import std.cown
 import std.cown (Cown, Sched)
+import std.json
 import std.json (Json, Null, Bool, Num, Str, Arr, Obj)
 import std.string
 import std.string (Digits)
@@ -46,12 +51,14 @@ record Span
     end_col~Nat
 
 # A name or token of the index (§15.5): its place, its role, where it is
-# defined, what hovering shows ("" for keywords, comments and so on), and the
+# defined, where `as` gives it its name here, if it does (`x as y` in an
+# import), what hovering shows ("" for keywords, comments and so on), and the
 # description of what it refers to ("" when there is none, #617).
 record Entry
     at~Span
     role~String
     def~Option Span
+    alias~Option Span
     type_def~Option Span
     renamable~Bool
     hover~String
@@ -283,11 +290,14 @@ partial fn entry_of j -> r : j~Json, r~Option Entry
             let def = match rpc.get "def" j
                 Some d -> span_of d
                 None   -> None
+            let alias = match rpc.get "alias" j
+                Some a -> span_of a
+                None   -> None
             let type_def = match rpc.get "type_def" j
                 Some d -> span_of d
                 None   -> None
             let renamable = rpc.get "renamable" j == Some (Bool True)
-            Some (Entry s (str_or "class" j) def type_def renamable (str_or "hover" j) (str_or "doc" j))
+            Some (Entry s (str_or "class" j) def alias type_def renamable (str_or "hover" j) (str_or "doc" j))
         None   -> None
 
 partial fn not_proof ds -> r : ds~List Diag, r~List Diag
@@ -622,16 +632,20 @@ partial fn prepare_rename w es c -> r : w~Where, es~List Entry, c~Caps, r~Result
         Some e ->
             # A name in a doc comment's code is indexed apart from the
             # package (#642 f): what it names decides.
-            if e.renamable or renamable_def e.def es
+            if e.renamable or renamable_as e es
                 Ok (range_of w.doc.text e.at c.utf8)
             else
                 Err ("`" ++ name_text w.doc.text e.at ++ "` is a module, or the standard library's or a dependency's: it can't be renamed here")
 
-# Is some occurrence of what `d` declares renamable?
-partial fn renamable_def d es : d~Option Span, es~List Entry
+# Is some occurrence of the name `n` is renamable?
+partial fn renamable_as n es : n~Entry, es~List Entry
     match es
         []        -> False
-        e :: rest -> (d != None and e.def == d and e.renamable) or renamable_def d rest
+        e :: rest -> (n.def != None and same_name n e and e.renamable) or renamable_as n rest
+
+# Do `a` and `b` name one thing by one name: its own, or one `as` gives it?
+fn same_name a b : a~Entry, b~Entry
+    a.def == b.def and a.alias == b.alias
 
 partial fn spans_in path ss -> r : path~String, ss~List Span, r~List Span
     match ss
@@ -807,15 +821,25 @@ partial fn read_entries out acc -> r : out~File, acc~List Entry, r~Io (List Entr
                             None   -> read_entries out acc
                     _ -> read_entries out acc
 
-# The places of the name at `w` in every file of the package, its
-# declaration first, each once.
+# The places in every file of the package where what the name at `w` names
+# has that name, each once: first where it is given it, its declaration or
+# the `as` in an import's list.
 partial fn everywhere w es -> r : w~Where, es~List Entry, r~List Span
     match name_at w.doc.path w.line w.col es
         Some e ->
-            match e.def
-                Some d -> d :: uses_of d (sort es) []
+            let given = if e.alias == None then e.def else e.alias
+            match given
+                Some d -> d :: named_as e d (sort es) []
                 None   -> [e.at]
         None   -> []
+
+# The places of the name `n` is (but `d`, where it is given), each once.
+partial fn named_as n d es acc -> r : n~Entry, d~Span, es~List Entry, acc~List Span, r~List Span
+    match es
+        []        -> list.reverse acc
+        e :: rest ->
+            let new = same_name n e and e.at != d and not (contains acc e.at)
+            named_as n d rest (if new then e.at :: acc else acc)
 
 # The paths of `ss`, each once.
 partial fn paths_in ss acc -> r : ss~List Span, acc~List String, r~List String

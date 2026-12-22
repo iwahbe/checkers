@@ -21,7 +21,7 @@ fn program(op: &str, shown: &str, n: usize) -> String {
         return format!(
             "module reuse
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)
@@ -45,7 +45,7 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     format!(
         "module reuse
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.collection.list

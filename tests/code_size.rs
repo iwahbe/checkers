@@ -13,7 +13,7 @@ use std::process::Command;
 
 const CYCLE: &str = "module cycle
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string

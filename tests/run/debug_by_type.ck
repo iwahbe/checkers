@@ -8,9 +8,10 @@ module debug_by_type
 
 import std.collection.array
 import std.collection.bag
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
+import std.string
 import std.string (Debug, debug)
 
 record Meters

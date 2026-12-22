@@ -1,0 +1,4 @@
+== line 7, column 12
+replaces 7:12-7:12
+  Circle             constructor     Circle r : r~Nat  (of `Shape`)  (documented)
+  Square             constructor     Square w : w~Nat  (of `Shape`)

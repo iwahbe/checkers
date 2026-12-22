@@ -2,10 +2,12 @@ module actor_demo
 
 # An account actor whose balance never goes negative; messages run in order.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.actor
 import std.actor (Actor)
 import std.cown (Sched)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 
