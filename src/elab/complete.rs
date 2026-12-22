@@ -37,7 +37,7 @@ pub enum Member {
     Module(String),
     /// A class.
     Class(TyId),
-    /// A type, whose constructors it reaches (§6 rule 15).
+    /// A type, whose constructors it reaches, if an enum (§6 rule 15).
     Type(TyId),
     /// Something with no members.
     None,
@@ -235,7 +235,7 @@ impl Elab {
                     self.exports(module, m, &info, &mut out);
                 }
                 Some(Member::Type(t)) if self.sealed_from(*t).is_none() => {
-                    for c in &self.g.tys[t.0 as usize].ctors {
+                    for c in self.constructors_through(*t) {
                         out.extend(self.global(&self.g.cons[c.0 as usize].name, Sym::Con(*c), 2, true, &info));
                     }
                 }

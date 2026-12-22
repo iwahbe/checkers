@@ -3796,7 +3796,7 @@ impl Elab {
                 }
             };
         }
-        // `Shape.Circle`: a constructor through its type; `m.Shape.Circle`
+        // `Shape.Circle`: an enum's constructor through its type; `m.Shape.Circle`
         // through its module's qualifier (§6 rule 15).
         if name.name.starts_with(|c: char| c.is_uppercase()) {
             match self.type_named(x, Some(cx)) {
@@ -3968,11 +3968,19 @@ impl Elab {
             self.err(self.sealed_error(tid, "constructors", name.span));
             return (Tm::Error, Val::Error);
         }
+        if self.g.tys[tid.0 as usize].is_record {
+            let mut d = Diagnostic::error("E0206", text!("`{}` is a record, which has no constructors to name through it", self.named_ty(tid)), name.span);
+            if let Some(c) = self.g.tys[tid.0 as usize].ctors.first() {
+                d = d.with_help(text!("a record and its constructor are one name: write `{}`", self.named_sym(Sym::Con(*c))));
+            }
+            self.err(d);
+            return (Tm::Error, Val::Error);
+        }
         let Some(c) = self.constructor(tid, &name.name) else {
             let ty = self.named_ty(tid);
             let mut d = Diagnostic::error("E0206", text!("type `{ty}` has no constructor `{}`", local_named(&name.name)), name.span);
             let its: Vec<Text> =
-                self.g.tys[tid.0 as usize].ctors.iter().map(|c| text!("`{}`", local_named(&self.g.cons[c.0 as usize].name))).collect();
+                self.constructors_through(tid).iter().map(|c| text!("`{}`", local_named(&self.g.cons[c.0 as usize].name))).collect();
             match its.as_slice() {
                 [] => {}
                 [one] => d = d.with_help(text!("its constructor is {one}")),
@@ -4006,6 +4014,11 @@ impl Elab {
         if let Some(Tm::TyCon(t) | Tm::TyConApp(t, _)) = t {
             if self.constructor(t, &name.name).is_some() && self.sealed_from(t).is_none() {
                 e = e.with_help(text!("`{as_written}` is a constructor of `{0}`, the type it stands for: write `{0}.{as_written}`", self.named_ty(t)));
+            }
+            // A record is written by its one name.
+            let ti = &self.g.tys[t.0 as usize];
+            if let (true, Some(c)) = (ti.is_record && self.sealed_from(t).is_none(), ti.ctors.first()) {
+                e = e.with_help(text!("it stands for the record `{0}`: write `{0}`", self.named_sym(Sym::Con(*c))));
             }
         }
         self.err(e);

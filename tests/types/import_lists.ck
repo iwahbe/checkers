@@ -17,7 +17,7 @@ lemma constructor_through_its_type_renamed
 lemma through_the_module
     ensures shapes.area (shapes.Circle 1) + s.area (s.Shape.Square 1) == 4
 lemma record_and_its_constructor_are_one_name
-    ensures (P 1).x + (P.Point 2).x <= MOST
+    ensures (P 1).x + (shapes.Point 2).x <= MOST
 lemma reexported_by_another_name
     ensures again.surface (again.Shape.Square 3) == 9 and (again.Spot 1).x == 1
 

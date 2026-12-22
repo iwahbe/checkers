@@ -871,9 +871,17 @@ impl Elab {
         })
     }
 
-    /// The constructor `name` of `t`, if it has one.
+    /// The constructors reached through the type `t` (`Shape.Circle`): an
+    /// enum's. A record's is one name with its type, written alone (§6 rule
+    /// 15).
+    pub fn constructors_through(&self, t: TyId) -> &[ConId] {
+        let ti = &self.g.tys[t.0 as usize];
+        if ti.is_record { &[] } else { &ti.ctors }
+    }
+
+    /// The constructor `name` reached through `t`, if there is one.
     pub fn constructor(&self, t: TyId, name: &str) -> Option<ConId> {
-        self.g.tys[t.0 as usize].ctors.iter().copied().find(|c| *self.g.cons[c.0 as usize].name == *name)
+        self.constructors_through(t).iter().copied().find(|c| *self.g.cons[c.0 as usize].name == *name)
     }
 
     /// `module` declares `name` and the module being checked doesn't see
