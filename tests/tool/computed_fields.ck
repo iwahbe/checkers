@@ -18,6 +18,11 @@ record Bounded
     limit~Nat
     below~List (Below limit)
 
+# Holds itself at a larger argument only where `more` is `True`.
+record Grow more a : more~Bool
+    x~a
+    next~(if more then Grow more (List a) else Int)
+
 test picked p -> ok : p~(Picked 1, Picked 2), ok~Bool, ok
     p == p
 
@@ -26,3 +31,6 @@ test applied p -> ok : p~Of List Int, ok~Bool, ok
 
 test bounded b -> ok : b~Bounded, ok~Bool, ok
     b == b
+
+test grown g -> ok : g~Grow False Int, ok~Bool, ok
+    True

@@ -3,6 +3,7 @@ $ checkers test --seed 1 tests/tool/computed_fields.ck
 ok    tests/tool/computed_fields.ck: picked
 ok    tests/tool/computed_fields.ck: applied
 ok    tests/tool/computed_fields.ck: bounded
-3 passed, 0 failed
+ok    tests/tool/computed_fields.ck: grown
+4 passed, 0 failed
 -- stderr
 -- exit 0
