@@ -512,6 +512,22 @@ pub struct ConInfo {
     pub fields: Vec<(Name, Mult, Icit, Tm)>,
 }
 
+/// What terms mention (`Globals::mentions`).
+#[derive(Default)]
+pub struct Mentions {
+    pub defs: std::collections::HashSet<DefId>,
+    /// Types, themselves or by a constructor or field.
+    pub tys: std::collections::HashSet<TyId>,
+    /// Code with a type error (`Tm::Error`).
+    pub error: bool,
+    /// The solved unknowns looked through already.
+    metas: std::collections::HashSet<MetaId>,
+}
+
+/// A level above every variable of a value, to quote it for what it
+/// mentions (`Globals::mentions`), which ignores variables.
+pub const ANY_LEVEL: usize = usize::MAX / 2;
+
 pub enum MetaEntry {
     Unsolved,
     Solved(Val),
@@ -545,6 +561,10 @@ pub struct Globals {
     /// non-terminating definitions whose termination isn't checked yet).
     pub fuel: Cell<u64>,
     pub well_known: WellKnown,
+    /// What has errors, or mentions what has (§12), once the program is
+    /// elaborated: definitions and types whose code is never compiled.
+    pub set_aside: std::collections::HashSet<DefId>,
+    pub set_aside_tys: std::collections::HashSet<TyId>,
     /// Comparisons of a class's type at a dictionary not found yet with
     /// another type (#133): neither failed nor guessed, they wait for the
     /// dictionary (level, the two types).
@@ -713,6 +733,70 @@ impl Globals {
         }
     }
 
+    /// The hand-written `Debug` instances the printer calls (§9.11): not one
+    /// set aside (§12), whose code isn't compiled.
+    pub fn shown_by(&self) -> impl Iterator<Item = &(TyId, DefId)> {
+        self.well_known.debug_insts.iter().filter(|(_, f)| !self.set_aside.contains(f))
+    }
+
+    /// Add to `out` what `t` mentions, through the unknowns in it that are
+    /// solved: a dictionary found for a call is one.
+    pub fn mentions(&self, t: &Tm, out: &mut Mentions) {
+        let con = |c: &ConId, out: &mut Mentions| {
+            out.tys.insert(self.cons[c.0 as usize].ty);
+        };
+        match t {
+            Tm::Error => out.error = true,
+            Tm::Def(d) => {
+                out.defs.insert(*d);
+            }
+            Tm::TyCon(ty) => {
+                out.tys.insert(*ty);
+            }
+            Tm::Con(c) => con(c, out),
+            Tm::Meta(m) => {
+                if out.metas.insert(*m) {
+                    if let Some(v) = self.meta(*m) {
+                        self.mentions(&quote(self, ANY_LEVEL, &v), out);
+                    }
+                }
+            }
+            Tm::Known(k) => {
+                k.any_con(|c| {
+                    con(&c, out);
+                    false
+                });
+            }
+            Tm::Case(s, c) => {
+                self.mentions(s, out);
+                for (k, _, b) in &c.branches {
+                    con(k, out);
+                    self.arm_mentions(b, out);
+                }
+                c.lits.iter().map(|(_, b)| b).chain(&c.default).for_each(|b| self.arm_mentions(b, out));
+            }
+            _ => {
+                match t {
+                    Tm::Field(_, c, ..) | Tm::ConApp(c, _) => con(c, out),
+                    Tm::TyConApp(ty, _) => {
+                        out.tys.insert(*ty);
+                    }
+                    _ => {}
+                }
+                t.each_sub(|x, _| self.mentions(x, out));
+            }
+        }
+    }
+
+    /// What a `match`'s branch mentions. One that is only `Error` is a case
+    /// the `match` leaves out (#633 e), not a type error: those are
+    /// reported where they are.
+    fn arm_mentions(&self, b: &Tm, out: &mut Mentions) {
+        if !matches!(b, Tm::Error) {
+            self.mentions(b, out);
+        }
+    }
+
     /// Whether `t` can be computed when compiling (§8.9): no definition it
     /// reaches, through definitions' bodies and the runtime's callees, is
     /// a `partial` function (which may not end) or a builtin that runs only
@@ -789,6 +873,8 @@ impl Globals {
             op_metas: RefCell::new(std::collections::HashSet::new()),
             fuel: Cell::new(DEFAULT_FUEL),
             well_known: WellKnown::default(),
+            set_aside: std::collections::HashSet::new(),
+            set_aside_tys: std::collections::HashSet::new(),
             postponed: RefCell::new(Vec::new()),
             class_types_by_args: Cell::new(false),
             errored: RefCell::new(std::collections::HashSet::new()),
@@ -4315,6 +4401,9 @@ mod kept {
                 alias_subject,
                 alias_text,
                 class_type_eqs,
+                // Found once the whole program is elaborated.
+                set_aside: _,
+                set_aside_tys: _,
                 // A cache of identity environments: made again as needed.
                 ids: _,
                 // Keys and digests worked out for this process's numbering

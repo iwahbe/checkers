@@ -3,13 +3,14 @@
 
 module json
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
 import std.terminal
 import std.files
 import std.string
 import std.char
-import std.json (Error, ErrorKind)
+import std.json
+import std.json (Error, ErrorKind, DuplicateKey)
 
 # Line and column (from 1) of byte `pos` in `src`.
 fn line_col src pos -> r : src~Bytes, pos~Nat, pos <= len src, r~(Nat, Nat)

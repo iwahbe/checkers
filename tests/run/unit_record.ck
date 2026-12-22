@@ -4,7 +4,7 @@ module unit_record
 # way as a type, a value and a pattern. A record with no fields is one word,
 # as `()` is, and is shown by its own name; `Unit`'s value is shown as `()`.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

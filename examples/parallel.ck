@@ -5,12 +5,16 @@
 
 module parallel
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
+import std.files
 import std.files (Fs, IoError)
+import std.future
 import std.future (Future)
 import std.string
+import std.collection.list
 import std.collection.list (sorted, perm)
 
 # ── Pure parallelism ─────────────────────────────────────────────────────────

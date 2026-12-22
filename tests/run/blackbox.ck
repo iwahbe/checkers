@@ -4,7 +4,7 @@ module blackbox
 # 2 + 3` is added when the program runs, while `2 + 3` is computed when
 # compiling.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

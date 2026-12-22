@@ -4,7 +4,7 @@
 # the order keys were put in.
 module map_ops
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal

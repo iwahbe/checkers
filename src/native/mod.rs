@@ -85,7 +85,7 @@ pub(crate) fn descriptor(g: &Globals, p: &lower::Program) -> String {
     // (its parameters, then its header's dictionaries), whether it is the
     // standard library's (`std`), which the derived form uses too: it is
     // how `String` is shown, and how many dictionaries it takes.
-    for (k, (t, f)) in g.well_known.debug_insts.iter().enumerate() {
+    for (k, (t, f)) in g.shown_by().enumerate() {
         let from = if g.defs[f.0 as usize].module.starts_with("std.") { "std" } else { "-" };
         d += &format!("debug {} {k} {} {from} {}\n", t.0, lower::type_params(g, *f), g.tys[t.0 as usize].dicts);
     }
@@ -127,11 +127,14 @@ pub(crate) fn descriptor(g: &Globals, p: &lower::Program) -> String {
 
 /// The fields whose types are computed from earlier fields (#170), in the
 /// order of the runtime's table of functions computing them: constructor,
-/// field, and its type.
+/// field, and its type. Not those of types set aside (§12).
 pub(crate) fn field_fns(g: &Globals) -> Vec<(crate::core::ConId, usize, crate::core::Tm)> {
     let mut out = Vec::new();
     for (i, ci) in g.cons.iter().enumerate() {
         let c = crate::core::ConId(i as u32);
+        if g.set_aside_tys.contains(&ci.ty) {
+            continue;
+        }
         for k in 0..ci.fields.len() {
             if g.is_runtime_field(c, k) && ci.fields[k].2 == crate::core::Icit::Expl {
                 if let crate::core::FieldType::FromFields(t) = crate::core::field_type(g, c, k) {

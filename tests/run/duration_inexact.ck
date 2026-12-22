@@ -3,8 +3,9 @@
 # for minutes, 13 for hours.
 module duration_inexact
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (display)
 import std.time (secs, Minutes, Seconds, Hours)

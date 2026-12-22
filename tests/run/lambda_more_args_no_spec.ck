@@ -3,7 +3,7 @@ module lambda_more_args_no_spec
 # A lambda applied to more arguments than it takes, without specialized
 # copies: the same result as with them.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

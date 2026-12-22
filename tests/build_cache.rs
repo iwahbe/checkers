@@ -18,7 +18,7 @@ fn scratch(name: &str) -> PathBuf {
         dir.join("main.ck"),
         "module main
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
 import std.terminal
 import a.b (greeting)

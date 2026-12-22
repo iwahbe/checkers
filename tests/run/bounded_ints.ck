@@ -5,9 +5,10 @@ module bounded_ints
 # `I32`s that reach 2^62, one past the largest integer a word holds inline.
 # Each function is too big to be inlined into its caller.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.string (debug)
+import std.terminal
 import std.terminal (Term)
 import std.hint (blackbox)
 

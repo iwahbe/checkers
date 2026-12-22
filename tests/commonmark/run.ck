@@ -4,12 +4,13 @@
 
 module run
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal
 import std.files
 import std.files (Fs)
+import std.json
 import std.json (Json, Str, Num, Arr, Obj)
 import std.decimal
 import std.markdown

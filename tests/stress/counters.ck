@@ -4,9 +4,11 @@ module counters
 # `when` holds all four, so it runs after every bump scheduled before it
 # (causal order, #561). Every schedule prints the same total.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.cown
 import std.cown (Cown, Sched)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 

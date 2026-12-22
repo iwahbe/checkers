@@ -4,10 +4,12 @@ module tree
 # node a `fork` that joins its two halves. The result does not depend on which
 # worker runs what.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.cown (Sched)
+import std.future
 import std.future (Future)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 

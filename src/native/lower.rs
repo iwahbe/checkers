@@ -675,7 +675,7 @@ pub struct Program {
     /// `main`, when the program has one.
     pub main: u32,
     /// The code computing the hand-written `Debug` instances' functions, a
-    /// list in the order of `Globals::well_known.debug_insts` (#126).
+    /// list in the order of `Globals::shown_by` (#126).
     pub debug: Option<u32>,
     /// The definitions each definition's code reaches, for `inline`.
     pub reach: HashMap<u32, Arc<std::collections::HashSet<u32>>>,
@@ -858,7 +858,7 @@ pub fn type_params(g: &Globals, d: DefId) -> usize {
 pub fn debug_table(g: &Globals) -> Option<Tm> {
     use crate::core::Icit;
     use std::rc::Rc;
-    let insts = &g.well_known.debug_insts;
+    let insts: Vec<_> = g.shown_by().collect();
     let (nil, cons) = (g.well_known.nil?, g.well_known.cons?);
     if insts.is_empty() {
         return None;

@@ -5,8 +5,9 @@ module monoid_fold
 # written for each type. `monoid_fold generic` or `monoid_fold mono`; both
 # print the same.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (format)
 import std.hint (blackbox)

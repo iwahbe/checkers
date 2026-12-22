@@ -1,5 +1,6 @@
 # Spaces between tokens (#585).
 module spacing
+import std.collection.list
 import std.collection.list(map,  reverse)
 
 export abstract record Box +v : v~ Type

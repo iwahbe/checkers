@@ -1,0 +1,15 @@
+error[E0201]: type mismatch: expected `Int`, found `String`
+ --> tests/types/error_imported_instance/sized.ck:8:9
+  |
+8 |         "text"
+  |         ^^^^^^ this expression has type `String`
+
+error[E0260]: lemma `no_error` is false
+  --> error_imported_instance.ck:12:13
+   |
+12 |     ensures 1 == 2
+   |             ^^^^^^ evaluates to `False`
+   = note: left side:  `1`
+   = note: right side: `2`
+
+error_imported_instance.ck: 2 errors, 0 warnings

@@ -24,7 +24,7 @@ The runtime calls it with the command-line arguments, each as the bytes the oper
 ```checkers
 module hello
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 

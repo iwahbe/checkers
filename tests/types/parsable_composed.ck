@@ -3,6 +3,7 @@ module parsable_composed
 # A parser made of two others: what is left after both is a suffix of the
 # input, by `suffix_trans`, and shorter.
 
+import std.decimal
 import std.decimal (Decimal, DecimalError)
 import std.parse (Parsable, suffix_trans)
 

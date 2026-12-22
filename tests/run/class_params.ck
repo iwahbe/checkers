@@ -4,7 +4,7 @@ module class_params
 # through generic code; and a class's type named by both types, laid out
 # at run time as each instance's type is.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.collection.array

@@ -4,7 +4,9 @@
 module ck.jsonrpc
 
 import std.io (Io)
+import std.files
 import std.files (File, IoError)
+import std.json
 import std.json (Json, Null, Bool, Num, Str, Arr, Obj)
 import std.decimal
 import std.string

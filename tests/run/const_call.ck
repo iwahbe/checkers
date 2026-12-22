@@ -3,8 +3,9 @@ module const_call
 # A top-level constant may call a function declared in the same module,
 # before or after it (found 11/06/2026: its type was silently unknown).
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 

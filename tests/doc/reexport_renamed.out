@@ -1,0 +1,288 @@
+$ ckc doc tests/doc/reexport_renamed/api.ck
+-- stdout
+{"kind":"module","name":"api","doc":"The interface.\n\nThe [surface] of a [Shape], [Round] ones or others.\n\n```checkers\nimport api (surface, Shape, Round)\n\nfn two -> n : n~Nat\n    surface (Round 1) + surface (Shape.Square 1)\n```","public":true}
+{"kind":"import","module":"shape","as":null,"names":[{"name":"Shape","as":"Shape"},{"name":"Circle","as":"Round"},{"name":"area","as":"surface"},{"name":"Point","as":"Spot"}],"reexport":"export"}
+{"kind":"decl","what":"fn","name":"unit","line":16,"signature":"export fn unit p -> s : p~Spot, s~Shape, surface s == surface (Shape.Square 1)","doc":"The square of width 1, in a [Spot]'s place.","items":[]}
+{"kind":"decl","what":"let","name":"UNITS","line":25,"signature":"export let UNITS = [Round 1, Shape.Square 1]","doc":"Two of them.\n\n```checkers\nlemma units\n    ensures unit (Spot 1) == unit (Spot 1)\n```","items":[]}
+{"kind":"decl","what":"enum","name":"Shape","line":13,"from":"shape","declared":null,"signature":"export enum Shape","doc":"A shape; [area] measures one.","items":[{"name":"Circle","signature":"Circle r : r~Nat","doc":"Round, of radius `r`."},{"name":"Square","signature":"Square w : w~Nat","doc":null}]}
+{"kind":"decl","what":"constructor","name":"Round","line":13,"from":"shape","declared":"Circle","type":"Shape","signature":"Round r : r~Nat","doc":"Round, of radius `r`.","items":[]}
+{"kind":"decl","what":"fn","name":"surface","line":13,"from":"shape","declared":"area","signature":"export fn surface s -> n : s~Shape, n~Nat","doc":"The area of `s`.","items":[]}
+{"kind":"decl","what":"record","name":"Spot","line":13,"from":"shape","declared":"Point","signature":"export record Spot","doc":null,"items":[{"name":"x","signature":"x~Nat","doc":null}]}
+-- stderr
+-- exit 0
+$ ckc doc tests/doc/reexport_renamed/shape.ck
+-- stdout
+{"kind":"module","name":"shape","doc":"Shapes.","public":true}
+{"kind":"decl","what":"enum","name":"Shape","line":5,"signature":"export enum Shape","doc":"A shape; [area] measures one.","items":[{"name":"Circle","signature":"Circle r : r~Nat","doc":"Round, of radius `r`."},{"name":"Square","signature":"Square w : w~Nat","doc":null}]}
+{"kind":"decl","what":"record","name":"Point","line":10,"signature":"export record Point","doc":null,"items":[{"name":"x","signature":"x~Nat","doc":null}]}
+{"kind":"decl","what":"fn","name":"area","line":14,"signature":"export fn area s -> n : s~Shape, n~Nat","doc":"The area of `s`.","items":[]}
+-- stderr
+-- exit 0
+$ checkers doc tests/doc/reexport_renamed -o OUT
+-- stdout
+-- stderr
+-- exit 0
+== OUT/reexport_renamed/api.html
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Module api · Checkers</title>
+<link rel="alternate" type="text/markdown" href="api.md">
+<link rel="describedby" href="../../llms.txt">
+<style>:root{--fg:#1d1f21;--muted:#5c6166;--bg:#fdfdfc;--panel:#f3f2ee;--line:#dedcd5;--accent:#8a3324;--kw:#8a3324;--ty:#1f5f8b;--st:#3d6b2e;--nu:#7a4f9a;--co:#7c7f84}@media (prefers-color-scheme:dark){:root{--fg:#e6e4df;--muted:#a3a19b;--bg:#17181a;--panel:#212226;--line:#34363b;--accent:#e08a6f;--kw:#e08a6f;--ty:#7fb4dd;--st:#a3c98b;--nu:#c9a3e0;--co:#8b8e94}}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}header{border-bottom:1px solid var(--line);padding:12px 16px}header nav{max-width:820px;margin:0 auto;display:flex;gap:18px;align-items:baseline;flex-wrap:wrap}.wide header nav{max-width:1160px}header a{color:var(--fg);text-decoration:none}header .home{font-weight:700}header .end{margin-left:auto;display:flex;gap:12px;align-items:center}header .stars{display:inline-flex;align-items:center;gap:6px;font-size:14px;line-height:1.4;padding:2px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}header .stars:hover{border-color:var(--accent)}header .stars .n{font-variant-numeric:tabular-nums;color:var(--muted)}header .stars .n:empty{display:none}header select{font:inherit;font-size:14px;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:1px 4px}main{max-width:820px;margin:0 auto;padding:16px 16px 64px}.layout{max-width:1160px;margin:0 auto;display:grid;grid-template-columns:240px minmax(0,1fr)}.layout main{max-width:none;margin:0;min-width:0;padding-left:32px}nav.side{position:sticky;top:0;align-self:start;max-height:100vh;overflow-y:auto;padding:24px 16px;font-size:14px;border-right:1px solid var(--line)}nav.side .crumb{font:600 15px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin-bottom:12px}nav.side ul{list-style:none;margin:0;padding:0}nav.side li{margin:3px 0}nav.side li a{color:var(--fg);text-decoration:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}nav.side li a:hover{color:var(--accent)}nav.side .kind{color:var(--muted)}nav.side ul.pages li a{font-family:inherit}nav.side ul.pages li.here a{font-weight:600}@media (max-width:760px){.layout{display:block}.layout main{padding-left:16px}nav.side{position:static;max-height:none;border-right:0;border-bottom:1px solid var(--line);padding:16px}nav.side ul{display:flex;flex-wrap:wrap;gap:2px 16px}nav.side li{margin:0}}h1,h2,h3{line-height:1.25;margin:1.6em 0 .5em}h1{font-size:2em;margin-top:.6em}h2{font-size:1.4em;border-bottom:1px solid var(--line);padding-bottom:.2em}h3{font-size:1.15em}a{color:var(--accent)}code{font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}:not(pre)>code{background:var(--panel);padding:.1em .3em;border-radius:4px}pre{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px 14px;overflow-x:auto}pre code{white-space:pre}pre a{color:inherit;text-decoration:none}pre a:hover{text-decoration:underline}pre.output{background:var(--bg);border-style:dashed;margin-top:-.6em}pre.fails{border-left:3px solid var(--accent)}.kw{color:var(--kw);font-weight:600}.ty{color:var(--ty)}.st{color:var(--st)}.nu{color:var(--nu)}.co{color:var(--co);font-style:italic}table{border-collapse:collapse;display:block;overflow-x:auto}th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}th{background:var(--panel)}blockquote{margin:1em 0;padding:0 1em;border-left:3px solid var(--line);color:var(--muted)}</style>
+</head>
+<body class="wide">
+<header><nav><a class="home" href="../../index.html">Checkers</a><a href="../../tour.html">Tour</a><a href="../../reference/index.html">Reference</a><a href="../../docs/latest/std/index.html">Packages</a><span class="end"><a class="stars" href="https://github.com/iwahbe/checkers" title="The repository on GitHub"><span aria-hidden="true">★</span><span>Star</span><span class="n"></span></a></span></nav></header>
+<div class="layout">
+<nav class="side">
+<div class="crumb"><a href="index.html">reexport_renamed</a> · api</div>
+<ul>
+<li><a href="#fn-unit"><span class="kind">fn</span> unit</a></li>
+<li><a href="#let-units"><span class="kind">let</span> UNITS</a></li>
+<li><a href="#enum-shape"><span class="kind">enum</span> Shape</a></li>
+<li><a href="#constructor-round"><span class="kind">constructor</span> Round</a></li>
+<li><a href="#fn-surface"><span class="kind">fn</span> surface</a></li>
+<li><a href="#record-spot"><span class="kind">record</span> Spot</a></li>
+</ul>
+</nav>
+<main>
+<h1 id="module-api">Module <code>api</code></h1>
+<p>The interface.</p>
+<p>The <a href="api.html#fn-surface">surface</a> of a <a href="api.html#enum-shape">Shape</a>, <a href="api.html#constructor-round">Round</a> ones or others.</p>
+<pre><code class="language-checkers"><span class="kw">import</span> api (surface, <a href="#enum-shape"><span class="ty">Shape</span></a>, <a href="#constructor-round"><span class="ty">Round</span></a>)
+
+<span class="kw">fn</span> two -&gt; n : n~<span class="ty">Nat</span>
+    surface (<a href="#constructor-round"><span class="ty">Round</span></a> <span class="nu">1</span>) + surface (<a href="#enum-shape"><span class="ty">Shape</span></a>.<a href="#enum-shape"><span class="ty">Square</span></a> <span class="nu">1</span>)
+</code></pre>
+<h2 id="fn-unit">fn <code>unit</code></h2>
+<pre><code class="language-checkers"><span class="kw">fn</span> unit p -&gt; s : p~<a href="#record-spot"><span class="ty">Spot</span></a>, s~<a href="#enum-shape"><span class="ty">Shape</span></a>, surface s == surface (<a href="#enum-shape"><span class="ty">Shape</span></a>.<a href="#enum-shape"><span class="ty">Square</span></a> <span class="nu">1</span>)
+</code></pre>
+<p>The square of width 1, in a <a href="api.html#record-spot">Spot</a>'s place.</p>
+<h2 id="let-units">let <code>UNITS</code></h2>
+<pre><code class="language-checkers"><span class="kw">let</span> <a href="#let-units"><span class="ty">UNITS</span></a> = [<a href="#constructor-round"><span class="ty">Round</span></a> <span class="nu">1</span>, <a href="#enum-shape"><span class="ty">Shape</span></a>.<a href="#enum-shape"><span class="ty">Square</span></a> <span class="nu">1</span>]
+</code></pre>
+<p>Two of them.</p>
+<pre><code class="language-checkers"><span class="kw">lemma</span> units
+    <span class="kw">ensures</span> unit (<a href="#record-spot"><span class="ty">Spot</span></a> <span class="nu">1</span>) == unit (<a href="#record-spot"><span class="ty">Spot</span></a> <span class="nu">1</span>)
+</code></pre>
+<h2 id="enum-shape">enum <code>Shape</code></h2>
+<pre><code class="language-checkers"><span class="kw">enum</span> <a href="#enum-shape"><span class="ty">Shape</span></a>
+    <span class="co"># Round, of radius `r`.</span>
+    <a href="#enum-shape"><span class="ty">Circle</span></a> r : r~<span class="ty">Nat</span>
+    <a href="#enum-shape"><span class="ty">Square</span></a> w : w~<span class="ty">Nat</span>
+</code></pre>
+<p>A shape; <a href="shape.html#fn-area">area</a> measures one.</p>
+<h2 id="constructor-round">constructor <code>Round</code></h2>
+<pre><code class="language-checkers"><a href="#constructor-round"><span class="ty">Round</span></a> r : r~<span class="ty">Nat</span>
+</code></pre>
+<p>A constructor of the type <a href="shape.html#enum-shape"><code>Shape</code></a>.</p>
+<p>Round, of radius <code>r</code>.</p>
+<h2 id="fn-surface">fn <code>surface</code></h2>
+<pre><code class="language-checkers"><span class="kw">fn</span> surface s -&gt; n : s~<a href="#enum-shape"><span class="ty">Shape</span></a>, n~<span class="ty">Nat</span>
+</code></pre>
+<p>The area of <code>s</code>.</p>
+<h2 id="record-spot">record <code>Spot</code></h2>
+<pre><code class="language-checkers"><span class="kw">record</span> <a href="#record-spot"><span class="ty">Spot</span></a>
+    x~<span class="ty">Nat</span>
+</code></pre>
+</main>
+</div>
+<script>(function(){var n=document.querySelector('header .stars .n');if(!n)return;function show(c){n.textContent=c>=1000?(c/1000).toFixed(1).replace(/\.0$/,'')+'k':String(c)}var k='checkers-stars';try{var s=JSON.parse(localStorage.getItem(k)||'null');if(s&&Date.now()-s.t<3600000){show(s.c);return}}catch(e){}fetch('https://api.github.com/repos/iwahbe/checkers').then(function(r){return r.ok?r.json():null}).then(function(j){if(!j||typeof j.stargazers_count!=='number')return;show(j.stargazers_count);try{localStorage.setItem(k,JSON.stringify({c:j.stargazers_count,t:Date.now()}))}catch(e){}}).catch(function(){})})();</script>
+</body>
+</html>
+== OUT/reexport_renamed/api.md
+# Module `api`
+
+The interface.
+
+The [surface] of a [Shape], [Round] ones or others.
+
+```checkers
+import api (surface, Shape, Round)
+
+fn two -> n : n~Nat
+    surface (Round 1) + surface (Shape.Square 1)
+```
+
+## fn `unit`
+
+```checkers,ignore
+fn unit p -> s : p~Spot, s~Shape, surface s == surface (Shape.Square 1)
+```
+
+The square of width 1, in a [Spot]'s place.
+
+## let `UNITS`
+
+```checkers,ignore
+let UNITS = [Round 1, Shape.Square 1]
+```
+
+Two of them.
+
+```checkers
+lemma units
+    ensures unit (Spot 1) == unit (Spot 1)
+```
+
+## enum `Shape`
+
+```checkers,ignore
+enum Shape
+    # Round, of radius `r`.
+    Circle r : r~Nat
+    Square w : w~Nat
+```
+
+A shape; [area] measures one.
+
+## constructor `Round`
+
+```checkers,ignore
+Round r : r~Nat
+```
+
+A constructor of the type [`Shape`].
+
+Round, of radius `r`.
+
+## fn `surface`
+
+```checkers,ignore
+fn surface s -> n : s~Shape, n~Nat
+```
+
+The area of `s`.
+
+## record `Spot`
+
+```checkers,ignore
+record Spot
+    x~Nat
+```
+
+== OUT/reexport_renamed/index.html
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Package reexport_renamed · Checkers</title>
+<link rel="alternate" type="text/markdown" href="index.md">
+<link rel="describedby" href="../../llms.txt">
+<style>:root{--fg:#1d1f21;--muted:#5c6166;--bg:#fdfdfc;--panel:#f3f2ee;--line:#dedcd5;--accent:#8a3324;--kw:#8a3324;--ty:#1f5f8b;--st:#3d6b2e;--nu:#7a4f9a;--co:#7c7f84}@media (prefers-color-scheme:dark){:root{--fg:#e6e4df;--muted:#a3a19b;--bg:#17181a;--panel:#212226;--line:#34363b;--accent:#e08a6f;--kw:#e08a6f;--ty:#7fb4dd;--st:#a3c98b;--nu:#c9a3e0;--co:#8b8e94}}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}header{border-bottom:1px solid var(--line);padding:12px 16px}header nav{max-width:820px;margin:0 auto;display:flex;gap:18px;align-items:baseline;flex-wrap:wrap}.wide header nav{max-width:1160px}header a{color:var(--fg);text-decoration:none}header .home{font-weight:700}header .end{margin-left:auto;display:flex;gap:12px;align-items:center}header .stars{display:inline-flex;align-items:center;gap:6px;font-size:14px;line-height:1.4;padding:2px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}header .stars:hover{border-color:var(--accent)}header .stars .n{font-variant-numeric:tabular-nums;color:var(--muted)}header .stars .n:empty{display:none}header select{font:inherit;font-size:14px;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:1px 4px}main{max-width:820px;margin:0 auto;padding:16px 16px 64px}.layout{max-width:1160px;margin:0 auto;display:grid;grid-template-columns:240px minmax(0,1fr)}.layout main{max-width:none;margin:0;min-width:0;padding-left:32px}nav.side{position:sticky;top:0;align-self:start;max-height:100vh;overflow-y:auto;padding:24px 16px;font-size:14px;border-right:1px solid var(--line)}nav.side .crumb{font:600 15px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin-bottom:12px}nav.side ul{list-style:none;margin:0;padding:0}nav.side li{margin:3px 0}nav.side li a{color:var(--fg);text-decoration:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}nav.side li a:hover{color:var(--accent)}nav.side .kind{color:var(--muted)}nav.side ul.pages li a{font-family:inherit}nav.side ul.pages li.here a{font-weight:600}@media (max-width:760px){.layout{display:block}.layout main{padding-left:16px}nav.side{position:static;max-height:none;border-right:0;border-bottom:1px solid var(--line);padding:16px}nav.side ul{display:flex;flex-wrap:wrap;gap:2px 16px}nav.side li{margin:0}}h1,h2,h3{line-height:1.25;margin:1.6em 0 .5em}h1{font-size:2em;margin-top:.6em}h2{font-size:1.4em;border-bottom:1px solid var(--line);padding-bottom:.2em}h3{font-size:1.15em}a{color:var(--accent)}code{font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}:not(pre)>code{background:var(--panel);padding:.1em .3em;border-radius:4px}pre{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px 14px;overflow-x:auto}pre code{white-space:pre}pre a{color:inherit;text-decoration:none}pre a:hover{text-decoration:underline}pre.output{background:var(--bg);border-style:dashed;margin-top:-.6em}pre.fails{border-left:3px solid var(--accent)}.kw{color:var(--kw);font-weight:600}.ty{color:var(--ty)}.st{color:var(--st)}.nu{color:var(--nu)}.co{color:var(--co);font-style:italic}table{border-collapse:collapse;display:block;overflow-x:auto}th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}th{background:var(--panel)}blockquote{margin:1em 0;padding:0 1em;border-left:3px solid var(--line);color:var(--muted)}</style>
+</head>
+<body class="wide">
+<header><nav><a class="home" href="../../index.html">Checkers</a><a href="../../tour.html">Tour</a><a href="../../reference/index.html">Reference</a><a href="../../docs/latest/std/index.html">Packages</a><span class="end"><a class="stars" href="https://github.com/iwahbe/checkers" title="The repository on GitHub"><span aria-hidden="true">★</span><span>Star</span><span class="n"></span></a></span></nav></header>
+<div class="layout">
+<nav class="side">
+<div class="crumb"><a href="index.html">reexport_renamed</a></div>
+<ul>
+<li><a href="api.html">api</a></li>
+<li><a href="shape.html">shape</a></li>
+</ul>
+</nav>
+<main>
+<h1 id="package-reexport_renamed">Package <code>reexport_renamed</code></h1>
+<h2 id="modules">Modules</h2>
+<table>
+<thead>
+<tr><th>Module</th><th>Description</th></tr>
+</thead>
+<tbody>
+<tr><td><a href="api.html">api</a></td><td>The interface.</td></tr>
+<tr><td><a href="shape.html">shape</a></td><td>Shapes.</td></tr>
+</tbody>
+</table>
+</main>
+</div>
+<script>(function(){var n=document.querySelector('header .stars .n');if(!n)return;function show(c){n.textContent=c>=1000?(c/1000).toFixed(1).replace(/\.0$/,'')+'k':String(c)}var k='checkers-stars';try{var s=JSON.parse(localStorage.getItem(k)||'null');if(s&&Date.now()-s.t<3600000){show(s.c);return}}catch(e){}fetch('https://api.github.com/repos/iwahbe/checkers').then(function(r){return r.ok?r.json():null}).then(function(j){if(!j||typeof j.stargazers_count!=='number')return;show(j.stargazers_count);try{localStorage.setItem(k,JSON.stringify({c:j.stargazers_count,t:Date.now()}))}catch(e){}}).catch(function(){})})();</script>
+</body>
+</html>
+== OUT/reexport_renamed/index.md
+# Package `reexport_renamed`
+
+## Modules
+
+| Module | Description |
+|---|---|
+| [api](api.md) | The interface. |
+| [shape](shape.md) | Shapes. |
+== OUT/reexport_renamed/shape.html
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Module shape · Checkers</title>
+<link rel="alternate" type="text/markdown" href="shape.md">
+<link rel="describedby" href="../../llms.txt">
+<style>:root{--fg:#1d1f21;--muted:#5c6166;--bg:#fdfdfc;--panel:#f3f2ee;--line:#dedcd5;--accent:#8a3324;--kw:#8a3324;--ty:#1f5f8b;--st:#3d6b2e;--nu:#7a4f9a;--co:#7c7f84}@media (prefers-color-scheme:dark){:root{--fg:#e6e4df;--muted:#a3a19b;--bg:#17181a;--panel:#212226;--line:#34363b;--accent:#e08a6f;--kw:#e08a6f;--ty:#7fb4dd;--st:#a3c98b;--nu:#c9a3e0;--co:#8b8e94}}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}header{border-bottom:1px solid var(--line);padding:12px 16px}header nav{max-width:820px;margin:0 auto;display:flex;gap:18px;align-items:baseline;flex-wrap:wrap}.wide header nav{max-width:1160px}header a{color:var(--fg);text-decoration:none}header .home{font-weight:700}header .end{margin-left:auto;display:flex;gap:12px;align-items:center}header .stars{display:inline-flex;align-items:center;gap:6px;font-size:14px;line-height:1.4;padding:2px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}header .stars:hover{border-color:var(--accent)}header .stars .n{font-variant-numeric:tabular-nums;color:var(--muted)}header .stars .n:empty{display:none}header select{font:inherit;font-size:14px;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:1px 4px}main{max-width:820px;margin:0 auto;padding:16px 16px 64px}.layout{max-width:1160px;margin:0 auto;display:grid;grid-template-columns:240px minmax(0,1fr)}.layout main{max-width:none;margin:0;min-width:0;padding-left:32px}nav.side{position:sticky;top:0;align-self:start;max-height:100vh;overflow-y:auto;padding:24px 16px;font-size:14px;border-right:1px solid var(--line)}nav.side .crumb{font:600 15px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin-bottom:12px}nav.side ul{list-style:none;margin:0;padding:0}nav.side li{margin:3px 0}nav.side li a{color:var(--fg);text-decoration:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}nav.side li a:hover{color:var(--accent)}nav.side .kind{color:var(--muted)}nav.side ul.pages li a{font-family:inherit}nav.side ul.pages li.here a{font-weight:600}@media (max-width:760px){.layout{display:block}.layout main{padding-left:16px}nav.side{position:static;max-height:none;border-right:0;border-bottom:1px solid var(--line);padding:16px}nav.side ul{display:flex;flex-wrap:wrap;gap:2px 16px}nav.side li{margin:0}}h1,h2,h3{line-height:1.25;margin:1.6em 0 .5em}h1{font-size:2em;margin-top:.6em}h2{font-size:1.4em;border-bottom:1px solid var(--line);padding-bottom:.2em}h3{font-size:1.15em}a{color:var(--accent)}code{font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}:not(pre)>code{background:var(--panel);padding:.1em .3em;border-radius:4px}pre{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px 14px;overflow-x:auto}pre code{white-space:pre}pre a{color:inherit;text-decoration:none}pre a:hover{text-decoration:underline}pre.output{background:var(--bg);border-style:dashed;margin-top:-.6em}pre.fails{border-left:3px solid var(--accent)}.kw{color:var(--kw);font-weight:600}.ty{color:var(--ty)}.st{color:var(--st)}.nu{color:var(--nu)}.co{color:var(--co);font-style:italic}table{border-collapse:collapse;display:block;overflow-x:auto}th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}th{background:var(--panel)}blockquote{margin:1em 0;padding:0 1em;border-left:3px solid var(--line);color:var(--muted)}</style>
+</head>
+<body class="wide">
+<header><nav><a class="home" href="../../index.html">Checkers</a><a href="../../tour.html">Tour</a><a href="../../reference/index.html">Reference</a><a href="../../docs/latest/std/index.html">Packages</a><span class="end"><a class="stars" href="https://github.com/iwahbe/checkers" title="The repository on GitHub"><span aria-hidden="true">★</span><span>Star</span><span class="n"></span></a></span></nav></header>
+<div class="layout">
+<nav class="side">
+<div class="crumb"><a href="index.html">reexport_renamed</a> · shape</div>
+<ul>
+<li><a href="#enum-shape"><span class="kind">enum</span> Shape</a></li>
+<li><a href="#record-point"><span class="kind">record</span> Point</a></li>
+<li><a href="#fn-area"><span class="kind">fn</span> area</a></li>
+</ul>
+</nav>
+<main>
+<h1 id="module-shape">Module <code>shape</code></h1>
+<p>Shapes.</p>
+<h2 id="enum-shape">enum <code>Shape</code></h2>
+<pre><code class="language-checkers"><span class="kw">enum</span> <a href="#enum-shape"><span class="ty">Shape</span></a>
+    <span class="co"># Round, of radius `r`.</span>
+    <a href="#enum-shape"><span class="ty">Circle</span></a> r : r~<span class="ty">Nat</span>
+    <a href="#enum-shape"><span class="ty">Square</span></a> w : w~<span class="ty">Nat</span>
+</code></pre>
+<p>A shape; <a href="shape.html#fn-area">area</a> measures one.</p>
+<h2 id="record-point">record <code>Point</code></h2>
+<pre><code class="language-checkers"><span class="kw">record</span> <a href="#record-point"><span class="ty">Point</span></a>
+    x~<span class="ty">Nat</span>
+</code></pre>
+<h2 id="fn-area">fn <code>area</code></h2>
+<pre><code class="language-checkers"><span class="kw">fn</span> area s -&gt; n : s~<a href="#enum-shape"><span class="ty">Shape</span></a>, n~<span class="ty">Nat</span>
+</code></pre>
+<p>The area of <code>s</code>.</p>
+</main>
+</div>
+<script>(function(){var n=document.querySelector('header .stars .n');if(!n)return;function show(c){n.textContent=c>=1000?(c/1000).toFixed(1).replace(/\.0$/,'')+'k':String(c)}var k='checkers-stars';try{var s=JSON.parse(localStorage.getItem(k)||'null');if(s&&Date.now()-s.t<3600000){show(s.c);return}}catch(e){}fetch('https://api.github.com/repos/iwahbe/checkers').then(function(r){return r.ok?r.json():null}).then(function(j){if(!j||typeof j.stargazers_count!=='number')return;show(j.stargazers_count);try{localStorage.setItem(k,JSON.stringify({c:j.stargazers_count,t:Date.now()}))}catch(e){}}).catch(function(){})})();</script>
+</body>
+</html>
+== OUT/reexport_renamed/shape.md
+# Module `shape`
+
+Shapes.
+
+## enum `Shape`
+
+```checkers,ignore
+enum Shape
+    # Round, of radius `r`.
+    Circle r : r~Nat
+    Square w : w~Nat
+```
+
+A shape; [area] measures one.
+
+## record `Point`
+
+```checkers,ignore
+record Point
+    x~Nat
+```
+
+## fn `area`
+
+```checkers,ignore
+fn area s -> n : s~Shape, n~Nat
+```
+
+The area of `s`.
+

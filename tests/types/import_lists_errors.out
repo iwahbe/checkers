@@ -1,0 +1,92 @@
+error[E0221]: module `import_lists_errors.again` has no export named `Circle`
+ --> import_lists_errors.ck:9:35
+  |
+9 | import import_lists_errors.again (Circle, area)
+  |                                   ^^^^^^
+  = help: `Circle` is a constructor of `Shape`, which `import_lists_errors.again` gives without its constructors' names: import `Shape` and write `Shape.Circle`
+
+error[E0221]: module `import_lists_errors.again` has no export named `area`
+ --> import_lists_errors.ck:9:43
+  |
+9 | import import_lists_errors.again (Circle, area)
+  |                                           ^^^^
+  = help: `import_lists_errors.again` re-exports `area` as `surface`: import `surface`
+
+error[E0204]: unknown name `Circle`
+  --> import_lists_errors.ck:12:5
+   |
+12 |     Circle 1
+   |     ^^^^^^ not found
+   = help: `Circle` is a constructor of `Shape`: write `Shape.Circle`, or list it too: `import import_lists_errors.shapes (Shape, Circle)`
+
+error[E0204]: unknown name `name`
+  --> import_lists_errors.ck:15:5
+   |
+15 |     name x
+   |     ^^^^ not found
+   = help: `name` is a function of the class `Named`: write `Named.name`
+
+error[E0204]: unknown name `area`
+  --> import_lists_errors.ck:18:5
+   |
+18 |     area x
+   |     ^^^^ not found
+   = help: it is imported here as `area_of`: write `area_of`
+
+error[E0204]: unknown name `Point`
+  --> import_lists_errors.ck:20:28
+   |
+20 | fn renamed_type x -> r : x~Point, r~Nat
+   |                            ^^^^^ not found
+   = help: it is imported here as `P`: write `P`
+
+error[E0204]: unknown name `shapes`
+  --> import_lists_errors.ck:24:5
+   |
+24 |     shapes.area x
+   |     ^^^^^^ not found
+   = help: an import with a list brings only the names in it, not the module `shapes`: write `area_of`, or add `import import_lists_errors.shapes`
+
+error[E0206]: type `Shape` has no constructor `Oval`
+  --> import_lists_errors.ck:30:11
+   |
+30 |     Shape.Oval 1
+   |           ^^^^
+   = help: its constructors are `Circle`, `Square`
+
+error[E0247]: `Hidden` is abstract: its constructors are private to module `import_lists_errors.shapes`
+  --> import_lists_errors.ck:33:12
+   |
+33 |     Hidden.One
+   |            ^^^
+   = help: use the functions module `import_lists_errors.shapes` exports for `Hidden`
+
+error[E0206]: `Drawing` is an alias, which has no constructors
+  --> import_lists_errors.ck:36:13
+   |
+36 |     Drawing.Circle 1
+   |             ^^^^^^
+   = help: `Circle` is a constructor of `Shape`, the type it stands for: write `Shape.Circle`
+
+error[E0206]: module `import_lists_errors.again` has no export named `Circle`
+  --> import_lists_errors.ck:39:11
+   |
+39 |     again.Circle 1
+   |           ^^^^^^
+   = help: `Circle` is a constructor of `Shape`: write `again.Shape.Circle`
+
+error[E0206]: module `import_lists_errors.again` has no export named `area`
+  --> import_lists_errors.ck:42:11
+   |
+42 |     again.area x
+   |           ^^^^
+   = help: `import_lists_errors.again` re-exports `area` as `surface`: write `again.surface`
+
+error[E0207]: `Nat` has no field `other`
+  --> import_lists_errors.ck:45:11
+   |
+45 |     named.other
+   |           ^^^^^ this is a `Nat`, not a record
+   = help: an import with a list brings only the names in it, not the module `named`: add `import import_lists_errors.named`
+
+import_lists_errors.ck: 13 errors, 0 warnings

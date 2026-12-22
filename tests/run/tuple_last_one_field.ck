@@ -5,7 +5,7 @@ module tuple_last_one_field
 # words of `(1, 2, 3)`. It is still shown as its type says, the last
 # component by its own type, a hand-written `Debug` given the whole value.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (Debug, debug)

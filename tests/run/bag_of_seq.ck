@@ -3,7 +3,7 @@ module bag_of_seq
 # `bag.of` takes any sequence: an array's, a string's or a set's elements
 # count as a list's do, at run time and in proofs.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

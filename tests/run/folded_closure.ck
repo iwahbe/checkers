@@ -3,7 +3,7 @@ module folded_closure
 # A closure known when compiling, called with arguments known then, is
 # computed then too: `by_two 3` is `5` in the program.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

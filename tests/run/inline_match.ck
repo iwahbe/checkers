@@ -6,7 +6,7 @@ module inline_match
 # once and in order; and an arm that would be in two places, left as it is. Each gives
 # what the call gives.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.terminal (Term)

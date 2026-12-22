@@ -6,7 +6,7 @@ module monadic_bind
 # given some of its arguments, or a function of actions; and `walk`, binding
 # once per step, is a loop, running a million steps in constant stack.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)
