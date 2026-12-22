@@ -16,6 +16,24 @@ enum Nest a
     Flat x   : x~a
     Deeper n : n~Nest (List a)
 
+# `Ping` comes back to itself with a longer argument, by way of `Pong`.
+enum Ping a
+    PingEnd x : x~a
+    PingTo p  : p~Pong (List a)
+
+record Pong a
+    ping~Option (Ping a)
+
+# Its arguments change places, and one grows.
+enum Turn a b
+    TurnEnd x : x~a
+    Turned t  : t~Turn b (List a)
+
+# A value argument, never the same again.
+enum Count n : n~Nat
+    CountEnd
+    Counted c : c~Count (n + 1)
+
 test function f -> ok : f~(Int -> Int), ok~Bool, ok
     f 0 == 0
 
@@ -32,6 +50,18 @@ test capability_inside fss -> ok : fss~List Fs, ok~Bool, ok
     True
 
 test nested n -> ok : n~Nest Int, ok~Bool, ok
+    True
+
+test inside_list ns -> ok : ns~List (Nest Int), ok~Bool, ok
+    True
+
+test mutual p -> ok : p~Ping Int, ok~Bool, ok
+    True
+
+test turning t -> ok : t~Turn Int Bool, ok~Bool, ok
+    True
+
+test counting c -> ok : c~Count 0, ok~Bool, ok
     True
 
 test witnessed w -> ok : w~Witnessed, ok~Bool, ok

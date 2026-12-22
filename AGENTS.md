@@ -59,6 +59,7 @@ src/elab/descr.rs    showing values by type (#170): which type parameters get de
 src/doc.rs           `ckc doc FILE`: a module's exported declarations and descriptions as JSON lines (§15.6, #623)
 src/elab/termination.rs  structural recursion over call-graph SCCs (§5.3)
 src/elab/testing.rs  `test` declarations (§17): inputs that can be made (E0378), runnable preconditions (E0379), a postcondition (E0380) a run can check (E0381)
+src/elab/endless.rs  which types hold infinitely many types (a type back inside itself at ever new arguments), from how each type's fields pass its parameters on: what a test's input can't be (§17.2)
 src/elab/test_build.rs `ckc build --tests`: a generator for each input type, from its structure, as core terms; each test's inputs, shown, run; its key
 src/elab/settle.rs   a module's own functions proved on demand, so their values are known in it (§8.9); the proofs phase reuses those proofs
 src/literate.rs      doc comments' links and code blocks: W030–W033, their index and completion (#642 e, f)

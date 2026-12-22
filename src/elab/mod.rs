@@ -36,6 +36,7 @@ mod tyeq;
 pub mod stdlib;
 pub mod termination;
 pub mod testing;
+mod endless;
 mod test_build;
 pub mod unused;
 

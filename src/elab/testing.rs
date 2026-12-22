@@ -41,9 +41,9 @@ pub enum Unmade {
     Equation(ConId),
     /// A refinement whose predicate can't run (`forall`).
     Forall(DefId),
-    /// A type whose recursion grows its arguments (`T a` with a field `T
-    /// (List a)`): generators would have no end.
-    Nested(TyId),
+    /// A type that holds itself at ever new arguments (`T a` with a field
+    /// `T (List a)`): generators would have no end.
+    Endless(TyId),
     /// A type function that doesn't compute to a type.
     Stuck,
 }
@@ -163,11 +163,12 @@ impl Elab {
 
     /// Why values of type `v` (over `lvl` locals) can't be made for a test's
     /// input, and through which fields; `None` if they can. Every type it
-    /// reaches is looked at once for each list of arguments.
+    /// reaches is looked at once for each list of arguments: finitely many,
+    /// as one that holds itself at ever new ones is refused where it is met.
     pub fn unmade(&self, lvl: usize, v: &Val) -> Option<(Unmade, Through)> {
         let mut todo: Vec<(Val, Through)> = vec![(v.clone(), Vec::new())];
         let mut seen: HashSet<String> = HashSet::new();
-        let mut kinds: HashMap<TyId, String> = HashMap::new();
+        let endless = self.endless(v);
         let wk = &self.g.well_known;
         while let Some((v, through)) = todo.pop() {
             let mut v = force_meta(&self.g, v);
@@ -206,18 +207,15 @@ impl Elab {
                     if info.is_abstract {
                         return Some((Unmade::Abstract(t), through));
                     }
+                    // Each type written one way, so one met again is known.
+                    let args: Vec<Val> = args.iter().map(|a| self.plain(a)).collect();
                     let key = format!("{t:?} {:?}", args.iter().map(|a| quote(&self.g, lvl, a)).collect::<Vec<_>>());
-                    if !seen.insert(key.clone()) {
+                    if !seen.insert(key) {
                         continue;
                     }
-                    // The same type with other arguments, inside itself:
-                    // recursion that grows them.
-                    if let Some(k) = kinds.get(&t) {
-                        if *k != key && through.iter().any(|(c, _)| self.g.cons[c.0 as usize].ty == t) {
-                            return Some((Unmade::Nested(t), through));
-                        }
+                    if let Some(cycle) = endless.cycle(t) {
+                        return Some((Unmade::Endless(t), through.into_iter().chain(cycle).collect()));
                     }
-                    kinds.insert(t, key);
                     for &c in &info.ctors.clone() {
                         if self.con_teqs.get(&c).is_some_and(|q| !q.is_empty()) {
                             return Some((Unmade::Equation(c), through));
@@ -225,7 +223,7 @@ impl Elab {
                         let ci = &self.g.cons[c.0 as usize];
                         // The fields' types, over the type's arguments and
                         // the fields before.
-                        let mut env: Vec<Val> = args.to_vec();
+                        let mut env: Vec<Val> = args.clone();
                         for (k, (_, m, _, fty)) in ci.fields.iter().enumerate() {
                             let here = env.len();
                             let ft = eval(&self.g, &crate::core::Env::from(env.clone()), fty);
@@ -319,9 +317,9 @@ impl Elab {
                     let a = self.named_def(d);
                     (format!("`{a}`'s predicate has `forall`{inside}, which can't run"), "take a type whose predicates run, and check the rest in the test".to_string())
                 }
-                Unmade::Nested(t) => {
+                Unmade::Endless(t) => {
                     let ty = self.named_ty(t);
-                    (format!("`{ty}` holds itself at other arguments{inside}: its values have no bound"), "take the values it is built from, and build it in the test".to_string())
+                    (format!("`{ty}` holds itself at ever new arguments{inside}: it holds infinitely many types"), "take the values it is built from, and build it in the test".to_string())
                 }
                 Unmade::Stuck => (format!("this type doesn't compute to a type{inside}"), "write the type out".to_string()),
             };
