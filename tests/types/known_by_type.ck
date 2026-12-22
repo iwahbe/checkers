@@ -5,7 +5,6 @@ module known_by_type
 # `Array U8` as `b""` and any other as `[]`.
 
 import std.collection.array
-import std.collection.list
 import std.string (debug)
 
 fn measure s -> r : s~String, r~Nat
