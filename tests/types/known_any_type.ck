@@ -4,7 +4,6 @@ module known_any_type
 # parameter, or a `ghost` parameter, is.
 
 import std.collection.array
-import std.collection.list
 import std.string (debug)
 
 fn measure s -> r : s~String, r~Nat
