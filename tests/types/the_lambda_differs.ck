@@ -32,4 +32,3 @@ lemma by_class n b : n~Int, b~Bool
     ensures (the (Int -> Int) (\x -> name x)) n == (the (Bool -> Int) (\x -> name x)) b
     proof
         auto
-
