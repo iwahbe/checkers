@@ -3,7 +3,7 @@ module match_after_unit
 # A `match` on a pair inside a `match` on `()`, on the variable bound just
 # before: the pair's fields are read from the pair.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

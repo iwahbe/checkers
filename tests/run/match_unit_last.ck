@@ -2,7 +2,7 @@ module match_unit_last
 
 # A `match` that takes a pair's last field, `()`, apart too.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)
