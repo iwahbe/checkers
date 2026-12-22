@@ -1,0 +1,19 @@
+(module import_list_and_qualifier)
+(import a.b (x (y as z)) as q)
+(export-import a.b (Shape) as q)
+
+error[E0132]: an import with a list brings no qualifier, so `as q` has nothing to rename
+ --> import_list_and_qualifier.ck:4:27
+  |
+4 | import a.b (x, y as z) as q
+  |                           ^ the module's name isn't brought in by this import
+  = help: write two imports: `import a.b (x, y as z)` for the names, and `import a.b as q` for the qualifier
+
+error[E0132]: an import with a list brings no qualifier, so `as q` has nothing to rename
+ --> import_list_and_qualifier.ck:5:30
+  |
+5 | export import a.b (Shape) as q
+  |                              ^ the module's name isn't brought in by this import
+  = help: write two imports: `export import a.b (Shape)` for the names, and `import a.b as q` for the qualifier
+
+import_list_and_qualifier.ck: 2 errors, 0 warnings

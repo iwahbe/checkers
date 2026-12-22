@@ -3,7 +3,7 @@ module class_type_arg
 # A class's parameter passed explicitly is erased: only the instance it
 # chooses runs.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

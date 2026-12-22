@@ -6,8 +6,9 @@ module unroll_through_bind
 # reaches the call of `count` in it. `count` steps once per call, so
 # `count 3 term` unrolls by `decreasing n`.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 
 fn count n term -> r : n~Nat, term~Term, r~Io Nat

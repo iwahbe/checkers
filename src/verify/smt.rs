@@ -5054,7 +5054,26 @@ impl<'a> Builder<'a> {
                 let a: Vec<Tm> = args.into_iter().map(|x| x.0).collect();
                 self.con_app(env, *c, &a)
             }
-            Tm::Def(d) => self.def_app(env, *d, &args),
+            Tm::Def(d) => {
+                // A call giving back a function, applied: that function
+                // applied (`(the (Int -> Int) f) x`).
+                if let Tm::App(f, a, i, m, p) = t {
+                    if let Some((f, _)) = self.given_back(f) {
+                        return self.term(env, &Tm::App(Rc::new(f), a.clone(), *i, *m, *p));
+                    }
+                }
+                // A lambda given with its type written is the lambda.
+                for (a, _) in args.iter_mut().filter(|(_, m)| *m != Mult::Zero) {
+                    let mut x = a.clone();
+                    while let Some((y, _)) = self.given_back(&x) {
+                        x = y;
+                    }
+                    if matches!(x, Tm::Lam(..)) {
+                        *a = x;
+                    }
+                }
+                self.def_app(env, *d, &args)
+            }
             Tm::Var(i) => match self.resolve(env, *i)? {
                 Ent::Known(k) => {
                     let f = self.known.get(&k).cloned().ok_or_else(|| Outside("an unknown function".into()))?;
@@ -5368,7 +5387,7 @@ impl<'a> Builder<'a> {
             ps.push((**p).clone());
             w = r;
         }
-        let arg = self.zonk(env.len(), arg);
+        let arg = self.plain_fun(&self.zonk(env.len(), arg), env.len());
         if let Tm::Var(i) = &arg {
             match self.resolve(env, *i)? {
                 Ent::Term(t, Sort::Fun(..)) => return Ok(t),
@@ -5797,6 +5816,88 @@ impl<'a> Builder<'a> {
             }
         }
         Some(put(body, args, n))
+    }
+
+    /// What a call of a visible function that gives back one of its
+    /// parameters is: that argument (`the t x` is `x`), applied to whatever
+    /// else the call is given; and the type the call gives it. Only of a
+    /// function that says nothing of its result but that it is the
+    /// parameter, of the parameter's type: a call of another brings what its
+    /// postconditions, or its result's type, say.
+    fn given_back(&self, t: &Tm) -> Option<(Tm, Tm)> {
+        let mut args = Vec::new();
+        let mut head = t;
+        while let Tm::App(f, a, i, m, p) = head {
+            args.push((a, *i, *m, *p));
+            head = f;
+        }
+        let Tm::Def(d) = head else { return None };
+        if !self.reflected(*d) {
+            return None;
+        }
+        args.reverse();
+        let info = &self.e.g.defs[d.0 as usize];
+        let mut body = info.body.as_ref()?;
+        let mut ty = &info.ty;
+        let mut doms = Vec::new();
+        while let (Tm::Lam(_, _, _, b), Tm::Pi(_, _, _, a, r, _)) = (body, ty) {
+            doms.push(a);
+            (body, ty) = (b, r);
+        }
+        let n = doms.len();
+        let Tm::Var(i) = body else { return None };
+        if n > args.len() || *i >= n {
+            return None;
+        }
+        // The parameter's type, where the result's is written: past it and
+        // the parameters after it.
+        let given = crate::core::shift(doms[n - 1 - i], i + 1, 0);
+        if self.tm_text(&given)? != self.tm_text(ty)? {
+            return None;
+        }
+        // Over the parameters and the result: `r == x`, or no postcondition.
+        let is_given = |t: &Tm| matches!(t, Tm::Var(j) if *j == 0 || *j == i + 1);
+        let says = |p: &crate::elab::Pred| p.is_post && !matches!(&p.tm, Tm::PrimApp(Prim::Eq, xs, _) if xs.iter().take(2).all(is_given));
+        if self.e.specs.get(d).is_some_and(|s| s.preds.iter().any(says)) {
+            return None;
+        }
+        let mut r = (**args[n - 1 - i].0).clone();
+        for (a, i, m, p) in &args[n..] {
+            r = Tm::App(Rc::new(r), (*a).clone(), *i, *m, *p);
+        }
+        // The arguments put in for the parameters.
+        fn put(t: &Tm, depth: usize, n: usize, args: &[(&Rc<Tm>, crate::core::Icit, Mult, crate::core::Pos)]) -> Tm {
+            match t {
+                Tm::Var(j) if *j >= depth + n => Tm::Var(j - n),
+                Tm::Var(j) if *j >= depth => crate::core::shift(args[n - 1 - (j - depth)].0, depth, 0),
+                _ => t.map_sub(|x, k| put(x, depth + k, n, args)),
+            }
+        }
+        Some((r, put(ty, 0, n, &args)))
+    }
+
+    /// `t`, a function value under `depth` binders, as the function it is
+    /// (§7.3): `the (Int -> Int) (\v -> v)` is `\v -> v`, and so is
+    /// `\v -> the Int v`, so that a lambda is one function whether its type,
+    /// or its result's, is written or not. A call that isn't the function
+    /// itself stays one where its type is refined (`the Nat (f v)`): what it
+    /// says of the value, the value written alone wouldn't.
+    fn plain_fun(&self, t: &Tm, depth: usize) -> Tm {
+        let mut t = t.clone();
+        while let Some((x, _)) = self.given_back(&t) {
+            t = x;
+        }
+        self.plain_calls(&t, depth)
+    }
+
+    fn plain_calls(&self, t: &Tm, depth: usize) -> Tm {
+        if let Some((x, ty)) = self.given_back(t) {
+            let g = &self.e.g;
+            if !self.e.refined_anywhere(&eval(g, &g.id_env(depth), &ty)) {
+                return self.plain_calls(&x, depth);
+            }
+        }
+        t.map_sub(|x, k| self.plain_calls(x, depth + k))
     }
 
     fn reflected(&self, d: DefId) -> bool {
@@ -7359,6 +7460,7 @@ impl<'a> Builder<'a> {
         if !closed(&arg, 0) {
             return None;
         }
+        let arg = self.plain_fun(&arg, 0);
         // One normal form, so the same function written in two places (say, a
         // lambda in a body and in a lemma, one with its pattern `let`s still
         // there) is one key.

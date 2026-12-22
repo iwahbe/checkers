@@ -1,17 +1,17 @@
 error[E0450]: `auto` cannot prove `debug s == debug (string.bytes s)`
-  --> debug_by_type.ck:11:9
+  --> debug_by_type.ck:12:9
    |
-11 |         auto
+12 |         auto
    |         ^^^^ the goal here
    = note: counterexample: s = "\u{4}"
    = help: split into cases with `match`, or add facts with `have`
 
 error[E0450]: cannot prove `r`, the postcondition of `through`
-  --> debug_by_type.ck:16:39
+  --> debug_by_type.ck:17:39
    |
-16 | fn through s -> r : s~String, r~Bool, r
+17 | fn through s -> r : s~String, r~Bool, r
    |                                       ^ promised here
-17 |     shown (Some s) == shown (Some (string.bytes s))
+18 |     shown (Some s) == shown (Some (string.bytes s))
    |     ----------------------------------------------- the value returned
    = note: counterexample: s = "\u{4}"
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`

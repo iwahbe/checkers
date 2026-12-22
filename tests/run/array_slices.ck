@@ -3,7 +3,7 @@ module array_slices
 # Slices share their array's storage: a slice of a slice, `set` on a slice,
 # `==`, `++`, indexing and showing them behave as for a copy.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.collection.array

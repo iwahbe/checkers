@@ -3,6 +3,7 @@ module sealed_use
 # Sealing (#537): outside `sealed_lib`, only signatures, postconditions and
 # exported lemmas are visible, unless a function is `transparent`.
 
+import sealed_lib
 import sealed_lib (double, triple, quad)
 
 fn by_post x -> y : x~Int, y~Int, y == 2 * x

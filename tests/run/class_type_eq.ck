@@ -3,7 +3,7 @@ module class_type_eq
 # A type equation between a class's types: in generic code an item of a
 # part is an item, at any depth. `List a`'s dictionary holds itself.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

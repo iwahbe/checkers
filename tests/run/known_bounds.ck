@@ -7,9 +7,10 @@ module known_bounds
 # it stays a function of its own. `by_module`'s bound is computed by a
 # function of this module.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.string (debug)
+import std.terminal
 import std.terminal (Term)
 import std.math
 import std.collection.array

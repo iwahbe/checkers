@@ -5,8 +5,9 @@ module decimal_parse
 # reader written for `Bytes` alone that takes the same numbers by index.
 # `decimal_parse generic` or `decimal_parse mono`; both print the same.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (format)
 import std.bytes

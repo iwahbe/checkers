@@ -2,7 +2,7 @@
 # `Result e`, `List`, `Io` and `IoResult e`.
 module traverse_deep
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io, IoResult)
 import std.io
 import std.terminal

@@ -2,7 +2,7 @@ module main_inferred
 
 # `main`'s types, left out, are #517's.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

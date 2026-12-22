@@ -4,7 +4,7 @@ module unboxed_static_function
 # is not returned as parts (§14): a function is neither a constructor nor
 # a tuple, though it is an object with fields too.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

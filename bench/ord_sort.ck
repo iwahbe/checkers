@@ -5,8 +5,9 @@ module ord_sort
 # same sort written for each type. `ord_sort generic` or `ord_sort mono`;
 # both print the same.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (format, debug)
 import std.collection.list

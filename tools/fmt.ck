@@ -3,9 +3,11 @@
 
 module fmt
 
-import std.system (ExitCode)
+import std.system (ExitCode, Success, Failure)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
+import std.files
 import std.files (Fs, Entry)
 import std.string
 import std.bytes

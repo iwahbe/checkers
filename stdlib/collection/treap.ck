@@ -11,7 +11,7 @@
 # set operations using treaps*, 1998).
 module std.collection.treap
 
-import std.core (Bool, Eq, Nat, Option, Ord, antisym, le, not, refl, size, the, total, trans)
+import std.core (Bool, True, False, Eq, Nat, Option, Some, None, Ord, antisym, le, not, refl, size, the, total, trans)
 import std.seq (Seq)
 import std.collection.list (List)
 import std.hash (Hash, hash)

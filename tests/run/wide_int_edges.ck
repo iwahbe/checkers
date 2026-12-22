@@ -5,7 +5,7 @@
 # computed together (`paired`) or alone.
 module wide_int_edges
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal

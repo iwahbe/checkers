@@ -47,6 +47,12 @@ pub struct Sig {
 /// in the module's order.
 type Sel = [(usize, Option<Sym>)];
 
+/// A name to suggest for a declaration whose own, `n`, is taken (`x_2`,
+/// `Shape2`): of the same form, so the naming warnings have nothing to say.
+fn another_name(n: &str) -> String {
+    if n.starts_with(|c: char| c.is_uppercase()) { format!("{n}2") } else { format!("{n}_2") }
+}
+
 impl Elab {
     pub fn elab_module(&mut self, name: &str, m: &ast::Module, is_stdlib: bool) {
         if self.loading.iter().any(|n| n == name) {
@@ -56,6 +62,7 @@ impl Elab {
         super::kept::elaborating();
         self.deps_changes += 1;
         self.cur = name.to_string();
+        let declaring = self.declaring.take();
         self.stdlib_mode = is_stdlib;
         let instances = m.decls.iter().any(|d| matches!(d.kind, ast::DeclKind::Instance { .. })).then_some(Vis::Public);
         self.modules.insert(name.to_string(), ModuleInfo { name: name.to_string(), instances, ..Default::default() });
@@ -88,6 +95,7 @@ impl Elab {
         self.decl_spans.insert(name.to_string(), m.decls.iter().zip(&ids).map(|(d, id)| (d.span, *id)).collect());
         self.note_decls(name, m, &ids);
         self.phase_type_params(m, &ids);
+        self.declaring = None;
         self.register_module_type_bases();
         // Declarations in the order of what they use, not of the file (#557).
         // Each instance's dictionary, with its class's record if the class
@@ -187,6 +195,7 @@ impl Elab {
                 }
                 super::order::Node::Dicts(_) | super::order::Node::TypeDicts(_) => unreachable!("a plan's groups don't hold the dictionaries' node"),
             }
+            self.declaring = None;
         }
         self.elab_class_type_preds();
         self.phase_positivity(m, &ids);
@@ -249,6 +258,7 @@ impl Elab {
         }
         self.g.known_disk.borrow_mut().sealed();
         self.loading.pop();
+        self.declaring = declaring;
         self.deps_changes += 1;
         if std::env::var_os("CHECKERS_ELAB_TIME").is_some() {
             eprintln!("{name}: {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
@@ -381,19 +391,20 @@ impl Elab {
                 self.import_failed(name, imp);
                 continue;
             }
-            // Referred to by its last component, unless renamed (#613).
-            let last = path.rsplit('.').next().unwrap_or(&path).to_string();
-            let qual = imp.alias.as_ref().map(|a| a.name.clone()).unwrap_or(last);
-            let taken = self.modules[name].qualifiers.get(&qual).filter(|p| **p != path).cloned();
-            if let Some(other) = taken {
-                self.err(
-                    Diagnostic::error("E0226", format!("two imports are both called `{qual}`"), imp.path.span)
-                        .with_label(format!("`{qual}` already names `{other}`"))
-                        .with_help(format!("rename one: `import {path} as {qual}_2`, with a name of your choice")),
-                );
-                continue;
+            // Referred to by its last component, unless renamed (#613);
+            // not at all with a list (§6 rule 15).
+            if let Some(qual) = imp.qualifier().map(|q| q.name.clone()) {
+                let taken = self.modules[name].qualifiers.get(&qual).filter(|p| **p != path).cloned();
+                if let Some(other) = taken {
+                    self.err(
+                        Diagnostic::error("E0226", format!("two imports are both called `{qual}`"), imp.path.span)
+                            .with_label(format!("`{qual}` already names `{other}`"))
+                            .with_help(format!("rename one: `import {path} as {qual}_2`, with a name of your choice")),
+                    );
+                    continue;
+                }
+                self.modules.get_mut(name).unwrap().qualifiers.insert(qual, path.clone());
             }
-            self.modules.get_mut(name).unwrap().qualifiers.insert(qual, path.clone());
             // A re-export without a list passes on everything the module
             // exports (§6 rule 12), as `import m` gives all of it through
             // its qualifier; it brings no name in unqualified.
@@ -408,43 +419,46 @@ impl Elab {
                     .collect();
                 all.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
                 for (n, ty_ns, s) in all {
-                    self.reexport(name, &n, ty_ns, s, vis, imp.path.span);
+                    if self.reexport(name, &n, ty_ns, s, vis, imp.path.span, imp) {
+                        self.name_given(name, &path, &n, &n, ty_ns, None);
+                    }
                 }
             }
             if let Some(items) = &imp.items {
-                for it in items {
+                let names = items.iter().map(|i| ListedName { name: i.name.name.clone(), at: i.name.span, local: i.local().name.clone() }).collect();
+                self.modules.get_mut(name).unwrap().listed.push(Listed { module: path.clone(), path: imp.path.dotted(), names });
+                for item in items {
+                    // Exactly the name written (§6 rule 15), with the name
+                    // it is given here: a type and a value of that name
+                    // (a record and its constructor) are one name.
+                    let (it, local) = (&item.name, item.local());
                     let src = &self.modules[&path];
                     let t = self.sees(name, &path, &it.name, true).then(|| src.sym(&it.name, true)).flatten();
                     let v = self.sees(name, &path, &it.name, false).then(|| src.sym(&it.name, false)).flatten();
                     if t.is_none() && v.is_none() {
                         let mut d = Diagnostic::error(
                             "E0221",
-                            format!("module `{path}` has no export named `{}`", it.name),
+                            format!("module `{path}` has no export named `{}`", crate::core::mark(Marked::Local, &it.name)),
                             it.span,
                         );
                         if self.declares_privately(&path, &it.name) {
                             d = self.private_help(d, name, &path, &it.name);
+                        } else if let Some(h) = self.inside_help(name, &path, &it.name, None) {
+                            d = d.with_help(h);
                         }
                         self.err(d);
                         continue;
                     }
-                    // #530: importing a type imports its constructors.
-                    let mut ctor_imports = Vec::new();
-                    if let Some(Sym::Ty(tid)) = t {
-                        let ti = &self.g.tys[tid.0 as usize];
-                        if !ti.is_abstract {
-                            for c in &ti.ctors {
-                                ctor_imports.push((self.g.cons[c.0 as usize].name.to_string(), Sym::Con(*c)));
-                            }
-                        }
-                    }
                     if let Some(s) = t.or(v) {
                         self.index_import(it.span, s);
+                        if let Some(a) = &item.alias {
+                            self.index_import(a.span, s);
+                        }
                     }
-                    let names = t.map(|s| (it.name.clone(), true, s)).into_iter().chain(v.map(|s| (it.name.clone(), false, s)));
-                    let names: Vec<(String, bool, Sym)> = names.chain(ctor_imports.into_iter().map(|(n, s)| (n, false, s))).collect();
+                    let names = t.map(|s| (true, s)).into_iter().chain(v.map(|s| (false, s)));
                     let mut reported = false;
-                    for (n, ty_ns, s) in names {
+                    for (ty_ns, s) in names {
+                        let n = local.name.clone();
                         // Two imports of one name for different
                         // declarations (§6 rule 14): the name stays the
                         // first's. Two re-exports are E0299, below.
@@ -458,20 +472,21 @@ impl Elab {
                             if first != s && !both_reexported {
                                 if !reported {
                                     reported = true;
-                                    self.import_clash(first, first_at, s, it.span);
+                                    self.import_clash(first, first_at, s, local.span, &imp.path.dotted(), item);
                                 }
                                 continue;
                             }
                         }
-                        self.modules.get_mut(name).unwrap().imported_at.entry(key).or_insert(it.span);
+                        self.modules.get_mut(name).unwrap().imported_at.entry(key).or_insert(local.span);
                         // A re-export that clashes with another (E0299)
                         // leaves the name to the first.
                         if let Some((how, _)) = imp.reexport {
                             let vis = if how == Reexport::Export { Vis::Public } else { Vis::Package };
-                            if !self.reexport(name, &n, ty_ns, s, vis, it.span) {
+                            if !self.reexport(name, &n, ty_ns, s, vis, local.span, imp) {
                                 continue;
                             }
                         }
+                        self.name_given(name, &path, &it.name, &n, ty_ns, item.alias.as_ref().map(|a| a.span));
                         let me = self.modules.get_mut(name).unwrap();
                         if ty_ns {
                             me.import_types.insert(n, s);
@@ -485,21 +500,35 @@ impl Elab {
         self.check_reexported(name);
     }
 
+    /// Module `name` has the name `n` (a type's when `ty_ns`) for what
+    /// `from` calls `theirs`: written at `alias` in `name`'s own import
+    /// (`theirs as n`), or as `from` calls it. Where the name comes from,
+    /// if not the declaration's own (`ModuleInfo::alias_at`).
+    fn name_given(&mut self, name: &str, from: &str, theirs: &str, n: &str, ty_ns: bool, alias: Option<Span>) {
+        let at = match alias {
+            Some(_) if theirs == n => None,
+            Some(at) => Some((name.to_string(), at)),
+            None => None,
+        }
+        .or_else(|| (theirs == n).then(|| self.modules[from].renamed_at(theirs, ty_ns).cloned()).flatten());
+        if let Some(at) = at {
+            self.modules.get_mut(name).unwrap().alias_at.entry((n.to_string(), ty_ns)).or_insert(at);
+        }
+    }
+
     /// Two imports bring in one name for different declarations, `first`
-    /// written at `first_at` and `second` at `at` (§6 rule 14).
-    fn import_clash(&mut self, first: Sym, first_at: Span, second: Sym, at: Span) {
-        let how = |e: &Self, s: Sym| match s {
-            Sym::Con(c) if *e.g.cons[c.0 as usize].name != *e.g.tys[e.g.cons[c.0 as usize].ty.0 as usize].name => {
-                format!(", a constructor of `{}`", e.named_ty(e.g.cons[c.0 as usize].ty))
-            }
-            _ => String::new(),
-        };
-        let d = Diagnostic::error("E0228", format!("two imported declarations are both called `{}`", self.named_sym(first)), at)
-            .with_label(format!("`{}` is imported here too{}", self.named_sym(second), how(self, second)))
-            .with_secondary(first_at, format!("`{}` is imported here{}", self.named_sym(first), how(self, first)))
+    /// written at `first_at` and `second` at `at`, `item` of an import of
+    /// `path` (§6 rule 14).
+    fn import_clash(&mut self, first: Sym, first_at: Span, second: Sym, at: Span, path: &str, item: &ast::ImportItem) {
+        let local = &item.local().name;
+        let other = |n: &str| crate::core::mark(Marked::Local, n);
+        let d = Diagnostic::error("E0228", format!("two imported declarations are both called `{}`", other(local)), at)
+            .with_label(format!("`{}` is imported here too", self.named_sym(second)))
+            .with_secondary(first_at, format!("`{}` is imported here", self.named_sym(first)))
             .with_help(format!(
-                "import one of them by name, and use the other through its module's name (`{}`)",
-                self.named_sym(second)
+                "give one of them another name: `import {path} ({} as {})`, with a name of your choice",
+                other(&item.name.name),
+                other(&another_name(local))
             ));
         self.err(d);
     }
@@ -507,18 +536,25 @@ impl Elab {
     /// Module `module` re-exports `sym` as `name` (a type when `ty_ns`) to
     /// those `vis` says, written at `at` (§6 rule 12). Two different
     /// declarations re-exported by one name are E0299: then `false`, and
-    /// the name stays the first's.
-    fn reexport(&mut self, module: &str, name: &str, ty_ns: bool, sym: Sym, vis: Vis, at: Span) -> bool {
+    /// the name stays the first's. `imp`: the import that does it.
+    #[allow(clippy::too_many_arguments)]
+    fn reexport(&mut self, module: &str, name: &str, ty_ns: bool, sym: Sym, vis: Vis, at: Span, imp: &ast::Import) -> bool {
         let me = &self.modules[module];
         if let Some(first) = me.sym(name, ty_ns).filter(|_| me.reexports(name, ty_ns)) {
             if first != sym {
                 let first_at = me.reexported_at.get(&(name.to_string(), ty_ns)).copied();
-                let mut d = Diagnostic::error("E0299", format!("two re-exports are both called `{}`", self.named_sym(first)), at)
+                let local = |n: &str| crate::core::mark(Marked::Local, n);
+                let mut d = Diagnostic::error("E0299", format!("two re-exports are both called `{}`", local(name)), at)
                     .with_label(format!("`{}` is re-exported here too", self.named_sym(sym)));
                 if let Some(f) = first_at {
                     d = d.with_secondary(f, format!("`{}` is re-exported here", self.named_sym(first)));
                 }
-                self.err(d.with_help("re-export one of them; import the other without `export`, and use it through its module's name"));
+                // Its name in the module imported, where it is listed.
+                let theirs = imp.items.iter().flatten().find(|i| i.local().name == name).map_or(name, |i| i.name.name.as_str());
+                let (kw, path) = (if vis == Vis::Public { "export" } else { "internal" }, imp.path.dotted());
+                let (theirs, other) = (local(theirs), local(&another_name(name)));
+                let list = if imp.items.is_some() { "" } else { ", listing the other names it re-exports too" };
+                self.err(d.with_help(format!("give one of them another name: `{kw} import {path} ({theirs} as {other})`, with a name of your choice{list}")));
                 return false;
             }
         }
@@ -633,9 +669,11 @@ impl Elab {
     }
 
     fn import_failed(&mut self, module: &str, imp: &ast::Import) {
-        let written = imp.path.dotted();
-        let qual = imp.alias.as_ref().map(|a| a.name.clone()).unwrap_or_else(|| written.rsplit('.').next().unwrap_or("").to_string());
-        self.modules.get_mut(module).unwrap().failed_imports.insert(qual);
+        // With a list too: a use of the module's name it doesn't bring is
+        // of the module that failed.
+        if let Some(q) = imp.alias.as_ref().or(imp.path.parts.last()) {
+            self.modules.get_mut(module).unwrap().failed_imports.insert(q.name.clone());
+        }
     }
 
     /// The package module `m` belongs to: a dependency's name, `std`, or
@@ -683,7 +721,8 @@ impl Elab {
     /// A module this one imports that declares `name` without exporting
     /// it, for a `help:` on an unknown or unexported name.
     pub fn private_in_imports(&self, name: &str) -> Option<String> {
-        let mut imported: Vec<&String> = self.module().qualifiers.values().collect();
+        let m = self.module();
+        let mut imported: Vec<&String> = m.qualifiers.values().chain(m.listed.iter().map(|l| &l.module)).collect();
         imported.sort();
         imported.dedup();
         imported.into_iter().find(|m| self.declares_privately(m, name)).cloned()
@@ -704,9 +743,9 @@ impl Elab {
         }
         for (q, module) in &m.qualifiers {
             let Some(mi) = self.modules.get(module) else { continue };
-            for c in mi.types.keys().filter(|c| self.sees(&self.cur, module, c, true)) {
-                if let Some(Sym::Ty(t)) = mi.types.get(c) {
-                    classes.entry(*t).or_default().push(format!("{q}.{c}"));
+            for c in mi.types.keys().chain(mi.reexported_types.keys()).filter(|c| self.sees(&self.cur, module, c, true)) {
+                if let Some(Sym::Ty(t)) = mi.sym(c, true) {
+                    classes.entry(t).or_default().push(format!("{q}.{c}"));
                 }
             }
         }
@@ -731,6 +770,123 @@ impl Elab {
         }
         let (f, class) = best?;
         Some(format!("`{name}` is a function of the class `{class}`: write `{f}`"))
+    }
+
+    /// A `help:` for `name`, not in scope in the module being checked,
+    /// where an import of it gives what `name` is another way (§6 rule 15):
+    /// by the name after `as`, through its type if it is a constructor, or
+    /// by listing it too.
+    pub fn listed_help(&self, name: &str) -> Option<String> {
+        let m = self.module();
+        let as_written = |n: &str| crate::core::mark(Marked::Local, n);
+        // Listed, under another name.
+        if let Some(n) = m.listed.iter().flat_map(|l| &l.names).find(|n| n.name == name && n.local != name) {
+            return Some(format!("it is imported here as `{l}`: write `{l}`", l = as_written(&n.local)));
+        }
+        // A constructor of a type in scope.
+        let mut types: Vec<(&String, TyId)> = m
+            .types
+            .iter()
+            .chain(&m.import_types)
+            .filter_map(|(n, s)| if let Sym::Ty(t) = s { Some((n, *t)) } else { None })
+            .filter(|(n, t)| self.constructor(*t, name).is_some() && self.sealed_from(*t).is_none() && self.resolve(n, true) == Some(Sym::Ty(*t)))
+            .collect();
+        types.sort_by_key(|(n, _)| (n.len(), *n));
+        if let Some((n, t)) = types.first() {
+            let con = Sym::Con(self.constructor(*t, name)?);
+            // The import listing its type, of a module that gives the
+            // constructor by its own name too.
+            let gives = |l: &&Listed| {
+                l.names.iter().any(|x| x.local == **n) && self.resolve_qualified(&l.module, name, false) == Some(con)
+            };
+            let list = match m.listed.iter().find(gives) {
+                Some(l) => format!(", or list it too: `import {} ({}, {})`", l.path, self.item_written(l, n), as_written(name)),
+                None => String::new(),
+            };
+            return Some(format!("`{0}` is a constructor of `{1}`: write `{1}.{0}`{list}", as_written(name), as_written(n)));
+        }
+        None
+    }
+
+    /// The name `local` as the list `l` writes it: `x`, or `x as y`.
+    fn item_written(&self, l: &Listed, local: &str) -> String {
+        let as_written = |n: &str| crate::core::mark(Marked::Local, n);
+        match l.names.iter().find(|x| x.local == local) {
+            Some(x) if x.name != x.local => format!("{} as {}", as_written(&x.name), as_written(&x.local)),
+            _ => as_written(local),
+        }
+    }
+
+    /// A `help:` for `q.name` where `q` isn't in scope, but is the last
+    /// part of a module imported with a list, which brings no qualifier
+    /// (§6 rule 15). `name` is `None` for `q` alone.
+    pub fn list_qualifier_help(&self, q: &str, name: Option<&str>) -> Option<String> {
+        let m = self.module();
+        let l = m.listed.iter().find(|l| l.path.rsplit('.').next() == Some(q))?;
+        let as_written = |n: &str| crate::core::mark(Marked::Local, n);
+        let brings = format!("an import with a list brings only the names in it, not the module `{}`", as_written(q));
+        let listed = m.listed.iter().filter(|x| x.module == l.module).flat_map(|x| &x.names).find(|n| Some(n.name.as_str()) == name);
+        Some(match listed {
+            Some(n) => format!("{brings}: write `{}`, or add `import {}`", as_written(&n.local), l.path),
+            None => format!("{brings}: add `import {}`", l.path),
+        })
+    }
+
+    /// A `help:` for `name`, which `module` doesn't give `from`, where
+    /// `module` gives another module's declaration of that name by another
+    /// name, or gives a type with a constructor of that name (§6 rule 12):
+    /// what to write. `module`'s qualifier here is `q`, if it has one.
+    pub fn inside_help(&self, from: &str, module: &str, name: &str, q: Option<&str>) -> Option<String> {
+        let mi = self.modules.get(module)?;
+        let mut types: Vec<(&String, TyId)> = mi
+            .types
+            .iter()
+            .chain(&mi.reexported_types)
+            .filter(|(n, _)| self.sees(from, module, n, true))
+            .filter_map(|(n, s)| if let Sym::Ty(t) = s { Some((n, *t)) } else { None })
+            .filter(|(_, t)| self.constructor(*t, name).is_some() && self.sealed_from(*t).is_none())
+            .collect();
+        types.sort_by_key(|(n, _)| (n.len(), *n));
+        let as_written = |n: &str| crate::core::mark(Marked::Local, n);
+        let declared = |s: &Sym| match s {
+            Sym::Def(d) => &*self.g.defs[d.0 as usize].name == name,
+            Sym::Ty(t) => &*self.g.tys[t.0 as usize].name == name,
+            Sym::Con(c) => &*self.g.cons[c.0 as usize].name == name,
+            _ => false,
+        };
+        let mut renamed: Vec<&String> = [(&mi.reexported_types, true), (&mi.reexported_values, false)]
+            .into_iter()
+            .flat_map(|(names, ty_ns)| names.iter().map(move |(n, s)| (n, s, ty_ns)))
+            .filter(|(n, s, ty_ns)| declared(s) && self.sees(from, module, n, *ty_ns))
+            .map(|(n, _, _)| n)
+            .collect();
+        renamed.sort_by_key(|n| (n.len(), *n));
+        if let Some(n) = renamed.first() {
+            let (declared, n) = (as_written(name), as_written(n));
+            return Some(match q {
+                Some(q) => format!("`{module}` re-exports `{declared}` as `{n}`: write `{}.{n}`", as_written(q)),
+                None => format!("`{module}` re-exports `{declared}` as `{n}`: import `{n}`"),
+            });
+        }
+        let (n, _) = types.first()?;
+        let (con, ty) = (as_written(name), as_written(n));
+        Some(match q {
+            Some(q) => format!("`{con}` is a constructor of `{ty}`: write `{}.{ty}.{con}`", as_written(q)),
+            None => format!("`{con}` is a constructor of `{ty}`, which `{module}` gives without its constructors' names: import `{ty}` and write `{ty}.{con}`"),
+        })
+    }
+
+    /// The constructors reached through the type `t` (`Shape.Circle`): an
+    /// enum's. A record's is one name with its type, written alone (§6 rule
+    /// 15).
+    pub fn constructors_through(&self, t: TyId) -> &[ConId] {
+        let ti = &self.g.tys[t.0 as usize];
+        if ti.is_record { &[] } else { &ti.ctors }
+    }
+
+    /// The constructor `name` reached through `t`, if there is one.
+    pub fn constructor(&self, t: TyId, name: &str) -> Option<ConId> {
+        self.constructors_through(t).iter().copied().find(|c| *self.g.cons[c.0 as usize].name == *name)
     }
 
     /// `module` declares `name` and the module being checked doesn't see
@@ -1456,6 +1612,7 @@ impl Elab {
 
     fn phase_type_params(&mut self, m: &ast::Module, ids: &[Option<Sym>]) {
         for (d, id) in m.decls.iter().zip(ids) {
+            self.declaring = *id;
             let (tname, params, cs) = match &d.kind {
                 DeclKind::Enum { name, params, constraints, .. } | DeclKind::Record { name, params, constraints, .. } => {
                     (name, params, constraints)
@@ -1510,6 +1667,7 @@ impl Elab {
     /// `lo~Nat`, every typing's): they are conditions as the predicates are.
     fn phase_type_conds(&mut self, m: &ast::Module, sel: &Sel) {
         for &(k, ref id) in sel {
+            self.declaring = *id;
             let d = &m.decls[k];
             let (tname, params, cs) = match &d.kind {
                 DeclKind::Enum { name, params, constraints, .. } | DeclKind::Record { name, params, constraints, .. } => (name, params, constraints),
@@ -1630,6 +1788,7 @@ impl Elab {
 
     fn phase_aliases(&mut self, m: &ast::Module, sel: &Sel) {
         for &(k, ref id) in sel {
+            self.declaring = *id;
             let d = &m.decls[k];
             let DeclKind::Alias { name: alias_name, params, constraints } = &d.kind else { continue };
             let Some(Sym::Def(did)) = id else { continue };
@@ -1725,6 +1884,7 @@ impl Elab {
 
     fn phase_ctors(&mut self, m: &ast::Module, sel: &Sel) {
         for &(k, ref id) in sel {
+            self.declaring = *id;
             let d = &m.decls[k];
             let Some(Sym::Ty(tid)) = id else { continue };
             self.iface = self.iface_of(k, d, *id, super::exposed::Part::Fields);
@@ -2971,6 +3131,7 @@ impl Elab {
 
     fn phase_consts(&mut self, m: &ast::Module, sel: &Sel) {
         for &(k, ref id) in sel {
+            self.declaring = *id;
             let d = &m.decls[k];
             let DeclKind::Const { name, value } = &d.kind else { continue };
             let Some(Sym::Def(did)) = id else { continue };
@@ -3557,6 +3718,7 @@ impl Elab {
     fn phase_signatures(&mut self, m: &ast::Module, sel: &Sel) -> HashMap<usize, Sig> {
         let mut sigs = HashMap::new();
         for &(k, ref id) in sel {
+            self.declaring = *id;
             let d = &m.decls[k];
             let Some(Sym::Def(did)) = id else { continue };
             self.g.fuel.set(DEFAULT_FUEL);
@@ -3763,6 +3925,7 @@ impl Elab {
 
     fn phase_bodies(&mut self, m: &ast::Module, sel: &Sel, mut sigs: HashMap<usize, Sig>, checks: bool) {
         for &(k, ref id) in sel {
+            self.declaring = *id;
             let d = &m.decls[k];
             self.g.meta_scope(self.scope_label(*id).into());
             self.g.fuel.set(DEFAULT_FUEL);
@@ -3910,6 +4073,7 @@ impl Elab {
                 _ => {}
             }
         }
+        self.declaring = None;
         // A body's type equations hold in it alone (#209): not in what is
         // checked after it.
         self.givens.clear();
@@ -3933,6 +4097,7 @@ impl Elab {
     /// `have` may use a lemma declared later.
     fn phase_lemma_statements(&mut self, m: &ast::Module, sel: &Sel, sigs: &mut HashMap<usize, Sig>) {
         for &(k, ref id) in sel {
+            self.declaring = *id;
             let d = &m.decls[k];
             let DeclKind::Lemma { name, lets, ensures, decreasing, .. } = &d.kind else { continue };
             let Some(Sym::Def(did)) = id else { continue };
@@ -4071,6 +4236,7 @@ impl Elab {
     /// is checked with its statement, where its `let`s are in scope.
     fn phase_measures(&mut self, m: &ast::Module, sel: &Sel, sigs: &HashMap<usize, Sig>) {
         for &(k, ref id) in sel {
+            self.declaring = *id;
             let d = &m.decls[k];
             let DeclKind::Fn { decreasing: Some(e), .. } = &d.kind else { continue };
             let (Some(Sym::Def(did)), Some(sig)) = (id, sigs.get(&k)) else { continue };

@@ -108,6 +108,7 @@ An insertion sort whose result is proven sorted and a permutation of its input. 
 module sorting
 
 import std.collection.list (sorted)
+import sort
 import sort (sort)
 
 export lemma sort_twice xs : xs~List Int
@@ -164,7 +165,7 @@ A program that checks is proved by Z3 and by computing at compile time, from two
 ```checkers
 module hello
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 
@@ -203,9 +204,11 @@ What isn't proved can be tested. A test is checked like a function, but its post
 ```checkers
 module counter
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
+import std.cown
 import std.cown (Cown)
+import std.future
 import std.future (Future)
 import std.string (format)
 import std.terminal
@@ -232,7 +235,7 @@ A behaviour can name several cowns and gets them all at once, so there are no lo
 
 ## Modules and packages
 
-A file is a module (`module name`); `import std.collection.list (sorted)` brings names in. `export` makes a declaration visible, `internal` only to the other modules of its package; `export abstract` hides a type's constructors, so its invariants are the module's to keep. A package is a directory with a `checkers.json` naming its dependencies (git repositories, by tag); `checkers run` fetches them and records exact versions in `checkers.lock`.
+A file is a module (`module name`); `import std.collection.list` brings in the module, for `list.sorted`, and `import std.collection.list (sorted)` the names listed. `export` makes a declaration visible, `internal` only to the other modules of its package; `export abstract` hides a type's constructors, so its invariants are the module's to keep. A package is a directory with a `checkers.json` naming its dependencies (git repositories, by tag); `checkers run` fetches them and records exact versions in `checkers.lock`.
 
 ## Tools
 
