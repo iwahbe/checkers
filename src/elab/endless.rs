@@ -1,17 +1,25 @@
-//! Which types hold infinitely many types (§17.2): `Nest a` with a field of
-//! type `Nest (List a)` holds `Nest (List (List a))` and so on. A type that
-//! holds itself at other arguments may still hold finitely many: `Swap a b`
-//! with a field of type `Swap b a`, or `List (List Int)`, whose inner list
-//! is `List`'s argument, not its declaration's.
+//! Which types may hold infinitely many types (§17.2): `Nest a` with a
+//! field of type `Nest (List a)` holds `Nest (List (List a))` and so on. A
+//! type that holds itself at other arguments may still hold finitely many:
+//! `Swap a b` with a field of type `Swap b a`, or `List (List Int)`, whose
+//! inner list is `List`'s argument, not its declaration's.
 //!
-//! What a type holds follows from its declaration. A field of type `D (E
-//! a)` in `T a` gives `D`'s parameter an argument with `T`'s parameter `a`
-//! inside it: an edge from `T`'s `a` to `D`'s parameter, which *grows*, as
-//! `a` is only a part of the argument (a field `D a` gives an edge that
-//! doesn't). A chain of fields makes ever new arguments just where it can
-//! follow a cycle of edges one of which grows: with no such cycle, how deep
-//! an argument gets is bounded, and there are finitely many of each depth;
-//! round such a cycle, each turn's argument has the last one's inside it.
+//! How arguments change follows from the declarations. A field of type `D
+//! (E a)` in `T a` gives `D`'s parameter an argument with `T`'s parameter
+//! `a` inside it: an edge from `T`'s `a` to `D`'s parameter, which *makes*
+//! an argument, as `a` is only a part of it (a field `D a` gives an edge
+//! that doesn't). An argument can be ever new only where a chain of fields
+//! goes round a cycle of edges one of which makes one: a parameter on such
+//! a cycle is *remade*.
+//!
+//! Whether it is ever new depends on the arguments too (`Count n` with a
+//! field of type `Count (n % 2)` comes back, one with `Count (n + 1)`
+//! doesn't), which can't be decided for every computation. So a type is
+//! refused where it is met inside itself with another argument for a remade
+//! parameter (`Elab::unmade`). What is left holds finitely many types: down
+//! any chain of fields each type's remade parameters keep their arguments,
+//! and without them there is no cycle that makes an argument, so how deep
+//! one gets is bounded, and there are finitely many of each depth.
 //!
 //! A type in an argument is held only where a value of the argument's type
 //! is: `List (T a)` holds `T a`, but `P (T a)` doesn't if no field of `P`
@@ -26,10 +34,7 @@
 use super::*;
 
 /// A type's parameter: the type constructor, and which.
-type Param = (TyId, usize);
-
-/// A field of a constructor.
-type Field = (ConId, usize);
+pub(super) type Param = (TyId, usize);
 
 /// The parameter of whatever type constructor a type parameter stands for.
 const APPLIED: Param = (TyId(u32::MAX), 0);
@@ -40,11 +45,9 @@ const ABOVE: usize = 1 << 20;
 
 /// What the types an input holds pass to each other.
 pub(super) struct Endless {
-    /// The edges from each parameter: to which, whether it grows, and the
-    /// field that makes it.
-    edges: BTreeMap<Param, Vec<(Param, bool, Field)>>,
-    /// Each type's number of parameters.
-    arity: HashMap<TyId, usize>,
+    /// The edges from each parameter: to which, and whether it makes an
+    /// argument.
+    edges: BTreeMap<Param, BTreeSet<(Param, bool)>>,
 }
 
 /// What a type says is held, before any type's fields are looked at.
@@ -62,47 +65,32 @@ struct Held {
 }
 
 impl Endless {
-    /// The fields through which type constructor `t` holds itself at ever
-    /// new arguments, from its own field on, each named once; `None` if it
-    /// doesn't.
-    pub(super) fn cycle(&self, t: TyId) -> Option<Vec<Field>> {
-        (0..*self.arity.get(&t)?).filter_map(|i| self.cycle_through((t, i))).min_by_key(Vec::len)
-    }
-
-    /// The fields along the shortest cycle through `start` that grows.
-    fn cycle_through(&self, start: Param) -> Option<Vec<Field>> {
-        // Breadth first over the parameters, each with whether an edge on
-        // the way to it grew; and how each was first come to.
-        type At = (Param, bool);
-        let mut from: HashMap<At, (At, Option<Field>)> = HashMap::new();
-        let mut work: std::collections::VecDeque<At> = [(start, false)].into();
-        while let Some(at @ (p, grew)) = work.pop_front() {
-            for (q, grows, f) in self.edges.get(&p).into_iter().flatten() {
-                let next = (*q, grew || *grows);
-                if next != (start, false) && !from.contains_key(&next) {
-                    from.insert(next, (at, Some(*f)));
-                    work.push_back(next);
+    /// Whether `start`'s argument is remade: whether a cycle of edges
+    /// through it has one that makes an argument.
+    pub(super) fn remakes(&self, start: Param) -> bool {
+        // Each parameter come to, with whether an edge on the way made an
+        // argument.
+        let mut seen: BTreeSet<(Param, bool)> = BTreeSet::new();
+        let mut work = vec![(start, false)];
+        while let Some((p, made)) = work.pop() {
+            for (q, makes) in self.edges.get(&p).into_iter().flatten() {
+                let next = (*q, made || *makes);
+                if next == (start, true) {
+                    return true;
+                }
+                if seen.insert(next) {
+                    work.push(next);
                 }
             }
         }
-        let mut path = Vec::new();
-        let mut at = (start, true);
-        while at != (start, false) {
-            let (before, f) = from.get(&at)?;
-            path.extend(*f);
-            at = *before;
-        }
-        path.reverse();
-        let mut seen = HashSet::new();
-        path.retain(|f| seen.insert(*f));
-        Some(path)
+        false
     }
 }
 
 impl Elab {
     /// What the types a value of type `v` holds pass to each other.
     pub(super) fn endless(&self, v: &Val) -> Endless {
-        let mut fields: BTreeMap<TyId, Vec<(Field, Val)>> = BTreeMap::new();
+        let mut fields: BTreeMap<TyId, Vec<Val>> = BTreeMap::new();
         let mut loose: BTreeSet<TyId> = BTreeSet::new();
         // The parameters whose values each type holds.
         let mut holds: BTreeSet<Param> = BTreeSet::new();
@@ -114,7 +102,7 @@ impl Elab {
             reached.extend(&root.loose);
             loose.extend(root.loose);
             for (u, fs) in &fields {
-                for (_, ty) in fs {
+                for ty in fs {
                     let h = self.says_held(ty, &holds);
                     let n = self.g.tys[u.0 as usize].params.len();
                     holds.extend(h.vars.into_iter().filter(|l| *l < n).map(|l| (*u, l)));
@@ -130,22 +118,21 @@ impl Elab {
                 break;
             }
         }
-        let mut out = Endless { edges: BTreeMap::new(), arity: HashMap::new() };
+        let mut out = Endless { edges: BTreeMap::new() };
         for (u, fs) in &fields {
             let n = self.g.tys[u.0 as usize].params.len();
-            out.arity.insert(*u, n);
-            for (f, ty) in fs {
-                for (l, to, grows) in self.says_held(ty, &holds).passes {
+            for ty in fs {
+                for (l, to, makes) in self.says_held(ty, &holds).passes {
                     // An earlier field's value is new to each value, not
                     // to each type.
                     if l < n {
-                        out.edges.entry((*u, l)).or_default().push((to, grows, *f));
+                        out.edges.entry((*u, l)).or_default().insert((to, makes));
                         // What the parameter stands for may be any of the
                         // type constructors given as arguments.
                         if to == APPLIED {
                             for t in &loose {
                                 for i in 0..self.g.tys[t.0 as usize].params.len() {
-                                    out.edges.entry((*u, l)).or_default().push(((*t, i), grows, *f));
+                                    out.edges.entry((*u, l)).or_default().insert(((*t, i), makes));
                                 }
                             }
                         }
@@ -158,7 +145,7 @@ impl Elab {
 
     /// The types of `t`'s fields, over its parameters (at levels `0..`) and
     /// then the fields before each. An abstract type's aren't seen.
-    fn generic_fields(&self, t: TyId) -> Vec<(Field, Val)> {
+    fn generic_fields(&self, t: TyId) -> Vec<Val> {
         let info = &self.g.tys[t.0 as usize];
         if info.is_abstract {
             return Vec::new();
@@ -168,7 +155,7 @@ impl Elab {
         for &c in &info.ctors {
             for (k, f) in self.g.cons[c.0 as usize].fields.iter().enumerate() {
                 let env: Vec<Val> = (0..n + k).map(Val::var).collect();
-                out.push(((c, k), eval(&self.g, &crate::core::Env::from(env), &f.3)));
+                out.push(eval(&self.g, &crate::core::Env::from(env), &f.3));
             }
         }
         out
@@ -238,8 +225,8 @@ impl Elab {
     fn passes(&self, a: &Tm, depth: usize, to: Param, out: &mut Held) {
         let mut free = BTreeSet::new();
         crate::core::free_vars(a, depth, &mut free);
-        let grows = !matches!(a, Tm::Var(_));
-        out.passes.extend(free.into_iter().filter_map(|i| ABOVE.checked_sub(i + 1)).map(|l| (l, to, grows)));
+        let makes = !matches!(a, Tm::Var(_));
+        out.passes.extend(free.into_iter().filter_map(|i| ABOVE.checked_sub(i + 1)).map(|l| (l, to, makes)));
         // A type constructor, or a function giving a type: what it is
         // applied to isn't known here.
         if let Tm::Lam(..) | Tm::TyCon(_) = a {

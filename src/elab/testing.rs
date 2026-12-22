@@ -41,8 +41,8 @@ pub enum Unmade {
     Equation(ConId),
     /// A refinement whose predicate can't run (`forall`).
     Forall(DefId),
-    /// A type that holds itself at ever new arguments (`T a` with a field
-    /// `T (List a)`): generators would have no end.
+    /// A type that holds itself at an argument made from its own (`T a`
+    /// with a field `T (List a)`): generators may have no end.
     Endless(TyId),
     /// A type function that doesn't compute to a type.
     Stuck,
@@ -164,13 +164,17 @@ impl Elab {
     /// Why values of type `v` (over `lvl` locals) can't be made for a test's
     /// input, and through which fields; `None` if they can. Every type it
     /// reaches is looked at once for each list of arguments: finitely many,
-    /// as one that holds itself at ever new ones is refused where it is met.
+    /// as one that may hold itself at ever new ones is refused where it is
+    /// met inside itself (`endless`).
     pub fn unmade(&self, lvl: usize, v: &Val) -> Option<(Unmade, Through)> {
-        let mut todo: Vec<(Val, Through)> = vec![(v.clone(), Vec::new())];
+        // Each type to look at, the fields it is reached through, and the
+        // arguments of the types around it that may be ever new.
+        type Around = Vec<(super::endless::Param, String)>;
+        let mut todo: Vec<(Val, Through, Around)> = vec![(v.clone(), Vec::new(), Vec::new())];
         let mut seen: HashSet<String> = HashSet::new();
         let endless = self.endless(v);
         let wk = &self.g.well_known;
-        while let Some((v, through)) = todo.pop() {
+        while let Some((v, through, mut around)) = todo.pop() {
             let mut v = force_meta(&self.g, v);
             // Refinements: their predicates run on the values made.
             loop {
@@ -199,7 +203,7 @@ impl Elab {
                     }
                     if Some(t) == wk.array {
                         if let Some(a) = args.first() {
-                            todo.push((a.clone(), through));
+                            todo.push((a.clone(), through, around));
                         }
                         continue;
                     }
@@ -209,12 +213,17 @@ impl Elab {
                     }
                     // Each type written one way, so one met again is known.
                     let args: Vec<Val> = args.iter().map(|a| self.plain(a)).collect();
-                    let key = format!("{t:?} {:?}", args.iter().map(|a| quote(&self.g, lvl, a)).collect::<Vec<_>>());
-                    if !seen.insert(key) {
+                    let written: Vec<String> = args.iter().map(|a| format!("{:?}", quote(&self.g, lvl, a))).collect();
+                    if !seen.insert(format!("{t:?} {written:?}")) {
                         continue;
                     }
-                    if let Some(cycle) = endless.cycle(t) {
-                        return Some((Unmade::Endless(t), through.into_iter().chain(cycle).collect()));
+                    for (i, a) in written.into_iter().enumerate() {
+                        match around.iter().find(|(p, _)| *p == (t, i)) {
+                            Some((_, before)) if *before != a => return Some((Unmade::Endless(t), through)),
+                            Some(_) => {}
+                            None if endless.remakes((t, i)) => around.push(((t, i), a)),
+                            None => {}
+                        }
                     }
                     for &c in &info.ctors.clone() {
                         if self.con_teqs.get(&c).is_some_and(|q| !q.is_empty()) {
@@ -235,7 +244,7 @@ impl Elab {
                                 let why = if matches!(force(&self.g, ft), Val::Univ(_)) { Unmade::Type } else { Unmade::Ghost };
                                 return Some((why, th));
                             }
-                            todo.push((ft, th));
+                            todo.push((ft, th, around.clone()));
                             env.push(Val::var(lvl + here));
                         }
                     }
@@ -319,7 +328,7 @@ impl Elab {
                 }
                 Unmade::Endless(t) => {
                     let ty = self.named_ty(t);
-                    (format!("`{ty}` holds itself at ever new arguments{inside}: it holds infinitely many types"), "take the values it is built from, and build it in the test".to_string())
+                    (format!("`{ty}` holds itself at arguments made from its own{inside}: it may hold infinitely many types"), "take the values it is built from, and build it in the test".to_string())
                 }
                 Unmade::Stuck => (format!("this type doesn't compute to a type{inside}"), "write the type out".to_string()),
             };
