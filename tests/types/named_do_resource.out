@@ -1,0 +1,8 @@
+error[E0201]: type mismatch: expected `Result files.IoError Bytes`, found `(_, _)`
+  --> named_do_resource.ck:12:9
+   |
+12 |         (contents, size) <- files.read path size
+   |         ^^^^^^^^^^^^^^^^ this pattern has type `(_, _)`
+   = help: `size` is not a resource, so an operation on it returns only its result: `contents <- …`
+
+named_do_resource.ck: 1 error, 0 warnings

@@ -12,6 +12,9 @@ use std::rc::Rc;
 
 use crate::source::Span;
 
+pub mod text;
+pub use text::{wording, Joined, Text};
+
 /// Where in the source a call or field read came from, for diagnostics
 /// after type checking. It never takes part in comparing, hashing, showing
 /// (`Debug`) or caching terms: two terms that differ only in positions are
@@ -621,7 +624,7 @@ pub struct Globals {
     pub alias_subject: HashMap<DefId, Name>,
     /// An anonymous refinement alias's text (its name, `(n~Int, n > 0)`) as
     /// a diagnostic shows it: each name in it marked.
-    pub alias_text: HashMap<DefId, Name>,
+    pub alias_text: HashMap<DefId, Text>,
     /// Type equations between a class's types (§9.8), as rewrites of a
     /// type read from a dictionary not known: keyed by the type's field,
     /// the rest of the longer side's path to it, and the shorter side's
@@ -3326,6 +3329,18 @@ const MARK_END: char = '\u{3}';
 /// decides (`articles`).
 pub const ARTICLE: &str = "\u{4}";
 
+/// `a` or `an`, for `word`, shown after it: decided when the diagnostic is
+/// filed if `word` names a declaration, whose name may be shown qualified.
+pub fn article(word: &Text) -> Text {
+    if word.contains(MARK) {
+        return Text::with_marks(ARTICLE.to_string());
+    }
+    match word.trim_start_matches('(').chars().next() {
+        Some(c) if "AEIOUaeiou".contains(c) => wording("an"),
+        _ => wording("a"),
+    }
+}
+
 /// `s` with each `ARTICLE` made `a` or `an` for the word after it.
 pub fn articles(s: &str) -> String {
     if !s.contains(ARTICLE) {
@@ -3368,18 +3383,24 @@ pub enum Marked {
     /// names (`CHECKERS_NAME_CHECK`) tells it from a declaration of its
     /// name given without a mark.
     Local,
+    /// A name in a message's own wording (`` `n~Nat` ``), as a program that
+    /// imports only the prelude writes it (`text!`): filing the diagnostic
+    /// resolves it there, a name the prelude doesn't give being the
+    /// example's own, a local.
+    Prelude { type_pos: bool },
 }
 
 /// `d`, the standard library's `name` (`WellKnown::not`), as a message
 /// names it: marked, when it is known.
-pub fn std_named(g: &Globals, d: Option<DefId>, name: &str) -> String {
-    let was = MARKING.with(|c| c.replace(true));
-    let s = std_global(g, d, name);
-    MARKING.with(|c| c.set(was));
-    s
+pub fn std_named(g: &Globals, d: Option<DefId>, name: &str) -> Text {
+    match d {
+        Some(d) if g.defs[d.0 as usize].name.as_ref() == name => mark(Marked::Def(d), name),
+        _ => local_named(name),
+    }
 }
 
-/// `std_named`, marked only while marking (`global`).
+/// `d`, the standard library's `name`, in a term shown: marked while
+/// marking (`global`).
 fn std_global(g: &Globals, d: Option<DefId>, name: &str) -> String {
     match d {
         Some(d) if g.defs[d.0 as usize].name.as_ref() == name => global(Marked::Def(d), name),
@@ -3387,22 +3408,58 @@ fn std_global(g: &Globals, d: Option<DefId>, name: &str) -> String {
     }
 }
 
-/// `name`, a local (of a term shown, or of a text quoted), as a diagnostic
+/// `name`, a local (of a text quoted, or an example's own), as a diagnostic
 /// names it (`Marked::Local`).
-pub fn local_named(name: &str) -> String {
+pub fn local_named(name: &str) -> Text {
+    mark(Marked::Local, name)
+}
+
+/// `name`, a local of a term shown: marked while marking (`global`).
+fn local_shown(name: &str) -> String {
     global(Marked::Local, name)
+}
+
+/// `name`, a field, as a diagnostic names it: no declaration, though one
+/// may have its name.
+pub fn field_named(name: &str) -> Text {
+    mark(Marked::Local, name)
+}
+
+/// The module (or the package, or the qualifier of an import) `name`, as a
+/// diagnostic names it: no declaration, though one may have its name.
+pub fn module_named(name: &str) -> Text {
+    mark(Marked::Local, name)
+}
+
+/// `text`, shown as it is: what names nothing of the program's (a path, an
+/// option, an operator, an error of the operating system's), or what the
+/// source has at the diagnostic's own place (a name being declared there, a
+/// token).
+pub fn verbatim(text: impl std::fmt::Display) -> Text {
+    let s = text.to_string();
+    // Nothing to take for a name: a number, an operator.
+    if s.contains(|c: char| c.is_alphabetic() || c == '_') {
+        mark(Marked::Local, &s)
+    } else {
+        Text::with_marks(s)
+    }
 }
 
 /// `name` as written in a diagnostic's module, which filing the
 /// diagnostic resolves there (`Marked::Written`).
-pub fn written(name: &str, type_pos: bool) -> String {
+pub fn written(name: &str, type_pos: bool) -> Text {
     mark(Marked::Written { type_pos }, name)
 }
 
 /// `m`, named `name`, marked for a diagnostic whatever is being shown.
-pub fn mark(m: Marked, name: &str) -> String {
+pub fn mark(m: Marked, name: &str) -> Text {
+    Text::with_marks(marking(|| global(m, name)))
+}
+
+/// What `show` gives, with each global it names marked.
+fn marking(show: impl FnOnce() -> String) -> String {
     let was = MARKING.with(|c| c.replace(true));
-    let s = global(m, name);
+    let s = show();
     MARKING.with(|c| c.set(was));
     s
 }
@@ -3418,6 +3475,7 @@ fn global(m: Marked, name: &str) -> String {
         Marked::Meta(m) => format!("m{}", m.0),
         Marked::Written { type_pos } => format!("w{}", u8::from(type_pos)),
         Marked::Local => "l".to_string(),
+        Marked::Prelude { type_pos } => format!("p{}", u8::from(type_pos)),
         Marked::Var { level, at, hidden_by, avoid } => {
             let pos = |a: Option<u32>| a.map_or("-".to_string(), |a| a.to_string());
             match hidden_by {
@@ -3432,11 +3490,8 @@ fn global(m: Marked, name: &str) -> String {
 /// The local at `level` of `ls`, named `name`, marked for a diagnostic
 /// whatever is being shown (`local`): a text quoted in it names the local
 /// as the rest of the diagnostic does.
-pub fn marked_local<S: Scope + ?Sized>(ls: &S, level: usize, name: &Name) -> String {
-    let was = MARKING.with(|c| c.replace(true));
-    let s = local(ls, level, name);
-    MARKING.with(|c| c.set(was));
-    s
+pub fn marked_local<S: Scope + ?Sized>(ls: &S, level: usize, name: &Name) -> Text {
+    Text::with_marks(marking(|| local(ls, level, name)))
 }
 
 /// The local at `level` of the context, named `name`, as a message names
@@ -3447,7 +3502,7 @@ fn local<S: Scope + ?Sized>(ls: &S, level: usize, name: &Name) -> String {
     }
     let same = |l: &usize| ls.name(*l) == name;
     if level >= ls.len() || ls.count(name) < 2 {
-        return local_named(name);
+        return local_shown(name);
     }
     let hidden_by = (level + 1..ls.len()).rev().find(same).map(|l| ls.at(l));
     let mut avoid = 0u64;
@@ -3463,12 +3518,9 @@ fn local<S: Scope + ?Sized>(ls: &S, level: usize, name: &Name) -> String {
 /// a diagnostic, which `unmark` turns into names. A local of the context
 /// whose name another has is marked too, with where each is bound, as far
 /// as `names` knows (`Scope::at`).
-pub fn show_marked<S: Scope + ?Sized>(g: &Globals, names: &S, t: &Tm) -> String {
-    let was = MARKING.with(|c| c.replace(true));
+pub fn show_marked<S: Scope + ?Sized>(g: &Globals, names: &S, t: &Tm) -> Text {
     let mut ns = Ns { outer: names, inner: Vec::new(), mark_locals: true, globals: global_names(g, t) };
-    let s = show_prec(g, &mut ns, t, 0);
-    MARKING.with(|c| c.set(was));
-    s
+    Text::with_marks(marking(|| show_prec(g, &mut ns, t, 0)))
 }
 
 /// The globals marked in `s`, with their names, in order.
@@ -3506,6 +3558,7 @@ pub fn unmark(s: &str, name: &mut dyn FnMut(Marked, &str) -> String) -> String {
                 "m" => Marked::Meta(MetaId(id.parse().ok()?)),
                 "w" => Marked::Written { type_pos: id == "1" },
                 "l" => Marked::Local,
+                "p" => Marked::Prelude { type_pos: id == "1" },
                 "v" => {
                     let mut p = id.split('.');
                     let pos = |a: &str| if a == "-" { Some(None) } else { a.parse().ok().map(Some) };
@@ -3540,11 +3593,24 @@ pub fn unmark(s: &str, name: &mut dyn FnMut(Marked, &str) -> String) -> String {
 /// name that `names` gives another name (or a value) replaced by it, the
 /// last entry for a name winning; what `text` binds renamed where it would
 /// take a name a replacement means (`crate::elab::subst_text`).
-pub fn rename_words(text: &str, names: &[(String, String)]) -> String {
-    if names.is_empty() {
-        return text.to_string();
+pub fn rename_words(text: &Text, names: &[(String, Text)]) -> Text {
+    rename_words_avoiding(text, names, &[])
+}
+
+/// `rename_words`, what `text` binds renamed where it is one of `avoid`
+/// too.
+pub fn rename_words_avoiding(text: &Text, names: &[(String, Text)], avoid: &[&str]) -> Text {
+    if names.is_empty() && avoid.is_empty() {
+        return text.clone();
     }
-    crate::elab::subst_text(text, names, &[], &[])
+    let names: Vec<(String, String)> = names.iter().map(|(n, t)| (n.clone(), t.to_string())).collect();
+    Text::with_marks(crate::elab::subst_text(text, &names, &[], avoid))
+}
+
+/// `text`, an expression or a type as written, uses the name `n` free.
+pub fn mentions_name(text: &Text, n: &str) -> bool {
+    const FOUND: &str = "\u{0}";
+    crate::elab::subst_text(text, &[(n.to_string(), FOUND.to_string())], &[], &[]).contains(FOUND)
 }
 
 /// `text` with each word (a name, `a.b` as one) that `names` gives
@@ -3682,9 +3748,9 @@ fn show_arrow<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm) -> String 
         Icit::Expl if anon.is_some() => format!("{mul}{dom} -> {cod}"),
         // A dictionary (`$d0`, #615): its class clause alone.
         Icit::Impl if x.starts_with("$d") => format!("{{{dom}}} -> {cod}"),
-        Icit::Impl => format!("{{{}~{mul}{dom}}} -> {cod}", local_named(&x2)),
+        Icit::Impl => format!("{{{}~{mul}{dom}}} -> {cod}", local_shown(&x2)),
         Icit::Expl if x.as_ref() == "_" && *m == Mult::Many => format!("{dom} -> {cod}"),
-        Icit::Expl => format!("({}~{mul}{dom}) -> {cod}", local_named(&x2)),
+        Icit::Expl => format!("({}~{mul}{dom}) -> {cod}", local_shown(&x2)),
     }
 }
 
@@ -3711,7 +3777,7 @@ fn show_anon<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, d: DefId, t: &Tm, s
     let rebind: Vec<(String, String)> = subject.into_iter().filter_map(|x| Some((g.alias_subject.get(&d)?.to_string(), x.to_string()))).collect();
     let avoid: Vec<&str> = (0..ns.outer.len()).map(|l| &**ns.outer.name(l)).chain(ns.inner.iter().map(|n| &**n)).chain(ns.globals.iter().map(|n| &**n)).collect();
     let name = &g.defs[d.0 as usize].name;
-    let text = if MARKING.with(|c| c.get()) { g.alias_text.get(&d).unwrap_or(name) } else { name };
+    let text = if MARKING.with(|c| c.get()) { g.alias_text.get(&d).map_or(&**name, |t| t) } else { name };
     crate::elab::subst_text(text, &names, &rebind, &avoid)
 }
 
@@ -3743,7 +3809,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
                 // A local of the context (not one bound inside `t`).
                 Some(n) if ns.mark_locals && level < ns.outer.len() => local(ns.outer, level, n),
                 // One bound inside `t`: a local, as written.
-                Some(n) => local_named(n),
+                Some(n) => local_shown(n),
                 None => format!("#{i}"),
             }
         }
@@ -3772,7 +3838,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
         Tm::Lam(x, _, _, b) => {
             let x2 = fresh(ns, x);
             ns.push(x2.clone());
-            let s = format!("\\{} -> {}", local_named(&x2), show_prec(g, ns, b, 0));
+            let s = format!("\\{} -> {}", local_shown(&x2), show_prec(g, ns, b, 0));
             ns.pop();
             paren(p > 0, s)
         }
@@ -3823,7 +3889,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
             let vs = show_prec(g, ns, v, 0);
             let x = fresh(ns, x);
             ns.push(x.clone());
-            let s = format!("let {} = {vs}; {}", local_named(&x), show_prec(g, ns, b, 0));
+            let s = format!("let {} = {vs}; {}", local_shown(&x), show_prec(g, ns, b, 0));
             ns.pop();
             paren(p > 0, s)
         }
@@ -4336,7 +4402,7 @@ mod kept {
     persist_struct!(ConInfo { name, ty, tag, fields });
     persist_enum!(MetaEntry { Unsolved, Solved(a), Released });
     persist_struct!(MetaOrigin { name, owner, at, spine, is_type, arity });
-    persist_enum!(Marked { Def(a), Ty(a), Con(a), Var { level, at, hidden_by, avoid }, Meta(a), Written { type_pos }, Local });
+    persist_enum!(Marked { Def(a), Ty(a), Con(a), Var { level, at, hidden_by, avoid }, Meta(a), Written { type_pos }, Local, Prelude { type_pos } });
     persist_enum!(PathStep { Field(a, b), Make });
     persist_enum!(Of { Names(a), Is(a) });
     persist_struct!(NamesCell { name, len, outer, of });

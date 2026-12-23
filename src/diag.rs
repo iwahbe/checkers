@@ -1,5 +1,6 @@
 //! Diagnostics: errors and warnings with source spans, rendered rustc-style.
 
+use crate::core::Text;
 use crate::source::{SourceFile, Span};
 use std::sync::Arc;
 
@@ -16,7 +17,7 @@ pub struct Label {
     /// The module it is in, when not the diagnostic's own.
     pub module: Option<String>,
     pub span: Span,
-    pub text: String,
+    pub text: Text,
     /// Its file, when not the diagnostic's own: set when the diagnostic is
     /// filed (`Elab::finish`).
     pub file: Option<Arc<SourceFile>>,
@@ -27,58 +28,58 @@ pub struct Diagnostic {
     pub severity: Severity,
     /// Stable code such as `W001` (warnings) or `E0100` (errors).
     pub code: &'static str,
-    pub message: String,
+    pub message: Text,
     pub span: Span,
     /// Short text printed under the caret line.
-    pub label: Option<String>,
-    pub help: Option<String>,
+    pub label: Option<Text>,
+    pub help: Option<Text>,
     /// Extra facts, printed as `= note: …` before the help line.
-    pub notes: Vec<String>,
+    pub notes: Vec<Text>,
     /// Other places it concerns, each with its text, shown with the first
     /// in source order.
     pub secondary: Vec<Label>,
 }
 
 impl Diagnostic {
-    pub fn error(code: &'static str, message: impl Into<String>, span: Span) -> Diagnostic {
-        Diagnostic { severity: Severity::Error, code, message: message.into(), span, label: None, help: None, notes: Vec::new(), secondary: Vec::new() }
+    pub fn error(code: &'static str, message: Text, span: Span) -> Diagnostic {
+        Diagnostic { severity: Severity::Error, code, message, span, label: None, help: None, notes: Vec::new(), secondary: Vec::new() }
     }
 
-    pub fn warning(code: &'static str, message: impl Into<String>, span: Span) -> Diagnostic {
-        Diagnostic { severity: Severity::Warning, code, message: message.into(), span, label: None, help: None, notes: Vec::new(), secondary: Vec::new() }
+    pub fn warning(code: &'static str, message: Text, span: Span) -> Diagnostic {
+        Diagnostic { severity: Severity::Warning, code, message, span, label: None, help: None, notes: Vec::new(), secondary: Vec::new() }
     }
 
-    pub fn with_label(mut self, label: impl Into<String>) -> Diagnostic {
-        self.label = Some(label.into());
+    pub fn with_label(mut self, label: Text) -> Diagnostic {
+        self.label = Some(label);
         self
     }
 
-    pub fn with_note(mut self, note: impl Into<String>) -> Diagnostic {
-        self.notes.push(note.into());
+    pub fn with_note(mut self, note: Text) -> Diagnostic {
+        self.notes.push(note);
         self
     }
 
     /// Each note given, if any.
-    pub fn with_notes(mut self, notes: impl IntoIterator<Item = String>) -> Diagnostic {
+    pub fn with_notes(mut self, notes: impl IntoIterator<Item = Text>) -> Diagnostic {
         self.notes.extend(notes);
         self
     }
 
     /// Another place it concerns, in its own module, labelled.
-    pub fn with_secondary(mut self, span: Span, text: impl Into<String>) -> Diagnostic {
-        self.secondary.push(Label { module: None, span, text: text.into(), file: None });
+    pub fn with_secondary(mut self, span: Span, text: Text) -> Diagnostic {
+        self.secondary.push(Label { module: None, span, text, file: None });
         self
     }
 
     /// Another place it concerns, in module `module` (perhaps another
     /// file), labelled.
-    pub fn with_secondary_in(mut self, module: impl Into<String>, span: Span, text: impl Into<String>) -> Diagnostic {
-        self.secondary.push(Label { module: Some(module.into()), span, text: text.into(), file: None });
+    pub fn with_secondary_in(mut self, module: impl Into<String>, span: Span, text: Text) -> Diagnostic {
+        self.secondary.push(Label { module: Some(module.into()), span, text, file: None });
         self
     }
 
-    pub fn with_help(mut self, help: impl Into<String>) -> Diagnostic {
-        self.help = Some(help.into());
+    pub fn with_help(mut self, help: Text) -> Diagnostic {
+        self.help = Some(help);
         self
     }
 
@@ -109,10 +110,10 @@ impl Diagnostic {
         };
         // The places in each file: this one first, then others in the
         // order their first place was given.
-        let mut here = vec![Mark { span: self.span, text: self.label.as_deref(), primary: true }];
+        let mut here = vec![Mark { span: self.span, text: self.label.as_ref().map(Text::plain), primary: true }];
         let mut elsewhere: Vec<(&SourceFile, Vec<Mark>)> = Vec::new();
         for l in &self.secondary {
-            let mark = Mark { span: l.span, text: Some(&l.text), primary: false };
+            let mark = Mark { span: l.span, text: Some(l.text.plain()), primary: false };
             match (&l.module, &l.file) {
                 (None, _) => here.push(mark),
                 (Some(_), Some(f)) => match elsewhere.iter_mut().find(|(g, _)| std::ptr::eq(*g, &**f) || g.name == f.name) {
@@ -128,7 +129,7 @@ impl Diagnostic {
         let pad = " ".repeat(gutter);
 
         let (line, col) = file.line_col(self.span.start);
-        let mut out = format!("{kind}[{}]: {}\n", self.code, self.message);
+        let mut out = format!("{kind}[{}]: {}\n", self.code, self.message.plain());
         out += &format!("{pad}--> {}:{line}:{col}\n", file.name);
         out += &format!("{pad} |\n");
         out += &snippet(file, &mut here, gutter);
@@ -142,10 +143,10 @@ impl Diagnostic {
         // A note's further lines (a predicate in full) line up after `note: `.
         let more = format!("\n{pad}         ");
         for n in &self.notes {
-            out += &format!("{pad} = note: {}\n", n.replace('\n', &more));
+            out += &format!("{pad} = note: {}\n", n.plain().replace('\n', &more));
         }
         if let Some(help) = &self.help {
-            out += &format!("{pad} = help: {help}\n");
+            out += &format!("{pad} = help: {}\n", help.plain());
         }
         out
     }
@@ -153,9 +154,9 @@ impl Diagnostic {
 
 /// A place to show in a snippet: carets under the diagnostic's own span,
 /// dashes under another's.
-struct Mark<'a> {
+struct Mark {
     span: Span,
-    text: Option<&'a str>,
+    text: Option<String>,
     primary: bool,
 }
 
@@ -197,7 +198,7 @@ fn snippet(file: &SourceFile, marks: &mut [Mark], gutter: usize) -> String {
             .collect();
         let under = if m.primary { "^" } else { "-" };
         out += &format!("{pad} | {lead}{}", under.repeat(width));
-        if let Some(t) = m.text {
+        if let Some(t) = &m.text {
             out += &format!(" {t}");
         }
         out += "\n";

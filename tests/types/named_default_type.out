@@ -1,0 +1,9 @@
+error[E0364]: `instance C Int` doesn't give `give`
+  --> named_default_type.ck:12:1
+   |
+12 | instance C Int
+   | ^^^^^^^^^^^^^^ `give` missing
+   = note: the class's `give` is for its default `K`, and this instance gives `K`
+   = help: add `fn give x` and its body
+
+named_default_type.ck: 1 error, 0 warnings

@@ -1,0 +1,7 @@
+error[E0220]: unknown module `size`
+ --> named_no_module.ck:4:8
+  |
+4 | import size
+  |        ^^^^ no file `size.ck` beside this program
+
+named_no_module.ck: 1 error, 0 warnings
