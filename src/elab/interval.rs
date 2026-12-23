@@ -415,28 +415,42 @@ impl Elab {
     /// The truth of closed `t` at compile time, computed as `known_value`
     /// computes a number.
     fn known_bool(&self, t: &Tm, depth: usize, work: u64) -> Option<bool> {
+        match self.truth(t, depth, work) {
+            Truth::Known(b) => Some(b),
+            Truth::Open | Truth::Unknown => None,
+        }
+    }
+
+    /// `known_bool`, telling where `t` has none because running it looks at
+    /// what isn't known.
+    fn truth(&self, t: &Tm, depth: usize, work: u64) -> Truth {
         // Two `ghost` values not known aren't known to be equal.
         if reads_open(&self.g, t) {
-            return None;
+            return Truth::Open;
         }
         let wk = &self.g.well_known;
         let saved = self.g.fuel.replace(crate::core::DEFAULT_FUEL);
         let forced = crate::core::force(&self.g, eval(&self.g, &crate::core::Env::new(), t));
         self.g.fuel.set(saved);
         match forced {
-            Val::Con(c, _) if Some(c) == wk.true_con => return Some(true),
-            Val::Con(c, _) if Some(c) == wk.false_con => return Some(false),
+            Val::Con(c, _) if Some(c) == wk.true_con => return Truth::Known(true),
+            Val::Con(c, _) if Some(c) == wk.false_con => return Truth::Known(false),
             _ => {}
         }
-        let t = &runtime_closed(&self.g, t)?;
+        let Some(t) = &runtime_closed(&self.g, t) else { return Truth::Unknown };
         if depth > 8 || !self.runnable(t) || !self.preconditions_hold(t, depth + 1, work) {
-            return None;
+            return Truth::Unknown;
         }
         let mut ev = crate::native::eval::Evaluator::new(&self.g);
-        let v = ev.eval_limited(t, work).ok()?;
-        let b = !ev.is_false(v);
-        ev.release(v);
-        Some(b)
+        match ev.eval_limited(t, work) {
+            Ok(v) => {
+                let b = !ev.is_false(v);
+                ev.release(v);
+                Truth::Known(b)
+            }
+            Err(e) if looked_at_open(&e) => Truth::Open,
+            Err(_) => Truth::Unknown,
+        }
     }
 
     /// Is module `m` proved, with no errors (§8.9)? An imported module is
@@ -645,6 +659,11 @@ fn has_when(t: &Tm) -> bool {
 /// precondition does that compares a `ghost` parameter.
 fn runtime_closed(g: &Globals, t: &Tm) -> Option<Tm> {
     fn erase(g: &Globals, l: usize, t: &Tm, depth: usize) -> Tm {
+        if let Tm::ConApp(c, args) = t {
+            // Its type's arguments, which a value doesn't hold.
+            let n = g.arity_ty(g.cons[c.0 as usize].ty);
+            return Tm::ConApp(*c, args.iter().enumerate().map(|(k, a)| if k < n { open_type(g, l, a, depth) } else { erase(g, l, a, depth) }).collect());
+        }
         let Tm::App(..) = t else { return t.map_sub(|x, n| erase(g, l, x, depth + n)) };
         let (h, args) = runtime_spine(g, t);
         let mut out = erase(g, l, h, depth);
@@ -722,7 +741,7 @@ fn open_type(g: &Globals, l: usize, a: &Tm, depth: usize) -> Tm {
 /// Whether running `t` would read `OPEN_TYPE`, there in place of something
 /// not known: it is where a value is, not in an erased argument or the type
 /// a value is of.
-fn reads_open(g: &Globals, t: &Tm) -> bool {
+pub(super) fn reads_open(g: &Globals, t: &Tm) -> bool {
     match t {
         Tm::Univ(crate::core::OPEN_TYPE) => true,
         Tm::App(..) => {
@@ -748,15 +767,38 @@ fn unknowns_open(t: &Tm) -> Tm {
     }
 }
 
+/// The truth of a closed term (`Elab::truth`).
+enum Truth {
+    Known(bool),
+    /// Running it looks at a type or a `ghost` value not known.
+    Open,
+    Unknown,
+}
+
+/// Whether runtime error `e` is that of a run that looked at `OPEN_TYPE`.
+pub(super) fn looked_at_open(e: &str) -> bool {
+    e.contains(checkers_rt::desc::OPEN_READ)
+}
+
 impl Elab {
-    /// Does running closed `Bool` term `t` give `True` whatever the types
-    /// nothing fixes in it are? Not where it shows or measures a value by
-    /// one, or where it can't run yet.
-    pub fn true_at_every_type(&self, t: &Tm) -> bool {
-        let t = crate::core::zonk_metas(&self.g, 0, t);
-        !has_unknown(&t) || {
-            let t = unknowns_open(&t);
-            self.functions_proved(&t) && self.known_bool(&t, 0, u64::MAX) == Some(true)
-        }
+    /// Does nothing fix a type (or a `ghost` value) in `t`, over any locals?
+    pub fn unfixed(&self, t: &Tm) -> bool {
+        let l = crate::core::max_var(t).map_or(0, |m| m + 1);
+        has_unknown(&crate::core::zonk_metas(&self.g, l, t))
+    }
+
+    /// `t`, over any locals, as it runs, the types nothing fixes in it left
+    /// open (`OPEN_TYPE`).
+    pub fn left_open(&self, t: &Tm) -> Tm {
+        let l = crate::core::max_var(t).map_or(0, |m| m + 1);
+        unknowns_open(&crate::core::zonk_metas(&self.g, l, t))
+    }
+
+    /// Does `t` mention no local (but in what stands for a type nothing
+    /// fixes), and can running it not tell its truth, since that looks at
+    /// such a type?
+    pub fn truth_by_type(&self, t: &Tm) -> bool {
+        let open = self.left_open(t);
+        self.unfixed(t) && crate::core::max_var(&open).is_none() && matches!(self.truth(&open, 0, CODEGEN_WORK), Truth::Open)
     }
 }

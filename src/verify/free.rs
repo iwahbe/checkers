@@ -29,8 +29,6 @@ pub struct Copies {
     pub posts: Vec<PostAt>,
     /// The facts with free types, and what each is given at, for messages.
     pub at: Vec<(usize, Vec<TypesAt>)>,
-    /// Those decided by running them at one type, with their lemmas.
-    pub ran: Vec<(usize, DefId)>,
 }
 
 /// A fact, or a function's postconditions, that can be put at other types:
@@ -372,17 +370,55 @@ pub fn has_free_type(e: &Elab, t: &Tm) -> bool {
     out.iter().any(|m| is_type(e, *m))
 }
 
+/// A part of `t` whose type has a type nothing fixes, a call or a
+/// constructor's value, and its type, `_` for each such type.
+pub fn place(e: &Elab, t: &Tm) -> Option<(Tm, Tm)> {
+    let g = &e.g;
+    let l = crate::core::max_var(t).map_or(0, |m| m + 1);
+    let env = g.id_env(l);
+    let (h, args) = t.spine();
+    let ty = match h {
+        Tm::Def(d) => {
+            let mut ty = eval(g, &env, &g.defs.get(d.0 as usize)?.ty);
+            for a in &args {
+                let Val::Pi(_, _, _, _, c, _) = force(g, ty) else { return None };
+                ty = crate::core::apply_closure(g, &c, eval(g, &env, a));
+            }
+            Some(quote(g, l, &force(g, ty)))
+        }
+        Tm::ConApp(c, args) => {
+            let id = g.cons.get(c.0 as usize)?.ty;
+            Some(Tm::TyConApp(id, args.iter().take(g.arity_ty(id)).cloned().collect()))
+        }
+        _ => None,
+    };
+    if let Some(ty) = ty.filter(|ty| matches!(ty, Tm::TyConApp(..)) && has_free_type(e, ty)) {
+        return Some((blank(&crate::core::zonk_metas(g, l, &ty)), t.clone()));
+    }
+    let mut parts: Vec<Tm> = Vec::new();
+    match t {
+        Tm::App(..) => parts.extend(args.into_iter().map(|x| (**x).clone())),
+        _ => t.each_sub(|x, n| {
+            if n == 0 {
+                parts.push(x.clone())
+            }
+        }),
+    }
+    parts.iter().find_map(|x| place(e, x))
+}
+
+/// `t` with its unknowns as they are shown where not known: `_`.
+fn blank(t: &Tm) -> Tm {
+    match t.head() {
+        Tm::Meta(_) => Tm::Error,
+        _ => t.map_sub(|x, _| blank(x)),
+    }
+}
+
 /// Whether `m` stands for a type, not a type constructor applied to
 /// arguments (`?f a`), which a type can't be put in for.
 fn is_type(e: &Elab, m: u32) -> bool {
     e.g.meta_origins.borrow().get(&MetaId(m)).is_none_or(|o| o.arity == 0)
-}
-
-/// Whether closed lemma `d` was decided by running it at one type, and
-/// could be otherwise at another. One that holds as a precondition is
-/// `False` says nothing.
-fn ran_at_one(e: &Elab, d: DefId) -> bool {
-    e.closed_lemmas.iter().find(|l| l.def == d).is_some_and(|l| !e.true_at_every_type(&l.tm))
 }
 
 fn by_unknown(at: Types) -> TypesAt {
@@ -393,9 +429,8 @@ fn by_unknown(at: Types) -> TypesAt {
 pub const POST_ROUNDS: usize = 3;
 
 /// The copies obligation `o` is given of its facts with free types, and of
-/// its calls' postconditions with them (`posts`: `post_types`). `ran`: what
-/// `ran_at_one` said, kept between obligations.
-pub fn copies(e: &Elab, o: &Obligation, posts: &PostTypes, ran: &mut HashMap<DefId, bool>) -> Copies {
+/// its calls' postconditions with them (`posts`: `post_types`).
+pub fn copies(e: &Elab, o: &Obligation, posts: &PostTypes) -> Copies {
     let g = &e.g;
     let n = o.ctx.len();
     let holds = o.let_holds(g);
@@ -413,12 +448,7 @@ pub fn copies(e: &Elab, o: &Obligation, posts: &PostTypes, ran: &mut HashMap<Def
         if ms.is_empty() {
             continue;
         }
-        // A closed lemma is proved by running it, at one type: at every
-        // type only where what runs can't tell which.
-        match by {
-            By::Have(Some(d)) if *ran.entry(d).or_insert_with(|| ran_at_one(e, d)) => out.ran.push((k, d)),
-            _ => free.push((k, t, ms)),
-        }
+        free.push((k, t, ms));
     }
     if free.is_empty() && posts.is_empty() {
         return out;

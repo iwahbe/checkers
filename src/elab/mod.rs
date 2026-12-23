@@ -22,6 +22,7 @@ mod interval;
 mod join;
 pub mod kept;
 pub use join::shown_fact;
+pub use closed::Ran;
 pub use interval::CODEGEN_WORK;
 pub mod index;
 pub(crate) mod order;
@@ -257,7 +258,7 @@ impl FnMeta {
 
 /// A closed lemma whose statement can run (§7.2): decided by running it,
 /// never by the prover.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ClosedLemma {
     pub module: String,
     /// Its `ensures`, where what running it finds is reported.
@@ -271,6 +272,9 @@ pub struct ClosedLemma {
     /// and the type compared at, so a false one shows them as values of it
     /// (a `Char` as `c'a'`).
     pub sides: Option<(Tm, Tm, Tm)>,
+    /// Where nothing fixes a type in it: what is proved if running it can't
+    /// tell whether it is so at every type (`Ran::Open`).
+    pub open: Option<KeptOb>,
 }
 
 #[derive(Clone, Debug)]
@@ -596,9 +600,9 @@ impl Cx {
     pub fn assume(&mut self, fact: Val) {
         self.facts.push(Fact { lvl: self.locals.len(), v: fact, by: By::Scope });
     }
-    /// A `have`'s fact: a lemma's, or one it proves itself (`None`).
-    pub fn assume_have(&mut self, fact: Val, lemma: Option<DefId>) {
-        self.facts.push(Fact { lvl: self.locals.len(), v: fact, by: By::Have(lemma) });
+    /// A `have`'s fact: a lemma's, or one it proves itself.
+    pub fn assume_have(&mut self, fact: Val) {
+        self.facts.push(Fact { lvl: self.locals.len(), v: fact, by: By::Have });
     }
     /// The level of the innermost local named `name`.
     pub fn lookup(&self, name: &str) -> Option<usize> {
@@ -1044,8 +1048,6 @@ pub struct FreeFacts {
     /// Each of its facts with free types, by index: the types it is given
     /// at, each a type for each unknown given one.
     pub at: Vec<(usize, Vec<TypesAt>)>,
-    /// Each decided by running it, so at one type, by index, with its lemma.
-    pub ran: Vec<(usize, DefId)>,
 }
 
 /// A type for each of some unknowns.
@@ -1161,8 +1163,8 @@ pub struct Fact {
 pub enum By {
     /// A condition, a branch, a type: known of the scope it is in.
     Scope,
-    /// A `have`, of the lemma it names, if it names one.
-    Have(Option<DefId>),
+    /// A `have`, of a lemma or of a proposition it proves.
+    Have,
 }
 
 /// The parts of a context an obligation is over (`KeptOb`): its locals,

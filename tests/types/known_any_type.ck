@@ -41,3 +41,9 @@ lemma ghost_condition n : n~Int, n >= 7
     ensures within n 7 == 1
     proof
         auto
+
+# Nor does a constructor hold its type's arguments: `[]`'s here.
+lemma empty_length t n : t~ghost Type, n~Int
+    ensures len (the (Array t) (array.concat [])) == 0
+    proof
+        auto

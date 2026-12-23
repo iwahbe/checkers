@@ -4,6 +4,7 @@ module free_type
 # `\v -> Ok v`) may be any type: a `have` gives the fact at every type at
 # which the goal and the other facts make the same calls.
 
+import std.collection.array
 import std.collection.list
 import std.string (debug)
 
@@ -132,3 +133,22 @@ lemma by_none_shown xs : xs~List Bytes, xs == list.map (\x -> x) []
     ensures debug xs == "[]"
     proof
         have none_shown
+
+# Running these shows or measures a value by a type nothing fixes, so they
+# are proved, as they hold whatever it is.
+lemma same_shown
+    let xs = array.concat []
+    ensures debug xs == debug xs
+
+lemma same_size
+    ensures size (array.concat []) == size (array.concat [])
+
+# One with a proof is proved by it.
+lemma with_proof
+    ensures len (array.concat []) == 0
+    proof
+        have none_shown
+
+# Its type written, it is run.
+lemma shown_at_int
+    ensures debug (the (Array Int) (array.concat [])) == "[]"

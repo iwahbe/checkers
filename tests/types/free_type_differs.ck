@@ -3,9 +3,7 @@ module free_type_differs
 # A type nothing fixes: what is known at one type, and what is not known
 # at the type the goal is at.
 
-import std.collection.array
 import std.collection.list
-import std.string (debug)
 
 # A counterexample at the type it is given at.
 lemma longer vs rs : vs~List Int, rs~List (Result Bool Int), rs == list.map (\v -> Ok v) vs
@@ -18,16 +16,6 @@ lemma other_function vs rs : vs~List Int, rs~List (Result Bool Int), rs == list.
     ensures len rs == len vs + 1
     proof
         have len (Some (Ok vs) :: []) == 1
-
-# `debug` shows an empty `Array U8` as `b""`, any other as `[]`: running
-# this says so of one type.
-lemma shown
-    ensures debug (array.concat []) == "[]"
-
-lemma at_bytes b : b~Bytes, b == array.concat []
-    ensures debug b == "[]"
-    proof
-        have shown
 
 # A precondition about the free type is known at one type only.
 lemma given vs n rs : vs~List Int, n~Int, rs~List (Result Bool Int), n == len (list.map (\v -> Ok v) vs), rs == list.map (\v -> Ok v) vs

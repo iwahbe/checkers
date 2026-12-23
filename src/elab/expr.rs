@@ -2588,7 +2588,7 @@ impl Elab {
     /// filled in, left to right, the rest a fact. `base` is `h` with the
     /// lemma's arguments, before the values.
     #[allow(clippy::too_many_arguments)]
-    fn have_hyp(&mut self, cx: &mut Cx, e: &Expr, base: Span, name: &Text, lemma_args: Option<usize>, lemma: Option<DefId>, fact: Val, args: &[&Expr]) {
+    fn have_hyp(&mut self, cx: &mut Cx, e: &Expr, base: Span, name: &Text, lemma_args: Option<usize>, fact: Val, args: &[&Expr]) {
         let given = args.to_vec();
         let mut args = given.clone();
         args.reverse();
@@ -2626,7 +2626,7 @@ impl Elab {
             return;
         }
         let v = self.fact(cx, &r);
-        cx.assume_have(v, lemma);
+        cx.assume_have(v);
     }
 
     fn fill_forall(&mut self, cx: &mut Cx, t: &Tm, args: &mut Vec<&Expr>, unfilled: &mut bool) -> Tm {
@@ -2727,7 +2727,7 @@ impl Elab {
             if let ExprKind::Var(n) = &h.kind {
                 if cx.lookup(n).is_none() {
                     if let Some((_, fact)) = self.cur_hyps.iter().find(|(x, _)| x == n).cloned() {
-                        self.have_hyp(cx, e, h.span, &local_named(n), None, None, fact, &args);
+                        self.have_hyp(cx, e, h.span, &local_named(n), None, fact, &args);
                         return;
                     }
                 }
@@ -2771,10 +2771,10 @@ impl Elab {
                     if !extra.is_empty() {
                         let name = self.named_def(*d);
                         let n = spec.n_binders - spec.n_implicit - spec.inner.len();
-                        self.have_hyp(cx, e, e.span, &name, Some(n), Some(*d), fact, &extra);
+                        self.have_hyp(cx, e, e.span, &name, Some(n), fact, &extra);
                         return;
                     }
-                    cx.assume_have(fact, Some(*d));
+                    cx.assume_have(fact);
                     return;
                 }
             }
@@ -2790,7 +2790,7 @@ impl Elab {
         let text = self.src_marked(cx, e.span, false);
         self.oblige(cx, e.span, ObKind::Have, text, v, None);
         let fact = self.fact(cx, &t);
-        cx.assume_have(fact, None);
+        cx.assume_have(fact);
     }
 
     /// `have x~T` (#660): `x`'s type is `T`. Checking `x` against `T` settles
