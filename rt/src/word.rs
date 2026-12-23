@@ -87,6 +87,9 @@ pub const K_BYTES: u64 = 6;
 pub const K_BIG: u64 = 7;
 /// A Rust value (`Obj`): decimals, bags, files, cowns, futures, …
 pub const K_RUST: u64 = 8;
+/// A size (`crate::size`): its parts, its numbers, and the arrays whose
+/// numbers aren't added yet. (Kind 9 is an array's.)
+pub const K_SIZE: u64 = 10;
 
 /// Immediates (`8k + 4`).
 pub const CAP_TERM: W = 8 + 4;
@@ -200,7 +203,7 @@ pub fn field(w: W, i: usize) -> W {
 fn size_of(w: W) -> usize {
     let n = nfields(w);
     match kind(w) {
-        K_CON | K_TUPLE => HDR + 8 * n,
+        K_CON | K_TUPLE | K_SIZE => HDR + 8 * n,
         K_CLO | K_PAP => HDR + 8 + 8 * n,
         K_BYTES | crate::array::K_ARRAY => crate::array::size(w),
         K_BIG if crate::obj::big_inline(w) => HDR + 16,
@@ -493,7 +496,7 @@ fn free_held(w: W) {
             }
         };
         match kind(w) {
-            K_CON | K_TUPLE => (0..n).for_each(|i| release(slot(w, i))),
+            K_CON | K_TUPLE | K_SIZE => (0..n).for_each(|i| release(slot(w, i))),
             K_CLO => (0..n).for_each(|i| release(slot(w, i + 1))),
             K_PAP => (0..=n).for_each(|i| release(slot(w, i))),
             K_BIG if !crate::obj::big_inline(w) => unsafe { drop(Box::from_raw(slot(w, 0) as *mut num_bigint::BigInt)) },

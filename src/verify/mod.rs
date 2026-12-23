@@ -1249,13 +1249,13 @@ fn solve(
     // parallel: each query's first ask (step 1) as soon as it is made.
     let defs = smt::Defs::default();
     let queries: RefCell<Vec<Result<smt::Query, smt::Outside>>> = RefCell::new(Vec::with_capacity(obs.len()));
-    // The postconditions of calls in reflected bodies (#343) and tables'
-    // elements (#638) are given last: most goals need none of them, their
-    // axioms make Z3 search more in every query, and a table's elements cost
-    // Z3 work to take in, a large table's more than the first query's
-    // limit. Steps 1 to 5 ask the query without them (the full query where
-    // there are none): `unsat` is a proof, as from any weaker query; where
-    // there are some, a model may break them, so `sat` is no
+    // The postconditions of calls in reflected bodies (#343), tables'
+    // elements (#638) and some of what sizes are (#1539) are given last:
+    // most goals need none of them, their axioms make Z3 search more in
+    // every query, and a table's elements cost Z3 work to take in, a large
+    // table's more than the first query's limit. Steps 1 to 5 ask the query
+    // without them (the full query where there are none): `unsat` is a
+    // proof, as from any weaker query; where there are some, a model may break them, so `sat` is no
     // counterexample: the full query decides (6b with the small work limit,
     // 6d with the full one), and the query without them, asked with the
     // full work limit between the two (6c), can still prove the goal.
@@ -1266,8 +1266,7 @@ fn solve(
     //    most goals need little work, and this query's answer is final
     //    either way where it leaves nothing out: `unsat` is a proof, `sat` a
     //    real counterexample.
-    // Whether each query has postconditions of calls in reflected bodies,
-    // or tables' elements.
+    // Whether each query has something given last.
     let bodies: RefCell<Vec<bool>> = RefCell::new(Vec::with_capacity(obs.len()));
     let lines = std::rc::Rc::new(smt::Lines::default());
     let dump = std::env::var_os("CHECKERS_SMT_DUMP").is_some();
@@ -1458,9 +1457,8 @@ fn solve(
             with_bodies[k] = true;
         }
     }
-    // 6b. With the postconditions of calls in reflected bodies and tables'
-    //     elements, where the query has some and they could matter: with
-    //     the small work limit.
+    // 6b. With what is given last, where the query has some and it could
+    //     matter: with the small work limit.
     // 6c. Then the query without what it leaves out, with the full work
     //     limit, where it is still open: `unsat` is a proof. A goal the full
     //     query doesn't prove within the small limit is mostly one its
@@ -1544,6 +1542,7 @@ fn guess_measures(e: &Elab, user: &str, v: &mut Verified) {
 fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, v: &mut Verified) -> bool {
     use crate::core::{eval, Lit, Prim, Tm, Val};
     use crate::elab::termination::Measure;
+    let is_size = |t: &Tm| e.is_size_tm(t);
     // Combinations to try: one measure per member.
     let mut combos: Vec<Vec<Measure>> = Vec::new();
     if gr.members.len() == 1 {
@@ -1560,21 +1559,24 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             }
         }
     } else {
-        // One candidate per member, as long as the product is small.
-        let mut acc: Vec<Vec<Measure>> = vec![Vec::new()];
-        for cs in &gr.candidates {
-            let mut next = Vec::new();
-            for a in &acc {
-                for c in cs {
-                    let mut x = a.clone();
-                    x.push(c.clone());
-                    next.push(x);
+        // One candidate per member, as long as the product is small: all
+        // numbers, then all sizes, which only compare with each other.
+        for sizes in [false, true] {
+            let mut acc: Vec<Vec<Measure>> = vec![Vec::new()];
+            for cs in &gr.candidates {
+                let mut next = Vec::new();
+                for a in &acc {
+                    for c in cs.iter().filter(|c| c.0.iter().all(|t| is_size(t) == sizes)) {
+                        let mut x = a.clone();
+                        x.push(c.clone());
+                        next.push(x);
+                    }
                 }
+                next.truncate(64);
+                acc = next;
             }
-            next.truncate(64);
-            acc = next;
+            combos.extend(acc);
         }
-        combos = acc;
     }
     // The group shares one measure, so its members' have one length
     // (§5.3): every call compares them.
@@ -1630,6 +1632,10 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             }
             let mut goal = lt;
             for bj in b.iter().rev() {
+                // A size is never below zero.
+                if is_size(bj) {
+                    continue;
+                }
                 goal = and(Tm::PrimApp(Prim::Le, vec![Tm::Lit(Lit::Num(0)), bj.clone()], crate::core::Pos::NONE), goal);
             }
             let env: crate::core::Env = c.ob.ctx.iter().enumerate().map(|(l, x)| x.def.cloned().unwrap_or_else(|| Val::var(l))).collect();
@@ -1648,9 +1654,9 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
         doomed.push(same_at);
         sames.push(same);
     }
-    // Ask about the single measures, then the pairs, each first with a
-    // small work limit (a measure that holds is usually quick to show,
-    // and one that doesn't is slow to give up on), then the rest with
+    // Ask about the numbers, then the sizes, then the pairs, each first
+    // with a small work limit (a measure that holds is usually quick to
+    // show, and one that doesn't is slow to give up on), then the rest with
     // the quick one; take the first proved.
     let defs = smt::Defs::default();
     let base: Vec<usize> = obs.iter().scan(0, |k, os| {
@@ -1658,13 +1664,19 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
         *k += os.len();
         Some(at)
     }).collect();
-    let texts: Vec<Option<String>> = obs
+    let (firsts, texts): (Vec<Option<String>>, Vec<Option<String>>) = obs
         .iter()
         .flatten()
-        .map(|o| quick(smt::Builder::new(e, user).sharing(&defs).query(o).ok().map(|q| q.no_tables.unwrap_or(q.text).into_string())))
-        .collect();
+        .map(|o| {
+            let q = smt::Builder::new(e, user).sharing(&defs).query(o).ok();
+            // Asked first without some of what sizes are, as any query is.
+            let first = q.as_ref().map(|q| q.lean_text().get().into_owned());
+            (quick(first), quick(q.map(|q| q.no_tables.unwrap_or(q.text).into_string())))
+        })
+        .unzip();
     let mut answers: Vec<Option<Answer>> = texts.iter().map(|_| None).collect();
     let singles = combos.iter().take_while(|c| c.iter().all(|m| m.0.len() == 1)).count();
+    let numbers = combos[..singles].iter().take_while(|c| !c.iter().any(|m| is_size(&m.0[0]))).count();
     let small = |t: &Option<String>| {
         t.as_ref().map(|t| relimit(t, QUICK_RLIMIT, PROBE_RLIMIT))
     };
@@ -1673,14 +1685,14 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
     };
     let mut chosen: Option<usize> = None;
     'tiers: for limit in [true, false] {
-        for tier in [0..singles, singles..combos.len()] {
+        for tier in [0..numbers, numbers..singles, singles..combos.len()] {
             let ks: Vec<usize> = tier
                 .clone()
                 .filter(|ci| doomed[*ci].is_none())
                 .flat_map(|ci| base[ci]..base[ci] + obs[ci].len())
                 .filter(|k| !matches!(answers[*k], Some(Answer::Unsat)))
                 .collect();
-            let asked: Vec<Option<String>> = ks.iter().map(|k| if limit { small(&texts[*k]) } else { texts[*k].clone() }).collect();
+            let asked: Vec<Option<String>> = ks.iter().map(|k| if limit { small(&firsts[*k]) } else { texts[*k].clone() }).collect();
             for (k, a) in ks.iter().zip(ask_all(&asked)) {
                 answers[*k] = a;
             }
@@ -1720,6 +1732,11 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             v.proved += obs[ci].len();
         }
         None => {
+            // The cycle structural recursion found, which says more than sizes.
+            if let Some(d) = &gr.unshrunk {
+                v.diags.push(d.clone());
+                return false;
+            }
             // At a call no measure was shown smaller at: for the measures
             // that leave the fewest calls unproved, the one `pick` names.
             let fewest = (0..obs.len())
@@ -2432,7 +2449,18 @@ fn merge_uncovered(mut d: Diagnostic, cases: &[Text]) -> Diagnostic {
 }
 
 fn failed(e: &Elab, o: &Obligation, model: Option<Text>) -> Diagnostic {
-    let (msg, label, help) = headline(e, o);
+    let (msg, label, mut help) = headline(e, o);
+    use crate::core::{eval, Val};
+    // The size gets smaller where the length may not.
+    if let Some(by) = &o.by_size {
+        let mut sized = o.clone();
+        let env: crate::core::Env = o.ctx.iter().enumerate().map(|(l, x)| x.def.cloned().unwrap_or_else(|| Val::var(l))).collect();
+        sized.goal = eval(&e.g, &env, &by.0);
+        let proved = |t: &smt::Text| matches!(ask(&with_limit(&t.get(), QUICK_RLIMIT)), Answer::Unsat);
+        if smt::Builder::new(e, &o.module).query(&sized).is_ok_and(|q| proved(q.lean_text()) || q.leaves_out() && proved(&q.text)) {
+            help = text!("`{}` does get smaller here: write `{}`", by.1, text!("decreasing {}", by.1));
+        }
+    }
     let code = match o.kind {
         ObKind::Uncovered { .. } => "E0240",
         ObKind::Refines { .. } => "E0371",
@@ -2949,7 +2977,7 @@ fn subst(s: &Sort, args: &[Sort]) -> Sort {
             None => s.clone(),
         },
         Sort::Unin(n, xs) => Sort::Unin(n.clone(), all(xs)),
-        Sort::Int | Sort::Bool | Sort::Str => s.clone(),
+        Sort::Int | Sort::Bool | Sort::Str | Sort::Size => s.clone(),
         Sort::Seq(x) => Sort::Seq(Box::new(subst(x, args))),
         Sort::Bag(x) => Sort::Bag(Box::new(subst(x, args))),
         Sort::Data(t, xs) => Sort::Data(*t, all(xs)),
@@ -2985,6 +3013,7 @@ fn model_value(x: &Sx, s: Option<&Sort>, m: &Shown) -> Option<Tm> {
             return m.array(items.iter().map(|x| model_value(x, Some(e), m)).collect::<Option<_>>()?);
         }
         Some(Sort::Bag(e)) => return model_bag(x, e, m),
+        Some(Sort::Size) => return Some(Tm::Shown(S::Size)),
         _ => {}
     }
     // A byte sequence: a `String` (its UTF-8 bytes, §7.3) or `Bytes`.

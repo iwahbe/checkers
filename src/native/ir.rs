@@ -736,6 +736,7 @@ impl<'g> Compiler<'g> {
                 Node::Closure(crate::known::Code::Con(c)) => out.add(SNode::ConFn(c.0)),
                 Node::Closure(crate::known::Code::Lam(code)) => out.add(SNode::Lam(code.clone())),
                 Node::Pap(xs) => out.add(SNode::Obj { kind: w::K_PAP, tag: 0, fields: xs.iter().map(|p| at[p]).collect() }),
+                Node::Size(xs) => out.size(at[&xs[0]], at[&xs[1]]),
                 Node::Tuple(xs) if xs.is_empty() => out.add(SNode::Word(w::UNIT)),
                 Node::Tuple(xs) => out.tuple(xs.iter().map(|p| at[p]).collect()),
                 Node::Array(l, xs) => out.add(SNode::Array { layout: *l, elems: xs.iter().map(|p| at[p]).collect() }),
@@ -1750,6 +1751,7 @@ pub fn show_static(g: &Globals, v: &Arc<super::lower::Static>, id: u32, p: u8) -
             let args: Vec<String> = fields.iter().filter(|f| !matches!(v.node(**f), SNode::Word(x) if *x == w::ERASED)).map(|f| show_static(g, v, *f, 2)).collect();
             paren(p > 1 && !args.is_empty(), format!("{} {}", g.cons[c.0 as usize].name, args.join(" ")).trim_end().to_string())
         }
+        SNode::Obj { kind, .. } if *kind == w::K_SIZE => "<size>".into(),
         SNode::Obj { fields, .. } => {
             let parts: Vec<String> = fields.iter().map(|f| show_static(g, v, *f, 2)).collect();
             paren(p > 1, parts.join(" "))

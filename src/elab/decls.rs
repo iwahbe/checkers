@@ -4144,13 +4144,14 @@ impl Elab {
             // kept over the parameters alone, the `let`s replaced by their values.
             let measure = decreasing.as_ref().map(|e| {
                 let saved = self.cur_fn.replace(*did);
-                let comps = self.check_measure(&mut cx, e);
+                let (comps, sized) = self.check_measure(&mut cx, e);
                 self.solve_deferred();
                 self.cur_fn = saved;
                 let n = sig.binders.len();
                 let comps = comps.iter().map(|t| quote(&self.g, n, &self.eval(&cx, t))).collect();
-                (comps, self.text_kept(&cx, &self.src_text(e.span)), e.span)
+                ((comps, self.text_kept(&cx, &self.src_text(e.span)), e.span), sized)
             });
+            let (measure, sized) = measure.unzip();
             // A lemma may conclude a `forall` (#635), positively.
             if let Some(bad) = super::expr::negative_forall(ensures, true) {
                 self.err(
@@ -4174,6 +4175,7 @@ impl Elab {
                 lets: lets_tm,
                 ensures: Some(ens),
                 measure,
+                sized: sized.unwrap_or_default(),
                 late: sig.late.clone(),
                 elems: Vec::new(),
                 inner: sig.inner.clone(),
@@ -4266,7 +4268,7 @@ impl Elab {
             };
             self.cur_fn = Some(*did);
             self.assume_pres(&mut sig);
-            let comps = self.check_measure(&mut sig.cx, e);
+            let (comps, sized) = self.check_measure(&mut sig.cx, e);
             self.solve_deferred();
             let text = self.text_kept(&sig.cx, &self.src_text(e.span));
             // Over the binders alone, for native code (§8.9).
@@ -4275,36 +4277,38 @@ impl Elab {
             }
             if let Some(spec) = self.specs.get_mut(did) {
                 spec.measure = Some((comps, text, e.span));
+                spec.sized = sized;
             }
             self.cur_fn = None;
         }
     }
 
     /// A measure: a `Nat` or a size, or a tuple of them compared
-    /// lexicographically.
-    fn check_measure(&mut self, cx: &mut Cx, e: &Expr) -> Vec<Tm> {
+    /// lexicographically; and which of them are sizes.
+    fn check_measure(&mut self, cx: &mut Cx, e: &Expr) -> (Vec<Tm>, Vec<bool>) {
         let items: Vec<&Expr> = match &e.kind {
             ExprKind::Tuple(items) => items.iter().collect(),
             _ => vec![e],
         };
         // For the prover: never compiled.
         self.in_proof += 1;
-        let r = items.into_iter().map(|it| self.check_measure_part(cx, it)).collect();
+        let r = items.into_iter().map(|it| self.check_measure_part(cx, it)).unzip();
         self.in_proof -= 1;
         r
     }
 
-    /// One part of a measure: a size (`size xs`) as it is, else a `Nat`.
-    fn check_measure_part(&mut self, cx: &mut Cx, e: &Expr) -> Tm {
+    /// One part of a measure: a size (`size xs`) as it is, else a `Nat`;
+    /// and whether it is a size.
+    fn check_measure_part(&mut self, cx: &mut Cx, e: &Expr) -> (Tm, bool) {
         let sized = self.trial(|el| {
             let (_, ty) = el.infer(cx, e);
             el.is_size_ty(&ty)
         });
         if sized {
-            return self.infer(cx, e).0;
+            return (self.infer(cx, e).0, true);
         }
         let n = self.nat();
-        self.check(cx, e, &n, false)
+        (self.check(cx, e, &n, false), false)
     }
 
     fn report_unsolved_sig(&mut self, did: DefId, sig: &Sig, span: Span) {

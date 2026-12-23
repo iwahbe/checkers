@@ -274,6 +274,8 @@ pub enum Shown {
     /// A value no program builds, or of another package's private type
     /// (§6 rule 9): `…`.
     Elided,
+    /// A size, as a program shows one: `<size>` (§5.3).
+    Size,
     /// A bag, its values in value order, each as many times as it is
     /// there: `<Bag {1, 3, 3}>` (§11).
     Bag(Rc<[Tm]>),
@@ -1245,7 +1247,7 @@ pub fn eval(g: &Globals, env: &Env, t: &Tm) -> Val {
 pub fn known_val(g: &Globals, k: &crate::known::Value) -> Val {
     use crate::known::Node;
     match k.node() {
-        Node::Con(..) | Node::Tuple(_) | Node::Array(..) | Node::Closure(_) | Node::Pap(_) => Val::Known(k.clone()),
+        Node::Con(..) | Node::Tuple(_) | Node::Array(..) | Node::Closure(_) | Node::Pap(_) | Node::Size(_) => Val::Known(k.clone()),
         Node::Unit | Node::Erased => unit_val(g),
         _ => Val::Lit(k.lit().expect("a literal node")),
     }
@@ -2165,6 +2167,14 @@ fn big(v: &Val) -> Option<BigInt> {
     }
 }
 
+/// A known size's parts and numbers (§5.3), which order it.
+fn size_known(v: &Val) -> Option<(BigInt, BigInt)> {
+    let Val::Known(k) = v else { return None };
+    let crate::known::Node::Size(xs) = k.node() else { return None };
+    let part = |i: usize| k.at(xs[i]).lit().and_then(|l| l.as_int());
+    Some((part(0)?, part(1)?))
+}
+
 /// `forcing`: as `val_eq`'s.
 fn prim_value(g: &Globals, p: &Prim, args: &[Val], forcing: bool) -> Option<Val> {
     let n2 = || Some((num(&args[0])?, num(&args[1])?));
@@ -2180,7 +2190,7 @@ fn prim_value(g: &Globals, p: &Prim, args: &[Val], forcing: bool) -> Option<Val>
     };
     let order = || match n2() {
         Some((a, b)) => Some(a.cmp(&b)),
-        None => b2().map(|(a, b)| a.cmp(&b)),
+        None => b2().map(|(a, b)| a.cmp(&b)).or_else(|| Some(size_known(&args[0])?.cmp(&size_known(&args[1])?))),
     };
     let cmp = |f: fn(std::cmp::Ordering) -> bool| order().map(|o| g.bool_val(f(o)));
     let r = match p {
@@ -4030,6 +4040,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
         Tm::Error => "_".into(),
         Tm::Shown(Shown::Function) => "<function>".into(),
         Tm::Shown(Shown::Elided) => "…".into(),
+        Tm::Shown(Shown::Size) => "<size>".into(),
         Tm::Shown(Shown::Bag(xs)) => format!("<Bag {{{}}}>", xs.iter().map(|x| show_prec(g, ns, x, 0)).collect::<Vec<_>>().join(", ")),
     }
 }
@@ -4390,7 +4401,7 @@ mod kept {
         Error,
         Shown(a)
     });
-    persist_enum!(Shown { Function, Elided, Bag(a) });
+    persist_enum!(Shown { Function, Elided, Size, Bag(a) });
     persist_struct!(CaseTm { branches, lits, default, moot, arms, names });
     persist_newtype!(ArmNames(a));
     persist_struct!(Closure { env, body });

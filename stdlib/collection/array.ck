@@ -151,7 +151,11 @@ lemma array_le_same xs ys i : Ord a, xs~Array a, ys~Array a, i~Nat, i <= len xs,
 instance Seq (Array a)
     type Elem = a
     type Piece = Array a
-    transparent fn uncons xs
+    # The class's promise, and that the rest is shorter.
+    transparent fn uncons xs -> r : xs~Array a, r~Option (a, Array a),
+                                    match r
+                                        None           -> True
+                                        Some (_, rest) -> size rest < size xs and builtin_len rest < builtin_len xs
         if builtin_len xs == 0 then None else Some (xs[0], array_rest xs)
     transparent fn len xs
         builtin_len xs

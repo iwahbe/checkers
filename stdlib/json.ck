@@ -147,7 +147,7 @@ export fn tokenize src -> r : src~Bytes, r~Tokens, inside r (len src)
 # The tokens of `xs`, the last `len xs` bytes of `total`, inside `depth`
 # arrays and objects. Whitespace between them is skipped.
 fn lex xs total depth -> r : xs~Bytes, total~Nat, len xs <= total, depth~Nat, r~Tokens, inside r total
-    decreasing len xs
+    decreasing size xs
     match xs
         []        -> End
         b :: rest ->
@@ -360,7 +360,7 @@ instance Parsable Json JsonToken
     fn parse xs a t
         fix (\zs self -> value self zs zs) xs
 
-# A value at the front of `xs`; `self` reads one from anything shorter than
+# A value at the front of `xs`; `self` reads one from anything smaller than
 # `top`.
 fn value self top xs -> r : Seq s, Token (Seq.Elem s) JsonToken,
                             self~(ys~s -> sr~Result TokenError (Json, s), size ys < size top, consumed sr ys),
@@ -1259,6 +1259,16 @@ lemma elements_last xs acc top x e tail : xs~Tokens, acc~List Json, top~Tokens, 
 # An object's members' tokens, as `members` reads them after those in `acc`.
 # Every key is new: `unique` holds of all the keys, those read so far and
 # those to come.
+# The tokens of an object's fields after the first are fewer than all its
+# fields'.
+lemma fields_rest k x rest at tail : k~String, x~Json, rest~List (String, Json), rest != [], at~Nat, tail~Tokens
+    let c = at + len (utf8.encode (quote k))
+    let e = c + 1 + width x
+    let more = fields_of rest (e + 1) tail
+    ensures size more < size (fields_of ((k, x) :: rest) at tail)
+    proof
+        have tokens_size x (c + 1) (More (Located e ValueSeparator) more)
+
 lemma build_fields k x rest acc at tail top : k~String, x~Json, rest~List (String, Json), acc~Members,
                                               unique (keys (reverse acc ++ ((k, x) :: rest))), at~Nat, tail~Tokens,
                                               top~Tokens, size (fields_of ((k, x) :: rest) at tail) < size top
@@ -1285,6 +1295,7 @@ lemma build_fields k x rest acc at tail top : k~String, x~Json, rest~List (Strin
                 have build x (c + 1) (More (Located e ValueSeparator) more)
                 have tokens_size x (c + 1) (More (Located e ValueSeparator) more)
                 have members_next k inner acc top x e more at c
+                have fields_rest k x rest at tail
                 have build_fields k2 x2 others ((k, x) :: acc) (e + 1) tail top
 
 # `members` reading a new key, `:`, and a value followed by `,`.
