@@ -1,6 +1,9 @@
 error[E0350]: `A` is defined twice in this module
  --> tests/types/same_name/redefined.ck:6:13
   |
+3 | export enum A
+  |             - first defined here
+...
 6 | export enum A
   |             ^
 

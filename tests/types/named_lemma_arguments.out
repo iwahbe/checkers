@@ -1,0 +1,8 @@
+error[E0454]: `have other.holds` needs all of the lemma's arguments
+ --> named_lemma_arguments.ck:7:10
+  |
+7 |     have other.holds
+  |          ^^^^^^^^^^^
+  = help: pass every parameter of the lemma
+
+named_lemma_arguments.ck: 1 error, 0 warnings

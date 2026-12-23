@@ -54,7 +54,7 @@ impl Elab {
     pub(super) fn check_par_component(&mut self, cx: &Cx, t: &Tm, span: Span) {
         let lvl = cx.lvl();
         let t = crate::core::zonk_metas(&self.g, lvl, t);
-        let name = |l: usize| cx.locals[l].name.to_string();
+        let name = |l: usize| crate::core::marked_local(cx, l, &cx.locals[l].name);
         let free_locals = |depth: usize, t: &Tm| -> Vec<usize> {
             let mut free = std::collections::BTreeSet::new();
             free_vars(t, 0, &mut free);
@@ -67,7 +67,7 @@ impl Elab {
         };
         // The first `partial` function `t` reaches, with the local it
         // mentions that reaches it.
-        let mut partial: Option<(String, Option<usize>)> = partial_in(&t).map(|f| (f, None));
+        let mut partial: Option<(Text, Option<usize>)> = partial_in(&t).map(|f| (f, None));
         for l in free_locals(lvl, &t) {
             if partial.is_some() {
                 break;
@@ -95,11 +95,11 @@ impl Elab {
             }
         }
         if let Some((f, through)) = partial {
-            let mut d = Diagnostic::error("E0302", format!("`{f}` is `partial` (it may not terminate), so a `par` component cannot call it"), span);
+            let mut d = Diagnostic::error("E0302", text!("`{f}` is `partial` (it may not terminate), so a `par` component cannot call it"), span);
             if let Some(l) = through {
-                d = d.with_label(format!("through `{}`", name(l)));
+                d = d.with_label(text!("through `{}`", name(l)));
             }
-            self.err(d.with_help(format!("the components of `par` must be pure; call `{f}` outside `par`")));
+            self.err(d.with_help(text!("the components of `par` must be pure; call `{f}` outside `par`")));
         }
     }
 }

@@ -25,6 +25,20 @@ pub const TUPLE: u32 = u32::MAX;
 /// that its fields' types are computed from (`(value, tag)`).
 pub const VALUE: u32 = u32::MAX - 1;
 
+/// The number of a type the compiler doesn't know where it runs code: one
+/// of a type parameter, or that nothing fixes. Code can be given it, and
+/// pass it on; what shows or measures values by it has no one answer, so
+/// the run ends there (`named`).
+pub const OPEN: u32 = u32::MAX - 2;
+
+/// The type number `id`, for code that shows or measures values by it.
+pub fn named(id: Option<u32>) -> Option<u32> {
+    if id == Some(OPEN) {
+        crate::prog::error(crate::prog::NO_OWNER, "a value is shown or measured by a type not known here");
+    }
+    id
+}
+
 /// The tag of type `id` (or of an unnamed type, `None`) laid out as `layout`.
 pub fn tag(id: Option<u32>, layout: u8) -> u64 {
     id.map_or(0, |t| (t as u64 + 1) << 4) | layout as u64
@@ -71,10 +85,10 @@ impl Ty {
         Ty::Unknown
     }
 
-    /// The type's number, if the word named one.
+    /// The type's number, if the word named one, to show or measure by.
     pub fn id(&self) -> Option<u32> {
         match self {
-            Ty::Con { tag, .. } => tag_id(*tag),
+            Ty::Con { tag, .. } => named(tag_id(*tag)),
             _ => None,
         }
     }

@@ -111,6 +111,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 name = "checkers"
 version = "0.1.0"
 dependencies = [
+ "checkers_macros",
  "checkers_rt",
  "cranelift-codegen",
  "cranelift-frontend",
@@ -125,6 +126,10 @@ dependencies = [
  "target-lexicon",
  "z3-sys",
 ]
+
+[[package]]
+name = "checkers_macros"
+version = "0.1.0"
 
 [[package]]
 name = "checkers_rt"

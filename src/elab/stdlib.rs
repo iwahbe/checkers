@@ -275,19 +275,20 @@ impl Elab {
         match &m.name {
             Some(q) if q.dotted() == name => {}
             other => {
+                let shown = crate::core::module_named(name);
                 let span = other.as_ref().map(|q| q.span).unwrap_or_default();
                 let found = other.as_ref().map(|q| q.dotted()).unwrap_or_default();
                 let why = if key == name {
-                    format!("because it is imported as `{name}`")
+                    text!("because it is imported as `{shown}`")
                 } else {
                     let pkg = key.strip_suffix(name).unwrap_or(key).trim_end_matches('.');
-                    format!("its path in package `{pkg}`")
+                    text!("its path in package `{}`", crate::core::module_named(pkg))
                 };
                 self.diags.push((
                     key.to_string(),
-                    Diagnostic::error("E0223", format!("this file must declare `module {name}`, {why}"), span)
-                        .with_label(if found.is_empty() { "no module declaration".to_string() } else { format!("declares `{found}`") })
-                        .with_help(format!("start the file with `module {name}`")),
+                    Diagnostic::error("E0223", text!("this file must declare `module {shown}`, {why}"), span)
+                        .with_label(if found.is_empty() { text!("no module declaration") } else { text!("declares `{}`", crate::core::module_named(&found)) })
+                        .with_help(text!("start the file with `module {shown}`")),
                 ));
             }
         }

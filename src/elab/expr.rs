@@ -262,8 +262,8 @@ impl Elab {
             (ExprKind::Lit(ast::Lit::Int(_)), Val::TyCon(..) | Val::Pi(..)) => {
                 let shown = self.show_written(cx, expected);
                 self.err(
-                    Diagnostic::error("E0201", format!("type mismatch: expected `{shown}`, found a number"), e.span)
-                        .with_label(format!("this is a number, not a `{shown}`")),
+                    Diagnostic::error("E0201", text!("type mismatch: expected `{shown}`, found a number"), e.span)
+                        .with_label(text!("this is a number, not a `{shown}`")),
                 );
                 Tm::Error
             }
@@ -478,7 +478,7 @@ impl Elab {
                     false => shared,
                 };
                 if !self.unify_at(cx, expected, &shared, e.span, "this expression") {
-                    self.help_string_as_bytes(e, expected, &shared);
+                    self.help_string_as_bytes(cx, e, expected, &shared);
                     return Tm::Error;
                 }
                 // A function used exactly once, where one that may be called
@@ -635,7 +635,7 @@ impl Elab {
                     (t, ty)
                 }
                 None => {
-                    let mut d = Diagnostic::error("E0204", format!("unknown name `{n}`"), e.span).with_label("not found");
+                    let mut d = Diagnostic::error("E0204", text!("unknown name `{}`", verbatim(n)), e.span).with_label(text!("not found"));
                     if let Some(h) = self.listed_help(n) {
                         d = d.with_help(h);
                     } else if let Some(m) = self.private_in_imports(n) {
@@ -709,9 +709,9 @@ impl Elab {
                             let v = self.eval(cx, &t);
                             let shown = self.show_written(cx, &v);
                             self.err(
-                                Diagnostic::error("E0358", format!("`own` here makes a function used exactly once, but `{shown}` is not a function type"), e.span)
-                                    .with_label("`own` has no use here")
-                                    .with_help(format!("remove `own`; a parameter that may receive a resource is written `{}`", self.prelude_example("x~own a", true))),
+                                Diagnostic::error("E0358", text!("`own` here makes a function used exactly once, but `{shown}` is not a function type"), e.span)
+                                    .with_label(text!("`own` has no use here"))
+                                    .with_help(text!("remove `own`; a parameter that may receive a resource is written `{}`", self.prelude_example("x~own a", true))),
                             );
                         }
                         (t, Val::Univ(0))
@@ -759,7 +759,7 @@ impl Elab {
                         ty: xty,
                         kind: OpClass::Numeric,
                         span: e.span,
-                        what: "`-`".into(),
+                        what: text!("`-`"),
                         lvl: cx.lvl(),
                         names: cx.names(),
                         owner: self.cur_fn,
@@ -809,16 +809,16 @@ impl Elab {
                     self.part_reported_at(cx, &at);
                     let shown = self.show_val(cx, &elem);
                     self.err(
-                        Diagnostic::error("E0407", format!("indexing would drop the array's other elements, and each is a resource (`{shown}`)"), e.span)
-                            .with_label("indexing uses the whole array")
-                            .with_help(format!("keep the resources in a `{}` and take it apart with `match`, using each one", self.prelude_named("List"))),
+                        Diagnostic::error("E0407", text!("indexing would drop the array's other elements, and each is a resource (`{shown}`)"), e.span)
+                            .with_label(text!("indexing uses the whole array"))
+                            .with_help(text!("keep the resources in a `{}` and take it apart with `match`, using each one", self.prelude_named("List"))),
                     );
                 }
                 let it = self.check(cx, i, &nat, false);
                 let (av, iv) = (self.eval(cx, &at), self.eval(cx, &it));
                 let goal = Self::prim_val(Prim::Lt, vec![iv, Self::prim_val(Prim::Len, vec![av])]);
                 let len = crate::core::std_named(&self.g, self.g.well_known.len, "len");
-                let text = format!("{} < {len} {}", self.src_marked(cx, i.span, false), self.src_marked(cx, a.span, false));
+                let text = text!("{} < {len} {}", self.src_marked(cx, i.span, false), self.src_marked(cx, a.span, false));
                 self.oblige(cx, e.span, ObKind::Index, text, goal, None);
                 let et = quote(&self.g, cx.lvl(), &elem);
                 (Tm::PrimApp(Prim::Index, vec![at, it, et], crate::core::Pos::new(e.span)), elem)
@@ -942,18 +942,17 @@ impl Elab {
             ExprKind::Auto | ExprKind::Admit => match self.proof_goal.clone() {
                 // In a proof: `auto` proves the goal from the facts in scope; `admit` assumes it (#547).
                 Some((goal, text)) => {
+                    // The goal as written, its names as the module refers to them.
+                    let text = self.mark_written_by(&self.cur, &text, false, &|w| cx.lookup(w).is_some());
                     if matches!(e.kind, ExprKind::Auto) {
-                        // The goal as written, its names as the module refers to them.
-                        let cur = self.cur.clone();
-                        let text = self.mark_written_by(&cur, &text, false, &|w| cx.lookup(w).is_some());
                         self.oblige(cx, e.span, ObKind::Auto, text, goal, None);
                     } else {
-                        self.admits.push(Admit { module: self.cur.clone(), span: e.span, what: format!("admit: {text}") });
+                        self.admits.push(Admit { module: self.cur.clone(), span: e.span, what: text!("admit: {text}") });
                     }
                     (crate::core::unit_tm(&self.g), self.unit())
                 }
                 None => {
-                    self.err(Diagnostic::error("E0212", "`auto` and `admit` are only allowed in proofs", e.span));
+                    self.err(Diagnostic::error("E0212", text!("`auto` and `admit` are only allowed in proofs"), e.span));
                     (Tm::Error, Val::Error)
                 }
             },
@@ -1001,7 +1000,7 @@ impl Elab {
             if self.stdlib_mode && self.proof_goal.is_some() {
                 return (crate::core::unit_tm(&self.g), self.unit());
             }
-            self.err(Diagnostic::error("E0356", "`__builtin` bodies are only allowed in the standard library", span));
+            self.err(Diagnostic::error("E0356", text!("`__builtin` bodies are only allowed in the standard library"), span));
             return (Tm::Error, Val::Error);
         }
         match self.resolve(n, cx.type_pos) {
@@ -1022,14 +1021,14 @@ impl Elab {
             None => {
                 let class_help = self.class_fn_help(n);
                 if self.qualifier(n).is_some() {
-                    let help = class_help.unwrap_or_else(|| format!("use one of its exports, e.g. `{n}.name`"));
-                    self.err(Diagnostic::error("E0213", format!("`{n}` is a module, not a value"), span).with_help(help));
+                    let help = class_help.unwrap_or_else(|| text!("use one of its exports, e.g. `{}.name`", module_named(n)));
+                    self.err(Diagnostic::error("E0213", text!("`{}` is a module, not a value", module_named(n)), span).with_help(help));
                 } else if let Some(h) = class_help {
-                    self.err(Diagnostic::error("E0204", format!("unknown name `{n}`"), span).with_label("not found").with_help(h));
+                    self.err(Diagnostic::error("E0204", text!("unknown name `{}`", verbatim(n)), span).with_label(text!("not found")).with_help(h));
                 } else {
                     // A value is wanted: a declaration of that name before
                     // a module.
-                    let mut d = Diagnostic::error("E0204", format!("unknown name `{n}`"), span).with_label("not found");
+                    let mut d = Diagnostic::error("E0204", text!("unknown name `{}`", verbatim(n)), span).with_label(text!("not found"));
                     if let Some(h) = self.listed_help(n) {
                         d = d.with_help(h);
                     } else if let Some(m) = self.private_in_imports(n) {
@@ -1068,11 +1067,11 @@ impl Elab {
         }
         let name = self.named_def(d);
         let (what, help) = if logic {
-            ("it cannot be used in a type or proof", "types and proofs may use only functions that terminate")
+            (text!("it cannot be used in a type or proof"), text!("types and proofs may use only functions that terminate"))
         } else {
-            ("a constant's value cannot use it", "a constant's value is computed while compiling, so it may use only functions that terminate")
+            (text!("a constant's value cannot use it"), text!("a constant's value is computed while compiling, so it may use only functions that terminate"))
         };
-        self.err(Diagnostic::error("E0302", format!("`{name}` is `partial`, so {what}"), span).with_help(help));
+        self.err(Diagnostic::error("E0302", text!("`{name}` is `partial`, so {what}"), span).with_help(help));
     }
 
     /// A reference recorded for termination (`note_reference`).
@@ -1117,7 +1116,7 @@ impl Elab {
             Sym::Len => {
                 self.err(Diagnostic::error(
                     "E0214",
-                    format!("`{BUILTIN_LEN}` must be applied to an argument here, e.g. `{BUILTIN_LEN} x`"),
+                    text!("`{len}` must be applied to an argument here, e.g. `{len} x`", len = verbatim(BUILTIN_LEN)),
                     span,
                 ));
                 (Tm::Error, Val::Error)
@@ -1151,7 +1150,7 @@ impl Elab {
                     ty: mv.clone(),
                     kind: OpClass::Numeric,
                     span,
-                    what: "a number literal".into(),
+                    what: text!("a number literal"),
                     lvl: cx.lvl(),
                     names: cx.names(),
                     owner: self.cur_fn,
@@ -1414,7 +1413,7 @@ impl Elab {
                         ty: aty,
                         kind: OpClass::HasLen,
                         span: args[0].span,
-                        what: format!("`{BUILTIN_LEN}`"),
+                        what: text!("`{}`", verbatim(BUILTIN_LEN)),
                         lvl: cx.lvl(),
                         names: cx.names(),
                         owner: self.cur_fn,
@@ -1590,8 +1589,8 @@ impl Elab {
             }
             self.name_span = head_name_span;
             let param = match callee_con {
-                Some(c) => self.g.cons[c.0 as usize].fields.iter().filter(|f| f.2 == Icit::Expl).nth(k).map(|f| f.0.to_string()),
-                None => callee_def.and_then(|d| self.fn_meta.get(&d)).and_then(|m| m.params.get(k)).map(|p| p.0.clone()),
+                Some(c) => self.g.cons[c.0 as usize].fields.iter().filter(|f| f.2 == Icit::Expl).nth(k).map(|f| field_named(&f.0)),
+                None => callee_def.and_then(|d| self.fn_meta.get(&d)).and_then(|m| m.params.get(k)).map(|p| local_named(&p.0)),
             };
             // A class's function at a known instance whose own signature
             // takes this argument `own` (§9.8): it is given as the
@@ -2162,13 +2161,13 @@ impl Elab {
     /// The preconditions of `h`, a function or a constructor, partially
     /// applied to `args` (#578) that are about those arguments alone; the
     /// others are in its type (`refined_fn_type`).
-    fn partial_pre_obligations(&mut self, cx: &Cx, h: &Tm, name: &str, args: &[Rc<Tm>], span: Span) {
+    fn partial_pre_obligations(&mut self, cx: &Cx, h: &Tm, name: &Text, args: &[Rc<Tm>], span: Span) {
         let Some((n, preds)) = self.value_spec(h) else { return };
         let given = args.len();
         let total = n + 1;
         let kind = || match h {
-            Tm::Con(_) => ObKind::Invariant { con: name.to_string() },
-            _ => ObKind::Pre { callee: name.to_string() },
+            Tm::Con(_) => ObKind::Invariant { con: name.clone() },
+            _ => ObKind::Pre { callee: name.clone() },
         };
         let now = preds.iter().filter(|p| !p.is_post && !mentions_level_from(&p.tm, total, given, 0));
         let mut env: Vec<Val> = args.iter().map(|a| self.eval(cx, a)).collect();
@@ -2300,17 +2299,17 @@ impl Elab {
 
     /// A label for each function the call's head can give, saying what it
     /// requires (`head_fns`).
-    fn head_fn_labels(&self) -> Vec<(Span, String)> {
+    fn head_fn_labels(&self) -> Vec<(Span, Text)> {
         self.head_fns
             .iter()
             .map(|(at, d)| {
                 let name = self.named_def(*d);
-                let pres: Vec<String> = self
+                let pres: Vec<Text> = self
                     .specs
                     .get(d)
-                    .map(|s| s.preds.iter().filter(|p| !p.is_post).map(|p| format!("`{}`", crate::elab::first_line(&p.text))).collect())
+                    .map(|s| s.preds.iter().filter(|p| !p.is_post).map(|p| text!("`{}`", crate::elab::first_line(&p.text))).collect())
                     .unwrap_or_default();
-                let text = if pres.is_empty() { format!("`{name}` requires nothing") } else { format!("`{name}` requires {}", pres.join(", ")) };
+                let text = if pres.is_empty() { text!("`{name}` requires nothing") } else { text!("`{name}` requires {}", pres.joined(", ")) };
                 (*at, text)
             })
             .collect()
@@ -2318,7 +2317,7 @@ impl Elab {
 
     /// The preconditions of `d`, called with `args` (at least its binders)
     /// as `t`; `name` is the callee as shown.
-    fn pre_obligations(&mut self, cx: &Cx, d: DefId, name: &str, args: &[Rc<Tm>], t: &Tm, span: Span) {
+    fn pre_obligations(&mut self, cx: &Cx, d: DefId, name: &Text, args: &[Rc<Tm>], t: &Tm, span: Span) {
         let Some(spec) = self.specs.get(&d).cloned() else { return };
         let mut env: Vec<Val> = args[..spec.n_binders].iter().map(|a| self.eval(cx, a)).collect();
         env.push(self.eval(cx, t));
@@ -2329,7 +2328,7 @@ impl Elab {
                 }
             }
             let goal = self.inst_pred(p, env.clone());
-            self.oblige_noted(cx, span, ObKind::Pre { callee: name.to_string() }, p.text.clone(), goal, super::refine::inherited(&p.text, &p.via, &self.g));
+            self.oblige_noted(cx, span, ObKind::Pre { callee: name.clone() }, p.text.clone(), goal, super::refine::inherited(&p.text, &p.via, &self.g));
         }
     }
 
@@ -2429,16 +2428,17 @@ impl Elab {
             held = self.if_tm(quote(&self.g, lvl, &v), held, self.bool_lit(false));
         }
         // The class's preconditions at the call's arguments (`-5 > 0`).
-        let names: Vec<(String, String)> = doms
+        let names: Vec<(String, Text)> = doms
             .iter()
             .zip(&penv)
             .filter(|((x, _), _)| x.as_ref() != "_")
             .map(|((x, _), v)| {
                 let shown = self.show_val(cx, v);
-                (x.to_string(), if shown.contains(' ') { format!("({shown})") } else { shown })
+                (x.to_string(), if shown.contains(' ') { text!("({shown})") } else { shown })
             })
             .collect();
-        let pre_text = pres.iter().map(|p| format!("`{}`", rename_words(&p.text, &names))).collect::<Vec<_>>().join(" and ");
+        let pre_texts = pres.iter().map(|p| rename_words(&p.text, &names)).collect::<Vec<_>>();
+        let pre_text = pre_texts.iter().map(|p| text!("`{p}`")).collect::<Vec<_>>().joined(" and ");
         let call_text = self.src_marked(cx, span, false);
         let member = crate::core::mark(Marked::Def(d), self.g.defs[d.0 as usize].name.rsplit('.').next().unwrap_or_default());
         // The instance, as its dictionary's type shows it (`Pos Box`).
@@ -2450,7 +2450,7 @@ impl Elab {
         let Some(goals) = goals else {
             let kind = ObKind::KnownResult { call: call_text, alias: self.show_val(cx, &cty), inside: false, pres: pre_text.clone(), inst, member };
             let goal = self.eval(cx, &held);
-            self.oblige(cx, span, kind, pre_text.replace('`', ""), goal, None);
+            self.oblige(cx, span, kind, pre_texts.joined(" and "), goal, None);
             return;
         };
         for (g, text, alias, inside, path) in goals {
@@ -2458,7 +2458,7 @@ impl Elab {
                 text
             } else {
                 let subject = self.g.alias_subject.get(&alias).map(|s| s.to_string()).unwrap_or_default();
-                rename_words(&text, &[(subject, if call_text.contains(' ') { format!("({call_text})") } else { call_text.clone() })])
+                rename_words(&text, &[(subject, if call_text.contains(' ') { text!("({call_text})") } else { call_text.clone() })])
             };
             let goal = self.if_tm(held.clone(), self.bool_lit(true), g);
             let goal = self.eval(cx, &goal);
@@ -2478,7 +2478,7 @@ impl Elab {
     /// A call of `callee` from a function with a measure: the callee's measure at
     /// the arguments must be lexicographically below the caller's (§5.3).
     /// Kept only if both turn out to be in one recursive group.
-    pub(super) fn measure_obligation(&mut self, cx: &Cx, callee: DefId, args: &[Val], span: Span, head_span: Span, via: Option<String>) {
+    pub(super) fn measure_obligation(&mut self, cx: &Cx, callee: DefId, args: &[Val], span: Span, head_span: Span, via: Option<Text>) {
         self.saturated_heads.insert(head_span);
         let Some(caller) = self.cur_fn else { return };
         let (Some(cs), Some(ks)) = (self.specs.get(&caller).cloned(), self.specs.get(&callee).cloned()) else { return };
@@ -2517,8 +2517,8 @@ impl Elab {
         let ExprKind::Forall(vs, cs) = &e.kind else { return (Tm::Error, Val::Error) };
         if self.forall_ok == 0 {
             self.err(
-                Diagnostic::error("E0289", "`forall` is only allowed in a named precondition or a lemma's `ensures`", e.span)
-                    .with_help(format!(
+                Diagnostic::error("E0289", text!("`forall` is only allowed in a named precondition or a lemma's `ensures`"), e.span)
+                    .with_help(text!(
                         "write it as a precondition with a name, `{}`, and use it in the body with `{}`",
                         self.prelude_example("name: forall …", false),
                         self.prelude_example("have name …", false)
@@ -2552,7 +2552,7 @@ impl Elab {
             match c {
                 Constraint::Typed { name, .. } => {
                     if !vs.iter().any(|v| v.name == name.name) {
-                        self.err(Diagnostic::error("E0355", format!("`{}` is not a variable of this `forall`", name.name), name.span));
+                        self.err(Diagnostic::error("E0355", text!("`{}` is not a variable of this `forall`", verbatim(&name.name)), name.span));
                     }
                 }
                 Constraint::Pred(p) | Constraint::Named(_, p) => {
@@ -2567,8 +2567,8 @@ impl Elab {
         cx.truncate(n0);
         let Some(concl) = preds.pop() else {
             self.err(
-                Diagnostic::error("E0289", "this `forall` has no conclusion", e.span)
-                    .with_help(format!("its last clause is what holds for all of its variables, e.g. `{}`", self.prelude_example("forall x : x~a, le x x", false))),
+                Diagnostic::error("E0289", text!("this `forall` has no conclusion"), e.span)
+                    .with_help(text!("its last clause is what holds for all of its variables, e.g. `{}`", self.prelude_example("forall x : x~a, le x x", false))),
             );
             return (Tm::Error, Val::Error);
         };
@@ -2588,7 +2588,7 @@ impl Elab {
     /// filled in, left to right, the rest a fact. `base` is `h` with the
     /// lemma's arguments, before the values.
     #[allow(clippy::too_many_arguments)]
-    fn have_hyp(&mut self, cx: &mut Cx, e: &Expr, base: Span, name: &str, lemma_args: Option<usize>, fact: Val, args: &[&Expr]) {
+    fn have_hyp(&mut self, cx: &mut Cx, e: &Expr, base: Span, name: &Text, lemma_args: Option<usize>, fact: Val, args: &[&Expr]) {
         let given = args.to_vec();
         let mut args = given.clone();
         args.reverse();
@@ -2602,26 +2602,26 @@ impl Elab {
             let vars = super::classes::count(used, "variable");
             let msg = match lemma_args {
                 Some(n) if used == 0 => {
-                    format!("`{name}` takes {}, and its conclusion has no `forall` to give values to", super::classes::count(n, "argument"))
+                    text!("`{name}` takes {}, and its conclusion has no `forall` to give values to", super::classes::count(n, "argument"))
                 }
-                Some(n) => format!("`{name}` takes {}, and its conclusion's `forall`s have {vars}", super::classes::count(n, "argument")),
-                None if used == 0 => format!("`{name}` has no `forall` to give values to"),
-                None => format!("`{name}`'s `forall`s have {vars}"),
+                Some(n) => text!("`{name}` takes {}, and its conclusion's `forall`s have {vars}", super::classes::count(n, "argument")),
+                None if used == 0 => text!("`{name}` has no `forall` to give values to"),
+                None => text!("`{name}`'s `forall`s have {vars}"),
             };
-            let label = if args.len() == 1 { "a value too many".to_string() } else { format!("{} values too many", args.len()) };
+            let label = if args.len() == 1 { text!("a value too many") } else { text!("{} values too many", args.len()) };
             let mut d = Diagnostic::error("E0290", msg, extra).with_label(label);
             let kept = Span { start: base.start, end: if used == 0 { base.end } else { given[used - 1].span.end } };
             let text = self.src_marked(cx, kept, false);
             if !text.contains('\n') {
-                d = d.with_help(format!("remove {}: `have {text}`", if args.len() == 1 { "it" } else { "them" }));
+                d = d.with_help(text!("remove {}: `have {text}`", if args.len() == 1 { text!("it") } else { text!("them") }));
             }
             self.err(d);
             return;
         }
         if unfilled {
             self.err(
-                Diagnostic::error("E0290", format!("`have {name}` needs a value for each variable of its `forall`s"), e.span)
-                    .with_help("a `forall` is used by filling in its variables: the fact is then what it says of those values"),
+                Diagnostic::error("E0290", text!("`have {name}` needs a value for each variable of its `forall`s"), e.span)
+                    .with_help(text!("a `forall` is used by filling in its variables: the fact is then what it says of those values")),
             );
             return;
         }
@@ -2727,7 +2727,7 @@ impl Elab {
             if let ExprKind::Var(n) = &h.kind {
                 if cx.lookup(n).is_none() {
                     if let Some((_, fact)) = self.cur_hyps.iter().find(|(x, _)| x == n).cloned() {
-                        self.have_hyp(cx, e, h.span, n, None, fact, &args);
+                        self.have_hyp(cx, e, h.span, &local_named(n), None, fact, &args);
                         return;
                     }
                 }
@@ -2751,10 +2751,10 @@ impl Elab {
                         if argued {
                             return;
                         }
-                        let name = self.g.defs[d.0 as usize].name.to_string();
+                        let name = self.named_def(*d);
                         self.err(
-                            Diagnostic::error("E0454", format!("`have {name}` needs all of the lemma's arguments"), e.span)
-                                .with_help("pass every parameter of the lemma"),
+                            Diagnostic::error("E0454", text!("`have {name}` needs all of the lemma's arguments"), e.span)
+                                .with_help(text!("pass every parameter of the lemma")),
                         );
                         return;
                     }
@@ -3122,7 +3122,7 @@ impl Elab {
                 self.map_elem_sub = None;
                 let av = self.eval(cx, &at);
                 if let Some((d, args)) = pre {
-                    let callee = self.arg_of.clone().unwrap_or_else(|| "the function".into());
+                    let callee = self.arg_of.clone().unwrap_or_else(|| local_named("the function"));
                     // Its type equations (SPEC §9.3), at this argument.
                     self.want_alias_teqs(cx, d, &args, &av, from.to(a.span), &callee);
                     let labels = self.head_fn_labels();
@@ -3176,14 +3176,14 @@ impl Elab {
                 let shown = self.show_written(cx, &ty);
                 let mut d = Diagnostic::error(
                     "E0205",
-                    format!("too many arguments: this has type `{shown}`, which is not a function"),
+                    text!("too many arguments: this has type `{shown}`, which is not a function"),
                     a.span,
                 )
-                .with_label("extra argument");
+                .with_label(text!("extra argument"));
                 // `x -1`: a `-` glued to what follows is a sign (#657).
                 if let (ExprKind::Neg(n), true) = (&a.kind, self.src_text(a.span).starts_with('-')) {
-                    let operand = self.src_text(n.span);
-                    d = d.with_help(format!(
+                    let operand = self.src_marked(cx, n.span, false);
+                    d = d.with_help(text!(
                         "`-{operand}` is a negative argument, since its `-` is glued to it; to subtract, put a space after the `-`: `- {operand}`"
                     ));
                 }
@@ -3551,7 +3551,7 @@ impl Elab {
     /// `ts`, its expressions `sides`): the other side, as a diagnostic
     /// quotes it, and whether it is one term already, needing no
     /// parentheses as an argument (`Deferred::none_test`).
-    fn none_test(&self, cx: &Cx, ts: (&Tm, &Tm), sides: (&Expr, &Expr)) -> Option<(String, bool)> {
+    fn none_test(&self, cx: &Cx, ts: (&Tm, &Tm), sides: (&Expr, &Expr)) -> Option<(Text, bool)> {
         let none = self.g.well_known.none?;
         let is_none = |t: &Tm| matches!(t.head(), Tm::Con(c) | Tm::ConApp(c, _) if *c == none);
         let other = match (is_none(ts.0), is_none(ts.1)) {
@@ -3616,7 +3616,7 @@ impl Elab {
                         ty: lty.clone(),
                         kind,
                         span: operands,
-                        what: format!("`{}`", op.as_str()),
+                        what: text!("`{op}`"),
                         lvl: cx.lvl(),
                         names: cx.names(),
                         owner: self.cur_fn,
@@ -3637,7 +3637,7 @@ impl Elab {
                         ty: lty.clone(),
                         kind: OpClass::Comparable,
                         span: operands,
-                        what: format!("`{}`", op.as_str()),
+                        what: text!("`{op}`"),
                         lvl: cx.lvl(),
                         names: cx.names(),
                         owner: self.cur_fn,
@@ -3651,14 +3651,14 @@ impl Elab {
                     Op::Sub => {
                         let (lv, rv) = (self.eval(cx, &lt), self.eval(cx, &rt));
                         let goal = Self::prim_val(Prim::Ge, vec![lv, rv]);
-                        let text = self.src_text(span);
+                        let text = self.src_marked(cx, span, false);
                         self.oblige(cx, span, ObKind::NatSub, text, goal, Some(lty.clone()));
                     }
                     Op::Div | Op::Rem => {
                         let rv = self.eval(cx, &rt);
                         let zero = Val::Lit(Lit::Num(0));
                         let goal = Self::prim_val(Prim::Ne, vec![rv, zero]);
-                        let text = self.src_text(span);
+                        let text = self.src_marked(cx, span, false);
                         self.oblige(cx, span, ObKind::Div, text, goal, None);
                     }
                     _ => {}
@@ -3717,18 +3717,18 @@ impl Elab {
         // The class as written: `C`, or `m.C` through its module.
         let written = self.mark_written(&self.cur.clone(), self.src_text(class.span).trim(), true, &[]);
         let Some(cd) = self.class_defs.get(&tid) else { return (Tm::Error, Val::Error) };
-        let (cn, n) = (self.named_ty(tid), name.name.clone());
+        let (cn, n) = (self.named_ty(tid), field_named(&name.name));
         let l = |x: &str| crate::core::mark(crate::core::Marked::Local, x);
         let d = if cd.params.len() == 1 {
             let (t, a) = (l("t"), l("a"));
-            Diagnostic::error("E0291", format!("`{written}.{n}` needs the type it is for"), span)
-                .with_label(format!("each instance of `{cn}` gives its own `{n}`"))
-                .with_help(format!("write `{written}.{n} {t}` for the type `{t}`, e.g. `{written}.{n} {a}` under a clause `{written} {a}`"))
+            Diagnostic::error("E0291", text!("`{written}.{n}` needs the type it is for"), span)
+                .with_label(text!("each instance of `{cn}` gives its own `{n}`"))
+                .with_help(text!("write `{written}.{n} {t}` for the type `{t}`, e.g. `{written}.{n} {a}` under a clause `{written} {a}`"))
         } else {
-            let ps = cd.params.iter().map(|p| l(p)).collect::<Vec<_>>().join(" ");
-            Diagnostic::error("E0291", format!("`{written}.{n}` needs the {} types it is for", cd.params.len()), span)
-                .with_label(format!("each instance of `{cn}` gives its own `{n}`"))
-                .with_help(format!("write `{written}.{n} {ps}` under a clause `{written} {ps}`"))
+            let ps = cd.params.iter().map(|p| l(p)).collect::<Vec<_>>().joined(" ");
+            Diagnostic::error("E0291", text!("`{written}.{n}` needs the {} types it is for", cd.params.len()), span)
+                .with_label(text!("each instance of `{cn}` gives its own `{n}`"))
+                .with_help(text!("write `{written}.{n} {ps}` under a clause `{written} {ps}`"))
         };
         self.err(d);
         (Tm::Error, Val::Error)
@@ -3758,7 +3758,7 @@ impl Elab {
                 }
                 _ => {
                     let cur = self.cur.clone();
-                    let names: Vec<String> = cd
+                    let names: Vec<Text> = cd
                         .members
                         .iter()
                         .map(|m| self.mark_written(&cur, &m.name().name, matches!(m, crate::syntax::ast::ClassMember::Type { .. }), &[]))
@@ -3783,13 +3783,13 @@ impl Elab {
                         Some(s) => {
                             let (holder, sname) = (self.named_ty(tid), self.named_ty(s));
                             let member = self.mark_written(&cur, &name.name, false, &[]);
-                            format!("`{member}` is `{sname}`'s, which `{holder}` holds: write `{sname}.{member}`")
+                            text!("`{member}` is `{sname}`'s, which `{holder}` holds: write `{sname}.{member}`")
                         }
-                        None => format!("its members are `{}`", names.join("`, `")),
+                        None => text!("its members are `{}`", names.joined("`, `")),
                     };
                     let member = self.mark_written(&cur, &name.name, false, &[]);
                     self.err(
-                        Diagnostic::error("E0206", format!("class `{}` has no function or lemma `{member}`", self.named_ty(tid)), name.span)
+                        Diagnostic::error("E0206", text!("class `{}` has no function or lemma `{member}`", self.named_ty(tid)), name.span)
                             .with_help(help),
                     );
                     (Tm::Error, Val::Error)
@@ -3825,13 +3825,13 @@ impl Elab {
                         }
                         None => {
                             let written = self.mark_written(&self.cur, &name.name, cx.type_pos, &[]);
-                            let mut d = Diagnostic::error("E0206", format!("module `{m}` has no export named `{written}`"), name.span);
+                            let mut d = Diagnostic::error("E0206", text!("module `{}` has no export named `{written}`", module_named(&m)), name.span);
                             if self.declares_privately(&m, &name.name) {
                                 d = self.private_help(d, &self.cur, &m, &name.name);
                             } else if let Some(s) = self.resolve(&name.name, cx.type_pos) {
                                 // In scope without the module's name: the
                                 // prelude's, or imported.
-                                d = d.with_help(format!("`{}` is in scope here without a module's name", self.named_sym(s)));
+                                d = d.with_help(text!("`{}` is in scope here without a module's name", self.named_sym(s)));
                             } else if let Some(h) = self.inside_help(&self.cur, &m, &name.name, Some(q)) {
                                 d = d.with_help(h);
                             }
@@ -3846,7 +3846,7 @@ impl Elab {
                 // A qualifier: a module of that name before a declaration.
                 if self.resolve(q, false).is_none() {
                     if let Some(h) = self.list_qualifier_help(q, Some(&name.name)).or_else(|| self.std_module_help(q)) {
-                        self.err(Diagnostic::error("E0204", format!("unknown name `{q}`"), x.span).with_label("not found").with_help(h));
+                        self.err(Diagnostic::error("E0204", text!("unknown name `{}`", verbatim(q)), x.span).with_label(text!("not found")).with_help(h));
                         return (Tm::Error, Val::Error);
                     }
                 }
@@ -3872,12 +3872,12 @@ impl Elab {
                 let cid = self.g.tys[tid.0 as usize].ctors[0];
                 let fields = self.g.cons[cid.0 as usize].fields.clone();
                 let Some(idx) = fields.iter().position(|f| f.0.as_ref() == name.name) else {
-                    let names: Vec<String> =
-                        fields.iter().filter(|f| f.2 == Icit::Expl).map(|f| format!("`{}`", f.0)).collect();
+                    let names: Vec<Text> =
+                        fields.iter().filter(|f| f.2 == Icit::Expl).map(|f| text!("`{}`", field_named(&f.0))).collect();
                     let tname = self.named_ty(tid);
-                    let mut d = Diagnostic::error("E0207", format!("record `{tname}` has no field `{}`", name.name), name.span);
+                    let mut d = Diagnostic::error("E0207", text!("record `{tname}` has no field `{}`", field_named(&name.name)), name.span);
                     if !names.is_empty() {
-                        d = d.with_help(format!("its fields are {}", names.join(", ")));
+                        d = d.with_help(text!("its fields are {}", names.joined(", ")));
                     }
                     self.err(d);
                     return (Tm::Error, Val::Error);
@@ -3899,31 +3899,31 @@ impl Elab {
                 // Reading a field uses the whole record: at runtime, it may
                 // not drop another field holding a resource (#643, E0406).
                 if self.in_spec == 0 && self.in_proof == 0 && self.val_linear(&xty) {
-                    let others: Vec<String> = fields
+                    let others: Vec<Text> = fields
                         .iter()
                         .zip(&ftys)
                         .enumerate()
                         .filter(|(j, (f, t))| *j != idx && f.1 != Mult::Zero && self.val_linear(t))
-                        .map(|(_, (f, _))| format!("`{}`", f.0))
+                        .map(|(_, (f, _))| text!("`{}`", field_named(&f.0)))
                         .collect();
                     if !others.is_empty() {
                         self.part_reported_at(cx, &xt);
                         let tname = self.named_ty(tid);
                         let cname = self.named_con(cid);
-                        let all: Vec<String> =
-                            fields.iter().filter(|f| f.2 == Icit::Expl).map(|f| f.0.to_string()).collect();
-                        let verb = if others.len() == 1 { "holds" } else { "hold" };
+                        let all: Vec<Text> =
+                            fields.iter().filter(|f| f.2 == Icit::Expl).map(|f| field_named(&f.0)).collect();
+                        let verb = if others.len() == 1 { text!("holds") } else { text!("hold") };
                         self.err(
                             Diagnostic::error(
                                 "E0406",
-                                format!("reading `{}` would drop the rest of this `{tname}`, and {} {verb} a resource", name.name, others.join(", ")),
+                                text!("reading `{}` would drop the rest of this `{tname}`, and {} {verb} a resource", field_named(&name.name), others.joined(", ")),
                                 name.span,
                             )
-                            .with_label("reading a field uses the whole record")
-                            .with_help(format!(
+                            .with_label(text!("reading a field uses the whole record"))
+                            .with_help(text!(
                                 "take it apart with `match` (`{cname} {} -> …`) and use {} too",
-                                all.join(" "),
-                                others.join(", ")
+                                all.joined(" "),
+                                others.joined(", ")
                             )),
                         );
                     }
@@ -3936,13 +3936,15 @@ impl Elab {
             Val::Neutral(Head::Meta(m), _) if self.follows_error(&m) => (Tm::Error, Val::Error),
             _ => {
                 let shown = self.show_written(cx, &xty);
-                let mut d = Diagnostic::error("E0207", format!("`{shown}` has no field `{}`", name.name), name.span)
-                    .with_label(format!("this is a `{shown}`, not a record"));
+                let mut d = Diagnostic::error("E0207", text!("`{shown}` has no field `{}`", field_named(&name.name)), name.span)
+                    .with_label(text!("this is a `{shown}`, not a record"));
                 // A local variable hiding an imported module of the same name.
                 if let ExprKind::Var(q) = &x.kind {
                     if let Some(m) = self.qualifier(q).filter(|_| cx.lookup(q).is_some()) {
-                        d = d.with_help(format!(
-                            "the variable `{q}` hides the module `{m}` here; give the variable another name"
+                        d = d.with_help(text!(
+                            "the variable `{}` hides the module `{}` here; give the variable another name",
+                                local_named(q),
+                                module_named(&m)
                         ));
                     } else if cx.lookup(q).is_none() {
                         // Or a name from a module that is only imported with
@@ -3967,22 +3969,22 @@ impl Elab {
             return (Tm::Error, Val::Error);
         }
         if self.g.tys[tid.0 as usize].is_record {
-            let mut d = Diagnostic::error("E0206", format!("`{}` is a record, which has no constructors to name through it", self.named_ty(tid)), name.span);
+            let mut d = Diagnostic::error("E0206", text!("`{}` is a record, which has no constructors to name through it", self.named_ty(tid)), name.span);
             if let Some(c) = self.g.tys[tid.0 as usize].ctors.first() {
-                d = d.with_help(format!("a record and its constructor are one name: write `{}`", self.named_sym(Sym::Con(*c))));
+                d = d.with_help(text!("a record and its constructor are one name: write `{}`", self.named_sym(Sym::Con(*c))));
             }
             self.err(d);
             return (Tm::Error, Val::Error);
         }
         let Some(c) = self.constructor(tid, &name.name) else {
             let ty = self.named_ty(tid);
-            let mut d = Diagnostic::error("E0206", format!("type `{ty}` has no constructor `{}`", crate::core::mark(Marked::Local, &name.name)), name.span);
-            let its: Vec<String> =
-                self.constructors_through(tid).iter().map(|c| format!("`{}`", crate::core::mark(Marked::Local, &self.g.cons[c.0 as usize].name))).collect();
+            let mut d = Diagnostic::error("E0206", text!("type `{ty}` has no constructor `{}`", local_named(&name.name)), name.span);
+            let its: Vec<Text> =
+                self.constructors_through(tid).iter().map(|c| text!("`{}`", local_named(&self.g.cons[c.0 as usize].name))).collect();
             match its.as_slice() {
                 [] => {}
-                [one] => d = d.with_help(format!("its constructor is {one}")),
-                _ => d = d.with_help(format!("its constructors are {}", its.join(", "))),
+                [one] => d = d.with_help(text!("its constructor is {one}")),
+                _ => d = d.with_help(text!("its constructors are {}", its.joined(", "))),
             }
             self.err(d);
             return (Tm::Error, Val::Error);
@@ -4002,8 +4004,8 @@ impl Elab {
     /// E0206: `name` through the alias `d`, which has no constructors of
     /// its own: the type it stands for does (§6 rule 15).
     fn alias_constructor(&mut self, d: DefId, name: &Ident) {
-        let as_written = crate::core::mark(Marked::Local, &name.name);
-        let mut e = Diagnostic::error("E0206", format!("`{}` is an alias, which has no constructors", self.named_def(d)), name.span);
+        let as_written = local_named(&name.name);
+        let mut e = Diagnostic::error("E0206", text!("`{}` is an alias, which has no constructors", self.named_def(d)), name.span);
         // The type it stands for, at any arguments.
         let mut t = self.g.defs[d.0 as usize].body.clone();
         while let Some(Tm::Lam(_, _, _, b)) = t {
@@ -4011,12 +4013,12 @@ impl Elab {
         }
         if let Some(Tm::TyCon(t) | Tm::TyConApp(t, _)) = t {
             if self.constructor(t, &name.name).is_some() && self.sealed_from(t).is_none() {
-                e = e.with_help(format!("`{as_written}` is a constructor of `{0}`, the type it stands for: write `{0}.{as_written}`", self.named_ty(t)));
+                e = e.with_help(text!("`{as_written}` is a constructor of `{0}`, the type it stands for: write `{0}.{as_written}`", self.named_ty(t)));
             }
             // A record is written by its one name.
             let ti = &self.g.tys[t.0 as usize];
             if let (true, Some(c)) = (ti.is_record && self.sealed_from(t).is_none(), ti.ctors.first()) {
-                e = e.with_help(format!("it stands for the record `{0}`: write `{0}`", self.named_sym(Sym::Con(*c))));
+                e = e.with_help(text!("it stands for the record `{0}`: write `{0}`", self.named_sym(Sym::Con(*c))));
             }
         }
         self.err(e);
@@ -4078,11 +4080,11 @@ impl Elab {
                     let shown = self.show_written(cx, &ty);
                     // An action does nothing until it is run (§8.1).
                     let help = if self.is_action(&ty) {
-                        "an action runs only where a `do` block joins it to the others: write `do` before this block's lines".to_string()
+                        text!("an action runs only where a `do` block joins it to the others: write `do` before this block's lines")
                     } else {
-                        format!("only calls returning `{}` can stand alone; write `let _ = …` to discard a value, or make it the block's last line", self.prelude_named("Unit"))
+                        text!("only calls returning `{}` can stand alone; write `let _ = …` to discard a value, or make it the block's last line", self.prelude_named("Unit"))
                     };
-                    self.err(Diagnostic::error("E0215", format!("this line produces {} `{shown}`, which would be thrown away", super::tyeq::article(&shown)), e.span).with_help(help));
+                    self.err(Diagnostic::error("E0215", text!("this line produces {} `{shown}`, which would be thrown away", super::tyeq::article(&shown)), e.span).with_help(help));
                 }
                 let v = self.eval(cx, &t);
                 cx.define("_", unit, v, Mult::Many);
@@ -4276,9 +4278,9 @@ impl Elab {
                     None => self.show_written(cx, &rty),
                 };
                 self.err(
-                    Diagnostic::error("E0401", format!("`{x}` is held across this line, but the `do` block's monad, `{monad}`, may not run the rest of the block exactly once"), span)
-                        .with_label(format!("`{x}` is used after this line"))
-                        .with_help(format!("a resource may be held across a line only where the monad's `bind` takes its continuation `own`, as `{}`'s does; use `{x}` before this line, or after the block", self.std_named("std.io", "Io"))),
+                    Diagnostic::error("E0401", text!("`{x}` is held across this line, but the `do` block's monad, `{monad}`, may not run the rest of the block exactly once"), span)
+                        .with_label(text!("`{x}` is used after this line"))
+                        .with_help(text!("a resource may be held across a line only where the monad's `bind` takes its continuation `own`, as `{}`'s does; use `{x}` before this line, or after the block", self.std_named("std.io", "Io"))),
                 );
                 // Reported here, not again by the usage check.
                 if let Some(f) = self.cur_fn {
@@ -4341,9 +4343,9 @@ impl Elab {
                 if !matches!(self.force(expected), Val::Error) {
                     let shown = self.show_written(cx, expected);
                     self.err(
-                        Diagnostic::error("E0235", format!("a `do` block is a computation of a monad, but {} `{shown}` is expected here", super::tyeq::article(&shown)), kw)
-                            .with_label(format!("expected `{shown}`"))
-                            .with_help(format!(
+                        Diagnostic::error("E0235", text!("a `do` block is a computation of a monad, but {} `{shown}` is expected here", super::tyeq::article(&shown)), kw)
+                            .with_label(text!("expected `{shown}`"))
+                            .with_help(text!(
                                 "a `do` block's value is a computation such as an `{}` or a `{}`; for a plain value, write its lines without `do`",
                                 self.prelude_example("Option a", true),
                                 self.prelude_example("Result e a", true)
@@ -4367,7 +4369,7 @@ impl Elab {
     #[allow(clippy::too_many_arguments)]
     fn bind_line(&mut self, cx: &mut Cx, pat: &ast::Pattern, act: &Expr, rest: &[Stmt], result: &Expr, expected: &Val) -> Tm {
         let Some(bind) = self.monad_bind() else {
-            self.err(Diagnostic::error("E0235", "a `do` block needs the standard library's `Monad`, which isn't loaded", act.span));
+            self.err(Diagnostic::error("E0235", text!("a `do` block needs the standard library's `Monad`, which isn't loaded"), act.span));
             return Tm::Error;
         };
         let (f, fty) = self.sym_term(cx, Sym::Def(bind), act.span);
@@ -4611,11 +4613,11 @@ impl Elab {
             }
             (Some(_), None) => return true,
             (None, block) => {
-                let of = block.map(|b| format!(" of `{}`", self.show_monad(cx, &b))).unwrap_or_default();
+                let of = block.map(|b| text!(" of `{}`", self.show_monad(cx, &b))).unwrap_or_default();
                 let an = super::tyeq::article(&shown);
-                Diagnostic::error("E0235", format!("this line is {an} `{shown}`, not a computation{of}"), act.span)
-                    .with_label(format!("this is {an} `{shown}`"))
-                    .with_help(format!("a `do` block's lines are computations; bind a plain value with `{}`", self.prelude_example("let x = …", false)))
+                Diagnostic::error("E0235", text!("this line is {an} `{shown}`, not a computation{of}"), act.span)
+                    .with_label(text!("this is {an} `{shown}`"))
+                    .with_help(text!("a `do` block's lines are computations; bind a plain value with `{}`", self.prelude_example("let x = …", false)))
             }
         };
         self.err(d);
@@ -4624,16 +4626,16 @@ impl Elab {
 
     /// E0235: a line of the monad `line` in a `do` block of the monad
     /// `block`.
-    pub(super) fn monads_differ(&mut self, cx: &Cx, line: &Val, block: &Val, shown: &str, span: Span) -> Diagnostic {
+    pub(super) fn monads_differ(&mut self, cx: &Cx, line: &Val, block: &Val, shown: &Text, span: Span) -> Diagnostic {
         let convert = self.converters(cx, line, block);
         let (line, block) = (self.show_monad(cx, line), self.show_monad(cx, block));
-        let d = Diagnostic::error("E0235", format!("this line is a computation of `{line}`, but the `do` block's monad is `{block}`"), span)
-            .with_label(format!("this is {} `{shown}`", super::tyeq::article(shown)));
+        let d = Diagnostic::error("E0235", text!("this line is a computation of `{line}`, but the `do` block's monad is `{block}`"), span)
+            .with_label(text!("this is {} `{shown}`", super::tyeq::article(shown)));
         if convert.is_empty() {
             return d;
         }
-        let fs: Vec<String> = convert.iter().map(|f| format!("`{f}`")).collect();
-        d.with_help(format!("{} makes a computation of `{line}` one of `{block}`: write `{} (…)`", fs.join(" or "), convert[0]))
+        let fs: Vec<Text> = convert.iter().map(|f| text!("`{f}`")).collect();
+        d.with_help(text!("{} makes a computation of `{line}` one of `{block}`: write `{} (…)`", fs.joined(" or "), convert[0]))
     }
 
     /// The functions that convert a computation of the monad `line` to one
@@ -4641,7 +4643,7 @@ impl Elab {
     /// to them: those that the module declaring `block`'s type exports, or
     /// else `line`'s, of one explicit parameter, `L … a -> B … a` for every
     /// `a`. In the order of their names.
-    fn converters(&self, cx: &Cx, line: &Val, block: &Val) -> Vec<String> {
+    fn converters(&self, cx: &Cx, line: &Val, block: &Val) -> Vec<Text> {
         let io = |id: TyId| if Some(id) == self.g.well_known.io_once { self.g.well_known.io.unwrap_or(id) } else { id };
         let head = |m: &Val| match self.force(&crate::core::app(&self.g, m.clone(), Val::var(cx.lvl()), Icit::Expl)) {
             Val::TyCon(id, _) => Some(io(id)),
@@ -4656,10 +4658,10 @@ impl Elab {
             let Some(mi) = self.modules.get(&home) else { continue };
             let mut names: Vec<&String> = mi.values.keys().filter(|n| home == self.cur || self.sees(&self.cur, &home, n, false)).collect();
             names.sort();
-            let found: Vec<String> = names
+            let found: Vec<Text> = names
                 .into_iter()
                 .filter_map(|n| match mi.values.get(n) {
-                    Some(Sym::Def(d)) if self.converts(cx, *d, l, b) => Some(self.referred_as(&self.cur, crate::core::Marked::Def(*d), n).0),
+                    Some(Sym::Def(d)) if self.converts(cx, *d, l, b) => Some(self.named_def(*d)),
                     _ => None,
                 })
                 .collect();
@@ -4699,7 +4701,7 @@ impl Elab {
 
     /// A monad, a type constructor of one parameter, as written: `Result
     /// String`, not `\x -> Result String x`.
-    fn show_monad(&mut self, cx: &Cx, m: &Val) -> String {
+    fn show_monad(&mut self, cx: &Cx, m: &Val) -> Text {
         let v = Val::var(cx.lvl());
         if let Val::TyCon(id, args) = self.force(&crate::core::app(&self.g, m.clone(), v.clone(), Icit::Expl)) {
             let is_v = |x: &Val| matches!(x, Val::Neutral(Head::Var(l), sp) if *l == cx.lvl() && sp.is_empty());
@@ -4903,21 +4905,21 @@ impl Elab {
     /// A `String` where `Bytes` is wanted (E0201): the `help:` says how to
     /// get its bytes, a literal written as bytes (`b"…"`), any other
     /// string by `string.bytes`.
-    fn help_string_as_bytes(&mut self, e: &Expr, expected: &Val, actual: &Val) {
+    fn help_string_as_bytes(&mut self, cx: &Cx, e: &Expr, expected: &Val, actual: &Val) {
         let Val::TyCon(s, _) = self.force(actual) else { return };
         if Some(s) != self.g.well_known.string || !self.same_type_forced(&self.bytes(), expected) {
             return;
         }
         let help = match &e.kind {
-            ExprKind::Lit(ast::Lit::Str(_)) => format!("write it as bytes: `b{}`", self.src_text(e.span)),
+            ExprKind::Lit(ast::Lit::Str(_)) => text!("write it as bytes: `b{}`", self.src_marked(cx, e.span, false)),
             _ => {
-                let text = self.src_text(e.span);
-                let arg = if text.contains(' ') && !(text.starts_with('(') && text.ends_with(')')) { format!("({text})") } else { text };
+                let text = self.src_marked(cx, e.span, false);
+                let arg = if text.contains(' ') && !(text.starts_with('(') && text.ends_with(')')) { text!("({text})") } else { text };
                 let quals = self.modules.get(&*self.cur).map(|m| m.qualifiers.clone()).unwrap_or_default();
                 let q = quals.iter().filter(|(_, to)| to.as_str() == "std.string").map(|(q, _)| q).min_by_key(|q| (q.len(), (*q).clone()));
                 match q {
-                    Some(q) => format!("`{q}.bytes {arg}` gives its bytes"),
-                    None => format!("`string.bytes {arg}` gives its bytes, with `import std.string`"),
+                    Some(q) => text!("`{}.bytes {arg}` gives its bytes", module_named(q)),
+                    None => text!("`string.bytes {arg}` gives its bytes, with `import std.string`"),
                 }
             }
         };

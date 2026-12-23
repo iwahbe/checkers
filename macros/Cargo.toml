@@ -1,0 +1,10 @@
+[package]
+name = "checkers_macros"
+version = "0.1.0"
+edition = "2021"
+description = "`text!`, which writes a diagnostic's text: its wording, with names put in only marked"
+license = "UNLICENSED"
+publish = false
+
+[lib]
+proc-macro = true

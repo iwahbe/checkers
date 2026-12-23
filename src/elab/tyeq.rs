@@ -23,7 +23,7 @@ use super::refine::Variance;
 pub struct TyEq {
     pub lhs: Tm,
     pub rhs: Tm,
-    pub text: String,
+    pub text: Text,
     pub span: Span,
 }
 
@@ -54,14 +54,14 @@ pub struct TypeTeq {
 pub struct AliasTeq {
     pub lhs: Tm,
     pub rhs: Tm,
-    pub text: String,
+    pub text: Text,
     /// The type whose header's equation it is (`Same`), if not the
     /// function's own.
-    pub ty: Option<String>,
+    pub ty: Option<Text>,
     /// The parameters its text names, each over the same binders.
     pub params: Vec<(String, Tm)>,
     /// As the function type shows it: the arguments given put in.
-    pub shown: String,
+    pub shown: Text,
 }
 
 /// An equation a use must meet, once its types are known.
@@ -71,7 +71,7 @@ pub struct Wanted {
     pub lhs: Val,
     pub rhs: Val,
     pub span: Span,
-    pub text: String,
+    pub text: Text,
     pub kind: WantedKind,
     pub owner: Option<DefId>,
     /// The equations that hold where the use is.
@@ -80,20 +80,20 @@ pub struct Wanted {
 
 pub enum WantedKind {
     /// `callee`'s equation; the parameters it names, at this call.
-    Call { callee: String, params: Vec<(String, Val)> },
+    Call { callee: Text, params: Vec<(String, Val)> },
     /// An instance's dictionary (`inst`, as its header names it), whose
     /// class's types (each named, at this instance) don't meet the class's
     /// equation; a side through clauses, as written, with its type here.
-    Instance { inst: String, types: Vec<(String, Val)>, through: Vec<(String, Val)>, label: String },
+    Instance { inst: Text, types: Vec<(String, Val)>, through: Vec<(Text, Val)>, label: Text },
     /// Constructor `con` of type `tid`, at the type's arguments `args`; the
     /// parameter the equation fixes, if one side is one; the function it is
     /// an argument of, if any.
-    Build { con: String, tid: TyId, args: Vec<Val>, fixes: Option<(usize, bool)>, taken_by: Option<String> },
-    /// A function `value` whose type's parameter `param` carries the
+    Build { con: Text, tid: TyId, args: Vec<Val>, fixes: Option<(usize, bool)>, taken_by: Option<Text> },
+    /// A function `value` (as quoted, or "this function") whose type's parameter `param` carries the
     /// equation, passed where a function is expected that may be called
     /// with any `param` (of which `assumed` hold), by `taken_by` if it is
     /// an argument.
-    Passed { value: String, taken_by: Option<String>, param: String, assumed: Vec<String> },
+    Passed { value: Text, taken_by: Option<Text>, param: Text, assumed: Vec<Text> },
 }
 
 /// An equation that holds in the scope being checked.
@@ -101,7 +101,7 @@ pub enum WantedKind {
 pub struct Given {
     pub a: Val,
     pub b: Val,
-    pub text: String,
+    pub text: Text,
     /// An equation between dictionaries the type equations make
     /// (`clause_dict_teqs`): `a` the instance's, `b` a clause's read. Not
     /// a type's: the prover sees `a` wherever `b` is written.
@@ -111,7 +111,7 @@ pub struct Given {
 /// The classes of equal types the givens make: each class's members, its
 /// representative's index, and the equation that put each member there.
 struct Classes {
-    members: Vec<Vec<(Val, String)>>,
+    members: Vec<Vec<(Val, Text)>>,
     rep: Vec<usize>,
 }
 
@@ -182,8 +182,8 @@ impl Elab {
                     let text = self.src_marked(cx, e.span, true);
                     let name = self.src_marked(cx, xs.span, true);
                     self.err(
-                        Diagnostic::error("E0295", format!("`{text}` can't hold: `{name}` would contain itself"), e.span)
-                            .with_label("no type is equal to a type it is part of"),
+                        Diagnostic::error("E0295", text!("`{text}` can't hold: `{name}` would contain itself"), e.span)
+                            .with_label(text!("no type is equal to a type it is part of")),
                     );
                     return None;
                 }
@@ -193,9 +193,9 @@ impl Elab {
     }
 
     /// E0296: a type equation where it can only be promised.
-    pub fn teq_promised(&mut self, e: &Expr, what: &str) {
-        let d = Diagnostic::error("E0296", what.to_string(), e.span);
-        let d = if what.contains("assumed") { d.with_help("state it as a constraint on a parameter") } else { d };
+    pub fn teq_promised(&mut self, e: &Expr, what: &'static str) {
+        let d = Diagnostic::error("E0296", wording(what), e.span);
+        let d = if what.contains("assumed") { d.with_help(text!("state it as a constraint on a parameter")) } else { d };
         self.err(d);
     }
 
@@ -245,8 +245,8 @@ impl Elab {
 
     /// The classes the equations `givens` make.
     fn eq_classes(&self, givens: &[Given]) -> Classes {
-        let mut members: Vec<Vec<(Val, String)>> = Vec::new();
-        let find = |members: &Vec<Vec<(Val, String)>>, v: &Val| members.iter().position(|c| c.iter().any(|(m, _)| self.same_plain(m, v)));
+        let mut members: Vec<Vec<(Val, Text)>> = Vec::new();
+        let find = |members: &Vec<Vec<(Val, Text)>>, v: &Val| members.iter().position(|c| c.iter().any(|(m, _)| self.same_plain(m, v)));
         for g in givens.iter().filter(|g| !g.dict) {
             let (ia, ib) = (find(&members, &g.a), find(&members, &g.b));
             match (ia, ib) {
@@ -319,7 +319,7 @@ impl Elab {
     }
 
     /// Two equations in scope that can't both hold: their texts.
-    pub fn contradiction(&self) -> Option<(String, String)> {
+    pub fn contradiction(&self) -> Option<(Text, Text)> {
         let cs = self.eq_classes(&self.givens);
         for c in &cs.members {
             for (k, (x, tx)) in c.iter().enumerate() {
@@ -486,7 +486,7 @@ impl Elab {
 
     /// Assume equations `eqs` (each the two sides and its text) for the
     /// scope; how many givens there were, to restore.
-    pub fn assume_teqs(&mut self, eqs: Vec<(Val, Val, String)>) -> usize {
+    pub fn assume_teqs(&mut self, eqs: Vec<(Val, Val, Text)>) -> usize {
         let n = self.givens.len();
         for (a, b, text) in eqs {
             self.givens.push(Given { a, b, text, dict: false });
@@ -496,7 +496,7 @@ impl Elab {
 
     /// Assume equations between dictionaries (`Given::dict`), each the
     /// instance's, a clause's read and its text.
-    pub fn assume_dict_teqs(&mut self, eqs: Vec<(Val, Val, String)>) {
+    pub fn assume_dict_teqs(&mut self, eqs: Vec<(Val, Val, Text)>) {
         for (a, b, text) in eqs {
             self.givens.push(Given { a, b, text, dict: true });
         }
@@ -570,7 +570,7 @@ impl Elab {
             let params = names
                 .iter()
                 .enumerate()
-                .filter(|(_, n)| super::rename_words(&q.text, &[(n.to_string(), "\u{0}".into())]).contains('\u{0}'))
+                .filter(|(_, n)| crate::core::mentions_name(&q.text, n))
                 .map(|(k, n)| (n.to_string(), env[k].clone()))
                 .collect();
             let (lhs, rhs) = (self.inst_tm(&q.lhs, &env), self.inst_tm(&q.rhs, &env));
@@ -771,7 +771,7 @@ impl Elab {
     /// The equations alias `alias` at `args` carries (a function type's
     /// parameter's), for a value `v` checked against it at `span`: wanted,
     /// as a call of `callee` asks its own.
-    pub fn want_alias_teqs(&mut self, cx: &Cx, alias: DefId, args: &[Val], v: &Val, span: Span, callee: &str) {
+    pub fn want_alias_teqs(&mut self, cx: &Cx, alias: DefId, args: &[Val], v: &Val, span: Span, callee: &Text) {
         let Some(qs) = self.alias_teqs.get(&alias).cloned() else { return };
         let mut env = args.to_vec();
         env.push(v.clone());
@@ -785,7 +785,7 @@ impl Elab {
                 rhs,
                 span,
                 text: q.text.clone(),
-                kind: WantedKind::Call { callee: q.ty.clone().unwrap_or_else(|| callee.to_string()), params },
+                kind: WantedKind::Call { callee: q.ty.clone().unwrap_or_else(|| callee.clone()), params },
                 owner: self.cur_fn,
                 givens: self.givens.clone(),
             });
@@ -794,7 +794,7 @@ impl Elab {
 
     /// The equations alias `alias` at `args` carries, of a value `v`: what
     /// holds of it (a lambda's parameter's, in its body).
-    pub fn alias_givens(&self, alias: DefId, args: &[Val], v: &Val) -> Vec<(Val, Val, String)> {
+    pub fn alias_givens(&self, alias: DefId, args: &[Val], v: &Val) -> Vec<(Val, Val, Text)> {
         let mut env = args.to_vec();
         env.push(v.clone());
         self.alias_teqs.get(&alias).into_iter().flatten().map(|q| (self.inst_tm(&q.lhs, &env), self.inst_tm(&q.rhs, &env), q.text.clone())).collect()
@@ -822,8 +822,8 @@ impl Elab {
         if teqs.is_empty() && ty_teqs.is_empty() {
             return Vec::new();
         }
-        let named = |text: &str, n: &Name| super::rename_words(text, &[(n.to_string(), "\u{0}".into())]).contains('\u{0}');
-        let last_named = |text: &str| names.iter().rposition(|n| named(text, n));
+        let named = |text: &Text, n: &Name| crate::core::mentions_name(text, n);
+        let last_named = |text: &Text| names.iter().rposition(|n| named(text, n));
         let mut e = env.to_vec();
         e.push(Val::var(l));
         while e.len() < slots {
@@ -835,7 +835,7 @@ impl Elab {
         for q in teqs.iter().filter(|q| last_named(&q.text) == Some(k)) {
             let (lhs, rhs) = (quote(&self.g, l + 1, &self.inst_tm(&q.lhs, &e)), quote(&self.g, l + 1, &self.inst_tm(&q.rhs, &e)));
             let params = names.iter().enumerate().filter(|(_, n)| named(&q.text, n)).map(|(j, n)| (n.to_string(), quote(&self.g, l + 1, &e[j]))).collect();
-            let shown = format!("{} == {}", shown(&lhs), shown(&rhs));
+            let shown = text!("{} == {}", shown(&lhs), shown(&rhs));
             out.push(AliasTeq { lhs, rhs, text: q.text.clone(), ty: None, params, shown });
         }
         // Its parameters' types' equations (`ps~List (Same t Int)`), at the
@@ -854,7 +854,7 @@ impl Elab {
             let (lhs, rhs) = (at(&t.q.lhs), at(&t.q.rhs));
             let ti = &self.g.tys[t.tid.0 as usize];
             let params = ti.params.iter().zip(&args).filter(|((n, _), _)| named(&t.q.text, n)).map(|((n, _), a)| (n.to_string(), quote(&self.g, l + 1, a))).collect();
-            let shown = format!("{} == {}", shown(&lhs), shown(&rhs));
+            let shown = text!("{} == {}", shown(&lhs), shown(&rhs));
             out.push(AliasTeq { lhs, rhs, text: t.q.text.clone(), ty: Some(self.named_ty(t.tid)), params, shown });
         }
         out
@@ -885,6 +885,7 @@ impl Elab {
             let (header, spans) = self.inst_type_spans.get(&dname).cloned().unwrap_or((span, Vec::new()));
             let inst = owner.map(|d| self.named_def(d)).unwrap_or_default();
             let teqs = self.con_teqs.get(&c).cloned().unwrap_or_default();
+            let home = self.g.tys[tid.0 as usize].module.clone();
             for (q, info) in teqs.iter().zip(&infos) {
                 let (lhs, rhs) = (self.inst_tm(&q.lhs, &env), self.inst_tm(&q.rhs, &env));
                 let mut types = Vec::new();
@@ -894,13 +895,14 @@ impl Elab {
                         types.push((name.clone(), env[np + field].clone()));
                     }
                     if let Some(w) = written {
-                        through.push((w.clone(), side.clone()));
+                        let params: Vec<&str> = info.sides.iter().map(|s| s.0.as_str()).collect();
+                        through.push((self.mark_written(&home, w, true, &params), side.clone()));
                     }
                 }
-                let on = info.on.clone();
+                let on = field_named(&info.on);
                 let (at, label) = match spans.iter().find(|(n, _)| *n == info.on) {
-                    Some((_, s)) => (*s, format!("`{on}` is given here")),
-                    None => (header, format!("`{on}` is the class's default here")),
+                    Some((_, s)) => (*s, text!("`{on}` is given here")),
+                    None => (header, text!("`{on}` is the class's default here")),
                 };
                 self.wanted.push(Wanted {
                     lvl: cx.lvl(),
@@ -945,7 +947,7 @@ impl Elab {
 
     /// The type constructor `c` builds where its equations `teqs`, at its
     /// type's parameters and fields `all`, fix a parameter.
-    pub fn built_type(&self, cx: &Cx, c: ConId, teqs: &[TyEq], all: &[Val]) -> String {
+    pub fn built_type(&self, cx: &Cx, c: ConId, teqs: &[TyEq], all: &[Val]) -> Text {
         let tid = self.g.cons[c.0 as usize].ty;
         let np = self.g.tys[tid.0 as usize].params.len();
         let mut args: Vec<Val> = all[..np].to_vec();
@@ -972,7 +974,7 @@ impl Elab {
             .params
             .iter()
             .zip(args)
-            .filter(|((n, _), _)| super::rename_words(&q.text, &[(n.to_string(), "\u{0}".into())]).contains('\u{0}'))
+            .filter(|((n, _), _)| crate::core::mentions_name(&q.text, n))
             .map(|((n, _), a)| (n.to_string(), a.clone()))
             .collect();
         self.wanted.push(Wanted {
@@ -1115,7 +1117,7 @@ impl Elab {
         [a, b].iter().any(|v| has_meta(&crate::core::zonk_metas(&self.g, lvl, &quote(&self.g, lvl, &force(&self.g, (*v).clone())))))
     }
 
-    fn show_at(&self, w: &Wanted, v: &Val) -> String {
+    fn show_at(&self, w: &Wanted, v: &Val) -> Text {
         let t = crate::core::zonk_metas(&self.g, w.lvl, &quote(&self.g, w.lvl, v));
         crate::core::show_marked(&self.g, &w.names.scope(), &t)
     }
@@ -1128,55 +1130,59 @@ impl Elab {
             WantedKind::Call { callee, params } => {
                 let mut parts = Vec::new();
                 for (n, v) in params {
-                    let mut part = format!("`{n}` is `{}`", self.show_at(w, v));
+                    let mut part = text!("`{}` is `{}`", local_named(n), self.show_at(w, v));
                     // A class's type at it, as the use computes it.
                     for side in [&w.lhs, &w.rhs] {
                         if let Some(name) = self.class_type_name(side) {
                             let at = crate::core::class_type_at(&self.g, side).unwrap_or_else(|| side.clone());
-                            part.push_str(&format!(", whose `{name}` is `{}`", self.show_at(w, &at)));
+                            part += text!(", whose `{name}` is `{}`", self.show_at(w, &at));
                         }
                     }
                     parts.push(part);
                 }
                 let here = if parts.is_empty() {
-                    format!("`{}` and `{}` differ", self.show_at(w, &w.lhs), self.show_at(w, &w.rhs))
+                    text!("`{}` and `{}` differ", self.show_at(w, &w.lhs), self.show_at(w, &w.rhs))
                 } else {
-                    parts.join(" and ")
+                    parts.joined(" and ")
                 };
-                Diagnostic::error("E0294", format!("`{callee}` needs `{}`, but here {here}", w.text), w.span)
+                Diagnostic::error("E0294", text!("`{callee}` needs `{}`, but here {here}", w.text), w.span)
             }
             WantedKind::Instance { inst, types, through, label } => {
-                let mut parts: Vec<String> = Vec::new();
+                let mut parts: Vec<Text> = Vec::new();
+                // `C.Item` of `C.Item Part`.
+                let class_type = |written: &Text, n: &str| {
+                    let head = written.strip_suffix(&*text!(" {}", local_named(n)))?;
+                    (!head.contains(' ')).then(|| written.part(..head.len()))
+                };
                 for (n, v) in types {
-                    let mut part = format!("`{n}` is `{}`", self.show_at(w, v));
+                    let mut part = text!("`{}` is `{}`", local_named(n), self.show_at(w, v));
                     for (written, at) in through {
                         // `C.Item Part`: its type here, after `Part`'s.
-                        let rest = written.strip_suffix(&format!(" {n}")).filter(|r| !r.contains(' '));
-                        if let Some(r) = rest {
-                            part.push_str(&format!(", whose `{r}` is `{}`", self.show_at(w, at)));
+                        if let Some(r) = class_type(written, n) {
+                            part += text!(", whose `{r}` is `{}`", self.show_at(w, at));
                         }
                     }
                     parts.push(part);
                 }
                 for (written, at) in through {
-                    if !types.iter().any(|(n, _)| written.strip_suffix(&format!(" {n}")).is_some_and(|r| !r.contains(' '))) {
-                        parts.push(format!("`{written}` is `{}`", self.show_at(w, at)));
+                    if !types.iter().any(|(n, _)| class_type(written, n).is_some()) {
+                        parts.push(text!("`{written}` is `{}`", self.show_at(w, at)));
                     }
                 }
-                Diagnostic::error("E0294", format!("`{inst}` needs `{}`, but here {}", w.text, parts.join(" and ")), w.span)
+                Diagnostic::error("E0294", text!("`{inst}` needs `{}`, but here {}", w.text, parts.joined(" and ")), w.span)
                     .with_label(label.clone())
             }
             WantedKind::Passed { value, taken_by, param, assumed } => {
                 let caller = match taken_by {
-                    Some(f) => format!("`{f}` may call it"),
-                    None => "it may be called".to_string(),
+                    Some(f) => text!("`{f}` may call it"),
+                    None => text!("it may be called"),
                 };
                 let such = if assumed.is_empty() {
-                    String::new()
+                    Text::new()
                 } else {
-                    format!(" such that {}", assumed.iter().map(|a| format!("`{a}`")).collect::<Vec<_>>().join(" and "))
+                    text!(" such that {}", assumed.iter().map(|a| text!("`{a}`")).collect::<Vec<_>>().joined(" and "))
                 };
-                Diagnostic::error("E0294", format!("`{value}` needs `{}`, but {caller} with any `{param}`{such}", w.text), w.span)
+                Diagnostic::error("E0294", text!("{value} needs `{}`, but {caller} with any `{param}`{such}", w.text), w.span)
             }
             WantedKind::Build { con, tid, args, fixes, taken_by } => {
                 let expected = self.show_at(w, &Val::TyCon(*tid, args.clone().into()));
@@ -1186,10 +1192,10 @@ impl Elab {
                 }
                 let built = self.show_at(w, &Val::TyCon(*tid, built.into()));
                 let wants = match taken_by {
-                    Some(f) => format!("`{f}` takes {} `{expected}`", article(&expected)),
-                    None => format!("{} `{expected}` is expected here", article(&expected)),
+                    Some(f) => text!("`{f}` takes {} `{expected}`", article(&expected)),
+                    None => text!("{} `{expected}` is expected here", article(&expected)),
                 };
-                Diagnostic::error("E0294", format!("`{con}` builds {} `{built}`, but {wants}", article(&built)), w.span)
+                Diagnostic::error("E0294", text!("`{con}` builds {} `{built}`, but {wants}", article(&built)), w.span)
             }
         };
         if only_refinements {
@@ -1204,11 +1210,11 @@ impl Elab {
             };
             if let Some(((alias, _), narrow, wide)) = pair {
                 let (narrow, wide) = (self.show_at(w, narrow), self.show_at(w, wide));
-                let preds: Vec<String> = self.alias_preds.get(&alias).map(|ps| ps.iter().map(|p| p.text.clone()).collect()).unwrap_or_default();
-                d = d.with_help(format!(
+                let preds: Vec<Text> = self.alias_preds.get(&alias).map(|ps| ps.iter().map(|p| p.text.clone()).collect()).unwrap_or_default();
+                d = d.with_help(text!(
                     "`{narrow}` and `{wide}` are different types: {} `{wide}` needn't satisfy `{}`",
                     article(&wide),
-                    preds.join(" and ")
+                    preds.joined(" and ")
                 ));
             }
         }
@@ -1217,26 +1223,15 @@ impl Elab {
     }
 
     /// `C.Name` if `v` is a class's type `C.Name t`, as written.
-    fn class_type_name(&self, v: &Val) -> Option<String> {
+    fn class_type_name(&self, v: &Val) -> Option<Text> {
         match force_meta(&self.g, v.clone()) {
-            Val::Neutral(Head::Def(d), sp) if self.g.assoc_def(d).is_some_and(|(_, _, n)| sp.len() == n + 1) => Some(self.g.defs[d.0 as usize].name.to_string()),
+            Val::Neutral(Head::Def(d), sp) if self.g.assoc_def(d).is_some_and(|(_, _, n)| sp.len() == n + 1) => Some(self.named_def(d)),
             _ => None,
         }
     }
 }
 
-/// `a` or `an`, for a word shown after it: decided when the diagnostic
-/// is filed if `word` names a declaration, whose name may be shown
-/// qualified.
-pub fn article(word: &str) -> &'static str {
-    if word.contains('\u{1}') {
-        return crate::core::ARTICLE;
-    }
-    match crate::core::plain(word).trim_start_matches('(').chars().next() {
-        Some(c) if "AEIOUaeiou".contains(c) => "an",
-        _ => "a",
-    }
-}
+pub use crate::core::article;
 
 /// Does `t`, over `lvl` locals, mention local `level`?
 /// An unknown's arguments (the locals it may depend on) don't count.
@@ -1269,7 +1264,7 @@ fn has_meta(t: &Tm) -> bool {
 /// application doesn't give)? By name, as its message shows them: its terms
 /// may apply a dictionary to every binder, those it doesn't depend on too.
 fn about_missing(q: &TyEq, later: &[Name]) -> bool {
-    later.iter().any(|n| super::rename_words(&q.text, &[(n.to_string(), "\u{0}".into())]).contains('\u{0}'))
+    later.iter().any(|n| crate::core::mentions_name(&q.text, n))
 }
 
 /// Does `t` mention the unknown `m`?

@@ -57,7 +57,7 @@ impl super::reach::Holds for CanHold<'_> {
 /// parameter of the function, its value and its content type.
 pub(super) struct HeldCown {
     name: String,
-    text: String,
+    text: Text,
     span: Span,
     param: bool,
     val: Val,
@@ -242,7 +242,7 @@ impl Elab {
             .binds
             .iter()
             .zip(cowns.iter().zip(tys))
-            .map(|((n, e), (c, t))| HeldCown { name: n.name.clone(), text: self.expr_text(e), span: e.span, param: param(e), val: self.eval(cx, c), ty: t.clone() })
+            .map(|((n, e), (c, t))| HeldCown { name: n.name.clone(), text: self.expr_marked(cx, e), span: e.span, param: param(e), val: self.eval(cx, c), ty: t.clone() })
             .collect();
         let end = w.binds.last().map_or(w.span.end, |(_, e)| e.span.end);
         let span = Span { start: w.span.start, end };
@@ -278,7 +278,7 @@ impl Elab {
             self.cur_fn = owner;
             let func = owner.map(|d| self.named_def(d));
             let lvl = cx.lvl();
-            let shown = |t: &String| if t.contains(' ') { format!("({t})") } else { t.clone() };
+            let shown = |t: &Text| if t.contains(' ') { text!("({t})") } else { t.clone() };
             for j in 1..held.len() {
                 for i in 0..j {
                     let (a, b) = (&held[i], &held[j]);
@@ -296,11 +296,11 @@ impl Elab {
                     let kind = ObKind::DistinctCowns {
                         first: a.text.clone(),
                         second: b.text.clone(),
-                        held: same.then(|| a.name.clone()),
+                        held: same.then(|| local_named(&a.name)),
                         caller: func.clone().filter(|_| a.param && b.param),
                         unlike: unlike.then(|| (cown(&qa), cown(&qb))),
                     };
-                    let text = format!("{} != {}", shown(&a.text), shown(&b.text));
+                    let text = text!("{} != {}", shown(&a.text), shown(&b.text));
                     self.oblige(&cx, if same { b.span } else { span }, kind, text, goal, None);
                 }
             }

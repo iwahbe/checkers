@@ -396,11 +396,11 @@ impl Elab {
             }
         }
         let mut out = Unused { warnings: Vec::new(), dead: Vec::new() };
-        let name_of = |t: Target| -> String {
+        let name_of = |t: Target| -> Text {
             match t {
                 Target::Def(d) => self.named_def(d),
                 Target::Ty(t) => self.named_ty(t),
-                _ => String::new(),
+                _ => Text::new(),
             }
         };
         for m in own {
@@ -413,24 +413,24 @@ impl Elab {
                 if !live.contains(&t) {
                     out.dead.push((m.clone(), e.span));
                     // The unused declarations that use this one.
-                    let mut users: Vec<String> =
+                    let mut users: Vec<Text> =
                         users_of.get(&t).map(|v| v.as_slice()).unwrap_or(&[]).iter().filter(|u| **u != t).map(|u| name_of(*u)).filter(|n| !n.is_empty()).collect();
                     users.sort_by_key(|u| crate::core::plain(u));
                     users.dedup();
-                    let shown = Some(name_of(t)).filter(|n| !n.is_empty()).unwrap_or_else(|| name.to_string());
-                    let mut d = Diagnostic::warning("W020", format!("{} `{shown}` is never used", e.what), *at)
-                        .with_label(if program { format!("neither `{main}` nor an export reaches it") } else { "nothing exported reaches it".to_string() });
+                    let shown = Some(name_of(t)).filter(|n| !n.is_empty()).unwrap_or_else(|| verbatim(name));
+                    let mut d = Diagnostic::warning("W020", text!("{} `{shown}` is never used", wording(e.what)), *at)
+                        .with_label(if program { text!("neither `{main}` nor an export reaches it") } else { text!("nothing exported reaches it") });
                     if !users.is_empty() {
-                        let list = users.iter().map(|u| format!("`{u}`")).collect::<Vec<_>>().join(", ");
-                        let them = if users.len() == 1 { "it is unused too" } else { "they are unused too" };
-                        d = d.with_note(format!("only {list} use{} it, and {them}", if users.len() == 1 { "s" } else { "" }));
+                        let list = users.iter().map(|u| text!("`{u}`")).collect::<Vec<_>>().joined(", ");
+                        let them = if users.len() == 1 { text!("it is unused too") } else { text!("they are unused too") };
+                        d = d.with_note(text!("only {list} use{} it, and {them}", if users.len() == 1 { text!("s") } else { text!("") }));
                     }
                     // Every module of its package that could use an
                     // `internal` one is loaded (§9.7).
                     d = d.with_help(if e.internal {
-                        "remove it, or export it if other packages should use it"
+                        text!("remove it, or export it if other packages should use it")
                     } else {
-                        "remove it, or export it if other modules should use it"
+                        text!("remove it, or export it if other modules should use it")
                     });
                     out.warnings.push((m.clone(), d));
                     continue;
@@ -450,13 +450,13 @@ impl Elab {
                     let at = self.decl_at.get(&Target::Con(*c)).map_or(*at, |x| x.1);
                     let cname = self.named_con(*c);
                     let d = if info.is_record {
-                        Diagnostic::warning("W023", format!("record `{cname}` is never built"), at)
-                            .with_label("nothing used makes one")
-                            .with_help("remove it, or build one where it is needed")
+                        Diagnostic::warning("W023", text!("record `{cname}` is never built"), at)
+                            .with_label(text!("nothing used makes one"))
+                            .with_help(text!("remove it, or build one where it is needed"))
                     } else {
-                        Diagnostic::warning("W023", format!("constructor `{cname}` is never built"), at)
-                            .with_label("nothing used makes this value")
-                            .with_help("remove it, with any `match` arm for it")
+                        Diagnostic::warning("W023", text!("constructor `{cname}` is never built"), at)
+                            .with_label(text!("nothing used makes this value"))
+                            .with_help(text!("remove it, with any `match` arm for it"))
                     };
                     out.warnings.push((m.clone(), d));
                 }
@@ -477,9 +477,9 @@ impl Elab {
                     if !read.contains(&(c, Rc::from(fname.as_str()))) {
                         out.warnings.push((
                             m.clone(),
-                            Diagnostic::warning("W024", format!("field `{fname}` of `{}` is never read", self.named_ty(tid)), sp)
-                                .with_label("nothing used reads it")
-                                .with_help("remove it"),
+                            Diagnostic::warning("W024", text!("field `{}` of `{}` is never read", field_named(&fname), self.named_ty(tid)), sp)
+                                .with_label(text!("nothing used reads it"))
+                                .with_help(text!("remove it")),
                         ));
                     }
                 }

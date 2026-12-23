@@ -1,7 +1,7 @@
 //! Usage checking (QTT, §2 and §4): `own` values are used exactly once on
 //! every path; `ghost` values never at runtime.
 
-use crate::core::{CaseTm, ConId, DefId, Mult, Prim, Tm};
+use crate::core::{field_named, local_named, module_named, Text, CaseTm, ConId, DefId, Mult, Prim, Tm};
 use crate::diag::Diagnostic;
 use crate::source::Span;
 use crate::elab::Elab;
@@ -48,7 +48,7 @@ struct Binder {
     /// checked against, not from anything written.
     lambda: bool,
     /// A lambda parameter's resource type, when known (`File`).
-    resource: Option<String>,
+    resource: Option<Text>,
     /// A constructor's field, bound by a `match`: its constructor and index.
     field: Option<(ConId, usize)>,
     /// A field bound by a `match` on a variable: that variable, or the one
@@ -65,7 +65,7 @@ struct U<'a> {
     /// Binder level → a function it was passed to whose parameter isn't `own` (#545).
     /// The function each `own` binder is passed to as a parameter that isn't
     /// `own`, with its module and the call's span.
-    copied_by: std::collections::HashMap<usize, (String, String, Option<Span>)>,
+    copied_by: std::collections::HashMap<usize, (Text, String, Option<Span>)>,
     /// Whether a definition's result may hold one of its arguments: asked
     /// at each call `carried` looks through.
     result_holds: std::cell::RefCell<std::collections::HashMap<DefId, bool>>,
@@ -141,91 +141,91 @@ impl U<'_> {
                 .unwrap_or(meta.span),
         };
         let fname = self.e.named_def(self.did);
-        let name = b.name.clone();
+        let (name, key) = (local_named(&b.name), b.name.clone());
         if let (Some((_, ty)), Mult::One) = (&resource, b.mult) {
             // A function used exactly once (`own (Unit -> Unit)`, §8.4): a
             // closure that holds a resource.
             let func = crate::core::plain(ty).starts_with("own (");
             // An action holding a resource (`own (Io a)`): to run exactly once.
             let action = crate::core::plain(ty).starts_with("own (Io ");
-            let generic = self.e.own_generic.contains(&(self.did, name.clone()));
+            let generic = self.e.own_generic.contains(&(self.did, key.clone()));
             let (held, what, verb, verbs) = if action {
-                (format!("`{name}` is `{ty}`"), format!("`{name}` is `{ty}`, an action that holds a resource, to run exactly once"), "run", "runs")
+                (text!("`{name}` is `{ty}`"), text!("`{name}` is `{ty}`, an action that holds a resource, to run exactly once"), text!("run"), text!("runs"))
             } else if func {
-                (format!("`{name}` is `{ty}`"), format!("`{name}` is `{ty}`, a function to call exactly once"), "call", "calls")
+                (text!("`{name}` is `{ty}`"), text!("`{name}` is `{ty}`, a function to call exactly once"), text!("call"), text!("calls"))
             } else if generic {
                 (
-                    format!("`{name}` (`{ty}`) may hold a resource"),
-                    format!("`{name}` (`{ty}`) may hold a resource, since an `own` parameter's type may be one, so it must be used exactly once"),
-                    "use",
-                    "uses",
+                    text!("`{name}` (`{ty}`) may hold a resource"),
+                    text!("`{name}` (`{ty}`) may hold a resource, since an `own` parameter's type may be one, so it must be used exactly once"),
+                    text!("use"),
+                    text!("uses"),
                 )
             } else {
-                (format!("`{name}` holds a resource (`{ty}`)"), format!("`{name}` holds a resource (`{ty}`), so it must be used exactly once"), "use", "uses")
+                (text!("`{name}` holds a resource (`{ty}`)"), text!("`{name}` holds a resource (`{ty}`), so it must be used exactly once"), text!("use"), text!("uses"))
             };
             let d = match (mixed, c) {
                 (true, _) => {
                     let unused = std::mem::take(&mut self.unused_in);
                     unused
                         .into_iter()
-                        .fold(Diagnostic::error("E0402", format!("{held}, but `{fname}` {verbs} it on some paths and not on others"), span), |d, at| {
-                            d.with_secondary(at, format!("`{fname}` doesn't {verb} `{name}` here"))
+                        .fold(Diagnostic::error("E0402", text!("{held}, but `{fname}` {verbs} it on some paths and not on others"), span), |d, at| {
+                            d.with_secondary(at, text!("`{fname}` doesn't {verb} `{name}` here"))
                         })
                         .with_help(if func {
-                        if action { "run it exactly once on every path" } else { "call it exactly once on every path" }
+                        if action { text!("run it exactly once on every path") } else { text!("call it exactly once on every path") }
                     } else {
-                        "a resource must be used exactly once on every path, e.g. closed in every branch"
+                        text!("a resource must be used exactly once on every path, e.g. closed in every branch")
                     })
                 }
-                (false, Count::Zero) => Diagnostic::error("E0401", format!("{what}, but `{fname}` never {verbs} it"), span).with_help(
+                (false, Count::Zero) => Diagnostic::error("E0401", text!("{what}, but `{fname}` never {verbs} it"), span).with_help(
                     if action {
-                        "run it in a `do` block, or pass it on"
+                        text!("run it in a `do` block, or pass it on")
                     } else if func {
-                        "call it, or pass it on"
+                        text!("call it, or pass it on")
                     } else if crate::core::plain(ty).contains("own (") {
-                        "call the function it holds, or pass it on"
+                        text!("call the function it holds, or pass it on")
                     } else if crate::core::plain(ty).starts_with("Future ") {
-                        "join it: a future of a resource is one too, joined exactly once"
+                        text!("join it: a future of a resource is one too, joined exactly once")
                     } else {
-                        "close it, or pass it on"
+                        text!("close it, or pass it on")
                     },
                 ),
                 _ => {
-                    let d = Diagnostic::error("E0401", format!("{what}, but `{fname}` may {verb} it more than once"), span);
+                    let d = Diagnostic::error("E0401", text!("{what}, but `{fname}` may {verb} it more than once"), span);
                     match self.copied_by.get(&lvl) {
                         // A cown can't hold a resource (#643 k).
                         Some((_, module, _)) if self.cown_target(lvl).is_some() => {
                             let what = self.cown_target(lvl).unwrap_or_default();
-                            let short = module.trim_start_matches("std.");
+                            let short = module_named(module.trim_start_matches("std."));
                             // At the call that puts it there.
                             let span = self.copied_at(lvl).unwrap_or(span);
                             Diagnostic::error(
                                 "E0405",
-                                format!("`{name}` holds a resource (`{ty}`), which can't be put in {what}"),
+                                text!("`{name}` holds a resource (`{ty}`), which can't be put in {what}"),
                                 span,
                             )
-                            .with_note(format!(
+                            .with_note(text!(
                                 "`{name}` is passed to `{short}.new`; a cown's handle can be shared, so nothing would make sure what it holds is closed"
                             ))
-                            .with_help(format!(
+                            .with_help(text!(
                                 "keep the resource with one owner, passing it on through calls, `{}` and `{}`; a cown may hold the rest of the state",
                                 self.e.std_named("std.future", "fork"),
                                 self.e.std_named("std.future", "join")
                             ))
                         }
                         Some((callee, ..)) => d
-                            .with_note(format!("`{name}` is passed to `{callee}`, whose parameter is not `own`, so `{callee}` may copy or drop it"))
-                            .with_help(format!("mark that parameter of `{callee}` with `own` (as in `{}`) so it can take a resource", self.e.prelude_example("x~own a", true))),
-                        None if action => d.with_help(format!("an action of type `own ({} …)` is used up when it runs", self.e.std_named("std.io", "Io"))),
-                        None if func => d.with_help("a function of type `own (…)` is used up by its call"),
-                        None if generic => d.with_help("a value built from an `own` value is used up by its use, as the `own` value is"),
+                            .with_note(text!("`{name}` is passed to `{callee}`, whose parameter is not `own`, so `{callee}` may copy or drop it"))
+                            .with_help(text!("mark that parameter of `{callee}` with `own` (as in `{}`) so it can take a resource", self.e.prelude_example("x~own a", true))),
+                        None if action => d.with_help(text!("an action of type `own ({} …)` is used up when it runs", self.e.std_named("std.io", "Io"))),
+                        None if func => d.with_help(text!("a function of type `own (…)` is used up by its call")),
+                        None if generic => d.with_help(text!("a value built from an `own` value is used up by its use, as the `own` value is")),
                         None if crate::core::plain(ty).contains("own (") => {
-                            d.with_help("a value holding a function of type `own (…)` is used up by its use, as the function is by its call")
+                            d.with_help(text!("a value holding a function of type `own (…)` is used up by its use, as the function is by its call"))
                         }
                         None if crate::core::plain(ty).starts_with("Future ") => {
-                            d.with_help("join it once: a future of a resource is one too, joined exactly once")
+                            d.with_help(text!("join it once: a future of a resource is one too, joined exactly once"))
                         }
-                        None => d.with_help(format!("a resource can't be copied: each operation on it gives back the one to use next, `{}`", self.e.prelude_example("(x, f) <- op f", false))),
+                        None => d.with_help(text!("a resource can't be copied: each operation on it gives back the one to use next, `{}`", self.e.prelude_example("(x, f) <- op f", false))),
                     }
                 }
             };
@@ -233,33 +233,34 @@ impl U<'_> {
             self.reported = true;
             return;
         }
-        let guard = self.e.guard_vars.get(&(self.did, name.clone())).copied();
+        let guard = self.e.guard_vars.get(&(self.did, key.clone())).copied();
         let d = match (b.mult, mixed, c) {
             (Mult::Zero, _, _) if guard.is_some() => Diagnostic::error(
                 "E0408",
-                format!("this guard uses `{name}`, a resource, which the arm's body needs"),
+                text!("this guard uses `{name}`, a resource, which the arm's body needs"),
                 guard.unwrap_or(span),
             )
-            .with_label("the guard runs before the body, so it can't use the resource")
-            .with_help(format!("test `{name}` inside the arm's body instead, with `if` or another `match`")),
+            .with_label(text!("the guard runs before the body, so it can't use the resource"))
+            .with_help(text!("test `{name}` inside the arm's body instead, with `if` or another `match`")),
             (Mult::Zero, _, _) if b.field.is_some() => {
                 let Some((con, i)) = b.field else { return };
                 let ci = &self.e.g.cons[con.0 as usize];
-                let (field, cname) = (&ci.fields[i].0, self.e.named_con(con));
+                let field = &ci.fields[i].0;
+                let (is_field, field, cname) = (key == **field, field_named(field), self.e.named_con(con));
                 // Where it is used at run time, if the elaborator saw it.
-                let used = self.e.ghost_uses.get(&(self.did, name.clone())).and_then(|v| v.first().copied());
-                let (message, label) = if name.starts_with('$') {
+                let used = self.e.ghost_uses.get(&(self.did, key.clone())).and_then(|v| v.first().copied());
+                let (message, label) = if key.starts_with('$') {
                     // Tested by a pattern.
                     (
-                        format!("`{field}` is a `ghost` field of `{cname}`: it may only appear in types and constraints, but `{fname}` matches on it at runtime"),
-                        "matched at runtime here",
+                        text!("`{field}` is a `ghost` field of `{cname}`: it may only appear in types and constraints, but `{fname}` matches on it at runtime"),
+                        text!("matched at runtime here"),
                     )
                 } else {
-                    let what = if name == **field { format!("`{name}` is a") } else { format!("`{name}` is the") };
-                    let which = if name == **field { String::new() } else { format!(" `{field}`") };
+                    let what = if is_field { text!("`{name}` is a") } else { text!("`{name}` is the") };
+                    let which = if is_field { Text::new() } else { text!(" `{field}`") };
                     (
-                        format!("{what} `ghost` field{which} of `{cname}`: it may only appear in types and constraints, but `{fname}` uses it at runtime"),
-                        "used at runtime here",
+                        text!("{what} `ghost` field{which} of `{cname}`: it may only appear in types and constraints, but `{fname}` uses it at runtime"),
+                        text!("used at runtime here"),
                     )
                 };
                 let d = Diagnostic::error("E0403", message, used.unwrap_or(span));
@@ -267,68 +268,68 @@ impl U<'_> {
                     Some(_) => d.with_label(label),
                     None => d,
                 }
-                    .with_help("remove `ghost` from the field if the value is needed at runtime")
+                    .with_help(text!("remove `ghost` from the field if the value is needed at runtime"))
             }
             (Mult::Zero, _, _) => {
                 // Where it is used at run time, if the elaborator saw it.
-                let used = self.e.ghost_uses.get(&(self.did, name.clone())).and_then(|v| v.first().copied());
+                let used = self.e.ghost_uses.get(&(self.did, key.clone())).and_then(|v| v.first().copied());
                 let d = Diagnostic::error(
                     "E0403",
-                    format!("`{name}` is `ghost`: it may only appear in types and constraints, but `{fname}` uses it at runtime"),
+                    text!("`{name}` is `ghost`: it may only appear in types and constraints, but `{fname}` uses it at runtime"),
                     used.unwrap_or(span),
                 );
                 match used {
-                    Some(_) => d.with_label("used at runtime here"),
+                    Some(_) => d.with_label(text!("used at runtime here")),
                     None => d,
                 }
-                .with_help("remove `ghost` if the value is needed at runtime")
+                .with_help(text!("remove `ghost` if the value is needed at runtime"))
             }
             (_, true, _) => std::mem::take(&mut self.unused_in)
                 .into_iter()
                 .fold(
-                    Diagnostic::error("E0402", format!("`{name}` is `own`, but `{fname}` uses it on some paths and not on others"), span),
-                    |d, at| d.with_secondary(at, format!("`{fname}` doesn't use `{name}` here")),
+                    Diagnostic::error("E0402", text!("`{name}` is `own`, but `{fname}` uses it on some paths and not on others"), span),
+                    |d, at| d.with_secondary(at, text!("`{fname}` doesn't use `{name}` here")),
                 )
-                .with_help("an `own` value must be used exactly once on every path"),
+                .with_help(text!("an `own` value must be used exactly once on every path")),
             (_, false, c) if b.lambda && b.span.is_some() && resource.is_none() && self.cown_target(lvl).is_none() => Diagnostic::error(
                 "E0401",
-                format!(
+                text!(
                     "this closure's parameter `{name}` must be used exactly once, but the closure {}",
-                    if c == Count::Zero { "never uses it" } else { "may use it more than once" }
+                    if c == Count::Zero { text!("never uses it") } else { text!("may use it more than once") }
                 ),
                 span,
             )
             .with_notes(self.copied_by.get(&lvl).map(|(callee, ..)| {
-                format!("`{name}` is passed to `{callee}`, whose parameter is not `own`, so `{callee}` may copy or drop it")
+                text!("`{name}` is passed to `{callee}`, whose parameter is not `own`, so `{callee}` may copy or drop it")
             }))
-            .with_help(format!("the closure's type takes `{name}` as `own`, since its type may be a resource: use it exactly once")),
+            .with_help(text!("the closure's type takes `{name}` as `own`, since its type may be a resource: use it exactly once")),
             (_, false, Count::Zero) => Diagnostic::error(
                 "E0401",
-                format!("`{name}` is `own`, so it must be used exactly once, but `{fname}` never uses it"),
+                text!("`{name}` is `own`, so it must be used exactly once, but `{fname}` never uses it"),
                 span,
             )
-            .with_help("`own` promises a single use, so the argument may be a resource that must not be dropped; use it, or remove `own`"),
+            .with_help(text!("`own` promises a single use, so the argument may be a resource that must not be dropped; use it, or remove `own`")),
             _ if self.cown_target(lvl).is_some() => Diagnostic::error(
                 "E0405",
-                format!("`{name}` is `own`, so it may be a resource, which can't be put in {}", self.cown_target(lvl).unwrap_or_default()),
+                text!("`{name}` is `own`, so it may be a resource, which can't be put in {}", self.cown_target(lvl).unwrap_or_default()),
                 self.copied_at(lvl).unwrap_or(span),
             )
-            .with_help("remove `own`: a cown holds only values that aren't resources"),
+            .with_help(text!("remove `own`: a cown holds only values that aren't resources")),
             _ => match self.copied_by.get(&lvl).cloned() {
                 // At the call that passes it where it may be copied or dropped.
                 Some((callee, _, at)) => Diagnostic::error(
                     "E0401",
-                    format!("`{name}` is `own`, so it must be used exactly once, but `{fname}` passes it to `{callee}`, which may use it any number of times"),
+                    text!("`{name}` is `own`, so it must be used exactly once, but `{fname}` passes it to `{callee}`, which may use it any number of times"),
                     at.unwrap_or(span),
                 )
-                .with_note(format!("the parameter of `{callee}` is not `own`, so `{callee}` may copy or drop what it is given"))
-                .with_help(format!("mark that parameter of `{callee}` with `own` (as in `{}`)", self.e.prelude_example("x~own a", true))),
+                .with_note(text!("the parameter of `{callee}` is not `own`, so `{callee}` may copy or drop what it is given"))
+                .with_help(text!("mark that parameter of `{callee}` with `own` (as in `{}`)", self.e.prelude_example("x~own a", true))),
                 None => Diagnostic::error(
                     "E0401",
-                    format!("`{name}` is `own`, so it must be used exactly once, but `{fname}` may use it more than once"),
+                    text!("`{name}` is `own`, so it must be used exactly once, but `{fname}` may use it more than once"),
                     span,
                 )
-                .with_help("`own` promises a single use, so the argument may be a resource; remove `own` if the value must be used twice"),
+                .with_help(text!("`own` promises a single use, so the argument may be a resource; remove `own` if the value must be used twice")),
             },
         };
         self.e.err(d);
@@ -371,11 +372,11 @@ impl U<'_> {
 
     /// What a binder passed to `cown.new` or `actor.new` would be put in: a
     /// cown can't hold a resource (#643 k).
-    fn cown_target(&self, lvl: usize) -> Option<String> {
+    fn cown_target(&self, lvl: usize) -> Option<Text> {
         let plain = |c: &str| crate::core::plain(c);
         match self.copied_by.get(&lvl).map(|(c, m, _)| (plain(c), m.as_str())).as_ref().map(|(c, m)| (c.as_str(), *m)) {
-            Some(("new", "std.cown")) => Some("a cown".into()),
-            Some(("new", "std.actor")) => Some("an actor's state".into()),
+            Some(("new", "std.cown")) => Some(text!("a cown")),
+            Some(("new", "std.actor")) => Some(text!("an actor's state")),
             _ => None,
         }
     }
@@ -792,16 +793,16 @@ pub fn check_fn(e: &mut Elab, did: DefId, body: &Tm) {
         let ci = &u.e.g.cons[con.0 as usize];
         let d = Diagnostic::error(
             "E0403",
-            format!(
+            text!(
                 "`{}` is a `ghost` field of `{}`: it may only appear in types and constraints, but `{}` reads it at runtime",
-                ci.fields[i].0,
+                field_named(&ci.fields[i].0),
                 u.e.named_con(con),
                 u.e.named_def(did)
             ),
             span,
         )
-        .with_label("read at runtime here")
-        .with_help("remove `ghost` from the field if the value is needed at runtime");
+        .with_label(text!("read at runtime here"))
+        .with_help(text!("remove `ghost` from the field if the value is needed at runtime"));
         u.e.err(d);
     }
 }

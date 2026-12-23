@@ -132,8 +132,8 @@ impl Elab {
             .collect();
         let mut unreported = Vec::new();
         if !reported {
-            let bug = |what: &str, span: Span| {
-                Diagnostic::error("internal", format!("{what} has a type error that no error reports"), span).with_note("this is a bug in checkers: this code is not run")
+            let bug = |what: &Text, span: Span| {
+                Diagnostic::error("internal", text!("{what} has a type error that no error reports"), span).with_note(text!("this is a bug in checkers: this code is not run"))
             };
             for (s, _) in nodes.iter().filter(|(_, m)| m.error) {
                 let module = match s {
@@ -142,10 +142,10 @@ impl Elab {
                     _ => continue,
                 };
                 let at = self.decl_spans.get(&**module).and_then(|v| v.iter().find(|(_, x)| x == &Some(*s)).map(|(sp, _)| *sp));
-                unreported.push((module.to_string(), bug(&format!("`{}`", self.named_sym(*s)), at.unwrap_or_default())));
+                unreported.push((module.to_string(), bug(&text!("`{}`", self.named_sym(*s)), at.unwrap_or_default())));
             }
             for (c, _) in self.closed_lemmas.iter().zip(&lemmas).filter(|(_, m)| m.error) {
-                unreported.push((c.module.clone(), bug(&format!("lemma `{}`", self.named_def(c.def)), c.span)));
+                unreported.push((c.module.clone(), bug(&text!("lemma `{}`", self.named_def(c.def)), c.span)));
             }
             if unreported.is_empty() {
                 return unreported;
