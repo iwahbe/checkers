@@ -415,6 +415,10 @@ impl Elab {
     /// The truth of closed `t` at compile time, computed as `known_value`
     /// computes a number.
     fn known_bool(&self, t: &Tm, depth: usize, work: u64) -> Option<bool> {
+        // Two `ghost` values not known aren't known to be equal.
+        if reads_open(&self.g, t) {
+            return None;
+        }
         let wk = &self.g.well_known;
         let saved = self.g.fuel.replace(crate::core::DEFAULT_FUEL);
         let forced = crate::core::force(&self.g, eval(&self.g, &crate::core::Env::new(), t));
@@ -632,50 +636,105 @@ fn has_when(t: &Tm) -> bool {
 }
 
 /// `t` as a closed term, if what it computes depends on no variable: its
-/// solved unknowns filled in, and each erased argument (a type, a proof)
-/// that mentions a variable or an unknown replaced by a type, since none
-/// is there at run time (`Univ(0)`; a call's type arguments may still be
-/// unknowns while a signature is checked).
+/// solved unknowns filled in, and in each erased argument (a type, a
+/// `ghost` value) that mentions a variable or an unknown, `OPEN_TYPE` for
+/// what isn't known (a call's type arguments may still be unknowns while a
+/// signature is checked). The value it computes is so whatever that is, or
+/// it has none: a run that looks at it ends (`checkers_rt::desc::OPEN`),
+/// and a term that would read it isn't closed (`reads_open`), as a
+/// precondition does that compares a `ghost` parameter.
 fn runtime_closed(g: &Globals, t: &Tm) -> Option<Tm> {
-    fn erase(g: &Globals, t: &Tm, depth: usize) -> Tm {
-        let Tm::App(..) = t else { return t.map_sub(|x, n| erase(g, x, depth + n)) };
-        let mut args = Vec::new();
-        let mut h = t;
-        while let Tm::App(f, a, i, m, at) = h {
-            args.push((a, *i, *m, *at));
-            h = f;
-        }
-        args.reverse();
-        // A definition's parameters say which arguments are erased (quoting
-        // doesn't keep multiplicities).
-        let mut ty = match h {
-            Tm::Def(d) => g.defs.get(d.0 as usize).map(|i| i.ty.clone()),
-            _ => None,
-        };
-        let mut out = erase(g, h, depth);
+    fn erase(g: &Globals, l: usize, t: &Tm, depth: usize) -> Tm {
+        let Tm::App(..) = t else { return t.map_sub(|x, n| erase(g, l, x, depth + n)) };
+        let (h, args) = runtime_spine(g, t);
+        let mut out = erase(g, l, h, depth);
         for (a, i, m, at) in args {
-            let m = match &ty {
-                Some(Tm::Pi(_, pm, _, _, b, _)) => {
-                    let pm = *pm;
-                    ty = Some((**b).clone());
-                    pm
-                }
-                _ => {
-                    ty = None;
-                    m
-                }
-            };
-            let mut free = std::collections::BTreeSet::new();
-            crate::core::free_vars(a, depth, &mut free);
-            let a = if m == Mult::Zero && (!free.is_empty() || has_meta(a)) { Tm::Univ(0) } else { erase(g, a, depth) };
+            let a = if m == Mult::Zero && !is_closed(a, depth) { open_type(g, l, a, depth) } else { erase(g, l, a, depth) };
             out = Tm::App(Rc::new(out), Rc::new(a), i, m, at);
         }
         out
     }
-    fn has_meta(t: &Tm) -> bool {
-        matches!(t, Tm::Meta(_)) || t.any_sub(|x, _| has_meta(x))
-    }
     let l = crate::core::max_var(t).map_or(0, |m| m + 1);
-    let t = erase(g, &crate::core::zonk_metas(g, l, t), 0);
-    (crate::core::max_var(&t).is_none() && !has_meta(&t)).then_some(t)
+    let t = crate::core::zonk_metas(g, l, t);
+    if reads_open(g, &t) {
+        return None;
+    }
+    let t = erase(g, l, &t, 0);
+    is_closed(&t, 0).then_some(t)
+}
+
+/// An application's head and arguments, each with the multiplicity its
+/// definition's parameter says (quoting doesn't keep them).
+#[allow(clippy::type_complexity)]
+fn runtime_spine<'a>(g: &Globals, t: &'a Tm) -> (&'a Tm, Vec<(&'a Rc<Tm>, crate::core::Icit, Mult, crate::core::Pos)>) {
+    let mut args = Vec::new();
+    let mut h = t;
+    while let Tm::App(f, a, i, m, at) = h {
+        args.push((a, *i, *m, *at));
+        h = f;
+    }
+    args.reverse();
+    let mut ty = match h {
+        Tm::Def(d) => g.defs.get(d.0 as usize).map(|i| &i.ty),
+        _ => None,
+    };
+    for (_, _, m, _) in &mut args {
+        let Some(Tm::Pi(_, pm, _, _, b, _)) = ty else { break };
+        *m = *pm;
+        ty = Some(b);
+    }
+    (h, args)
+}
+
+/// Whether `t` mentions no variable from `depth` on, and no unknown.
+fn is_closed(t: &Tm, depth: usize) -> bool {
+    fn has_unknown(t: &Tm) -> bool {
+        matches!(t, Tm::Meta(_)) || t.any_sub(|x, _| has_unknown(x))
+    }
+    let mut free = std::collections::BTreeSet::new();
+    crate::core::free_vars(t, depth, &mut free);
+    free.is_empty() && !has_unknown(t)
+}
+
+/// An erased argument that isn't closed, under `depth` binders over `l`
+/// locals: a type with `OPEN_TYPE` for each part not known, so that code
+/// given its descriptor (§9.11) can still look at the rest; anything else,
+/// that whole.
+fn open_type(g: &Globals, l: usize, a: &Tm, depth: usize) -> Tm {
+    if is_closed(a, depth) {
+        return a.clone();
+    }
+    let open = Tm::Univ(crate::core::OPEN_TYPE);
+    // A type a function gives, or a class's type, is the type it is.
+    let n = l + depth;
+    let Tm::TyConApp(id, args) = crate::core::quote(g, n, &crate::core::force(g, eval(g, &g.id_env(n), a))) else { return open };
+    let params = &g.tys[id.0 as usize].params;
+    let mut out = Vec::with_capacity(args.len());
+    for (k, x) in args.iter().enumerate() {
+        if params.get(k).is_some_and(|(_, t)| crate::core::is_type_former(t)) {
+            out.push(open_type(g, l, x, depth));
+        } else if is_closed(x, depth) {
+            out.push(x.clone());
+        } else {
+            return open;
+        }
+    }
+    Tm::TyConApp(id, out)
+}
+
+/// Whether running `t` would read `OPEN_TYPE`, there in place of something
+/// not known: it is where a value is, not in an erased argument or the type
+/// a value is of.
+fn reads_open(g: &Globals, t: &Tm) -> bool {
+    match t {
+        Tm::Univ(crate::core::OPEN_TYPE) => true,
+        Tm::App(..) => {
+            let (h, args) = runtime_spine(g, t);
+            reads_open(g, h) || args.iter().any(|(a, _, m, _)| *m != Mult::Zero && reads_open(g, a))
+        }
+        Tm::ConApp(c, args) => args.iter().skip(g.arity_ty(g.cons[c.0 as usize].ty)).any(|a| reads_open(g, a)),
+        Tm::PrimApp(Prim::Eq | Prim::Ne, args, _) => args.iter().take(2).any(|a| reads_open(g, a)),
+        Tm::Let(_, _, _, d, b) => reads_open(g, d) || reads_open(g, b),
+        _ => t.any_sub(|x, _| reads_open(g, x)),
+    }
 }

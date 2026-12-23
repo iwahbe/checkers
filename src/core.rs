@@ -1444,6 +1444,10 @@ pub fn desc_of(g: &Globals, v: &Val) -> Desc {
     desc_at(g, v)
 }
 
+/// A type the compiler doesn't know where it runs code (`desc::OPEN`), in
+/// place of a type parameter or an unknown: a universe no program has.
+pub const OPEN_TYPE: u32 = u32::MAX;
+
 /// However deep the type: its descriptor is as deep.
 fn desc_at(g: &Globals, v: &Val) -> Desc {
     let layout = match layout_of(g, v) {
@@ -1457,6 +1461,7 @@ fn desc_at(g: &Globals, v: &Val) -> Desc {
         Val::TyCon(id, args) if Some(id) == g.well_known.pair && args.len() == 2 => {
             Desc::Known(checkers_rt::desc::tag(Some(checkers_rt::desc::TUPLE), 0), args.iter().map(|t| desc_at(g, t)).collect())
         }
+        Val::Univ(OPEN_TYPE) => Desc::Known(checkers_rt::desc::tag(Some(checkers_rt::desc::OPEN), 0), Vec::new()),
         // `Unit`, shown as `()` (§9.5): the tuple of no parts.
         Val::TyCon(id, _) if Some(id) == g.well_known.unit => Desc::Known(checkers_rt::desc::tag(Some(checkers_rt::desc::TUPLE), 0), Vec::new()),
         Val::TyCon(id, args) => {
