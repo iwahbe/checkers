@@ -1664,17 +1664,19 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
         *k += os.len();
         Some(at)
     }).collect();
-    let (firsts, texts): (Vec<Option<String>>, Vec<Option<String>>) = obs
-        .iter()
-        .flatten()
-        .map(|o| {
-            let q = smt::Builder::new(e, user).sharing(&defs).query(o).ok();
+    // Each query's two texts, made when it is first asked about: a measure
+    // proved in one step needs none of the next steps' made.
+    let all: Vec<&Obligation> = obs.iter().flatten().collect();
+    let made: Vec<std::cell::OnceCell<(Option<String>, Option<String>)>> = vec![Default::default(); all.len()];
+    let texts = |k: usize| {
+        made[k].get_or_init(|| {
+            let q = smt::Builder::new(e, user).sharing(&defs).query(all[k]).ok();
             // Asked first without some of what sizes are, as any query is.
             let first = q.as_ref().map(|q| q.lean_text().get().into_owned());
             (quick(first), quick(q.map(|q| q.no_tables.unwrap_or(q.text).into_string())))
         })
-        .unzip();
-    let mut answers: Vec<Option<Answer>> = texts.iter().map(|_| None).collect();
+    };
+    let mut answers: Vec<Option<Answer>> = all.iter().map(|_| None).collect();
     let singles = combos.iter().take_while(|c| c.iter().all(|m| m.0.len() == 1)).count();
     let numbers = combos[..singles].iter().take_while(|c| !c.iter().any(|m| is_size(&m.0[0]))).count();
     let small = |t: &Option<String>| {
@@ -1692,7 +1694,7 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
                 .flat_map(|ci| base[ci]..base[ci] + obs[ci].len())
                 .filter(|k| !matches!(answers[*k], Some(Answer::Unsat)))
                 .collect();
-            let asked: Vec<Option<String>> = ks.iter().map(|k| if limit { small(&firsts[*k]) } else { texts[*k].clone() }).collect();
+            let asked: Vec<Option<String>> = ks.iter().map(|k| if limit { small(&texts(*k).0) } else { texts(*k).1.clone() }).collect();
             for (k, a) in ks.iter().zip(ask_all(&asked)) {
                 answers[*k] = a;
             }
