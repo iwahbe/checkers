@@ -28,6 +28,12 @@ enum Expr
     Lit n     : n~Int
     Do s next : s~Stmt, next~Expr
 
+# The fields after a list keep what they need.
+record Kept
+    xs~List (List Int)
+    a~(Int, Int)
+    b~(Int, (Int, Int))
+
 fn leaves t -> n : t~Rose, n~Nat
     match t
         Leaf      -> 1
@@ -55,11 +61,24 @@ fn total xss -> n : xss~List (List Int), n~Nat
         []         -> 0
         xs :: rest -> 1 + len xs + total rest
 
+fn tuples xss -> n : xss~List (List (Int, Int)), n~Nat
+    match xss
+        []         -> 0
+        xs :: rest -> 1 + 2 * len xs + tuples rest
+
 test bounded t -> ok : t~Rose, ok~Bool, ok
     leaves t <= 100
 
 test lists_bounded xss -> ok : xss~List (List Int), ok~Bool, ok
     total xss <= 100
+
+# A tuple is a part, as an element is.
+test tuples_bounded xss -> ok : xss~List (List (Int, Int)), ok~Bool, ok
+    tuples xss < 100
+
+# The smallest `Kept` has four parts.
+test kept k -> ok : k~Kept, ok~Bool, ok
+    4 + total k.xs < 100
 
 test trees t -> ok : t~Tree, ok~Bool, ok
     t == t

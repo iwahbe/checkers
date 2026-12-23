@@ -47,8 +47,8 @@ fn random seed pos -> r : seed~Int, pos~Nat, r~U64
     __builtin
 
 # What has been made of a case so far: how many choices, and each, the last
-# first; and how much of the size is used, one for each element of a list,
-# an array or a string, and for each constructor of a recursive type.
+# first; and how many parts: elements of lists and arrays, characters of
+# strings, and constructors that have fields.
 export record Draws
     pos~Nat
     taken~List Nat
@@ -76,24 +76,63 @@ partial fn drop_zeros ns -> r : ns~List Nat, r~List Nat
 
 # ── Generators ───────────────────────────────────────────────────────────────
 
-# A generator of values of type `a` is a function of the size (how large a
-# value to make), the source, and what was made before: the value and what
+# A generator of values of type `a` is a function of the size (how many parts
+# a value may have), the source, and what was made before: the value and what
 # is made with it, or `None` when the value doesn't meet its type's
-# predicates. A value uses no more of the size than it is given, and what
-# holds several values shares its size among them, so the size bounds how
-# many parts a value has, however its types are nested.
+# predicates. What holds several values shares its size among them, so the
+# size bounds how many parts a value has, however its types are nested. A
+# type's smallest value may have more parts than the size: then it is what is
+# made; or, where how many those are can't be known before making it, `None`.
+
+# How values of a type are made: how many parts the smallest has, and a
+# generator.
+export record Maker a
+    least~Nat
+    gen~(Nat -> Source -> Draws -> Option (a, Draws))
+
+# How many parts the smallest value `m` makes has.
+export fn least_of m -> n : m~Maker a, n~Nat
+    m.least
+
+# The generator of `m`.
+export partial fn made_with m size src d -> r : m~Maker a, size~Nat, src~Source, d~Draws, r~Option (a, Draws)
+    m.gen size src d
+
+# The sum of `ns`: how many parts the smallest values of several fields have.
+export fn sum ns -> n : ns~List Nat, n~Nat
+    match ns
+        []        -> 0
+        m :: rest -> m + sum rest
+
+# The largest of `ns`.
+export fn largest ns -> n : ns~List Nat, n~Nat
+    match ns
+        []        -> 0
+        m :: rest ->
+            let most = largest rest
+            if m < most then most else m
 
 # `x`, from no choice: generators' `pure`.
 export partial fn just x size src d -> r : x~a, size~Nat, src~Source, d~Draws, r~Option (a, Draws)
     Some (x, d)
 
-# The value `g` makes, given to `k`, which makes the generator of what follows.
-export partial fn bind g k size src d -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)),
-                                             k~(a -> Nat -> Source -> Draws -> Option (b, Draws)),
-                                             size~Nat, src~Source, d~Draws, r~Option (b, Draws)
+# The value `g` makes, a test's input, given to `k`, which makes the generator
+# of the inputs after it: each is of the whole size.
+export partial fn input g k size src d -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)),
+                                              k~(a -> Nat -> Source -> Draws -> Option (b, Draws)),
+                                              size~Nat, src~Source, d~Draws, r~Option (b, Draws)
     match g size src d
         None        -> None
         Some (x, e) -> k x size src e
+
+# The value `g` makes, a field, given to `k`, which makes the generator of what
+# follows and needs `later` parts at least: `g` is given the rest.
+export partial fn bind later g k size src d -> r : later~Nat, g~(Nat -> Source -> Draws -> Option (a, Draws)),
+                                                   k~(a -> Nat -> Source -> Draws -> Option (b, Draws)),
+                                                   size~Nat, src~Source, d~Draws, r~Option (b, Draws)
+    match g (less size later) src d
+        None        -> None
+        Some (x, e) -> k x (unused size d e) src e
 
 # `x` if `ok`; else no value.
 export partial fn guard ok x size src d -> r : ok~Bool, x~a, size~Nat, src~Source, d~Draws, r~Option (a, Draws)
@@ -106,16 +145,22 @@ export partial fn such_that p g size src d -> r : p~(a -> Bool), g~(Nat -> Sourc
         None        -> None
         Some (x, e) -> if p x then Some (x, e) else None
 
-# As `bind`, for a field with others after it that take some of the size
-# too: `g` is given a part of it, any from none to all, and `k` what `g`
-# didn't use.
-export partial fn share g k size src d -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)),
-                                              k~(a -> Nat -> Source -> Draws -> Option (b, Draws)),
-                                              size~Nat, src~Source, d~Draws, r~Option (b, Draws)
-    let (part, e) = if size == 0 then (0, d) else draw (size + 1) src d
-    match g part src e
+# As `bind`, for a field with others after it that may have more parts than
+# they need too: `g`, which needs `least` parts, is given any number from
+# those to all but what `k` needs.
+export partial fn share least later g k size src d -> r : least~Nat, later~Nat,
+                                                          g~(Nat -> Source -> Draws -> Option (a, Draws)),
+                                                          k~(a -> Nat -> Source -> Draws -> Option (b, Draws)),
+                                                          size~Nat, src~Source, d~Draws, r~Option (b, Draws)
+    let more = less size (later + least)
+    let (part, e) = if more == 0 then (0, d) else draw (more + 1) src d
+    match g (least + part) src e
         None        -> None
         Some (x, f) -> k x (unused size e f) src f
+
+# `a - b`, or 0.
+fn less a b -> n : a~Nat, b~Nat, n~Nat, n <= a
+    if a <= b then 0 else a - b
 
 # What is left of `size` after what was made between `before` and `after`.
 fn unused size before after -> n : size~Nat, before~Draws, after~Draws, n~Nat, n <= size
@@ -126,37 +171,41 @@ fn unused size before after -> n : size~Nat, before~Draws, after~Draws, n~Nat, n
     else
         size - (after.used - before.used)
 
-# `d` with one more of the size used.
-fn use_one d -> r : d~Draws, r~Draws
+# `d` with one more part.
+fn one_part d -> r : d~Draws, r~Draws
     Draws d.pos d.taken (d.used + 1)
 
-# `g`, a constructor of a recursive type: it takes one of the size, and its
-# fields the rest.
-export partial fn smaller g size src d -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)), size~Nat, src~Source,
-                                              d~Draws, r~Option (a, Draws)
-    if size == 0 then g 0 src d else g (size - 1) src (use_one d)
+# `g`, which makes the fields of a constructor: the constructor is a part.
+export partial fn part g size src d -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)), size~Nat, src~Source,
+                                           d~Draws, r~Option (a, Draws)
+    g (less size 1) src (one_part d)
 
-# `g`, whose value may need more than the size it is given to end: one of a
-# type given when the test runs, or of a type not known to end. It takes one
-# of the size, past the end of it too; a case that would use more than twice
-# its size and one more in all is given up.
-export partial fn counted g size src d -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)), size~Nat, src~Source,
-                                              d~Draws, r~Option (a, Draws)
-    if size == 0 and d.used > 2 * src.scale then None else smaller g size src (if size == 0 then use_one d else d)
+# `g`, of a type given by a function that may call itself before any part is
+# made: each call takes one of the size, so that calls end.
+export partial fn turn g size src d -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)), size~Nat, src~Source,
+                                           d~Draws, r~Option (a, Draws)
+    if size == 0 then None else g (size - 1) src d
 
-# One of `all`; at size 0, one of `least` (constructors whose values end
-# there), which `all` starts with. The first is the simplest.
-export partial fn one_of least all size src d -> r : least~List (Nat -> Source -> Draws -> Option (a, Draws)),
-                                                     all~List (Nat -> Source -> Draws -> Option (a, Draws)),
-                                                     size~Nat, src~Source, d~Draws, r~Option (a, Draws)
-    let choices = if size == 0 then least else all
-    match choices
-        []         -> None
-        first :: _ ->
-            let (k, e) = draw (len choices) src d
-            match at choices k
-                Some g -> g size src e
-                None   -> first size src e
+# A value by one of `makers`, of those whose smallest value is within the
+# size. Where none is: by the first, which makes the smallest value, if
+# `known` (how many parts that has); else none.
+export partial fn one_of known makers size src d -> r : known~Bool, makers~List (Maker a), size~Nat, src~Source,
+                                                        d~Draws, r~Option (a, Draws)
+    match within makers size
+        []            ->
+            match makers
+                m :: _ if known -> m.gen size src d
+                _ -> None
+        first :: rest ->
+            let (k, e) = draw (1 + len rest) src d
+            match at (first :: rest) k
+                Some m -> m.gen size src e
+                None   -> None
+
+partial fn within makers size -> r : makers~List (Maker a), size~Nat, r~List (Maker a)
+    match makers
+        []        -> []
+        m :: rest -> if m.least <= size then m :: within rest size else within rest size
 
 # Element `k` of `xs`, if it has one.
 partial fn at xs k -> r : xs~List a, k~Nat, r~Option a
@@ -220,51 +269,53 @@ export partial fn char size src d -> r : size~Nat, src~Source, d~Draws, r~Option
         draw 0x110000 src e
     if n < 0xD800 or 0xE000 <= n and n < 0x110000 then Some (n, f) else None
 
-# A list of values of `g`, which take none of the size themselves (numbers):
-# as many as the size at most.
-export partial fn list g size src d -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)), size~Nat, src~Source,
-                                           d~Draws, r~Option (List a, Draws)
-    elements g 0 size src d []
+# A list of values of `g`, which all have `least` parts.
+export partial fn list least g size src d -> r : least~Nat, g~(Nat -> Source -> Draws -> Option (a, Draws)), size~Nat,
+                                                 src~Source, d~Draws, r~Option (List a, Draws)
+    elements g least least size src d []
 
-# A list of values of `g`, which take some of the size themselves: each is
-# given as much of it as a choice made for the whole list says, from none
+# A list of values of `g`, which have `least` parts or more: each is given as
+# much of the size as a choice made for the whole list says, from the least
 # (a long list of small elements) to all (a short list of large ones).
-export partial fn list_sharing g size src d -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)), size~Nat,
-                                                   src~Source, d~Draws, r~Option (List a, Draws)
-    if size == 0
+export partial fn list_sharing least g size src d -> r : least~Nat, g~(Nat -> Source -> Draws -> Option (a, Draws)),
+                                                         size~Nat, src~Source, d~Draws, r~Option (List a, Draws)
+    if size <= least
         Some ([], d)
     else
-        let (k, e) = draw (halvings (size - 1) + 1) src d
-        elements g (part k (size - 1)) size src e []
+        let more = size - 1 - least
+        let (k, e) = draw (halvings more + 1) src d
+        elements g least (least + share_of k more) size src e []
 
 # How many times `n` is halved until it is 0.
 partial fn halvings n -> r : n~Nat, r~Nat
     if n == 0 then 0 else 1 + halvings (n / 2)
 
 # The `k`th of 0, 1, 3, 7, ..., `most`, each about twice the one before.
-partial fn part k most -> r : k~Nat, most~Nat, r~Nat
+partial fn share_of k most -> r : k~Nat, most~Nat, r~Nat
     if k == 0
         0
     else
-        let half = part (k - 1) most
+        let half = share_of (k - 1) most
         if half * 2 + 1 < most then half * 2 + 1 else most
 
 # Elements of `g`, each of size `each` or what is left, until a choice of 0
-# (one in eight) or the size is used, one for each element and what it uses
-# itself: a choice before each element says whether there is one, so leaving
-# out a choice and an element's shrinks a list.
-partial fn elements g each size src d acc -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)), each~Nat, size~Nat,
-                                                 src~Source, d~Draws, acc~List a, r~Option (List a, Draws)
-    if size == 0
+# (one in eight) or no more fit, an element being a part itself: a choice
+# before each says whether there is one, so leaving out a choice and an
+# element's shrinks a list.
+partial fn elements g least each size src d acc -> r : g~(Nat -> Source -> Draws -> Option (a, Draws)), least~Nat,
+                                                       each~Nat, size~Nat, src~Source, d~Draws, acc~List a,
+                                                       r~Option (List a, Draws)
+    if size <= least
         Some (list.reverse acc, d)
     else
         let (more, e) = draw 8 src d
         if more == 0
             Some (list.reverse acc, e)
         else
-            match g (if each < size then each else size - 1) src (use_one e)
-                None        -> None
-                Some (x, f) -> elements g each (unused size e f) src f (x :: acc)
+            let f = one_part e
+            match g (if each < size then each else size - 1) src f
+                None         -> None
+                Some (x, f2) -> elements g least each (unused size e f2) src f2 (x :: acc)
 
 # An array of the elements the list `g` makes.
 export partial fn array g size src d -> r : g~(Nat -> Source -> Draws -> Option (List a, Draws)), size~Nat,
@@ -275,7 +326,7 @@ export partial fn array g size src d -> r : g~(Nat -> Source -> Draws -> Option 
 
 # A string of the characters `char` makes.
 export partial fn string size src d -> r : size~Nat, src~Source, d~Draws, r~Option (String, Draws)
-    match list char size src d
+    match list 0 char size src d
         None         -> None
         Some (cs, e) -> Some (string.from_chars cs, e)
 

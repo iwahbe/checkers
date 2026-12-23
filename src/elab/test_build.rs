@@ -5,30 +5,37 @@
 //! plans (`$make.T`), as the check of the test did. Nothing here is checked
 //! or proved: it is the compiler's own code, built from what was.
 //!
-//! A generator is given a size and uses no more of it, counting one for each
-//! element of a list, an array or a string and for each constructor of a
-//! recursive type; what holds several such values shares its size among
-//! them (`std.testing`'s `share`, `list_sharing`). Which types take some
-//! of the size, which constructors can hold their own type again, and which
-//! end a value soonest are the plan's `Facts`: a list of numbers needn't
-//! share anything, and `Option T`'s `Some` is recursive just when `T` holds
-//! an `Option T`. A value that may need more than its size to end (one of a
-//! given maker, or of a type not known to end) is `counted`.
+//! A generator is given a size and makes a value of at most as many parts
+//! (elements, characters, constructors with fields), or as many as the
+//! type's smallest value has where that is more. So a constructor is one
+//! whose smallest value fits, and what holds several values shares its size
+//! among them, keeping for each what its smallest needs (`std.testing`'s
+//! `share`, `list_sharing`). How many parts that is, the plan's `Facts` say,
+//! as a number or, where it depends on the makers a type is given, by a
+//! function of those (`$least.T`): a maker given is a `std.testing.Maker`,
+//! with its smallest and its generator. Where it depends on a value only a
+//! run has, a value that would need more than its size isn't made, nor the
+//! case that holds it.
 
 use super::*;
-use super::making::{ctor_ends, Arg, Arm, How, Maker, Parts, Plan, Slot};
+use super::making::{Arg, Arm, How, Least, Maker, Parts, Plan, Slot};
 use super::remade::Node;
 use crate::core::{Env, Pos};
 
 /// The standard library's definitions the tests' program is made of.
 struct Std {
     just: DefId,
+    input: DefId,
     bind: DefId,
     share: DefId,
     guard: DefId,
     such_that: DefId,
-    smaller: DefId,
-    counted: DefId,
+    part: DefId,
+    turn: DefId,
+    least_of: DefId,
+    made_with: DefId,
+    sum: DefId,
+    largest: DefId,
     one_of: DefId,
     int: DefId,
     string: DefId,
@@ -46,6 +53,7 @@ struct Std {
     concat: DefId,
     source: TyId,
     draws: TyId,
+    maker: TyId,
     caps: ConId,
 }
 
@@ -56,6 +64,9 @@ pub struct Build<'e> {
     plan: Plan,
     /// The generator of each of the plan's `made` so far.
     makers: Vec<DefId>,
+    /// How many parts the smallest value of each has, where that depends on
+    /// the makers it is given: a function of the same.
+    leasts: Vec<Option<DefId>>,
     /// Each type's check of the refinements its parameters bring (a
     /// result's, §17.1), made or to be made.
     checkers: HashMap<TyId, DefId>,
@@ -120,12 +131,17 @@ impl Elab {
         let t = "std.testing";
         let std = Std {
             just: self.testing_def(t, "just")?,
+            input: self.testing_def(t, "input")?,
             bind: self.testing_def(t, "bind")?,
             share: self.testing_def(t, "share")?,
             guard: self.testing_def(t, "guard")?,
             such_that: self.testing_def(t, "such_that")?,
-            smaller: self.testing_def(t, "smaller")?,
-            counted: self.testing_def(t, "counted")?,
+            part: self.testing_def(t, "part")?,
+            turn: self.testing_def(t, "turn")?,
+            least_of: self.testing_def(t, "least_of")?,
+            made_with: self.testing_def(t, "made_with")?,
+            sum: self.testing_def(t, "sum")?,
+            largest: self.testing_def(t, "largest")?,
             one_of: self.testing_def(t, "one_of")?,
             int: self.testing_def(t, "int")?,
             string: self.testing_def(t, "string")?,
@@ -149,6 +165,7 @@ impl Elab {
             concat: self.testing_def("std.string", "concat")?,
             source: self.testing_ty(t, "Source")?,
             draws: self.testing_ty(t, "Draws")?,
+            maker: self.testing_ty(t, "Maker")?,
             caps: {
                 let c = self.testing_ty(t, "Caps")?;
                 self.g.tys[c.0 as usize].ctors[0]
@@ -156,7 +173,7 @@ impl Elab {
         };
         let saved = self.cur.clone();
         self.cur = user.to_string();
-        let mut b = Build { e: self, std, plan: Plan::default(), makers: Vec::new(), checkers: HashMap::new(), check_todo: Vec::new() };
+        let mut b = Build { e: self, std, plan: Plan::default(), makers: Vec::new(), leasts: Vec::new(), checkers: HashMap::new(), check_todo: Vec::new() };
         // A field's type computed by the module's own function computes, as
         // it did when the test was checked.
         let open = b.e.g.open_module.replace(Some(Rc::from(user)));
@@ -249,13 +266,18 @@ impl Build<'_> {
         let start = self.makers.len();
         for made in &self.plan.made[start..] {
             let name = match made.node {
-                Node::Ty(t) => &self.e.g.tys[t.0 as usize].name,
-                Node::Fn(d) => &self.e.g.defs[d.0 as usize].name,
-                Node::Applied => "",
+                Node::Ty(t) => self.e.g.tys[t.0 as usize].name.clone(),
+                Node::Fn(d) => self.e.g.defs[d.0 as usize].name.clone(),
+                Node::Applied => Rc::from(""),
             };
-            let def = self.e.new_def(&format!("$make.{name}"));
-            self.e.g.defs[def.0 as usize].opaque = true;
-            self.makers.push(def);
+            let mut new = |what: &str| {
+                let def = self.e.new_def(&format!("${what}.{name}"));
+                self.e.g.defs[def.0 as usize].opaque = true;
+                def
+            };
+            self.makers.push(new("make"));
+            let given = matches!(self.plan.facts[self.leasts.len()].least, Some(Least::Given(_)));
+            self.leasts.push(given.then(|| new("least")));
         }
         for i in start..self.makers.len() {
             self.fill_maker(i);
@@ -276,12 +298,12 @@ impl Build<'_> {
             }
             How::String => Tm::Def(self.std.string),
             How::Seq(array, ty, elem) => {
-                let f = if elem.takes_size(&self.plan.facts) { self.std.list_sharing } else { self.std.list };
-                let list = app(self.at_types(f, &[ty], depth), self.made_by(elem, depth));
+                let f = if elem.varies(&self.plan.facts) { self.std.list_sharing } else { self.std.list };
+                let list = apps(self.at_types(f, &[ty], depth), [self.least(elem, depth, depth), self.made_by(elem, depth)]);
                 if *array { app(self.at_types(self.std.array, &[ty], depth), list) } else { list }
             }
             How::Made(i, args) => self.given(Tm::Def(self.makers[*i]), args, depth),
-            How::Given(l, args) => app(app_ty(Tm::Def(self.std.counted), self.quote(depth, &m.ty)), self.given(var(depth, *l), args, depth)),
+            How::Given(l, args) => app(app_ty(Tm::Def(self.std.made_with), self.quote(depth, &m.ty)), self.given(var(depth, *l), args, depth)),
             How::Match(on, arms) => {
                 let mut c = CaseTm { branches: vec![], lits: vec![], default: None, moot: Vec::new(), arms: Vec::new(), names: Default::default() };
                 for (arm, m) in arms {
@@ -309,46 +331,108 @@ impl Build<'_> {
         out
     }
 
-    /// The body of the generator of the plan's type `i`: a function of its
-    /// scope, making one of its constructors, with their fields made in
-    /// order, and its invariants met; or as the type it gives is made.
+    /// The number of parts the smallest value of `m` has, over a scope of
+    /// `depth`, of which the first `at` are: a term over those.
+    fn least(&self, m: &Maker, depth: usize, at: usize) -> Tm {
+        match self.plan.least(self.e, m, depth, at) {
+            Some(Least::Given(_)) => {
+                let t = match &m.how {
+                    How::Made(i, args) => match self.leasts[*i] {
+                        Some(f) => self.given(Tm::Def(f), args, depth),
+                        None => Tm::Error,
+                    },
+                    How::Given(l, args) => app(app_ty(Tm::Def(self.std.least_of), self.quote(depth, &m.ty)), self.given(var(depth, *l), args, depth)),
+                    How::Match(_, arms) => {
+                        let of = |(a, m): &(Arm, Maker)| self.least(m, depth + if let Arm::Con(_, n) = a { *n } else { 0 }, depth);
+                        app(Tm::Def(self.std.largest), self.list_of(&self.nat_ty(), arms.iter().map(of).collect()))
+                    }
+                    _ => Tm::Error,
+                };
+                crate::core::rename_free(&t, 0, &|i| i - (depth - at))
+            }
+            l => Tm::Lit(Lit::int(l.map_or(0, Least::parts).into())),
+        }
+    }
+
+    /// The same, of `fields`' values together, and `own` more: the first of
+    /// them over a scope of `depth`.
+    fn least_all(&self, own: u64, fields: &[Maker], depth: usize, at: usize) -> Tm {
+        let known = |k: usize, m: &Maker| match self.plan.least(self.e, m, depth + k, at) {
+            Some(Least::Given(_)) => None,
+            l => Some(l.map_or(0, Least::parts)),
+        };
+        let n = fields.iter().enumerate().filter_map(|(k, m)| known(k, m)).fold(own, u64::saturating_add);
+        let n = Tm::Lit(Lit::int(n.into()));
+        let mut given: Vec<Tm> = fields.iter().enumerate().filter(|(k, m)| known(*k, m).is_none()).map(|(k, m)| self.least(m, depth + k, at)).collect();
+        if given.is_empty() {
+            return n;
+        }
+        given.insert(0, n);
+        app(Tm::Def(self.std.sum), self.list_of(&self.nat_ty(), given))
+    }
+
+    /// The generator of the plan's type `i`, a function of its scope: making
+    /// one of its constructors, with their fields made in order, and its
+    /// invariants met; or as the type it gives is made. And how many parts
+    /// its smallest value has, where that is a function too.
     fn fill_maker(&mut self, i: usize) {
         let m = &self.plan.made[i];
         let depth = m.scope.len();
         let made = match &m.how {
             Parts::Todo => Tm::Error,
-            Parts::Is(m) => self.made_by(m, depth),
+            Parts::Is(of) => {
+                let made = self.made_by(of, depth);
+                if self.plan.facts[i].turns { app(app_ty(Tm::Def(self.std.turn), self.quote(depth, &m.ty)), made) } else { made }
+            }
             Parts::Ctors(ctors) => self.one_of(i, ctors, depth),
         };
         // A function of the size, the source and the choices, never a
         // constant: a recursive type's generator mentions itself.
         let made = crate::core::rename_free(&made, 0, &|v| v + 3);
-        let mut body = lam("size", lam("src", lam("drawn", apps(made, [Tm::Var(2), Tm::Var(1), Tm::Var(0)]))));
-        let mut ty = self.draw_ty(&m.ty, depth);
-        for (k, slot) in m.scope.iter().enumerate().rev() {
-            let (x, mult, icit) = binder(slot, k);
-            let dom = match slot {
-                Slot::Value(t) | Slot::Type(t, _) => self.quote(k, t),
-                Slot::Maker => match &m.scope[k - 1] {
-                    Slot::Type(kind, _) => self.maker_ty(&Val::var(k - 1), kind, k),
-                    _ => Tm::Error,
-                },
+        let body = lam("size", lam("src", lam("drawn", apps(made, [Tm::Var(2), Tm::Var(1), Tm::Var(0)]))));
+        let mut defs = vec![(self.makers[i], body, self.draw_ty(&m.ty, depth))];
+        if let Some(def) = self.leasts[i] {
+            let least = match &m.how {
+                Parts::Todo => Tm::Error,
+                Parts::Is(m) => self.least(m, depth, depth),
+                Parts::Ctors(ctors) => ctors.get(self.plan.facts[i].first).map_or(Tm::Error, |(_, fields)| self.least_all(1, fields, depth, depth)),
             };
-            body = Tm::Lam(x.clone(), mult, icit, Rc::new(body));
-            ty = Tm::Pi(x, mult, icit, Rc::new(dom), Rc::new(ty), false);
+            defs.push((def, least, self.nat_ty()));
         }
-        let info = &mut self.e.g.defs[self.makers[i].0 as usize];
-        info.body = Some(body);
-        info.ty = ty;
+        for (_, body, ty) in &mut defs {
+            for (k, slot) in m.scope.iter().enumerate().rev() {
+                let (x, mult, icit) = binder(slot, k);
+                let dom = match slot {
+                    Slot::Value(t) | Slot::Type(t, _) => self.quote(k, t),
+                    Slot::Maker => match &m.scope[k - 1] {
+                        Slot::Type(kind, _) => self.maker_ty(&Val::var(k - 1), kind, k),
+                        _ => Tm::Error,
+                    },
+                };
+                *body = Tm::Lam(x.clone(), mult, icit, Rc::new(std::mem::replace(body, Tm::Error)));
+                *ty = Tm::Pi(x, mult, icit, Rc::new(dom), Rc::new(std::mem::replace(ty, Tm::Error)), false);
+            }
+        }
+        for (def, body, ty) in defs {
+            let info = &mut self.e.g.defs[def.0 as usize];
+            info.body = Some(body);
+            info.ty = ty;
+        }
     }
 
-    /// Generator `f` given `args`.
+    /// A `std.testing.Maker` of `ty`.
+    fn maker(&self, ty: Tm, least: Tm, gen: Tm) -> Tm {
+        Tm::ConApp(self.e.g.tys[self.std.maker.0 as usize].ctors[0], vec![ty, least, gen])
+    }
+
+    /// Generator `f`, or what else is a function of the same, given `args`.
     fn given(&self, f: Tm, args: &[Arg], depth: usize) -> Tm {
         args.iter().fold(f, |f, a| match a {
             Arg::Value(v) => app(f, self.quote(depth, v)),
             Arg::Type(t) => app_ty(f, self.quote(depth, t)),
             Arg::Maker(over, m) => {
-                let made = self.made_by(m, depth + over.len());
+                let inner = depth + over.len();
+                let made = self.maker(self.quote(inner, &m.ty), self.least(m, inner, inner), self.made_by(m, inner));
                 app(f, over.iter().enumerate().rev().fold(made, |b, (k, slot)| {
                     let (x, mult, icit) = binder(slot, depth + k);
                     Tm::Lam(x, mult, icit, Rc::new(b))
@@ -357,12 +441,12 @@ impl Build<'_> {
         })
     }
 
-    /// The type of the generator given for `t`, of kind `kind`, at `depth`:
+    /// The type of the maker given for `t`, of kind `kind`, at `depth`:
     /// a type constructor's is a function of its arguments, and of the
-    /// generators of those that are types.
+    /// makers of those that are types.
     fn maker_ty(&self, t: &Val, kind: &Val, depth: usize) -> Tm {
         let g = &self.e.g;
-        let Val::Pi(x, _, icit, dom, c, _) = force(g, kind.clone()) else { return self.draw_ty(t, depth) };
+        let Val::Pi(x, _, icit, dom, c, _) = force(g, kind.clone()) else { return Tm::TyConApp(self.std.maker, vec![self.quote(depth, t)]) };
         let a = Val::var(depth);
         let applied = crate::core::app(g, t.clone(), a.clone(), icit);
         let rest = apply_closure(g, &c, a.clone());
@@ -375,44 +459,33 @@ impl Build<'_> {
         pi(Mult::Zero, Icit::Impl, dom_tm, made)
     }
 
-    /// The generator of one of `ctors`, those of the plan's type `i`.
+    /// The generator of one of `ctors`, those of the plan's type `i`, with
+    /// the one that makes the smallest value first. A constructor that has
+    /// no value is left out.
     fn one_of(&self, i: usize, ctors: &[(ConId, Vec<Maker>)], depth: usize) -> Tm {
-        let (ty, facts) = (&self.plan.made[i].ty, &self.plan.facts);
-        // At size 0, the constructors that can't hold the type again; where
-        // there are none (`record Tree : kids~List Tree`), those whose
-        // values end soonest. Either way a value of size 0 is finite: a
-        // chain of fields leaves the types that hold each other, or comes
-        // each time to a type that ends sooner. Where a type isn't known to
-        // end, its values are counted.
-        let known = facts[i].ends.is_some();
-        let recursive = |fields: &[Maker]| self.plan.recursive(i, fields);
-        let always = ctors.iter().all(|(_, fs)| recursive(fs));
-        let ends = |fields: &[Maker]| {
-            let (ends, may_end) = ctor_ends(fields, facts);
-            match (known, always) {
-                (false, _) => may_end == facts[i].may_end,
-                (true, true) => ends == facts[i].ends,
-                (true, false) => !recursive(fields),
+        let (ty, facts) = (&self.plan.made[i].ty, &self.plan.facts[i]);
+        let mut all: Vec<(u64, usize)> = (0..ctors.len()).filter_map(|k| self.plan.ctor_least(self.e, &ctors[k].1, depth).map(|l| (l.parts(), k))).collect();
+        all.sort_by_key(|(n, k)| (*k != facts.first, *n, *k));
+        let makers = all.into_iter().map(|(_, k)| {
+            let (c, fields) = &ctors[k];
+            let mut gen = self.fields_maker(*c, fields, ty, depth);
+            if !fields.is_empty() {
+                gen = app(app_ty(Tm::Def(self.std.part), self.quote(depth, ty)), gen);
             }
-        };
-        let (mut least, mut others) = (Vec::new(), Vec::new());
-        for (c, fields) in ctors {
-            let mut alt = self.fields_maker(*c, fields, ty, depth);
-            if !known || recursive(fields) {
-                let f = if known { self.std.smaller } else { self.std.counted };
-                alt = app(app_ty(Tm::Def(f), self.quote(depth, ty)), alt);
-            }
-            if ends(fields) { least.push(alt) } else { others.push(alt) }
-        }
-        let draw = self.draw_ty(ty, depth);
-        let all: Vec<Tm> = least.iter().cloned().chain(others).collect();
-        apps(app_ty(Tm::Def(self.std.one_of), self.quote(depth, ty)), [self.list_of(&draw, least), self.list_of(&draw, all)])
+            self.maker(self.quote(depth, ty), self.least_all(u64::from(!fields.is_empty()), fields, depth, depth), gen)
+        });
+        let maker = Tm::TyConApp(self.std.maker, vec![self.quote(depth, ty)]);
+        let known = if facts.least.is_some_and(Least::known) { self.wk().true_con } else { self.wk().false_con };
+        let known = known.map(|c| Tm::ConApp(c, Vec::new())).unwrap_or(Tm::Error);
+        apps(app_ty(Tm::Def(self.std.one_of), self.quote(depth, ty)), [known, self.list_of(&maker, makers.collect())])
     }
 
     /// The generator of constructor `c`'s values, of type `self_ty`: its
     /// fields, each made in turn (a field's type may mention the fields
-    /// before it), then its invariants checked. The fields that take some of
-    /// the size share it: the last of them is given what the others leave.
+    /// before it), then its invariants checked. Each is given no more than
+    /// leaves the later ones what their smallest values need. The fields that
+    /// may have more parts than that share the rest: the last of them is given
+    /// what the others leave.
     fn fields_maker(&self, c: ConId, fields: &[Maker], self_ty: &Val, depth: usize) -> Tm {
         let Val::TyCon(_, args) = self_ty else { return Tm::Error };
         let inner = depth + fields.len();
@@ -428,14 +501,16 @@ impl Build<'_> {
             let ok = self.all_of(invs.iter().map(|p| self.quote(inner, &self.eval(&env, &p.tm))).collect());
             apps(app_ty(Tm::Def(self.std.guard), ty), [ok, value])
         };
-        let last = fields.iter().rposition(|m| m.takes_size(&self.plan.facts));
+        let last = fields.iter().rposition(|m| m.varies(&self.plan.facts));
         let names = &self.e.g.cons[c.0 as usize].fields;
         for (k, m) in fields.iter().enumerate().rev() {
-            let shares = m.takes_size(&self.plan.facts) && last != Some(k);
+            let shares = m.varies(&self.plan.facts) && last != Some(k);
             let f = if shares { self.std.share } else { self.std.bind };
             let field_ty = self.eval(&env[..args.len() + k], &names[k].3);
             let f = self.at_types(f, &[&field_ty, self_ty], depth + k);
-            out = apps(f, [self.made_by(m, depth + k), lam(&names[k].0, out)]);
+            let mut args = if shares { vec![self.least(m, depth + k, depth + k)] } else { Vec::new() };
+            args.extend([self.least_all(0, &fields[k + 1..], depth + k + 1, depth + k), self.made_by(m, depth + k), lam(&names[k].0, out)]);
+            out = apps(f, args);
         }
         out
     }
@@ -647,7 +722,7 @@ impl Build<'_> {
             let jt = self.quote(depth, &self.eval(&vals[..*j], &binders[*j].3));
             tuple_ty = self.pair_ty(jt, tuple_ty);
         }
-        let f = app_ty(app_ty(Tm::Def(self.std.bind), self.quote(depth, &ty)), tuple_ty);
+        let f = app_ty(app_ty(Tm::Def(self.std.input), self.quote(depth, &ty)), tuple_ty);
         apps(f, [m, lam(&binders[k].0, rest)])
     }
 

@@ -104,24 +104,9 @@ pub(super) enum Arg {
     Maker(Vec<Slot>, Maker),
 }
 
-/// What a `MadeType`'s constructors say of how large its values are.
-#[derive(Clone, Default, PartialEq)]
-pub(super) struct Facts {
-    /// The makers its values are made by, through any number of fields:
-    /// itself, if it is recursive.
-    pub reaches: HashSet<usize>,
-    pub takes_size: bool,
-    /// How many constructors its smallest value has one inside the other,
-    /// whatever the values its fields' types are computed from; `None`:
-    /// it isn't known to have one. A given maker's values count as none.
-    pub ends: Option<usize>,
-    /// The same, for the values that make it least.
-    pub may_end: Option<usize>,
-}
-
 impl Maker {
-    /// The makers its values are made by, not through their fields.
-    pub fn uses(&self, out: &mut Vec<usize>) {
+    /// The makers a value is made by before any part of it is.
+    fn uses(&self, out: &mut Vec<usize>) {
         match &self.how {
             How::Made(_, args) | How::Given(_, args) => {
                 if let How::Made(i, _) = &self.how {
@@ -133,43 +118,108 @@ impl Maker {
                     }
                 }
             }
-            How::Seq(_, _, m) => m.uses(out),
             How::Match(_, arms) => arms.iter().for_each(|(_, m)| m.uses(out)),
-            How::Int(_) | How::String | How::Unmade => {}
+            How::Int(_) | How::String | How::Seq(..) | How::Unmade => {}
         }
     }
 
-    /// Whether its values take some of the size they are given.
-    pub fn takes_size(&self, facts: &[Facts]) -> bool {
+    /// Whether its values may have more parts than its smallest.
+    pub fn varies(&self, facts: &[Facts]) -> bool {
         match &self.how {
             How::Int(_) | How::Unmade => false,
             How::String | How::Seq(..) | How::Given(..) => true,
-            How::Made(i, _) => facts[*i].takes_size,
-            How::Match(_, arms) => arms.iter().any(|(_, m)| m.takes_size(facts)),
+            How::Made(i, _) => facts[*i].varies,
+            How::Match(_, arms) => {
+                let least = |m: &Maker| if let How::Made(i, _) = &m.how { facts[*i].least } else { Some(Least::Is(0)) };
+                arms.iter().any(|(_, m)| m.varies(facts) || !matches!(least(m), Some(Least::Is(_))) || least(m) != least(&arms[0].1))
+            }
         }
     }
 
-    fn ends(&self, facts: &[Facts]) -> Option<usize> {
-        match &self.how {
-            How::Made(i, _) => facts[*i].ends,
-            How::Match(_, arms) => arms.iter().try_fold(0, |a, (_, m)| Some(a.max(m.ends(facts)?))),
-            _ => Some(0),
+    /// Whether what it is given mentions a level from `from` up to `depth`,
+    /// its own scope's.
+    fn mentions(&self, e: &Elab, from: usize, depth: usize) -> bool {
+        self.mentions_in(e, from..depth, depth)
+    }
+
+    fn mentions_in(&self, e: &Elab, levels: std::ops::Range<usize>, depth: usize) -> bool {
+        let value = |v: &Val| {
+            let mut free = BTreeSet::new();
+            crate::core::free_vars(&without_delta(&e.g, || quote(&e.g, depth, v)), 0, &mut free);
+            free.into_iter().any(|i| levels.contains(&(depth - 1 - i)))
+        };
+        self.links.iter().any(|(_, args)| args.iter().any(value))
+            || match &self.how {
+                How::Int(_) | How::String | How::Unmade => false,
+                How::Seq(_, ty, m) => value(ty) || m.mentions_in(e, levels.clone(), depth),
+                How::Made(_, args) | How::Given(_, args) => {
+                    matches!(&self.how, How::Given(l, _) if levels.contains(l))
+                        || args.iter().any(|a| match a {
+                            Arg::Value(v) | Arg::Type(v) => value(v),
+                            Arg::Maker(over, m) => m.mentions_in(e, levels.clone(), depth + over.len()),
+                        })
+                }
+                How::Match(on, arms) => {
+                    let binds = |a: &Arm| if let Arm::Con(_, n) = a { *n } else { 0 };
+                    value(on) || arms.iter().any(|(a, m)| m.mentions_in(e, levels.clone(), depth + binds(a)))
+                }
+            }
+    }
+}
+
+/// How many parts (§17.2) the smallest value of a type has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Least {
+    /// This many.
+    Is(u64),
+    /// It depends on the makers its own is given, so it is computed when it
+    /// runs (`$least.T`): this many, if values of theirs had none.
+    Given(u64),
+    /// It depends on values known only when it runs, or on how far a type
+    /// computed from one goes: no fewer than this.
+    AtLeast(u64),
+}
+
+impl Least {
+    pub fn parts(self) -> u64 {
+        match self {
+            Least::Is(n) | Least::Given(n) | Least::AtLeast(n) => n,
         }
     }
 
-    fn may_end(&self, facts: &[Facts]) -> Option<usize> {
-        match &self.how {
-            How::Made(i, _) => facts[*i].may_end,
-            How::Match(_, arms) => arms.iter().filter_map(|(_, m)| m.may_end(facts)).min(),
-            _ => Some(0),
+    /// Whether it is known before a value is made, so that a value can
+    /// always be made with that many parts.
+    pub fn known(self) -> bool {
+        !matches!(self, Least::AtLeast(_))
+    }
+
+    /// Of a value that holds both.
+    fn and(self, other: Least) -> Least {
+        self.with(other, self.parts().saturating_add(other.parts()))
+    }
+
+    /// `n`, known as well as both are.
+    fn with(self, other: Least, n: u64) -> Least {
+        match (self, other) {
+            (Least::AtLeast(_), _) | (_, Least::AtLeast(_)) => Least::AtLeast(n),
+            (Least::Given(_), _) | (_, Least::Given(_)) => Least::Given(n),
+            _ => Least::Is(n),
         }
     }
 }
 
-/// `Facts::ends` of a constructor's values, and `may_end`.
-pub(super) fn ctor_ends(fields: &[Maker], facts: &[Facts]) -> (Option<usize>, Option<usize>) {
-    let most = |f: &dyn Fn(&Maker) -> Option<usize>| fields.iter().try_fold(0, |a, m| Some(a.max(f(m)?))).map(|h| h + 1);
-    (most(&|m| m.ends(facts)), most(&|m| m.may_end(facts)))
+/// What a `MadeType`'s declaration says of how large its values are.
+#[derive(Clone, Default)]
+pub(super) struct Facts {
+    /// `None`: it has no value.
+    pub least: Option<Least>,
+    /// The constructor of its smallest value, where that is known.
+    pub first: usize,
+    /// Whether its values may have more parts than its smallest.
+    pub varies: bool,
+    /// Whether finding out what its type is may come back to it with no
+    /// part made on the way (`fn pick n = if n == 0 then Int else pick (n - 1)`).
+    pub turns: bool,
 }
 
 /// The makers of the inputs planned so far.
@@ -182,10 +232,6 @@ pub(super) struct Plan {
     /// Why some type's values can't be made, and the fields it is reached
     /// through: the first found.
     pub unmade: Option<(Unmade, Through)>,
-}
-
-fn min(a: Option<usize>, b: Option<usize>) -> Option<usize> {
-    a.into_iter().chain(b).min()
 }
 
 impl Plan {
@@ -205,39 +251,79 @@ impl Plan {
             p.plan.made[i].how = parts;
             i += 1;
         }
-        self.find_facts(start);
+        self.find_facts(e, start);
         m
     }
 
-    /// The facts of `made` from `start` on: each only grows (how soon a
-    /// value ends only falls), so repeating until nothing changes ends. What
-    /// those before hold was all there when theirs were found.
-    fn find_facts(&mut self, start: usize) {
+    /// How many parts the smallest value of `m`, over a scope of `depth`,
+    /// has, as is known where the first `at` of that are.
+    pub fn least(&self, e: &Elab, m: &Maker, depth: usize, at: usize) -> Option<Least> {
+        // Known only once values made later are.
+        let later = |l: Least| if matches!(l, Least::Given(_)) && m.mentions(e, at, depth) { Least::AtLeast(l.parts()) } else { l };
+        match &m.how {
+            How::Int(_) | How::String | How::Seq(..) | How::Unmade => Some(Least::Is(0)),
+            How::Given(..) => Some(later(Least::Given(0))),
+            How::Made(i, _) => self.facts[*i].least.map(later),
+            // Which arm it is isn't known: the largest, if each is known.
+            How::Match(_, arms) => {
+                let of = |(a, m): &(Arm, Maker)| self.least(e, m, depth + if let Arm::Con(_, n) = a { *n } else { 0 }, at);
+                let each: Vec<Option<Least>> = arms.iter().map(of).collect();
+                let known = each.iter().try_fold(Least::Is(0), |a, l| l.filter(|l| l.known()).map(|l| a.with(l, a.parts().max(l.parts()))));
+                known.or_else(|| each.into_iter().flatten().map(|l| l.parts()).min().map(Least::AtLeast))
+            }
+        }
+    }
+
+    /// The same, of a constructor's values, over a scope of `at` before its
+    /// fields: a constructor with fields is a part itself.
+    pub fn ctor_least(&self, e: &Elab, fields: &[Maker], at: usize) -> Option<Least> {
+        let own = Least::Is(u64::from(!fields.is_empty()));
+        fields.iter().enumerate().try_fold(own, |a, (k, m)| Some(a.and(self.least(e, m, at + k, at)?)))
+    }
+
+    /// The facts of `made` from `start` on. What those before hold was all
+    /// there when theirs were found.
+    fn find_facts(&mut self, e: &Elab, start: usize) {
         self.facts.resize(self.made.len(), Facts::default());
+        // The smallest first, so what a smallest value holds is found before
+        // it, and following smallest values always ends (Knuth's
+        // generalization of Dijkstra's algorithm). Those known before one is
+        // made come before the others.
+        for known in [true, false] {
+            let mut todo: Vec<usize> = (start..self.made.len()).filter(|i| self.facts[*i].least.is_none()).collect();
+            loop {
+                let smallest = |i: usize| {
+                    let at = self.made[i].scope.len();
+                    let alts: Vec<Option<Least>> = match &self.made[i].how {
+                        Parts::Todo => Vec::new(),
+                        Parts::Ctors(cs) => cs.iter().map(|(_, fields)| self.ctor_least(e, fields, at)).collect(),
+                        Parts::Is(m) => vec![self.least(e, m, at, at)],
+                    };
+                    let alts = alts.into_iter().enumerate().filter_map(|(k, l)| l.map(|l| (l, k)));
+                    alts.filter(|(l, _)| l.known() || !known).min_by_key(|(l, k)| (l.parts(), *k))
+                };
+                let Some((l, first, i)) = todo.iter().filter_map(|i| smallest(*i).map(|(l, k)| (l, k, *i))).min_by_key(|(l, _, i)| (l.parts(), *i)) else { break };
+                self.facts[i].least = Some(if known { l } else { Least::AtLeast(l.parts()) });
+                self.facts[i].first = first;
+                todo.retain(|j| *j != i);
+            }
+        }
+        // Whether values vary only becomes so, so repeating ends.
         loop {
             let mut changed = false;
             for i in start..self.made.len() {
-                let mut f = self.facts[i].clone();
-                let alts: Vec<&[Maker]> = match &self.made[i].how {
-                    Parts::Todo => Vec::new(),
-                    Parts::Ctors(cs) => cs.iter().map(|(_, fields)| fields.as_slice()).collect(),
-                    Parts::Is(m) => vec![std::slice::from_ref(m)],
-                };
-                for fields in alts {
-                    let mut uses = Vec::new();
-                    fields.iter().for_each(|m| m.uses(&mut uses));
-                    for j in uses {
-                        f.reaches.insert(j);
-                        f.reaches.extend(self.facts[j].reaches.iter().copied());
+                let at = self.made[i].scope.len();
+                let varies = match &self.made[i].how {
+                    Parts::Todo => false,
+                    Parts::Ctors(cs) => {
+                        let least = self.facts[i].least;
+                        !matches!(least, Some(Least::Is(_)))
+                            || cs.iter().any(|(_, fields)| self.ctor_least(e, fields, at) != least || fields.iter().any(|m| m.varies(&self.facts)))
                     }
-                    f.takes_size |= fields.iter().any(|m| m.takes_size(&self.facts));
-                    let (ends, may_end) = ctor_ends(fields, &self.facts);
-                    f.ends = min(f.ends, ends);
-                    f.may_end = min(f.may_end, may_end);
-                }
-                f.takes_size |= f.reaches.contains(&i);
-                if f != self.facts[i] {
-                    self.facts[i] = f;
+                    Parts::Is(m) => !matches!(self.facts[i].least, Some(Least::Is(_))) || m.varies(&self.facts),
+                };
+                if varies && !self.facts[i].varies {
+                    self.facts[i].varies = true;
                     changed = true;
                 }
             }
@@ -245,28 +331,25 @@ impl Plan {
                 break;
             }
         }
-        // A type not known to end takes one of the size for each value, so
-        // what holds it takes some too.
-        loop {
-            let mut changed = false;
-            for i in start..self.made.len() {
-                if !self.facts[i].takes_size && (self.facts[i].ends.is_none() || self.facts[i].reaches.iter().any(|j| self.facts[*j].takes_size)) {
-                    self.facts[i].takes_size = true;
-                    changed = true;
-                }
-            }
-            if !changed {
-                return;
-            }
+        for i in start..self.made.len() {
+            let known = self.facts[i].least.is_some_and(Least::known);
+            self.facts[i].turns = !known && self.comes_back(i);
         }
     }
 
-    /// Whether a value of `made`'s type `i` made of `fields` can hold one of
-    /// type `i` again.
-    pub fn recursive(&self, i: usize, fields: &[Maker]) -> bool {
-        let mut uses = Vec::new();
-        fields.iter().for_each(|m| m.uses(&mut uses));
-        uses.iter().any(|j| *j == i || self.facts[*j].reaches.contains(&i))
+    /// Whether type `i` is given by functions that come back to `i`.
+    fn comes_back(&self, i: usize) -> bool {
+        let (mut todo, mut seen) = (vec![i], HashSet::new());
+        while let Some(j) = todo.pop() {
+            let Parts::Is(m) = &self.made[j].how else { continue };
+            let mut uses = Vec::new();
+            m.uses(&mut uses);
+            if uses.contains(&i) {
+                return true;
+            }
+            todo.extend(uses.into_iter().filter(|k| seen.insert(*k)));
+        }
+        false
     }
 }
 
