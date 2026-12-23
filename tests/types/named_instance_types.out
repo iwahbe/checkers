@@ -1,0 +1,8 @@
+error[E0292]: `C` takes 1 type, but `instance C T b.T` gives 2
+  --> named_instance_types.ck:10:12
+   |
+10 | instance C T b.T
+   |            ^^^^^ 2 types here
+   = help: put the type in parentheses: `instance C (T b.T)`
+
+named_instance_types.ck: 1 error, 0 warnings

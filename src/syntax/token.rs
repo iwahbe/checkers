@@ -122,6 +122,12 @@ impl Kw {
     }
 }
 
+impl fmt::Display for Kw {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Binary operators (§9.4). Every one is also a curried function `(op)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Op {
@@ -280,6 +286,12 @@ impl fmt::Display for Tok {
             Tok::Dedent => write!(f, "end of block"),
             Tok::Eof => write!(f, "end of file"),
         }
+    }
+}
+
+impl fmt::Display for Op {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 

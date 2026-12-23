@@ -1,0 +1,16 @@
+error[E0350]: `make` is defined twice in class `C`
+ --> named_class_twice.ck:7:8
+  |
+6 |     fn make x -> r : x~a, r~a
+  |        ---- first defined here
+7 |     fn make x -> r : x~a, r~a
+  |        ^^^^
+
+error[E0350]: `b` is defined twice in class `D`
+ --> named_class_twice.ck:9:11
+  |
+9 | class D b b
+  |         - first defined here
+  |           ^
+
+named_class_twice.ck: 2 errors, 0 warnings

@@ -3,7 +3,7 @@
 pub mod free;
 pub mod smt;
 
-use crate::core::{Lit, Scope, Tm};
+use crate::core::{local_named, module_named, verbatim, wording, Joined, Lit, Scope, Text, Tm};
 use std::rc::Rc;
 use crate::diag::Diagnostic;
 use crate::elab::{Elab, ObKind, Obligation, Probe, ProbeKind, Vacuity, VacuityKind, WeakenRole};
@@ -427,7 +427,7 @@ fn unflatten(line: &str) -> Option<Diagnostic> {
         }
         out
     };
-    let parts: Vec<String> = it.next()?.split('\u{1f}').map(unesc).collect();
+    let parts: Vec<Text> = it.next()?.split('\u{1f}').map(|t| Text::filed(unesc(t))).collect();
     let mut d = Diagnostic::warning(code, parts.first()?.clone(), Span { start, end });
     if let Some(l) = parts.get(1).filter(|l| !l.is_empty()) {
         d = d.with_label(l.clone());
@@ -1037,7 +1037,7 @@ fn verify(e: &Elab, user: &str) -> Verified {
     let (defs, queries, answers, weak) = solve(e, user, &obs);
     let fails = refuted(e, user, &obs, &answers, fails);
     // Cases one `match` leaves out that may occur: one error (E0240).
-    let mut uncovered: Vec<(Span, Vec<String>, usize)> = Vec::new();
+    let mut uncovered: Vec<(Span, Vec<Text>, usize)> = Vec::new();
     // A call whose result isn't shown to be of its type (E0456, or at a
     // known instance requiring less): a postcondition failing for the
     // same value returned is the same error, reported once.
@@ -1060,7 +1060,7 @@ fn verify(e: &Elab, user: &str) -> Verified {
         if let (Err(why), ObKind::Post { .. }) = (q, &o.kind) {
             let same = |j: usize| {
                 let p = obs[j];
-                p.span == o.span && p.module == o.module && p.text == o.text && matches!(&queries[j], Err(w) if w.0 == why.0)
+                p.span == o.span && p.module == o.module && p.text == o.text && matches!(&queries[j], Err(w) if w == why)
             };
             if let Some(g) = outside_posts.iter_mut().find(|g| same(g.1[0])) {
                 g.1.push(k);
@@ -1085,7 +1085,7 @@ fn verify(e: &Elab, user: &str) -> Verified {
             uncovered.push((o.span, vec![case.clone()], v.diags.len()));
         }
         match (q, a) {
-            (Err(why), _) => v.diags.push(outside(e, &[o], &why.0)),
+            (Err(why), _) => v.diags.push(outside(e, &[o], why)),
             (Ok(_), Some(Answer::Unsat)) if !proved => v.diags.push(failed(e, o, None)),
             (Ok(_), Some(Answer::Unsat)) => v.proved += 1,
             (Ok(q), Some(Answer::Sat(model))) => {
@@ -1101,16 +1101,16 @@ fn verify(e: &Elab, user: &str) -> Verified {
                     d = d.with_note(n);
                 }
                 if any && !q.dropped.is_empty() {
-                    d = d.with_note(format!(
+                    d = d.with_note(text!(
                         "some facts could not be given to the prover, so the counterexample may be impossible: they involve {}",
-                        q.dropped.join("; ")
+                        q.dropped.iter().map(|why| why.text()).collect::<Vec<_>>().joined("; ")
                     ));
                 }
                 v.diags.push(d);
             }
             (Ok(_), Some(Answer::Unknown(why))) => {
                 let mut d = failed(e, o, None);
-                d = d.with_note(format!("Z3 gave up ({why})"));
+                d = d.with_note(text!("Z3 gave up ({})", verbatim(why)));
                 v.diags.push(d);
             }
             (Ok(_), None) => {}
@@ -1124,7 +1124,7 @@ fn verify(e: &Elab, user: &str) -> Verified {
             .filter(|o| !matches!(o.kind, ObKind::Post { at, .. } if bad_calls.contains(&at)))
             .collect();
         if let (false, Err(why)) = (os.is_empty(), &queries[ks[0]]) {
-            v.diags[*at] = outside(e, &os, &why.0);
+            v.diags[*at] = outside(e, &os, why);
             post_fails.retain(|p| p.0 != *at);
         }
     }
@@ -1563,7 +1563,7 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
                 if a.1 != b.1 {
                     let mut comps = a.0.clone();
                     comps.extend(b.0.iter().cloned());
-                    combos.push(vec![(comps, format!("({}, {})", a.1, b.1))]);
+                    combos.push(vec![(comps, text!("({}, {})", a.1, b.1))]);
                 }
             }
         }
@@ -1717,10 +1717,10 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             .or(fails.first())
             .copied()
     };
-    let mut tried: Vec<(String, Option<Span>)> = Vec::new();
+    let mut tried: Vec<(Text, Option<Span>)> = Vec::new();
     for (ci, fails) in unproved.iter().enumerate() {
         let failed = doomed[ci].or_else(|| pick(fails));
-        tried.push((combos[ci].iter().map(|m| format!("`{}`", m.1)).collect::<Vec<_>>().join(" and "), failed));
+        tried.push((combos[ci].iter().map(|m| text!("`{}`", m.1)).collect::<Vec<_>>().joined(" and "), failed));
     }
     let first_call = gr.calls.first().map(|c| c.ob.span);
     match chosen {
@@ -1742,9 +1742,9 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             else {
                 return false;
             };
-            let names: Vec<String> = gr.members.iter().map(|d| format!("`{}`", e.named_def(*d))).collect();
+            let names: Vec<Text> = gr.members.iter().map(|d| text!("`{}`", e.named_def(*d))).collect();
             // A measure that fails at another call: labelled there.
-            let mut elsewhere: Vec<(Span, Vec<String>)> = Vec::new();
+            let mut elsewhere: Vec<(Span, Vec<Text>)> = Vec::new();
             for (ci, (m, f)) in tried.iter().take(8).enumerate() {
                 if let Some(sp) = f.filter(|sp| *sp != at && !sames[ci].contains(&at)) {
                     match elsewhere.iter_mut().find(|(s, _)| *s == sp) {
@@ -1753,15 +1753,15 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
                     }
                 }
             }
-            let shown: Vec<String> = tried.iter().take(8).map(|(m, _)| m.clone()).collect();
+            let shown: Vec<Text> = tried.iter().take(8).map(|(m, _)| m.clone()).collect();
             let note = if elsewhere.is_empty() {
-                format!("measures tried, none shown smaller here: {}", shown.join(", "))
+                text!("measures tried, none shown smaller here: {}", shown.joined(", "))
             } else {
-                format!("measures tried, none shown smaller at every recursive call: {}", shown.join(", "))
+                text!("measures tried, none shown smaller at every recursive call: {}", shown.joined(", "))
             };
             let labelled = |mut d: Diagnostic| {
                 for (sp, ms) in &elsewhere {
-                    d = d.with_secondary(*sp, format!("{} not shown smaller here", ms.join(", ")));
+                    d = d.with_secondary(*sp, text!("{} not shown smaller here", ms.joined(", ")));
                 }
                 d
             };
@@ -1769,21 +1769,21 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             let lemma = gr.members.len() == 1 && e.fn_meta.get(&gr.members[0]).is_some_and(|m| !m.is_fn);
             if lemma {
                 let name = &names[0];
-                let d = Diagnostic::error("E0301", format!("{name} uses itself, but no measure found that each use makes smaller, so this is not an induction"), at)
-                    .with_label("the induction hypothesis")
+                let d = Diagnostic::error("E0301", text!("{name} uses itself, but no measure found that each use makes smaller, so this is not an induction"), at)
+                    .with_label(text!("the induction hypothesis"))
                     .with_note(note)
-                    .with_help(format!("use {name} only on a part of a parameter you matched on, or add `{}` as the first line of its proof", e.prelude_example("decreasing <measure>", false)));
+                    .with_help(text!("use {name} only on a part of a parameter you matched on, or add `{}` as the first line of its proof", e.prelude_example("decreasing <measure>", false)));
                 v.diags.push(labelled(d));
                 return false;
             }
-            let who = if names.len() == 1 { format!("{} terminates", names[0]) } else { format!("{} terminate", names.join(", ")) };
-            let mut d = Diagnostic::error("E0301", format!("cannot show that {who}: no measure found that every recursive call makes smaller"), at)
-                .with_label("recursive call");
+            let who = if names.len() == 1 { text!("{} terminates", names[0]) } else { text!("{} terminate", names.joined(", ")) };
+            let mut d = Diagnostic::error("E0301", text!("cannot show that {who}: no measure found that every recursive call makes smaller"), at)
+                .with_label(text!("recursive call"));
             if let Some(ObKind::Measure { via: Some(v), .. }) = gr.calls.iter().find(|c| c.ob.span == at).map(|c| &c.ob.kind) {
                 d = d.with_note(v.clone());
             }
             d = labelled(d.with_note(note));
-            v.diags.push(d.with_help(format!("add `{}` as the first line of the function, or mark it `partial`", e.prelude_example("decreasing <measure>", false))));
+            v.diags.push(d.with_help(text!("add `{}` as the first line of the function, or mark it `partial`", e.prelude_example("decreasing <measure>", false))));
         }
     }
     chosen.is_some()
@@ -1812,7 +1812,7 @@ fn vacuous(e: &Elab, user: &str) -> Vec<Diagnostic> {
             conds.push((0..c.conds.len()).filter(|k| c.conds[*k].is_some() && !ill_typed.contains(k)).collect());
             let t = q.ok().filter(|_| !conds.last().is_some_and(|ks| ks.is_empty())).map(|q| with_limit(&q.facts_only.as_ref().unwrap_or(q.lean_text()).get(), VACUITY_RLIMIT));
             if dump {
-                eprintln!(";; ── can `{}`'s conditions hold, at {:?}\n{}", c.name, c.at, t.as_deref().unwrap_or(";; outside the fragment"));
+                eprintln!(";; ── can `{}`'s conditions hold, at {:?}\n{}", c.name.plain(), c.at, t.as_deref().unwrap_or(";; outside the fragment"));
             }
             t
         },
@@ -1842,8 +1842,8 @@ fn vacuous(e: &Elab, user: &str) -> Vec<Diagnostic> {
             .collect();
         let core: Vec<usize> = names.iter().filter_map(|w| w.strip_prefix("fact.")?.parse().ok()).collect();
         let typed = names.iter().any(|w| w.starts_with("given."));
-        let written = |k: &usize| c.conds[*k].as_deref();
-        let mut texts: Vec<&str> = Vec::new();
+        let written = |k: &usize| c.conds[*k].as_ref();
+        let mut texts: Vec<&Text> = Vec::new();
         for t in ks.iter().filter(|k| core.contains(k)).filter_map(written) {
             if !texts.contains(&t) {
                 texts.push(t);
@@ -1862,33 +1862,33 @@ fn vacuous(e: &Elab, user: &str) -> Vec<Diagnostic> {
 
 /// The error for conditions of `c` that can't all hold; `texts`: those
 /// the prover needed, as written; `typed`: and what the types say.
-fn vacuity_diag(c: &Vacuity, texts: &[&str], typed: bool) -> Diagnostic {
+fn vacuity_diag(c: &Vacuity, texts: &[&Text], typed: bool) -> Diagnostic {
     let n = &c.name;
     let (message, never) = match &c.kind {
         VacuityKind::Pre { params, lemma } => {
             let who = match params.as_slice() {
-                [] => format!("`{n}`'s preconditions can never hold"),
-                [p] => format!("no `{p}` meets `{n}`'s preconditions"),
-                _ => format!("no arguments meet `{n}`'s preconditions"),
+                [] => text!("`{n}`'s preconditions can never hold"),
+                [p] => text!("no `{p}` meets `{n}`'s preconditions"),
+                _ => text!("no arguments meet `{n}`'s preconditions"),
             };
-            let never = if *lemma { format!("`{n}` could never be used") } else { format!("a call of `{n}` could never be made") };
+            let never = if *lemma { text!("`{n}` could never be used") } else { text!("a call of `{n}` could never be made") };
             (who, never)
         }
-        VacuityKind::TypeParams => (format!("no arguments meet the conditions on `{n}`'s parameters"), format!("`{n}` could never be applied")),
-        VacuityKind::Fields => (format!("no fields meet `{n}`'s invariants"), format!("`{n}` could never be built")),
-        VacuityKind::Alias { subject } => (format!("no `{subject}` meets `{n}`'s predicates"), format!("`{n}` has no values")),
-        VacuityKind::ClassType { subject } => (format!("no `{subject}` meets the predicates on `{n}`"), format!("no instance could give `{n}` a type")),
+        VacuityKind::TypeParams => (text!("no arguments meet the conditions on `{n}`'s parameters"), text!("`{n}` could never be applied")),
+        VacuityKind::Fields => (text!("no fields meet `{n}`'s invariants"), text!("`{n}` could never be built")),
+        VacuityKind::Alias { subject } => (text!("no `{subject}` meets `{n}`'s predicates"), text!("`{n}` has no values")),
+        VacuityKind::ClassType { subject } => (text!("no `{subject}` meets the predicates on `{n}`"), text!("no instance could give `{n}` a type")),
     };
-    let quoted: Vec<String> = texts.iter().map(|t| format!("`{t}`")).collect();
-    let types = if typed { " for values of these types" } else { "" };
+    let quoted: Vec<Text> = texts.iter().map(|t| text!("`{t}`")).collect();
+    let types = if typed { text!(" for values of these types") } else { text!("") };
     let (label, fix) = match quoted.as_slice() {
-        [] => ("these conditions can't all hold".to_string(), "remove or correct one of them"),
-        [one] if typed => (format!("{one} can't hold{types}"), "remove or correct it"),
-        [one] => (format!("{one} can never hold"), "remove or correct it"),
-        [a, b] => (format!("{a} and {b} can't both hold{types}"), "remove or correct one of them"),
-        [init @ .., last] => (format!("{} and {last} can't all hold{types}", init.join(", ")), "remove or correct one of them"),
+        [] => (text!("these conditions can't all hold"), text!("remove or correct one of them")),
+        [one] if typed => (text!("{one} can't hold{types}"), text!("remove or correct it")),
+        [one] => (text!("{one} can never hold"), text!("remove or correct it")),
+        [a, b] => (text!("{a} and {b} can't both hold{types}"), text!("remove or correct one of them")),
+        [init @ .., last] => (text!("{} and {last} can't all hold{types}", init.joined(", ")), text!("remove or correct one of them")),
     };
-    Diagnostic::error("E0457", message, c.at).with_label(label).with_help(format!("{never}; {fix}"))
+    Diagnostic::error("E0457", message, c.at).with_label(label).with_help(text!("{never}; {fix}"))
 }
 
 /// W022 (#633 d): the branches of the program's own used code whose facts
@@ -1935,23 +1935,23 @@ fn unreachable(e: &Elab, user: &str) -> Vec<Diagnostic> {
         let both = never.iter().any(|h| h.0 == span && h.1 != kind && matches!(h.1, ProbeKind::Then | ProbeKind::Else));
         let src = &p.ob.text;
         let mut d = match kind {
-            ProbeKind::Arm => Diagnostic::warning("W022", "this arm never runs", span)
-                .with_label("no value that can reach this `match` matches it")
-                .with_help("remove it: a `match` needs no arm for a case that can't occur"),
+            ProbeKind::Arm => Diagnostic::warning("W022", text!("this arm never runs"), span)
+                .with_label(text!("no value that can reach this `match` matches it"))
+                .with_help(text!("remove it: a `match` needs no arm for a case that can't occur")),
             ProbeKind::Then | ProbeKind::Else if both => {
                 if kind == ProbeKind::Else {
                     continue;
                 }
-                Diagnostic::warning("W022", "this `if` never runs", span)
-                    .with_label("the facts here contradict each other")
-                    .with_help("remove it")
+                Diagnostic::warning("W022", text!("this `if` never runs"), span)
+                    .with_label(text!("the facts here contradict each other"))
+                    .with_help(text!("remove it"))
             }
-            ProbeKind::Then => Diagnostic::warning("W022", "this condition is always false", span)
-                .with_label(format!("`{src}` can't be true here"))
-                .with_help("remove the `if`, keeping its `else` branch"),
-            ProbeKind::Else => Diagnostic::warning("W022", "this condition is always true", span)
-                .with_label(format!("`{src}` can't be false here"))
-                .with_help("remove the `if`, keeping its first branch"),
+            ProbeKind::Then => Diagnostic::warning("W022", text!("this condition is always false"), span)
+                .with_label(text!("`{src}` can't be true here"))
+                .with_help(text!("remove the `if`, keeping its `else` branch")),
+            ProbeKind::Else => Diagnostic::warning("W022", text!("this condition is always true"), span)
+                .with_label(text!("`{src}` can't be false here"))
+                .with_help(text!("remove the `if`, keeping its first branch")),
         };
         let mut before = e.kept_obligation(&p.ob);
         before.facts.truncate(p.before);
@@ -2016,7 +2016,7 @@ fn known_calls(e: &Elab, o: &Obligation) -> Vec<crate::core::Val> {
 /// equations it says, joined by `or`: `(som x) == (Som y _)`, each field
 /// the local is (`held`: the local holding it, of the arm's that names
 /// it) or `_`. `None` for any other fact.
-fn pattern_test<S: Scope + ?Sized>(e: &Elab, names: &S, t: &Tm, held: &dyn Fn(&Tm, crate::core::ConId, usize) -> Option<usize>) -> Option<String> {
+fn pattern_test<S: Scope + ?Sized>(e: &Elab, names: &S, t: &Tm, held: &dyn Fn(&Tm, crate::core::ConId, usize) -> Option<usize>) -> Option<Text> {
     use crate::core::{CaseTm, Prim};
     let wk = &e.g.well_known;
     let is_con = |t: &Tm, c: Option<crate::core::ConId>| matches!(t, Tm::ConApp(k, v) if Some(*k) == c && v.is_empty());
@@ -2060,7 +2060,7 @@ fn pattern_test<S: Scope + ?Sized>(e: &Elab, names: &S, t: &Tm, held: &dyn Fn(&T
         let con = Tm::ConApp(*c, args);
         arms.push(crate::core::show_marked(&e.g, &names, &Tm::PrimApp(Prim::Eq, vec![scrut, con], crate::core::Pos::NONE)));
     }
-    (!arms.is_empty()).then(|| arms.join(" or "))
+    (!arms.is_empty()).then(|| arms.joined(" or "))
 }
 
 /// `t`, a test that a value is one constructor whose fields no condition
@@ -2115,17 +2115,17 @@ fn nested_pattern(
 }
 
 /// The facts in scope, as Checkers source, most recent last.
-fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
+fn facts_note(e: &Elab, o: &Obligation) -> Option<Text> {
     // Named as the counterexample names them: past the context, the
     // goal's `forall` variables, which hide locals of their names.
     let names = o.scope(&e.g);
     let lvl = names.names.len();
     // `x >= 0` for a `Nat` local restates its type (#609): not shown.
-    let implied: Vec<String> = (0..o.ctx.len())
+    let implied: Vec<Text> = (0..o.ctx.len())
         .filter(|l| crate::core::is_nat(&e.g, o.ctx.ty(*l)))
-        .map(|l| format!("{} >= 0", crate::core::show_marked(&e.g, &names, &Tm::Var(lvl - 1 - l))))
+        .map(|l| text!("{} >= 0", crate::core::show_marked(&e.g, &names, &Tm::Var(lvl - 1 - l))))
         .collect();
-    let mut shown: Vec<String> = implied.clone();
+    let mut shown: Vec<Text> = implied.clone();
     // A value a `let` holds is shown as its name: one the program names.
     let holds = o.let_holds_where(&e.g, |l| !l.name.starts_with('$'));
     // A field a local of the program holds (an arm's that names it).
@@ -2168,18 +2168,18 @@ fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
             shown.push(s);
         }
     }
-    let shown: Vec<String> = shown.into_iter().skip(implied.len()).collect();
+    let shown: Vec<Text> = shown.into_iter().skip(implied.len()).collect();
     if shown.is_empty() {
         return None;
     }
     let n = shown.len();
-    let tail: Vec<String> = shown.into_iter().skip(n.saturating_sub(6)).map(|s| format!("`{s}`")).collect();
-    Some(format!("facts in scope{}: {}", if n > 6 { " (last 6)" } else { "" }, tail.join(", ")))
+    let tail: Vec<Text> = shown.into_iter().skip(n.saturating_sub(6)).map(|s| text!("`{s}`")).collect();
+    Some(text!("facts in scope{}: {}", if n > 6 { text!(" (last 6)") } else { Text::new() }, tail.joined(", ")))
 }
 
 /// At which types each fact with a type nothing fixes is known (§7.2): a
 /// fact and a goal that read alike may be at different types.
-fn free_notes(e: &Elab, o: &Obligation) -> Vec<String> {
+fn free_notes(e: &Elab, o: &Obligation) -> Vec<Text> {
     let names = o.scope(&e.g);
     let lvl = names.names.len();
     let holds = o.let_holds_where(&e.g, |l| !l.name.starts_with('$'));
@@ -2191,24 +2191,24 @@ fn free_notes(e: &Elab, o: &Obligation) -> Vec<String> {
     for (k, at) in &o.free.at {
         let Some(f) = fact(*k) else { continue };
         let unknowns: std::collections::BTreeSet<u32> = at.iter().flatten().map(|(m, _)| m.0).collect();
-        let mut types: Vec<String> = Vec::new();
+        let mut types: Vec<Text> = Vec::new();
         for given in at {
             // `None` for one left free, or given another that nothing fixes.
             let known = |m: u32| {
                 let (_, t) = given.iter().find(|(x, _)| x.0 == m)?;
                 (!free::has_unsolved(e, t)).then(|| crate::core::show_marked(&e.g, &names, &crate::core::shift(t, lvl - o.ctx.len(), 0)))
             };
-            let known: Vec<Option<String>> = unknowns.iter().map(|m| known(*m)).collect();
-            let s = known.iter().map(|t| format!("`{}`", t.as_deref().unwrap_or("_"))).collect::<Vec<_>>().join(" with ");
+            let known: Vec<Option<Text>> = unknowns.iter().map(|m| known(*m)).collect();
+            let s = known.iter().map(|t| t.as_ref().map_or_else(|| text!("`_`"), |t| text!("`{t}`"))).collect::<Vec<_>>().joined(" with ");
             if known.iter().any(Option::is_some) && !types.contains(&s) {
                 types.push(s);
             }
         }
         let known = match &types[..] {
-            [] => "no other call here is made at a type it could be".to_string(),
-            _ => format!("here it is known at {}", crate::elab::and_list(&types)),
+            [] => text!("no other call here is made at a type it could be"),
+            _ => text!("here it is known at {}", crate::elab::and_list(&types)),
         };
-        let s = format!("nothing fixes a type in `{f}`, so it may be any type; {known}");
+        let s = text!("nothing fixes a type in `{f}`, so it may be any type; {known}");
         if !out.contains(&s) {
             out.push(s);
         }
@@ -2220,168 +2220,171 @@ fn free_notes(e: &Elab, o: &Obligation) -> Vec<String> {
             continue;
         }
         let Some(f) = fact(k) else { continue };
-        let s = format!("nothing fixes a type in `{f}`, so it is known at one type, which may be no other type here; write the type to fix it");
+        let s = text!("nothing fixes a type in `{f}`, so it is known at one type, which may be no other type here; write the type to fix it");
         if !out.contains(&s) {
             out.push(s);
         }
     }
     for (_, d) in &o.free.ran {
         let l = e.named_def(*d);
-        out.push(format!("`{l}` was decided by running it, at one type nothing fixes, and could be otherwise at another, so it says nothing of other types"));
+        out.push(text!("`{l}` was decided by running it, at one type nothing fixes, and could be otherwise at another, so it says nothing of other types"));
     }
     out
 }
 
 /// `Nat`, as a diagnostic names it (§6 rule 8).
-fn nat(e: &Elab) -> String {
-    e.g.well_known.nat.map_or("Nat".to_string(), |d| e.named_def(d))
+fn nat(e: &Elab) -> Text {
+    e.g.well_known.nat.map_or_else(|| wording("Nat"), |d| e.named_def(d))
 }
 
-fn headline(e: &Elab, o: &Obligation) -> (String, String, String) {
+fn headline(e: &Elab, o: &Obligation) -> (Text, Text, Text) {
     // A block's first line: the rest is in a note (`in_full`).
     let o = &Obligation { text: crate::elab::first_line(&o.text), ..o.clone() };
     match &o.kind {
         ObKind::Pre { callee } => (
-            format!("cannot prove `{}`, required to call `{callee}`", o.text),
-            format!("`{callee}` requires `{}`", o.text),
-            "make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition".into(),
+            text!("cannot prove `{}`, required to call `{callee}`", o.text),
+            text!("`{callee}` requires `{}`", o.text),
+            text!("make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition"),
         ),
         ObKind::Post { func, .. } => (
-            format!("cannot prove `{}`, the postcondition of {}", o.text, crate::elab::shown_fn(func)),
-            "promised here".into(),
-            "make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`".into(),
+            text!("cannot prove `{}`, the postcondition of {}", o.text, crate::elab::shown_fn(func)),
+            text!("promised here"),
+            text!("make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`"),
         ),
         ObKind::Invariant { con } => (
-            format!("cannot prove `{}`, required to build `{con}`", o.text),
-            format!("`{con}` requires `{}`", o.text),
-            "check the value before building it, e.g. with an `if`".into(),
+            text!("cannot prove `{}`, required to build `{con}`", o.text),
+            text!("`{con}` requires `{}`", o.text),
+            text!("check the value before building it, e.g. with an `if`"),
         ),
         ObKind::TypeParams { ty, written } => (
-            format!("cannot prove `{}`, required to write the type `{written}`", o.text),
-            format!("`{ty}` requires `{}`", o.text),
-            "give arguments for which it holds, or require it where the type is written: in the function's preconditions, or in a condition on the enclosing type's parameters".into(),
+            text!("cannot prove `{}`, required to write the type `{written}`", o.text),
+            text!("`{ty}` requires `{}`", o.text),
+            text!("give arguments for which it holds, or require it where the type is written: in the function's preconditions, or in a condition on the enclosing type's parameters"),
         ),
         ObKind::CownInvariant { alias } => (
-            format!("cannot prove `{}`, the invariant of a cown holding `{alias}`", o.text),
-            format!("the cown's new contents must be a `{alias}`"),
-            format!("every behaviour on this cown must hand back a `{alias}`: check the new contents first, e.g. with an `if`"),
+            text!("cannot prove `{}`, the invariant of a cown holding `{alias}`", o.text),
+            text!("the cown's new contents must be a `{alias}`"),
+            text!("every behaviour on this cown must hand back a `{alias}`: check the new contents first, e.g. with an `if`"),
         ),
         ObKind::Refined { alias, value } => (
-            format!("cannot prove that `{value}` is a `{alias}` (`{}`)", o.text),
-            format!("this must be a `{alias}`"),
-            format!("make it true first, e.g. with an `if`, or start from a value that is already a `{alias}`"),
+            text!("cannot prove that `{value}` is a `{alias}` (`{}`)", o.text),
+            text!("this must be a `{alias}`"),
+            text!("make it true first, e.g. with an `if`, or start from a value that is already a `{alias}`"),
         ),
         // Each way, of two that must match (§7.5): what is held, and what
         // is expected, whichever way fails.
         ObKind::Weaken { exact: Some(x), value, sub, sup, .. } => (
-            format!("cannot prove that every `{sub}` is a `{sup}`"),
-            format!("`{value}` holds `{}` values where exactly `{}` values are expected", x.found, x.expected),
+            text!("cannot prove that every `{sub}` is a `{sup}`"),
+            text!("`{value}` holds `{}` values where exactly `{}` values are expected", x.found, x.expected),
             x.help.clone().unwrap_or_default(),
         ),
         ObKind::Weaken { role: WeakenRole::Param, value, sub, callee, .. } => (
-            format!("cannot prove that `{value}` can be called here"),
+            text!("cannot prove that `{value}` can be called here"),
             match callee {
-                Some(c) => format!("`{c}` may call this with any `{sub}`"),
-                None => format!("this may be called with any `{sub}`"),
+                Some(c) => text!("`{c}` may call this with any `{sub}`"),
+                None => text!("this may be called with any `{sub}`"),
             },
-            format!("pass a function that accepts every `{sub}`"),
+            text!("pass a function that accepts every `{sub}`"),
         ),
         ObKind::Weaken { role: WeakenRole::Result, value, sub, sup, .. } => (
-            format!("cannot prove that `{value}` returns a `{sup}`"),
-            format!("its result is a `{sub}`, which must be a `{sup}`"),
-            format!("pass a function whose result is always a `{sup}`"),
+            text!("cannot prove that `{value}` returns a `{sup}`"),
+            text!("its result is a `{sub}`, which must be a `{sup}`"),
+            text!("pass a function whose result is always a `{sup}`"),
         ),
         ObKind::Weaken { role: WeakenRole::Element, value, sub, sup, .. } => (
-            format!("cannot prove that every `{sub}` is a `{sup}`"),
-            format!("`{value}` holds `{sub}` values where `{sup}` values are expected"),
-            format!("give the values the type `{sup}` where they are built, so that each is checked there"),
+            text!("cannot prove that every `{sub}` is a `{sup}`"),
+            text!("`{value}` holds `{sub}` values where `{sup}` values are expected"),
+            text!("give the values the type `{sup}` where they are built, so that each is checked there"),
         ),
         ObKind::Measure { func, measure, .. } => (
-            format!("cannot prove that `{func}` terminates: `{measure}` may not get smaller in this call"),
-            format!("`decreasing {measure}` must be smaller here than on entry to `{func}`"),
-            "make sure the recursive call's arguments make the measure smaller, e.g. by checking a bound first".into(),
+            text!("cannot prove that `{func}` terminates: `{measure}` may not get smaller in this call"),
+            text!("`decreasing {measure}` must be smaller here than on entry to `{func}`"),
+            text!("make sure the recursive call's arguments make the measure smaller, e.g. by checking a bound first"),
         ),
         ObKind::DistinctCowns { first, second, held, caller, unlike } => (
-            format!("cannot prove `{}`, required for a `when` to hold its cowns", o.text),
+            text!("cannot prove `{}`, required for a `when` to hold its cowns", o.text),
             match (held, unlike) {
-                (Some(n), _) => format!("`{second}` is already held here as `{n}`"),
-                (None, Some((a, b))) => format!("this `when` holds `{first}`, a `{a}`, and `{second}`, a `{b}`"),
-                (None, None) => format!("this `when` holds `{first}` and `{second}`"),
+                (Some(n), _) => text!("`{second}` is already held here as `{n}`"),
+                (None, Some((a, b))) => text!("this `when` holds `{first}`, a `{a}`, and `{second}`, a `{b}`"),
+                (None, None) => text!("this `when` holds `{first}` and `{second}`"),
             },
             match (held, caller) {
-                (Some(_), _) => format!("a `when` holds each cown once: name `{second}` once"),
+                (Some(_), _) => text!("a `when` holds each cown once: name `{second}` once"),
                 (None, _) if unlike.is_some() => {
                     let (a, b) = unlike.as_ref().unwrap();
-                    format!("a `{a}` may be a `{b}`, and `!=` can't compare them: hold cowns whose types differ whatever their type variables are")
+                    text!("a `{a}` may be a `{b}`, and `!=` can't compare them: hold cowns whose types differ whatever their type variables are")
                 }
-                (None, Some(f)) => format!("require it of the caller: add `{}` to `{f}`'s signature", o.text),
-                (None, None) => format!("show that they differ where they come from: a precondition such as `{}`, or a cown made here with `cown.new`, which differs from every cown in scope", o.text),
+                (None, Some(f)) => text!("require it of the caller: add `{}` to `{f}`'s signature", o.text),
+                (None, None) => text!("show that they differ where they come from: a precondition such as `{}`, or a cown made here with `cown.new`, which differs from every cown in scope", o.text),
             },
         ),
         ObKind::NatSub => (
-            format!("cannot prove that this `{}` subtraction stays at or above zero", nat(e)),
-            format!("`-` on `{}` needs the left side to be at least the right", nat(e)),
-            format!(
+            text!("cannot prove that this `{}` subtraction stays at or above zero", nat(e)),
+            text!("`-` on `{}` needs the left side to be at least the right", nat(e)),
+            text!(
                 "check it first (`{}`), or write `{}` for a signed result",
                 e.prelude_example("if a >= b then a - b else …", false),
                 e.prelude_example("a + (-b)", false)
             ),
         ),
         ObKind::Div => (
-            "cannot prove that the divisor is not zero".into(),
-            "`/` and `%` need a non-zero right side".into(),
-            format!("check the divisor first, e.g. `{}`", e.prelude_example("if d != 0 then n / d else …", false)),
+            text!("cannot prove that the divisor is not zero"),
+            text!("`/` and `%` need a non-zero right side"),
+            text!("check the divisor first, e.g. `{}`", e.prelude_example("if d != 0 then n / d else …", false)),
         ),
         ObKind::Index => {
             // `o.text` is `INDEX < len ARRAY`, as written (`len` marked).
-            let len = format!(" < {} ", crate::core::std_named(&e.g, e.g.well_known.len, "len"));
-            let (i, a) = o.text.split_once(&len).unwrap_or(("i", "src"));
-            let a_shown = if a.contains(' ') { format!("({a})") } else { a.to_string() };
+            let len = text!(" < {} ", crate::core::std_named(&e.g, e.g.well_known.len, "len"));
+            let (i, a) = match o.text.find(&*len) {
+                Some(at) => (o.text.part(..at), o.text.part(at + len.len()..)),
+                None => (local_named("i"), local_named("src")),
+            };
+            let a_shown = if a.contains(' ') { text!("({a})") } else { a };
             (
-                format!("cannot prove that the index is in bounds (`{}`)", o.text),
-                format!("indexing needs `{}`", o.text),
-                format!("check the index first, e.g. `if {} then {a_shown}[{i}] else …`", o.text),
+                text!("cannot prove that the index is in bounds (`{}`)", o.text),
+                text!("indexing needs `{}`", o.text),
+                text!("check the index first, e.g. `if {} then {a_shown}[{i}] else …`", o.text),
             )
         }
         ObKind::Lemma { name } => (
-            format!("cannot prove lemma `{name}`"),
-            format!("`{}`", o.text),
-            "add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs".into(),
+            text!("cannot prove lemma `{name}`"),
+            text!("`{}`", o.text),
+            text!("add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs"),
         ),
         ObKind::ClassType { name, given } => (
-            format!("cannot prove that every `{given}` satisfies `{}`, as `{name}` requires", o.text),
-            format!("`{}` is `{given}` here", name.rsplit('.').next().unwrap_or(name)),
-            format!("give `{}` a type whose values all satisfy it", name.rsplit('.').next().unwrap_or(name)),
+            text!("cannot prove that every `{given}` satisfies `{}`, as `{name}` requires", o.text),
+            text!("`{}` is `{given}` here", name.part(name.rfind('.').map_or(0, |i| i + 1)..)),
+            text!("give `{}` a type whose values all satisfy it", name.part(name.rfind('.').map_or(0, |i| i + 1)..)),
         ),
         ObKind::Refines { class, member, pre: true, at: Some((x, mine, theirs)), .. } => (
-            format!("`{member}` requires more of `{x}` than class `{class}` does"),
-            format!("`{mine}` here, `{theirs}` in the class"),
-            format!("a call through class `{class}` may pass any `{theirs}`: give `{x}` that type, or a type it implies"),
+            text!("`{member}` requires more of `{x}` than class `{class}` does"),
+            text!("`{mine}` here, `{theirs}` in the class"),
+            text!("a call through class `{class}` may pass any `{theirs}`: give `{x}` that type, or a type it implies"),
         ),
         ObKind::Refines { class, member, pre: false, at: Some((x, mine, theirs)), .. } => (
-            format!("`{member}`'s result `{x}` doesn't promise what class `{class}`'s does"),
-            format!("`{mine}` here, `{theirs}` in the class"),
-            format!("give `{x}` the class's type `{theirs}`, or a type implying it"),
+            text!("`{member}`'s result `{x}` doesn't promise what class `{class}`'s does"),
+            text!("`{mine}` here, `{theirs}` in the class"),
+            text!("give `{x}` the class's type `{theirs}`, or a type implying it"),
         ),
         ObKind::Refines { class, member, pre: true, .. } => (
-            format!("`{member}` requires `{}`, which class `{class}` doesn't", o.text),
-            "not implied by the class's preconditions".into(),
-            format!("a call through class `{class}` needn't establish it: remove it, or check it in the body"),
+            text!("`{member}` requires `{}`, which class `{class}` doesn't", o.text),
+            text!("not implied by the class's preconditions"),
+            text!("a call through class `{class}` needn't establish it: remove it, or check it in the body"),
         ),
         ObKind::Refines { class, member, pre: false, .. } => (
-            format!("`{member}` doesn't promise `{}`, which class `{class}` does", o.text),
-            format!("`{}` doesn't follow from this signature", o.text),
-            format!("promise at least what class `{class}` does: add `{}` to this signature, or a condition implying it", o.text),
+            text!("`{member}` doesn't promise `{}`, which class `{class}` does", o.text),
+            text!("`{}` doesn't follow from this signature", o.text),
+            text!("promise at least what class `{class}` does: add `{}` to this signature, or a condition implying it", o.text),
         ),
         ObKind::AtAlias { class, inst, alias, base, member, param: Some(p), .. } => (
-            format!("`{class}` at `{alias}` runs `{base}`'s instance, whose `{member}` may give `{}` {}", p.name, p.gives),
-            format!("`{class}` is used at `{alias}` here"),
-            format!(
+            text!("`{class}` at `{alias}` runs `{base}`'s instance, whose `{member}` may give `{}` {}", p.name, p.gives),
+            text!("`{class}` is used at `{alias}` here"),
+            text!(
                 "use `{base}` here, with a function that accepts every `{}`; or give `instance {inst}`'s `{member}` a signature in which `{}` is given only {}{}",
                 p.accepts,
                 p.name,
                 p.only,
-                p.example.as_ref().map_or(String::new(), |e| format!(", such as `{}~{e}`", p.name))
+                p.example.as_ref().map_or_else(Text::new, |e| text!(", such as `{}~{e}`", p.name))
             ),
         ),
         ObKind::AtAlias { class, inst, alias, base, member, call, param: None, inside, whole: Some((wt, wb)) } => {
@@ -2389,111 +2392,111 @@ fn headline(e: &Elab, o: &Obligation) -> (String, String, String) {
             // it by its type, or for a list with `list.all`.
             let formula = (!o.text.is_empty()).then(|| o.text.clone());
             let promise = match &formula {
-                Some(f) => format!("`{wt}` in its result, or `{f}` of it"),
-                None => format!("`{wt}` in its result"),
+                Some(f) => text!("`{wt}` in its result, or `{f}` of it"),
+                None => text!("`{wt}` in its result"),
             };
             match call {
                 Some(c) => (
                     match (inside, &formula) {
-                        (false, Some(f)) => format!("cannot prove that `{c}` has type `{wt}` (`{f} {}`)", if c.contains(' ') { format!("({c})") } else { c.clone() }),
-                        (false, None) => format!("cannot prove that `{c}` has type `{wt}`"),
-                        (true, _) => format!("cannot prove that the `{wb}` inside `{c}` has type `{wt}`"),
+                        (false, Some(f)) => text!("cannot prove that `{c}` has type `{wt}` (`{f} {}`)", if c.contains(' ') { text!("({c})") } else { c.clone() }),
+                        (false, None) => text!("cannot prove that `{c}` has type `{wt}`"),
+                        (true, _) => text!("cannot prove that the `{wb}` inside `{c}` has type `{wt}`"),
                     },
-                    format!("`{class}` at `{alias}` runs `{base}`'s instance, and its `{member}` isn't shown to give a `{alias}` here"),
-                    format!("use `{base}` here and check the result where a `{alias}` is needed; or promise it in a signature of `instance {inst}`'s `{member}`: {promise}"),
+                    text!("`{class}` at `{alias}` runs `{base}`'s instance, and its `{member}` isn't shown to give a `{alias}` here"),
+                    text!("use `{base}` here and check the result where a `{alias}` is needed; or promise it in a signature of `instance {inst}`'s `{member}`: {promise}"),
                 ),
                 None => (
                     if *inside {
-                        format!("`{class}` at `{alias}` runs `{base}`'s instance, whose `{member}` isn't shown to give a value of type `{wt}` inside its result")
+                        text!("`{class}` at `{alias}` runs `{base}`'s instance, whose `{member}` isn't shown to give a value of type `{wt}` inside its result")
                     } else {
-                        format!("`{class}` at `{alias}` runs `{base}`'s instance, whose `{member}` isn't shown to return a value of type `{wt}`")
+                        text!("`{class}` at `{alias}` runs `{base}`'s instance, whose `{member}` isn't shown to return a value of type `{wt}`")
                     },
-                    format!("`{class}` is used at `{alias}` here, by code that may call `{member}` with any arguments"),
-                    format!("use `{base}` here instead of `{alias}`; or promise it, for every argument, in a signature of `instance {inst}`'s `{member}`: {promise}"),
+                    text!("`{class}` is used at `{alias}` here, by code that may call `{member}` with any arguments"),
+                    text!("use `{base}` here instead of `{alias}`; or promise it, for every argument, in a signature of `instance {inst}`'s `{member}`: {promise}"),
                 ),
             }
         }
         ObKind::AtAlias { class, inst, alias, base, member, call: Some(c), param: None, inside, whole: None } => (
             match (inside, o.text.is_empty()) {
-                (_, true) => format!("cannot prove that the `{alias}`s inside `{c}` are `{alias}`s"),
-                (true, false) => format!("cannot prove `{}` of the `{alias}`s inside `{c}`", o.text),
-                (false, false) => format!("cannot prove that `{c}` is a `{alias}` (`{}`)", o.text),
+                (_, true) => text!("cannot prove that the `{alias}`s inside `{c}` are `{alias}`s"),
+                (true, false) => text!("cannot prove `{}` of the `{alias}`s inside `{c}`", o.text),
+                (false, false) => text!("cannot prove that `{c}` is a `{alias}` (`{}`)", o.text),
             },
-            format!("`{class}` at `{alias}` runs `{base}`'s instance, and its `{member}` isn't shown to give a `{alias}` here"),
-            format!("use `{base}` here and check the result where a `{alias}` is needed; or promise it in a signature of `instance {inst}`'s `{member}`"),
+            text!("`{class}` at `{alias}` runs `{base}`'s instance, and its `{member}` isn't shown to give a `{alias}` here"),
+            text!("use `{base}` here and check the result where a `{alias}` is needed; or promise it in a signature of `instance {inst}`'s `{member}`"),
         ),
         ObKind::AtAlias { class, inst, alias, base, member, call: None, param: None, whole: None, .. } => (
             if o.text.is_empty() {
-                format!("`{class}` at `{alias}` runs `{base}`'s instance, whose `{member}` isn't shown to return `{alias}`s")
+                text!("`{class}` at `{alias}` runs `{base}`'s instance, whose `{member}` isn't shown to return `{alias}`s")
             } else {
-                format!("`{class}` at `{alias}` runs `{base}`'s instance, whose `{member}` isn't shown to return a `{alias}` (`{}`)", o.text)
+                text!("`{class}` at `{alias}` runs `{base}`'s instance, whose `{member}` isn't shown to return a `{alias}` (`{}`)", o.text)
             },
-            format!("`{class}` is used at `{alias}` here, by code that may call `{member}` with any arguments"),
-            format!("use `{base}` here instead of `{alias}`; or promise it, for every argument, in a signature of `instance {inst}`'s `{member}`"),
+            text!("`{class}` is used at `{alias}` here, by code that may call `{member}` with any arguments"),
+            text!("use `{base}` here instead of `{alias}`; or promise it, for every argument, in a signature of `instance {inst}`'s `{member}`"),
         ),
         ObKind::KnownResult { call, alias, inside, pres, inst, member } => (
             if *inside {
-                format!("cannot prove `{}` of the `{alias}`s inside `{call}`", o.text)
+                text!("cannot prove `{}` of the `{alias}`s inside `{call}`", o.text)
             } else {
-                format!("cannot prove that `{call}` is a `{alias}` (`{}`)", o.text)
+                text!("cannot prove that `{call}` is a `{alias}` (`{}`)", o.text)
             },
-            if *inside { format!("the class promises `{alias}`s in the result only where {pres}") } else { format!("the class promises a `{alias}` only where {pres}") },
+            if *inside { text!("the class promises `{alias}`s in the result only where {pres}") } else { text!("the class promises a `{alias}` only where {pres}") },
             if *inside {
-                format!("make the call meet the class's precondition, or have `instance {inst}`'s `{member}` promise `{alias}`s in its result at these arguments too")
+                text!("make the call meet the class's precondition, or have `instance {inst}`'s `{member}` promise `{alias}`s in its result at these arguments too")
             } else {
-                format!("make the call meet the class's precondition, or have `instance {inst}`'s `{member}` promise a `{alias}` at these arguments too")
+                text!("make the call meet the class's precondition, or have `instance {inst}`'s `{member}` promise a `{alias}` at these arguments too")
             },
         ),
         ObKind::Auto => (
-            format!("`auto` cannot prove `{}`", o.text),
-            "the goal here".into(),
-            "split into cases with `match`, or add facts with `have`".into(),
+            text!("`auto` cannot prove `{}`", o.text),
+            text!("the goal here"),
+            text!("split into cases with `match`, or add facts with `have`"),
         ),
         ObKind::Have => (
-            format!("cannot prove `have {}`", o.text),
-            "asserted here".into(),
-            "prove it with a lemma, or add the facts it needs first".into(),
+            text!("cannot prove `have {}`", o.text),
+            text!("asserted here"),
+            text!("prove it with a lemma, or add the facts it needs first"),
         ),
         ObKind::Uncovered { case, binding } => (
-            format!("this {} does not cover {case}", if *binding { "pattern" } else { "`match`" }),
-            "not exhaustive".into(),
-            if *binding { crate::elab::BINDING_HELP.to_string() } else { uncovered_help(std::slice::from_ref(case)) },
+            text!("this {} does not cover {case}", if *binding { text!("pattern") } else { text!("`match`") }),
+            text!("not exhaustive"),
+            if *binding { wording(crate::elab::BINDING_HELP) } else { uncovered_help(std::slice::from_ref(case)) },
         ),
     }
 }
 
 /// What to do about cases a `match` leaves out that may occur.
-fn uncovered_help(cases: &[String]) -> String {
+fn uncovered_help(cases: &[Text]) -> Text {
     match cases {
-        [one] if one.starts_with('`') && !one.contains(" when ") && !one.contains(" for ") => {
-            format!("add an arm `{} -> …`, or a catch-all `_ -> …`", one.trim_matches('`'))
+        [one] if one.len() > 1 && one.starts_with('`') && one.ends_with('`') && !one.contains(" when ") && !one.contains(" for ") => {
+            text!("add an arm `{} -> …`, or a catch-all `_ -> …`", one.part(1..one.len() - 1))
         }
-        [_] => "add an arm for it, or a catch-all `_ -> …`".to_string(),
-        _ => "add arms for these, or a catch-all `_ -> …`".to_string(),
+        [_] => text!("add an arm for it, or a catch-all `_ -> …`"),
+        _ => text!("add arms for these, or a catch-all `_ -> …`"),
     }
 }
 
 /// The cases left out of one `match` that may occur, as one error (E0240):
 /// the first's diagnostic, its message and help naming them all.
-fn merge_uncovered(mut d: Diagnostic, cases: &[String]) -> Diagnostic {
+fn merge_uncovered(mut d: Diagnostic, cases: &[Text]) -> Diagnostic {
     if cases.len() > 1 {
         let n = cases.len();
         let list = match n {
-            2 => format!("{} or {}", cases[0], cases[1]),
-            3 => format!("{}, {} or {}", cases[0], cases[1], cases[2]),
-            _ => format!("{}, {}, {} and {} more", cases[0], cases[1], cases[2], n - 3),
+            2 => text!("{} or {}", cases[0], cases[1]),
+            3 => text!("{}, {} or {}", cases[0], cases[1], cases[2]),
+            _ => text!("{}, {}, {} and {} more", cases[0], cases[1], cases[2], n - 3),
         };
         if d.message.starts_with("this pattern") {
-            d.message = format!("this pattern does not cover {list}");
+            d.message = text!("this pattern does not cover {list}");
         } else {
-            d.message = format!("this `match` does not cover {list}");
+            d.message = text!("this `match` does not cover {list}");
             d.help = Some(uncovered_help(cases));
         }
     }
     d
 }
 
-fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
+fn failed(e: &Elab, o: &Obligation, model: Option<Text>) -> Diagnostic {
     let (msg, label, help) = headline(e, o);
     let code = match o.kind {
         ObKind::Uncovered { .. } => "E0240",
@@ -2506,16 +2509,16 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
         d = d.with_note(v.clone());
     }
     if let ObKind::Refines { class, declared, at, .. } = &o.kind {
-        d = d.with_secondary_in(declared.0.clone(), declared.1, format!("declared in class `{class}`"));
+        d = d.with_secondary_in(declared.0.clone(), declared.1, text!("declared in class `{class}`"));
         if at.is_some() {
-            d = d.with_note(format!("it needs `{}`", crate::elab::first_line(&o.text)));
+            d = d.with_note(text!("it needs `{}`", crate::elab::first_line(&o.text)));
         }
     }
     if let ObKind::Weaken { exact, .. } = &o.kind {
         if let Some(x) = exact {
             d = d.with_note(x.note.clone());
         }
-        d = d.with_note(format!("it needs `{}`", crate::elab::first_line(&o.text)));
+        d = d.with_note(text!("it needs `{}`", crate::elab::first_line(&o.text)));
     }
     // Where an inherited predicate comes from (`type Mid = n~Small, …`).
     for n in &o.notes {
@@ -2525,10 +2528,10 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
         d = d.with_secondary_in(m.clone(), *at, text.clone());
     }
     if let ObKind::KnownResult { inst, member, .. } = &o.kind {
-        d = d.with_note(format!("this calls `instance {inst}`'s `{member}`, whose signature requires less than the class's and doesn't promise it here"));
+        d = d.with_note(text!("this calls `instance {inst}`'s `{member}`, whose signature requires less than the class's and doesn't promise it here"));
     }
     if let Some((m, at)) = returned(o) {
-        d = d.with_secondary_in(m, at, "the value returned");
+        d = d.with_secondary_in(m, at, text!("the value returned"));
     }
     // A case left out: the facts are the case itself.
     if let Some(n) = facts_note(e, o).filter(|_| !matches!(o.kind, ObKind::Uncovered { .. })) {
@@ -2549,9 +2552,9 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
     sealed.retain(|s| !smt::known(e, &o.module, s.def, s.class_fn).sees_into());
     let names: Vec<crate::core::Name> = o.ctx.iter().map(|l| l.name.clone()).collect();
     // What the prover is given of a function it can't see into.
-    let knows = |d, class_fn, whose: &str| match smt::known(e, &o.module, d, class_fn) {
-        smt::Known::Postconditions => format!("here the prover knows only {whose} postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`"),
-        _ => format!("{whose} signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`"),
+    let knows = |d, class_fn, whose: Text| match smt::known(e, &o.module, d, class_fn) {
+        smt::Known::Postconditions => text!("here the prover knows only {whose} postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`"),
+        _ => text!("{whose} signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`"),
     };
     // A class's default another module seals (#338).
     let hidden_default = sealed
@@ -2561,26 +2564,26 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
         .filter(|(d, via, _)| !smt::known(e, &o.module, *d, *via).sees_into())
         .map(|(d, via, c)| {
             let n = e.default_named(d, c);
-            format!("`{}` at `{}` is the default of class `{}`, sealed in `{}`: {}", n.name, n.at, n.class, c.module, knows(d, via, "its"))
+            text!("`{}` at `{}` is the default of class `{}`, sealed in `{}`: {}", n.name, n.at, n.class, module_named(&c.module), knows(d, via, text!("its")))
         });
     let sealed_note = sealed.first().map(|s| {
         let info = &e.g.defs[s.def.0 as usize];
         let (subject, plural, hidden) = e.sealed_subject(&o.module, s, &names);
         // A builtin has no body for the prover to see, wherever it is used.
-        let how = if info.body.is_none() { "built into" } else { "sealed in" };
+        let how = if info.body.is_none() { text!("built into") } else { text!("sealed in") };
         if hidden {
-            let uses = if plural { "use" } else { "uses" };
-            let how = if info.body.is_none() { "built into it" } else { "sealed there" };
-            format!("{subject} {uses} a private function of `{}`, {how}: {}", info.module, knows(s.def, s.class_fn, "that function's"))
+            let uses = if plural { text!("use") } else { text!("uses") };
+            let how = if info.body.is_none() { text!("built into it") } else { text!("sealed there") };
+            text!("{subject} {uses} a private function of `{}`, {how}: {}", module_named(&info.module), knows(s.def, s.class_fn, text!("that function's")))
         } else {
-            format!("{subject} is {how} `{}`: {}", info.module, knows(s.def, s.class_fn, "its"))
+            text!("{subject} is {how} `{}`: {}", module_named(&info.module), knows(s.def, s.class_fn, text!("its")))
         }
     });
     let sealed_note = sealed_note.or(hidden_default);
     match model.filter(|m| !m.is_empty()) {
         // One cown named twice needs no counterexample.
         Some(_) if matches!(&o.kind, ObKind::DistinctCowns { held, unlike, .. } if held.is_some() || unlike.is_some()) => {}
-        Some(m) if sealed_note.is_none() => d = d.with_note(format!("counterexample: {m}")),
+        Some(m) if sealed_note.is_none() => d = d.with_note(text!("counterexample: {m}")),
         _ => {}
     }
     if let Some(n) = sealed_note {
@@ -2596,20 +2599,21 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
 
 /// One obligation outside what the prover handles, or the same one for
 /// several values returned, each with its facts.
-fn outside(e: &Elab, os: &[&Obligation], why: &str) -> Diagnostic {
+fn outside(e: &Elab, os: &[&Obligation], why: &smt::Outside) -> Diagnostic {
+    let why = why.text();
     let o = os[0];
     let (msg, label, _) = headline(e, o);
     let code = if matches!(o.kind, ObKind::Uncovered { .. }) { "E0240" } else { "E0451" };
     let mut d = Diagnostic::error(code, msg, o.span)
         .with_label(label)
         .with_notes(in_full(o))
-        .with_note(format!("this obligation is outside what the prover handles: it involves {why}"));
+        .with_note(text!("this obligation is outside what the prover handles: it involves {why}"));
     if let ObKind::Measure { via: Some(v), .. } = &o.kind {
         d = d.with_note(v.clone());
     }
     if let [o] = os {
         if let Some((m, at)) = returned(o) {
-            d = d.with_secondary_in(m, at, "the value returned");
+            d = d.with_secondary_in(m, at, text!("the value returned"));
         }
         d = d.with_notes(facts_note(e, o));
         for (m, at, text) in &o.labels {
@@ -2623,21 +2627,26 @@ fn outside(e: &Elab, os: &[&Obligation], why: &str) -> Diagnostic {
                 m,
                 at,
                 match facts_note(e, o) {
-                    Some(f) => format!("a value returned; {f}"),
-                    None => "a value returned".to_string(),
+                    Some(f) => text!("a value returned; {f}"),
+                    None => text!("a value returned"),
                 },
             );
         }
     }
-    d.with_help("state the fact you need as a lemma and bring it in with `have`")
+    d.with_help(text!("state the fact you need as a lemma and bring it in with `have`"))
 }
 
 /// A predicate written on several lines (a `match`), shown in full: the
 /// message has only its first line.
-fn in_full(o: &Obligation) -> Option<String> {
+fn in_full(o: &Obligation) -> Option<Text> {
     o.text.contains('\n').then(|| {
-        let body: Vec<String> = o.text.lines().map(|l| format!("    {l}")).collect();
-        format!("`{}` in full:\n{}", crate::elab::first_line(&o.text), body.join("\n"))
+        let mut body = Vec::new();
+        let mut at = 0;
+        for l in o.text.lines() {
+            body.push(text!("    {}", o.text.part(at..at + l.len())));
+            at += l.len() + 1;
+        }
+        text!("`{}` in full:\n{}", crate::elab::first_line(&o.text), body.joined("\n"))
     })
 }
 
@@ -2662,15 +2671,15 @@ fn returned(o: &Obligation) -> Option<(String, crate::source::Span)> {
 /// given up on the full one, §7.2) is checked in that query: with the
 /// axioms, Z3 would give up again. Any other in the full query for a model
 /// (`Query::without_lemmas`), whose answers are the full query's.
-fn check_model(e: &Elab, user: &str, o: &Obligation, asked: &smt::Query, weak: bool, defs: &smt::Defs, model: &str) -> (Option<String>, Option<String>) {
+fn check_model(e: &Elab, user: &str, o: &Obligation, asked: &smt::Query, weak: bool, defs: &smt::Defs, model: &str) -> (Option<String>, Option<Text>) {
     let why = |broken: bool| {
         Some(if asked.foralls {
-            format!(
+            text!(
                 "no counterexample: the one Z3 found {} a `forall` in scope, which the prover uses only by name, with `have`",
-                if broken { "breaks" } else { "could not be checked against" }
+                if broken { text!("breaks") } else { text!("could not be checked against") }
             )
         } else {
-            "no counterexample: the one Z3 found holds array elements that are not values of their type, and it found none that are".to_string()
+            text!("no counterexample: the one Z3 found holds array elements that are not values of their type, and it found none that are")
         })
     };
     let builder = || {
@@ -2857,7 +2866,7 @@ fn parse_one(c: &[char], i: &mut usize) -> Option<Sx> {
 struct ShownVars<'a> {
     /// The query: its sorts' declarations.
     query: &'a str,
-    shown: &'a [(String, String, Sort)],
+    shown: &'a [(String, Text, Sort)],
     strings: &'a [String],
     arrays: &'a [String],
     cons: &'a smt::ConSorts,
@@ -3419,7 +3428,7 @@ fn is_hidden(x: &Sx, hide: &HashSet<String>) -> bool {
 /// with the same such value are shown equal, as cowns are. A function
 /// is `<function>` inside another value, and a variable whose whole value
 /// is one isn't listed: it would say nothing.
-fn render_model(e: &Elab, text: &str, q: &ShownVars, hide: &HashSet<String>) -> String {
+fn render_model(e: &Elab, text: &str, q: &ShownVars, hide: &HashSet<String>) -> Text {
     let (shown, strings, arrays) = (q.shown, q.strings, q.arrays);
     let from = e.g.defs.iter().position(|d| &*d.module == "std.collection.array" && &*d.name == "from").map(|i| crate::core::DefId(i as u32));
     let not = e.g.defs.iter().position(|d| &*d.module == "std.core" && &*d.name == "not").map(|i| crate::core::DefId(i as u32));
@@ -3428,9 +3437,9 @@ fn render_model(e: &Elab, text: &str, q: &ShownVars, hide: &HashSet<String>) -> 
     let bag_of = bag_def("empty").zip(bag_def("add"));
     let m = Shown { e, g: &e.g, hide, cons: q.cons, from, not, decls, bag_of, ev: Default::default() };
     let sx = parse_sx(text);
-    let Some(Sx::List(pairs)) = sx.first() else { return String::new() };
-    let mut found: Vec<(usize, String)> = Vec::new();
-    let mut cowns: Vec<(String, usize, Vec<String>)> = Vec::new();
+    let Some(Sx::List(pairs)) = sx.first() else { return Text::new() };
+    let mut found: Vec<(usize, Text)> = Vec::new();
+    let mut cowns: Vec<(String, usize, Vec<Text>)> = Vec::new();
     for p in pairs {
         if let Sx::List(kv) = p {
             if let (Some(Sx::Atom(k)), Some(v)) = (kv.first(), kv.get(1)) {
@@ -3462,15 +3471,15 @@ fn render_model(e: &Elab, text: &str, q: &ShownVars, hide: &HashSet<String>) -> 
                             None => cowns.push((raw, lvl, vec![shown[pos].1.clone()])),
                         }
                     } else if let Some(t) = t {
-                        found.push((lvl, format!("{} = {}", shown[pos].1, crate::core::show_marked(&e.g, &[] as &[crate::core::Name], &t))));
+                        found.push((lvl, text!("{} = {}", shown[pos].1, crate::core::show_marked(&e.g, &[] as &[crate::core::Name], &t))));
                     }
                 }
             }
         }
     }
-    found.extend(cowns.into_iter().filter(|c| c.2.len() > 1).map(|(_, lvl, names)| (lvl, names.join(" = "))));
+    found.extend(cowns.into_iter().filter(|c| c.2.len() > 1).map(|(_, lvl, names)| (lvl, names.joined(" = "))));
     found.sort();
-    found.into_iter().map(|x| x.1).collect::<Vec<_>>().join(", ")
+    found.into_iter().map(|x| x.1).collect::<Vec<_>>().joined(", ")
 }
 
 #[cfg(test)]
@@ -3514,14 +3523,14 @@ mod tests {
             let model = "((|#xs#0| (seq.unit 300)) (|#ys#1| (seq.++ (seq.unit 300) (seq.unit 1))) (|#t#2| (|std.time.Instant| 5)))";
             let bytes = || super::Sort::Seq(Box::new(super::Sort::Int));
             let sorts = [bytes(), bytes(), super::Sort::Int];
-            let shown = [("|#xs#0|", "xs"), ("|#ys#1|", "ys"), ("|#t#2|", "t")].map(|(k, n)| (k.to_string(), n.to_string()));
+            let shown = [("|#xs#0|", "xs"), ("|#ys#1|", "ys"), ("|#t#2|", "t")].map(|(k, n)| (k.to_string(), super::local_named(n)));
             let shown: Vec<_> = shown.into_iter().zip(sorts).map(|((k, n), s)| (k, n, s)).collect();
             let hide: HashSet<String> = ["std.time.Instant".to_string()].into();
             let cons = Default::default();
             let vars = super::ShownVars { query: "", shown: &shown, strings: &[], arrays: &[], cons: &cons };
             let (_, e) = crate::elaborate("main.ck", "module main\n", &std::env::temp_dir());
             let (e, _) = e.unwrap();
-            assert_eq!(super::render_model(&e, model, &vars, &hide), "xs = …, ys = …");
+            assert_eq!(super::render_model(&e, model, &vars, &hide).plain(), "xs = …, ys = …");
         })
     }
 

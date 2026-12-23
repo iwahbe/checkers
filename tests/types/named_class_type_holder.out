@@ -1,0 +1,8 @@
+error[E0354]: `Tree` occurs in field `x` as the argument of `other.C.T`, a type each instance gives, which may use it in a negative position
+ --> named_class_type_holder.ck:7:32
+  |
+7 |     Node x : x~List (other.C.T Tree)
+  |                                ^^^^
+  = help: a recursive type can't hold a class's type at itself: the instance's type isn't known while `Tree` is checked; write that type in the field
+
+named_class_type_holder.ck: 1 error, 0 warnings
