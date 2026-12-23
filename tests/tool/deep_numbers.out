@@ -13,7 +13,7 @@ FAIL  tests/tool/deep_numbers.ck: small_in_tree: failed
       seed:  1
       again: checkers test --seed 1 --run '^small_in_tree$' tests/tool/deep_numbers.ck
 FAIL  tests/tool/deep_numbers.ck: large_in_tree: failed
-      input: t = Tree 0 [Tree 0 [Tree 0 [Tree 18149274515495568594 []]]]
+      input: t = Tree 0 [Tree 0 [Tree 18112629718660162690 []]]
       seed:  1
       again: checkers test --seed 1 --run '^large_in_tree$' tests/tool/deep_numbers.ck
 0 passed, 4 failed
