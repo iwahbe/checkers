@@ -1,6 +1,7 @@
 //! The prover pipeline (SPEC §7, M3): obligations → SMT-LIB → Z3 → diagnostics.
 
 pub mod smt;
+mod grow;
 
 use crate::core::{local_named, module_named, verbatim, wording, Joined, Lit, Scope, Text, Tm};
 use std::rc::Rc;
@@ -2987,10 +2988,16 @@ fn subst(s: &Sort, args: &[Sort]) -> Sort {
     }
 }
 
+/// A constructor's name without the sorts it is at, which a nested type's
+/// ends in (`Cons<Int>`, §7.3).
+fn at_any_sorts(con: &str) -> &str {
+    con.split_once('<').map_or(con, |(c, _)| c)
+}
+
 /// Whether `con`, an SMT symbol, is a datatype's stand-in base constructor
 /// (`smt::base_sym`): no value a program can build.
 fn is_base(con: &str) -> bool {
-    con.trim_matches('|').ends_with("#base")
+    at_any_sorts(con.trim_matches('|')).ends_with("#base")
 }
 
 /// A value in a model, of sort `s` where that is known, as a term the
@@ -3264,7 +3271,7 @@ fn model_con(con: &str, args: &[Sx], s: Option<&Sort>, m: &Shown) -> Option<Tm> 
         return Some(Tm::Shown(S::Elided));
     }
     let key = con.trim_matches('|');
-    if m.hide.contains(key) {
+    if m.hide.contains(at_any_sorts(key)) {
         return Some(m.cons.get(key).map_or(Tm::Shown(S::Elided), |(c, _)| Tm::Con(*c)));
     }
     let (c, fields) = m.cons.get(key)?;
@@ -3280,7 +3287,13 @@ fn model_con(con: &str, args: &[Sx], s: Option<&Sort>, m: &Shown) -> Option<Tm> 
             Some(Sort::Data(_, a)) => subst(f, a),
             _ => f.clone(),
         };
-        shown[*k] = model_value(x, Some(&f), m)?;
+        shown[*k] = match model_value(x, Some(&f), m) {
+            Some(v) => v,
+            // A nested type's value further in than the query looks: Z3
+            // chose nothing about it (§7.3).
+            None if matches!((x, &f), (Sx::Atom(a), Sort::Data(t, _)) if a.contains("!val!") && grow::growth(m.e).nested(m.e, *t)) => Tm::Shown(S::Elided),
+            None => return None,
+        };
     }
     all.extend(shown);
     Some(Tm::ConApp(*c, all))
@@ -3382,7 +3395,7 @@ fn is_hidden(x: &Sx, hide: &HashSet<String>) -> bool {
             _ => return false,
         },
     };
-    hide.contains(con.trim_matches('|'))
+    hide.contains(at_any_sorts(con.trim_matches('|')))
 }
 
 /// The counterexample `text` gives, for the variables `shown`. A value of

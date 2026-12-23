@@ -1,0 +1,24 @@
+error[E0450]: cannot prove `r.first >= 1`, the postcondition of `grows_bad`
+  --> nested_class.ck:30:92
+   |
+30 | fn grows_bad c -> r : c~Chain (List Nat), r~(Pair Int (Option (Chain (List (List Nat))))), r.first >= 1
+   |                                                                                            ^^^^^^^^^^^^ promised here
+31 |     match c
+32 |         More (Cons x _) next -> (x, Some next)
+   |                                 -------------- the value returned
+   = note: counterexample: c = More [0] End
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+error[E0450]: cannot prove lemma `same_bad`
+  --> nested_class.ck:46:13
+   |
+46 |     ensures match c
+   |             ^^^^^^^ `match c …`
+   = note: `match c …` in full:
+               match c
+               More x (More y _) -> x == y
+               _                 -> True
+   = note: counterexample: c = More 2 (More 3 End)
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+nested_class.ck: 2 errors, 0 warnings
