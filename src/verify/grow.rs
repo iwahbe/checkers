@@ -292,7 +292,7 @@ fn remaking(e: &Elab) -> HashSet<DefId> {
     };
     /// Each definition mentioned in `t`, and whether at a type made from
     /// others.
-    fn mentions(e: &Elab, t: &Tm, out: &mut Vec<(DefId, bool)>) {
+    fn mentions(t: &Tm, out: &mut Vec<(DefId, bool)>) {
         let (h, args) = t.spine();
         if let Tm::Def(d) = h {
             // Types are given erased.
@@ -309,21 +309,21 @@ fn remaking(e: &Elab) -> HashSet<DefId> {
         }
         if args.is_empty() {
             h.any_sub(|x, _| {
-                mentions(e, x, out);
+                mentions(x, out);
                 false
             });
         } else {
             if !matches!(h, Tm::Def(_)) {
-                mentions(e, h, out);
+                mentions(h, out);
             }
-            args.iter().for_each(|a| mentions(e, a, out));
+            args.iter().for_each(|a| mentions(a, out));
         }
     }
     let mut calls: Vec<Vec<(usize, bool)>> = Vec::new();
     for (k, info) in e.g.defs.iter().enumerate() {
         let mut found = Vec::new();
         if let Some(b) = &info.body {
-            mentions(e, b, &mut found);
+            mentions(b, &mut found);
         }
         let mut to: Vec<(usize, bool)> = found.into_iter().map(|(d, made)| (d.0 as usize, made)).collect();
         if e.class_methods.contains(&DefId(k as u32)) {
