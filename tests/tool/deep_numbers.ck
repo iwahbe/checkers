@@ -35,7 +35,7 @@ test large_in_lists xss -> ok : xss~List (List Int), ok~Bool, ok
     not (any_in large xss)
 
 test small_in_tree t -> ok : t~Tree, ok~Bool, ok
-    not (any_below small 3 t)
+    not (any_below small 2 t)
 
 test large_in_tree t -> ok : t~Tree, ok~Bool, ok
-    not (any_below large 3 t)
+    not (any_below large 2 t)

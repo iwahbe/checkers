@@ -130,8 +130,8 @@ impl Maker {
             How::String | How::Seq(..) | How::Given(..) => true,
             How::Made(i, _) => facts[*i].varies,
             How::Match(_, arms) => {
-                let least = |m: &Maker| if let How::Made(i, _) = &m.how { facts[*i].least } else { Some(Least::Is(0)) };
-                arms.iter().any(|(_, m)| m.varies(facts) || !matches!(least(m), Some(Least::Is(_))) || least(m) != least(&arms[0].1))
+                let least = |m: &Maker| if let How::Made(i, _) = &m.how { facts[*i].least } else { Some(Fewest::Is(0)) };
+                arms.iter().any(|(_, m)| m.varies(facts) || !matches!(least(m), Some(Fewest::Is(_))) || least(m) != least(&arms[0].1))
             }
         }
     }
@@ -169,7 +169,7 @@ impl Maker {
 
 /// How many parts (§17.2) the smallest value of a type has.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Least {
+pub(super) enum Fewest {
     /// This many.
     Is(u64),
     /// It depends on the makers its own is given, so it is computed when it
@@ -180,30 +180,30 @@ pub(super) enum Least {
     AtLeast(u64),
 }
 
-impl Least {
+impl Fewest {
     pub fn parts(self) -> u64 {
         match self {
-            Least::Is(n) | Least::Given(n) | Least::AtLeast(n) => n,
+            Fewest::Is(n) | Fewest::Given(n) | Fewest::AtLeast(n) => n,
         }
     }
 
     /// Whether it is known before a value is made, so that a value can
     /// always be made with that many parts.
     pub fn known(self) -> bool {
-        !matches!(self, Least::AtLeast(_))
+        !matches!(self, Fewest::AtLeast(_))
     }
 
     /// Of a value that holds both.
-    fn and(self, other: Least) -> Least {
+    fn and(self, other: Fewest) -> Fewest {
         self.with(other, self.parts().saturating_add(other.parts()))
     }
 
     /// `n`, known as well as both are.
-    fn with(self, other: Least, n: u64) -> Least {
+    fn with(self, other: Fewest, n: u64) -> Fewest {
         match (self, other) {
-            (Least::AtLeast(_), _) | (_, Least::AtLeast(_)) => Least::AtLeast(n),
-            (Least::Given(_), _) | (_, Least::Given(_)) => Least::Given(n),
-            _ => Least::Is(n),
+            (Fewest::AtLeast(_), _) | (_, Fewest::AtLeast(_)) => Fewest::AtLeast(n),
+            (Fewest::Given(_), _) | (_, Fewest::Given(_)) => Fewest::Given(n),
+            _ => Fewest::Is(n),
         }
     }
 }
@@ -212,7 +212,7 @@ impl Least {
 #[derive(Clone, Default)]
 pub(super) struct Facts {
     /// `None`: it has no value.
-    pub least: Option<Least>,
+    pub least: Option<Fewest>,
     /// The constructor of its smallest value, where that is known.
     pub first: usize,
     /// Whether its values may have more parts than its smallest.
@@ -257,27 +257,27 @@ impl Plan {
 
     /// How many parts the smallest value of `m`, over a scope of `depth`,
     /// has, as is known where the first `at` of that are.
-    pub fn least(&self, e: &Elab, m: &Maker, depth: usize, at: usize) -> Option<Least> {
+    pub fn least(&self, e: &Elab, m: &Maker, depth: usize, at: usize) -> Option<Fewest> {
         // Known only once values made later are.
-        let later = |l: Least| if matches!(l, Least::Given(_)) && m.mentions(e, at, depth) { Least::AtLeast(l.parts()) } else { l };
+        let later = |l: Fewest| if matches!(l, Fewest::Given(_)) && m.mentions(e, at, depth) { Fewest::AtLeast(l.parts()) } else { l };
         match &m.how {
-            How::Int(_) | How::String | How::Seq(..) | How::Unmade => Some(Least::Is(0)),
-            How::Given(..) => Some(later(Least::Given(0))),
+            How::Int(_) | How::String | How::Seq(..) | How::Unmade => Some(Fewest::Is(0)),
+            How::Given(..) => Some(later(Fewest::Given(0))),
             How::Made(i, _) => self.facts[*i].least.map(later),
             // Which arm it is isn't known: the largest, if each is known.
             How::Match(_, arms) => {
                 let of = |(a, m): &(Arm, Maker)| self.least(e, m, depth + if let Arm::Con(_, n) = a { *n } else { 0 }, at);
-                let each: Vec<Option<Least>> = arms.iter().map(of).collect();
-                let known = each.iter().try_fold(Least::Is(0), |a, l| l.filter(|l| l.known()).map(|l| a.with(l, a.parts().max(l.parts()))));
-                known.or_else(|| each.into_iter().flatten().map(|l| l.parts()).min().map(Least::AtLeast))
+                let each: Vec<Option<Fewest>> = arms.iter().map(of).collect();
+                let known = each.iter().try_fold(Fewest::Is(0), |a, l| l.filter(|l| l.known()).map(|l| a.with(l, a.parts().max(l.parts()))));
+                known.or_else(|| each.into_iter().flatten().map(|l| l.parts()).min().map(Fewest::AtLeast))
             }
         }
     }
 
     /// The same, of a constructor's values, over a scope of `at` before its
     /// fields: a constructor with fields is a part itself.
-    pub fn ctor_least(&self, e: &Elab, fields: &[Maker], at: usize) -> Option<Least> {
-        let own = Least::Is(u64::from(!fields.is_empty()));
+    pub fn ctor_least(&self, e: &Elab, fields: &[Maker], at: usize) -> Option<Fewest> {
+        let own = Fewest::Is(u64::from(!fields.is_empty()));
         fields.iter().enumerate().try_fold(own, |a, (k, m)| Some(a.and(self.least(e, m, at + k, at)?)))
     }
 
@@ -294,7 +294,7 @@ impl Plan {
             loop {
                 let smallest = |i: usize| {
                     let at = self.made[i].scope.len();
-                    let alts: Vec<Option<Least>> = match &self.made[i].how {
+                    let alts: Vec<Option<Fewest>> = match &self.made[i].how {
                         Parts::Todo => Vec::new(),
                         Parts::Ctors(cs) => cs.iter().map(|(_, fields)| self.ctor_least(e, fields, at)).collect(),
                         Parts::Is(m) => vec![self.least(e, m, at, at)],
@@ -303,7 +303,7 @@ impl Plan {
                     alts.filter(|(l, _)| l.known() || !known).min_by_key(|(l, k)| (l.parts(), *k))
                 };
                 let Some((l, first, i)) = todo.iter().filter_map(|i| smallest(*i).map(|(l, k)| (l, k, *i))).min_by_key(|(l, _, i)| (l.parts(), *i)) else { break };
-                self.facts[i].least = Some(if known { l } else { Least::AtLeast(l.parts()) });
+                self.facts[i].least = Some(if known { l } else { Fewest::AtLeast(l.parts()) });
                 self.facts[i].first = first;
                 todo.retain(|j| *j != i);
             }
@@ -317,10 +317,10 @@ impl Plan {
                     Parts::Todo => false,
                     Parts::Ctors(cs) => {
                         let least = self.facts[i].least;
-                        !matches!(least, Some(Least::Is(_)))
+                        !matches!(least, Some(Fewest::Is(_)))
                             || cs.iter().any(|(_, fields)| self.ctor_least(e, fields, at) != least || fields.iter().any(|m| m.varies(&self.facts)))
                     }
-                    Parts::Is(m) => !matches!(self.facts[i].least, Some(Least::Is(_))) || m.varies(&self.facts),
+                    Parts::Is(m) => !matches!(self.facts[i].least, Some(Fewest::Is(_))) || m.varies(&self.facts),
                 };
                 if varies && !self.facts[i].varies {
                     self.facts[i].varies = true;
@@ -332,7 +332,7 @@ impl Plan {
             }
         }
         for i in start..self.made.len() {
-            let known = self.facts[i].least.is_some_and(Least::known);
+            let known = self.facts[i].least.is_some_and(Fewest::known);
             self.facts[i].turns = !known && self.comes_back(i);
         }
     }

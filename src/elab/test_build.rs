@@ -18,7 +18,7 @@
 //! case that holds it.
 
 use super::*;
-use super::making::{Arg, Arm, How, Least, Maker, Parts, Plan, Slot};
+use super::making::{Arg, Arm, How, Fewest, Maker, Parts, Plan, Slot};
 use super::remade::Node;
 use crate::core::{Env, Pos};
 
@@ -276,7 +276,7 @@ impl Build<'_> {
                 def
             };
             self.makers.push(new("make"));
-            let given = matches!(self.plan.facts[self.leasts.len()].least, Some(Least::Given(_)));
+            let given = matches!(self.plan.facts[self.leasts.len()].least, Some(Fewest::Given(_)));
             self.leasts.push(given.then(|| new("least")));
         }
         for i in start..self.makers.len() {
@@ -335,7 +335,7 @@ impl Build<'_> {
     /// `depth`, of which the first `at` are: a term over those.
     fn least(&self, m: &Maker, depth: usize, at: usize) -> Tm {
         match self.plan.least(self.e, m, depth, at) {
-            Some(Least::Given(_)) => {
+            Some(Fewest::Given(_)) => {
                 let t = match &m.how {
                     How::Made(i, args) => match self.leasts[*i] {
                         Some(f) => self.given(Tm::Def(f), args, depth),
@@ -350,7 +350,7 @@ impl Build<'_> {
                 };
                 crate::core::rename_free(&t, 0, &|i| i - (depth - at))
             }
-            l => Tm::Lit(Lit::int(l.map_or(0, Least::parts).into())),
+            l => Tm::Lit(Lit::int(l.map_or(0, Fewest::parts).into())),
         }
     }
 
@@ -358,8 +358,8 @@ impl Build<'_> {
     /// them over a scope of `depth`.
     fn least_all(&self, own: u64, fields: &[Maker], depth: usize, at: usize) -> Tm {
         let known = |k: usize, m: &Maker| match self.plan.least(self.e, m, depth + k, at) {
-            Some(Least::Given(_)) => None,
-            l => Some(l.map_or(0, Least::parts)),
+            Some(Fewest::Given(_)) => None,
+            l => Some(l.map_or(0, Fewest::parts)),
         };
         let n = fields.iter().enumerate().filter_map(|(k, m)| known(k, m)).fold(own, u64::saturating_add);
         let n = Tm::Lit(Lit::int(n.into()));
@@ -475,7 +475,7 @@ impl Build<'_> {
             self.maker(self.quote(depth, ty), self.least_all(u64::from(!fields.is_empty()), fields, depth, depth), gen)
         });
         let maker = Tm::TyConApp(self.std.maker, vec![self.quote(depth, ty)]);
-        let known = if facts.least.is_some_and(Least::known) { self.wk().true_con } else { self.wk().false_con };
+        let known = if facts.least.is_some_and(Fewest::known) { self.wk().true_con } else { self.wk().false_con };
         let known = known.map(|c| Tm::ConApp(c, Vec::new())).unwrap_or(Tm::Error);
         apps(app_ty(Tm::Def(self.std.one_of), self.quote(depth, ty)), [known, self.list_of(&maker, makers.collect())])
     }
