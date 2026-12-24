@@ -89,8 +89,8 @@ export record View s
     from~s
     count~Nat
 
-# Its size is its sequence's and its count's, as a record's: `uncons`
-# makes both smaller. Its pieces are views of the same sequence.
+# Its size is what its sequence holds, then its count: `uncons` makes both
+# smaller. Its pieces are views of the same sequence.
 instance Seq (View s) : Seq s
     type Elem = Seq.Elem s
     type Piece = View s
@@ -180,8 +180,8 @@ export abstract record Split s : Seq s
 
 # Each piece is cut as `uncons` takes it off: up to the next element
 # satisfying `sep`, which is dropped, or to the end, which is the last
-# piece. Its size is its sequence's and `left`, as a record's: `uncons`
-# makes the sequence smaller, or `left` 0.
+# piece. Its size is what its sequence holds, then `left`: `uncons` makes
+# the sequence smaller, or `left` 0.
 instance Seq (Split s) : Seq s
     type Elem = Seq.Piece s
     transparent fn uncons v

@@ -70,6 +70,10 @@ pub extern "C" fn ck_cmp(a: W, b: W) -> i64 {
     if is_int(a) && is_int(b) {
         return (int_of(a).cmp(&int_of(b))) as i64;
     }
+    // Two sizes, the only other values the operators order (§5.3).
+    if crate::size::is_size(a) && crate::size::is_size(b) {
+        return crate::size::compare(a, b) as i64;
+    }
     num_of(a).cmp(&num_of(b)) as i64
 }
 
@@ -241,6 +245,7 @@ fn equal_step(a: W, b: W) -> Result<Step, &'static str> {
     }
     Ok(Step::Equal(match ka {
         K_BYTES => blob(a) == blob(b),
+        K_SIZE => crate::size::compare(a, b).is_eq(),
         K_CON | K_TUPLE => {
             if ka == K_CON && tag(a) != tag(b) || nfields(a) != nfields(b) {
                 return Ok(Step::Equal(false));
@@ -357,6 +362,9 @@ fn order_step(a: W, b: W) -> Result<Cmp, &'static str> {
     }
     if is_ptr(a) && is_ptr(b) && kind(a) == K_BYTES && kind(b) == K_BYTES {
         return decided(blob(a).cmp(blob(b)));
+    }
+    if crate::size::is_size(a) && crate::size::is_size(b) {
+        return decided(crate::size::compare(a, b));
     }
     match equal_step(a, b)? {
         Step::Equal(true) => return decided(Equal),
@@ -1128,6 +1136,7 @@ impl<'a> Shower<'a> {
                 return;
             }
             K_CLO | K_PAP => "<function>".into(),
+            K_SIZE => "<size>".into(),
             K_RUST => match obj(w) {
                 Some(Obj::Decimal(d)) => d.render(),
                 Some(Obj::Bag(_)) => {

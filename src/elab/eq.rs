@@ -157,7 +157,7 @@ impl Elab {
     }
 
     /// The names of `d`'s leading binders.
-    fn binder_names(&self, d: DefId) -> Vec<Name> {
+    pub(super) fn binder_names(&self, d: DefId) -> Vec<Name> {
         let mut out = Vec::new();
         let mut v = eval(&self.g, &crate::core::Env::new(), &self.g.defs[d.0 as usize].ty);
         while let Val::Pi(x, _, _, _, c, _) = self.force(&v) {

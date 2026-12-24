@@ -74,7 +74,7 @@ fn param(s: &Sort) -> Option<usize> {
 pub fn mentions_param(s: &Sort) -> bool {
     param(s).is_some()
         || match s {
-            Sort::Int | Sort::Bool | Sort::Str => false,
+            Sort::Int | Sort::Bool | Sort::Str | Sort::Size => false,
             Sort::Seq(x) | Sort::Bag(x) => mentions_param(x),
             Sort::Data(_, xs) | Sort::Unin(_, xs) => xs.iter().any(mentions_param),
             Sort::Fun(p, r) => mentions_param(p) || mentions_param(r),
@@ -89,6 +89,7 @@ pub fn sort_tree(s: &Sort, key: &dyn Fn(&str) -> Option<Node>) -> Node {
         Sort::Int => Node::new("Int", vec![]),
         Sort::Bool => Node::new("Bool", vec![]),
         Sort::Str => Node::new("Str", vec![]),
+        Sort::Size => Node::new("Size", vec![]),
         Sort::Seq(x) => Node::new("Seq", vec![sort_tree(x, key)]),
         Sort::Bag(x) => Node::new("Bag", vec![sort_tree(x, key)]),
         Sort::Data(t, xs) => Node::new(format!("type {}", t.0), all(xs)),
@@ -100,7 +101,7 @@ pub fn sort_tree(s: &Sort, key: &dyn Fn(&str) -> Option<Node>) -> Node {
 /// The datatype sorts in `s`, outermost first.
 fn datas<'s>(s: &'s Sort, out: &mut Vec<(TyId, &'s [Sort])>) {
     match s {
-        Sort::Int | Sort::Bool | Sort::Str => {}
+        Sort::Int | Sort::Bool | Sort::Str | Sort::Size => {}
         Sort::Seq(x) | Sort::Bag(x) => datas(x, out),
         Sort::Data(t, xs) => {
             out.push((*t, xs));
@@ -256,7 +257,7 @@ fn endless(e: &Elab, by_class: &HashSet<TyId>, id: TyId) -> bool {
 pub fn within(s: &Sort, of: &Sort) -> bool {
     s == of
         || match of {
-            Sort::Int | Sort::Bool | Sort::Str => false,
+            Sort::Int | Sort::Bool | Sort::Str | Sort::Size => false,
             Sort::Seq(x) | Sort::Bag(x) => within(s, x),
             Sort::Data(_, xs) | Sort::Unin(_, xs) => xs.iter().any(|x| within(s, x)),
             Sort::Fun(p, r) => within(s, p) || within(s, r),

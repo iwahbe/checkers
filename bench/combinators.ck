@@ -74,22 +74,22 @@ fn b_satisfy f e xs -> r : f~(Int -> Bool), e~err, xs~Bytes, r~Result err (Int, 
         x :: rest -> if f x then Ok (x, rest) else Err e
         []        -> Err e
 
-fn b_map f p xs -> r : f~(a -> b), p~(ys~Bytes -> pr~Result e (a, Bytes), len ys <= len xs, consumed pr ys), xs~Bytes,
+fn b_map f p xs -> r : f~(a -> b), p~(ys~Bytes -> pr~Result e (a, Bytes), size ys <= size xs, consumed pr ys), xs~Bytes,
                        r~Result e (b, Bytes), consumed r xs
     match p xs
         Ok (v, rest) -> Ok (f v, rest)
         Err x        -> Err x
 
-fn b_or_else p q xs -> r : p~(ys~Bytes -> pr~Result e (a, Bytes), len ys <= len xs, consumed pr ys),
-                           q~(ys~Bytes -> qr~Result e (a, Bytes), len ys <= len xs, consumed qr ys), xs~Bytes,
+fn b_or_else p q xs -> r : p~(ys~Bytes -> pr~Result e (a, Bytes), size ys <= size xs, consumed pr ys),
+                           q~(ys~Bytes -> qr~Result e (a, Bytes), size ys <= size xs, consumed qr ys), xs~Bytes,
                            r~Result e (a, Bytes), consumed r xs
     match p xs
         Ok v  -> Ok v
         Err _ -> q xs
 
-fn b_many p xs -> r : p~(ys~Bytes -> pr~Result e (a, Bytes), len ys <= len xs, consumed pr ys), xs~Bytes,
+fn b_many p xs -> r : p~(ys~Bytes -> pr~Result e (a, Bytes), size ys <= size xs, consumed pr ys), xs~Bytes,
                       r~Result e (List a, Bytes), within r xs
-    decreasing len xs
+    decreasing size xs
     match p xs
         Err _       ->
             have suffix_refl xs
@@ -101,7 +101,7 @@ fn b_many p xs -> r : p~(ys~Bytes -> pr~Result e (a, Bytes), len ys <= len xs, c
                     Ok (v :: vs, rest)
                 Err x         -> Err x
 
-fn b_many1 p xs -> r : p~(ys~Bytes -> pr~Result e (a, Bytes), len ys <= len xs, consumed pr ys), xs~Bytes,
+fn b_many1 p xs -> r : p~(ys~Bytes -> pr~Result e (a, Bytes), size ys <= size xs, consumed pr ys), xs~Bytes,
                        r~Result e (List a, Bytes), consumed r xs
     match p xs
         Err x       -> Err x
@@ -113,8 +113,8 @@ fn b_many1 p xs -> r : p~(ys~Bytes -> pr~Result e (a, Bytes), len ys <= len xs, 
                     Ok (v :: vs, rest)
                 Err x         -> Err x
 
-fn b_chain_left p sep f xs -> r : p~(ys~Bytes -> pr~Result e (a, Bytes), len ys <= len xs, consumed pr ys),
-                                  sep~(ys~Bytes -> qr~Result e (b, Bytes), len ys < len xs, consumed qr ys),
+fn b_chain_left p sep f xs -> r : p~(ys~Bytes -> pr~Result e (a, Bytes), size ys <= size xs, consumed pr ys),
+                                  sep~(ys~Bytes -> qr~Result e (b, Bytes), size ys < size xs, consumed qr ys),
                                   f~(a -> a -> a), xs~Bytes, r~Result e (a, Bytes), consumed r xs
     match p xs
         Err x       -> Err x
@@ -126,10 +126,10 @@ fn b_chain_left p sep f xs -> r : p~(ys~Bytes -> pr~Result e (a, Bytes), len ys 
                     Ok (w, rest)
                 Err x        -> Err x
 
-fn b_chain_rest p sep f acc xs -> r : p~(ys~Bytes -> pr~Result e (a, Bytes), len ys < len xs, consumed pr ys),
-                                      sep~(ys~Bytes -> qr~Result e (b, Bytes), len ys <= len xs, consumed qr ys),
+fn b_chain_rest p sep f acc xs -> r : p~(ys~Bytes -> pr~Result e (a, Bytes), size ys < size xs, consumed pr ys),
+                                      sep~(ys~Bytes -> qr~Result e (b, Bytes), size ys <= size xs, consumed qr ys),
                                       f~(a -> a -> a), acc~a, xs~Bytes, r~Result e (a, Bytes), within r xs
-    decreasing len xs
+    decreasing size xs
     match sep xs
         Err _       ->
             have suffix_refl xs
@@ -148,10 +148,10 @@ fn b_chain_rest p sep f acc xs -> r : p~(ys~Bytes -> pr~Result e (a, Bytes), len
                         Err x        -> Err x
 
 fn b_fix body xs -> r : xs~Bytes,
-                        body~(zs~Bytes -> (self~(ys~Bytes -> sr~Result e (a, Bytes), len ys < len zs, consumed sr ys)
+                        body~(zs~Bytes -> (self~(ys~Bytes -> sr~Result e (a, Bytes), size ys < size zs, consumed sr ys)
                                            -> br~Result e (a, Bytes), consumed br zs)),
                         r~Result e (a, Bytes), consumed r xs
-    decreasing len xs
+    decreasing size xs
     body xs (\ys -> b_fix body ys)
 
 fn b_digit xs -> r : xs~Bytes, r~Result Unit (Int, Bytes), consumed r xs
@@ -169,12 +169,12 @@ fn b_number xs -> r : xs~Bytes, r~Result Unit (Int, Bytes), consumed r xs
 fn b_sum xs -> r : xs~Bytes, r~Result Unit (Int, Bytes), consumed r xs
     b_fix (\zs self -> b_chain_left (\ys -> b_term self zs ys) b_plus (\a b -> a + b) zs) xs
 
-fn b_term self top xs -> r : self~(ys~Bytes -> sr~Result Unit (Int, Bytes), len ys < len top, consumed sr ys),
-                             top~ghost Bytes, xs~Bytes, len xs <= len top, r~Result Unit (Int, Bytes), consumed r xs
+fn b_term self top xs -> r : self~(ys~Bytes -> sr~Result Unit (Int, Bytes), size ys < size top, consumed sr ys),
+                             top~ghost Bytes, xs~Bytes, size xs <= size top, r~Result Unit (Int, Bytes), consumed r xs
     b_or_else (\ys -> b_number ys) (\ys -> b_bracketed self top ys) xs
 
-fn b_bracketed self top xs -> r : self~(ys~Bytes -> sr~Result Unit (Int, Bytes), len ys < len top, consumed sr ys),
-                                  top~ghost Bytes, xs~Bytes, len xs <= len top,
+fn b_bracketed self top xs -> r : self~(ys~Bytes -> sr~Result Unit (Int, Bytes), size ys < size top, consumed sr ys),
+                                  top~ghost Bytes, xs~Bytes, size xs <= size top,
                                   r~Result Unit (Int, Bytes), consumed r xs
     match b_byte_of '(' xs
         Err e         -> Err e
