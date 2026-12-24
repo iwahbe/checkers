@@ -125,7 +125,7 @@ pub(crate) fn descriptor(g: &Globals, p: &lower::Program) -> String {
     d
 }
 
-/// The fields whose types are computed from earlier fields (#170), in the
+/// The fields whose types are computed when their values are shown (#170), in the
 /// order of the runtime's table of functions computing them: constructor,
 /// field, and its type. Not those of types set aside (§12).
 pub(crate) fn field_fns(g: &Globals) -> Vec<(crate::core::ConId, usize, crate::core::Tm)> {

@@ -942,10 +942,10 @@ impl<'a, 'g> Lowerer<'a, 'g> {
             }
             // A specialized copy (`spec`): its body, compiled as code of
             // the function it copies.
-            let copy = self.p.specs.borrow().copy(d).map(|c| (c.owner, c.body.clone()));
-            let (owner, body) = match copy {
+            let copy = self.p.specs.borrow().copy(d).map(|c| (c.owner, c.of, c.body.clone()));
+            let (owner, of, body) = match copy {
                 // One made where a call is folded: erased code already.
-                Some((_, crate::native::spec::Body::Folded { code, .. })) => {
+                Some((_, _, crate::native::spec::Body::Folded { code, .. })) => {
                     let mut gs = Vec::new();
                     globals_in(&code, &mut gs);
                     todo.extend(gs.iter().map(|x| x.0));
@@ -953,8 +953,8 @@ impl<'a, 'g> Lowerer<'a, 'g> {
                     erased.push(d);
                     continue;
                 }
-                Some((owner, crate::native::spec::Body::Term(body))) => (owner, Some(body)),
-                None if (d as usize) < ndefs => (Some(DefId(d)), crate::native::ir::body_of(g, DefId(d))),
+                Some((owner, of, crate::native::spec::Body::Term(body))) => (owner, Some(of), Some(body)),
+                None if (d as usize) < ndefs => (Some(DefId(d)), Some(DefId(d)), crate::native::ir::body_of(g, DefId(d))),
                 None => continue,
             };
             let Some(body) = body else {
@@ -962,7 +962,7 @@ impl<'a, 'g> Lowerer<'a, 'g> {
                 continue;
             };
             let spec = crate::native::spec::SpecCx { table: &self.p.specs, here: Some(d) };
-            let c = Compiler::specializing(g, owner, spec).compile(&body);
+            let c = Compiler::specializing(g, owner, spec).definition(of, &body);
             let mut gs = Vec::new();
             globals_in(&c, &mut gs);
             todo.extend(gs.iter().map(|x| x.0));

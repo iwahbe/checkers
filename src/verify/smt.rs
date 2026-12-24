@@ -2435,12 +2435,14 @@ impl<'a> Builder<'a> {
                 }
                 format!("{head}({})", parts.join(" "))
             }
-            Desc::Value(v) => {
+            // By what it is written as, each definition by its module: a
+            // sealed function's type is told by its call alone (§6).
+            Desc::Value(v) | Desc::Computed(v) | Desc::Fun(v) => {
                 let tm = quote(&self.e.g, n, v);
                 if crate::core::max_var(&tm).is_some() {
                     return None;
                 }
-                format!("={}", crate::core::show(&self.e.g, &[], &tm))
+                format!("={}", self.tm_text(&tm)?)
             }
         })
     }

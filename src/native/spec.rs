@@ -479,7 +479,7 @@ pub fn arity(g: &Globals, cx: SpecCx, d: DefId) -> Option<usize> {
     }
     // Recursion asks for it again: the lambdas written, until it is known.
     cx.table.borrow_mut().arities.insert(d.0, (n > 0).then_some(n));
-    let code = crate::native::ir::Compiler::new(g, Some(d)).compile(&body);
+    let code = crate::native::ir::Compiler::new(g, Some(d)).definition(Some(d), &body);
     let more = if cx.table.borrow().for_values { crate::native::inline::eta(&code, &|f| arity(g, cx, DefId(f))) } else { None };
     let code = more.map_or(code, Arc::new);
     let n = Some(crate::native::lower::lams(&code).0).filter(|n| *n > 0);

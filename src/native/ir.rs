@@ -211,6 +211,10 @@ impl<'g> Compiler<'g> {
     fn go(&self, t: &Tm) -> Ir {
         match t {
             Tm::Var(i) => self.var(*i),
+            // A type, or a function giving one, says nothing as a value: its
+            // code is run only for a descriptor (`computed`).
+            Tm::Def(d) if self.gives_type(*d) => Ir::Erased,
+            Tm::App(..) if matches!(t.head(), Tm::Def(d) if self.gives_type(*d)) => Ir::Erased,
             // A constant known at compile time is its value (§8.9).
             Tm::Def(d) => match crate::core::known_const(self.g, *d) {
                 Some(v) => self.go(&v),
@@ -354,6 +358,10 @@ impl<'g> Compiler<'g> {
                     Tm::Def(d) => self.g.well_known.desc_params.get(d),
                     _ => field_params.as_ref(),
                 };
+                let types = match h {
+                    Tm::Def(d) => type_params(self.g, *d),
+                    _ => Default::default(),
+                };
                 let put = |k: usize| copy.as_ref().is_some_and(|c| c.put.get(k).copied().unwrap_or(false));
                 let gone = |k: usize| copy.as_ref().is_some_and(|c| c.gone.get(k).copied().unwrap_or(false));
                 let mut args: Vec<Arc<Ir>> = spine
@@ -365,6 +373,7 @@ impl<'g> Compiler<'g> {
                         // Ghost or not (`t~Type`): a type as a value is
                         // otherwise only its layout.
                         _ if described.is_some_and(|ps| ps.contains(&k)) => Arc::new(self.descriptor(a)),
+                        _ if types.contains(&k) => Arc::new(self.erased(a)),
                         Mult::Zero => Arc::new(self.erased(a)),
                         _ => self.compile(a),
                     })
@@ -389,6 +398,7 @@ impl<'g> Compiler<'g> {
                             .map(|(k, (a, f))| match f.1 {
                                 Mult::Zero if self.dict_type_field(*c, k) => Arc::new(self.descriptor(targs[np + k])),
                                 Mult::Zero => Arc::new(Ir::Erased),
+                                _ if crate::core::is_type_former(&f.3) => Arc::new(Ir::Erased),
                                 _ => a,
                             })
                             .collect();
@@ -474,6 +484,7 @@ impl<'g> Compiler<'g> {
                     .map(|(k, (a, f))| match f.1 {
                         Mult::Zero if self.dict_type_field(*c, k) => Arc::new(self.descriptor(a)),
                         Mult::Zero => Arc::new(Ir::Erased),
+                        _ if crate::core::is_type_former(&f.3) => Arc::new(Ir::Erased),
                         _ => self.compile(a),
                     })
                     .collect();
@@ -839,22 +850,53 @@ impl<'g> Compiler<'g> {
     }
 
     /// A function computing the descriptor of field `k` of constructor `c`,
-    /// whose type `t` is computed from earlier fields (#170): it takes the
-    /// type's parameters' descriptors, then those fields' values.
+    /// whose type `t` is computed when its value is shown (#170): it takes
+    /// the type's parameters' descriptors, then the earlier fields' values.
     pub fn field_type_fn(&self, c: crate::core::ConId, k: usize, t: &Tm) -> Ir {
-        let n = self.g.arity_ty(self.g.cons[c.0 as usize].ty) + k;
-        (0..n).fold(self.under(n).type_code(t), |b, _| Ir::Lam(self.owner, Arc::new(b)))
+        let values = crate::core::values_in(self.g, c, k);
+        (0..values.len()).fold(self.under(values.len()).type_code(t, &values), |b, _| Ir::Lam(self.owner, Arc::new(b)))
+    }
+
+    /// Whether `d` is a type or a function giving one.
+    fn gives_type(&self, d: DefId) -> bool {
+        self.g.defs.get(d.0 as usize).is_some_and(|i| crate::core::is_type_former(&i.ty))
+    }
+
+    /// Definition `d`'s code, from its `body`. A function giving a type
+    /// (`pick`), run only for a descriptor, computes that: it takes types as
+    /// their descriptors.
+    pub fn definition(&self, d: Option<DefId>, body: &Tm) -> Arc<Ir> {
+        let Some(info) = d.and_then(|d| self.g.defs.get(d.0 as usize)).filter(|i| crate::core::is_type_former(&i.ty)) else {
+            return self.compile(body);
+        };
+        let (mut values, mut ty, mut b) = (Vec::new(), &info.ty, body);
+        while let Tm::Lam(_, _, _, x) = b {
+            values.push(match ty {
+                Tm::Pi(_, _, _, dom, cod, _) => {
+                    ty = cod;
+                    !crate::core::is_type_former(dom)
+                }
+                _ => false,
+            });
+            b = x;
+        }
+        Arc::new((0..values.len()).fold(self.under(values.len()).type_code(b, &values), |b, _| Ir::Lam(self.owner, Arc::new(b))))
     }
 
     /// Code computing a type's descriptor: `match`es on values (earlier
-    /// fields) pick the type; each type picked is described.
-    fn type_code(&self, t: &Tm) -> Ir {
+    /// fields) pick the type; each type picked is described. `values`:
+    /// which variables in scope, by level, are values and not types.
+    fn type_code(&self, t: &Tm, values: &[bool]) -> Ir {
+        let under = |con: crate::core::ConId, n: usize| -> Vec<bool> {
+            let fields = &self.g.cons[con.0 as usize].fields;
+            values.iter().copied().chain((0..n).map(|k| fields.get(k).is_none_or(|f| !crate::core::is_type_former(&f.3)))).collect()
+        };
         match t {
             Tm::Case(s, c) => match c.branches.first() {
-                Some((con, n, body)) if self.g.is_plain_con(*con) => self.flat_case(s, *n, body, &|me: &Self, t: &Tm| me.type_code(t)),
+                Some((con, n, body)) if self.g.is_plain_con(*con) => self.flat_case(s, *n, body, &|me: &Self, t: &Tm| me.type_code(t, &under(*con, *n))),
                 Some((con, n, body)) if self.g.unboxed_field(*con).is_some() => {
                     let k = self.g.unboxed_field(*con).unwrap_or(0);
-                    let mut ir = shift(&self.under(*n).type_code(body), 1, *n);
+                    let mut ir = shift(&self.under(*n).type_code(body, &under(*con, *n)), 1, *n);
                     for j in (0..*n).rev() {
                         let v = if j == k { Ir::Var(j) } else { Ir::Erased };
                         ir = Ir::Let(Arc::new(v), Arc::new(ir));
@@ -864,27 +906,112 @@ impl<'g> Compiler<'g> {
                 _ => Ir::Case(
                     self.compile(s),
                     Arc::new(IrCase {
-                        branches: c.branches.iter().map(|(con, n, b)| (*con, *n, Arc::new(self.under(*n).type_code(b)))).collect(),
-                        lits: c.lits.iter().map(|(l, b)| (lit_value(l), Arc::new(self.type_code(b)))).collect(),
-                        default: c.default.as_ref().map(|d| Arc::new(self.type_code(d))),
+                        branches: c.branches.iter().map(|(con, n, b)| (*con, *n, Arc::new(self.under(*n).type_code(b, &under(*con, *n))))).collect(),
+                        lits: c.lits.iter().map(|(l, b)| (lit_value(l), Arc::new(self.type_code(b, values)))).collect(),
+                        default: c.default.as_ref().map(|d| Arc::new(self.type_code(d, values))),
                     }),
                 ),
             },
-            Tm::Let(_, m, _, v, b) => {
-                let v = if *m == Mult::Zero { Arc::new(Ir::Erased) } else { self.compile(v) };
-                Ir::Let(v, Arc::new(self.under(1).type_code(b)))
+            Tm::Let(_, m, ty, v, b) => {
+                let is_type = crate::core::is_type_former(ty);
+                let v = match m {
+                    _ if is_type => Arc::new(self.type_code(v, values)),
+                    Mult::Zero => Arc::new(Ir::Erased),
+                    _ => self.compile(v),
+                };
+                let values: Vec<bool> = values.iter().copied().chain([!is_type]).collect();
+                Ir::Let(v, Arc::new(self.under(1).type_code(b, &values)))
             }
-            _ => self.descriptor(t),
+            // A type constructor picked, then applied.
+            Tm::App(f, a, ..) if matches!(t.head(), Tm::Case(..) | Tm::Let(..)) => self.type_apply(self.type_code(f, values), a, values),
+            _ => self.descriptor_in(t, values),
         }
+    }
+
+    /// The type constructor described by `f` applied to `a`, a type or a
+    /// value.
+    fn type_apply(&self, f: Ir, a: &Tm, values: &[bool]) -> Ir {
+        let env = (0..values.len()).map(Val::var).collect::<crate::core::Env>();
+        let is_value = |l: usize| values.get(l).copied().unwrap_or(false);
+        let a = match self.in_module(|| crate::core::is_value_arg(self.g, &eval(self.g, &env, a), &is_value)) {
+            true => Ir::Tuple(vec![self.compile(a), Arc::new(marked_as(checkers_rt::desc::VALUE))]),
+            false => self.type_code(a, values),
+        };
+        Ir::Prim(Op::TypeApply, vec![Arc::new(f), Arc::new(a)], false, crate::core::Pos::NONE)
     }
 
     /// A type argument's descriptor (#170): built from its arguments'
     /// descriptors, a type variable's word, or a dictionary's type.
-    fn descriptor(&self, a: &Tm) -> Ir {
+    pub fn descriptor(&self, a: &Tm) -> Ir {
         let depth = max_var(a).map_or(0, |m| m + 1);
-        let env = (0..depth).map(Val::var).collect::<crate::core::Env>();
-        let d = self.in_module(|| crate::core::desc_of(self.g, &eval(self.g, &env, a)));
-        self.desc_ir(&d, depth)
+        self.descriptor_in(a, &vec![false; depth])
+    }
+
+    /// `descriptor`, under variables that may be values.
+    fn descriptor_in(&self, a: &Tm, values: &[bool]) -> Ir {
+        let env = (0..values.len()).map(Val::var).collect::<crate::core::Env>();
+        let is_value = |l: usize| values.get(l).copied().unwrap_or(false);
+        let d = self.in_module(|| crate::core::desc_at(self.g, &eval(self.g, &env, a), &is_value));
+        self.desc_ir(&d, values)
+    }
+
+    /// The descriptor of type `t`, computed by running it (`Desc::Computed`).
+    fn computed(&self, t: &Tm, values: &[bool]) -> Ir {
+        let (h, args) = t.spine();
+        match h {
+            // A function giving a type: called with the arguments it takes
+            // (`definition`), then what it gives applied to the rest.
+            Tm::Def(d) => {
+                let info = &self.g.defs[d.0 as usize];
+                let (mut n, mut b) = (0, info.body.as_ref());
+                while let Some(Tm::Lam(_, _, _, x)) = b {
+                    n += 1;
+                    b = Some(x);
+                }
+                // Given fewer, it is a type constructor: a function of the
+                // others.
+                if args.len() < n {
+                    let more = n - args.len();
+                    let mut call = crate::core::shift(t, more, 0);
+                    for k in (0..more).rev() {
+                        call = Tm::App(Rc::new(call), Rc::new(Tm::Var(k)), Icit::Expl, Mult::Many, crate::core::Pos::NONE);
+                    }
+                    let mut ty = &info.ty;
+                    let mut inner = values.to_vec();
+                    for k in 0..n {
+                        let Tm::Pi(_, _, _, dom, cod, _) = ty else { break };
+                        if k >= args.len() {
+                            inner.push(!crate::core::is_type_former(dom));
+                        }
+                        ty = cod;
+                    }
+                    inner.resize(values.len() + more, false);
+                    return (0..more).rev().fold(self.under(more).computed(&call, &inner), |b, _| type_fn(self.owner, b));
+                }
+                let mut ty = &info.ty;
+                let given: Vec<Arc<Ir>> = args[..n]
+                    .iter()
+                    .map(|a| {
+                        let mut is_type = false;
+                        if let Tm::Pi(_, _, _, dom, cod, _) = ty {
+                            is_type = crate::core::is_type_former(dom);
+                            ty = cod;
+                        }
+                        if is_type { Arc::new(self.type_code(a, values)) } else { self.compile(a) }
+                    })
+                    .collect();
+                let f = Ir::Global(*d);
+                let call = if n == 0 { f } else { Ir::Call(Arc::new(f), given) };
+                args[n..].iter().fold(call, |f, a| self.type_apply(f, a, values))
+            }
+            Tm::Case(..) | Tm::Let(..) => self.type_code(t, values),
+            // A class's type in a dictionary that is itself read or built.
+            Tm::Field(x, c, i, _) if self.dict_type_field(*c, *i) => {
+                let f = if self.g.unboxed_field(*c) == Some(*i) { self.go(x) } else { Ir::Field(self.compile(x), *i) };
+                args.iter().fold(f, |f, a| self.type_apply(f, a, values))
+            }
+            _ => Ir::Erased,
+        }
     }
 
     /// Field `i` of the dictionary at index `x`, of constructor `c`: the
@@ -897,12 +1024,13 @@ impl<'g> Compiler<'g> {
         }
     }
 
-    fn desc_ir(&self, d: &crate::core::Desc, depth: usize) -> Ir {
+    fn desc_ir(&self, d: &crate::core::Desc, values: &[bool]) -> Ir {
         use crate::core::Desc;
+        let depth = values.len();
         match d {
             Desc::Known(tag, args) if args.is_empty() => Ir::Lit(Lit::Num(*tag as i128)),
             Desc::Known(tag, args) => {
-                let mut parts: Vec<Arc<Ir>> = args.iter().map(|x| Arc::new(self.desc_ir(x, depth))).collect();
+                let mut parts: Vec<Arc<Ir>> = args.iter().map(|x| Arc::new(self.desc_ir(x, values))).collect();
                 parts.push(Arc::new(Ir::Lit(Lit::Num(*tag as i128))));
                 Ir::Tuple(parts)
             }
@@ -912,12 +1040,20 @@ impl<'g> Compiler<'g> {
             // as a value.
             Desc::Value(v) | Desc::Clause(v) => {
                 let t = crate::core::quote(self.g, depth, v);
-                let tag = checkers_rt::desc::tag(Some(checkers_rt::desc::VALUE), 0);
-                Ir::Tuple(vec![Arc::new(self.go(&t)), Arc::new(Ir::Lit(Lit::Num(tag as i128)))])
+                Ir::Tuple(vec![Arc::new(self.go(&t)), Arc::new(marked_as(checkers_rt::desc::VALUE))])
             }
             Desc::Apply(level, args) if *level < depth => args.iter().fold(self.var(depth - 1 - level), |f, a| {
-                Ir::Prim(Op::TypeApply, vec![Arc::new(f), Arc::new(self.desc_ir(a, depth))], false, crate::core::Pos::NONE)
+                Ir::Prim(Op::TypeApply, vec![Arc::new(f), Arc::new(self.desc_ir(a, values))], false, crate::core::Pos::NONE)
             }),
+            Desc::Computed(v) => self.computed(&crate::core::quote(self.g, depth, v), values),
+            // A function of one type or value, giving the descriptor.
+            Desc::Fun(v) => match crate::core::quote(self.g, depth, &crate::core::force(self.g, v.clone())) {
+                Tm::Lam(_, _, _, b) => {
+                    let values: Vec<bool> = values.iter().copied().chain([false]).collect();
+                    type_fn(self.owner, self.under(1).type_code(&b, &values))
+                }
+                t => self.computed(&t, values),
+            },
             _ => Ir::Erased,
         }
     }
@@ -1170,6 +1306,17 @@ fn type_params(g: &Globals, d: DefId) -> std::collections::BTreeSet<usize> {
         n += 1;
     }
     out
+}
+
+/// The last word of a descriptor that isn't a type's: `VALUE` or `FUN`.
+fn marked_as(id: u32) -> Ir {
+    Ir::Lit(Lit::Num(checkers_rt::desc::tag(Some(id), 0) as i128))
+}
+
+/// The descriptor of a type constructor that is a function, whose `body`
+/// is under its parameter.
+fn type_fn(owner: Option<DefId>, body: Ir) -> Ir {
+    Ir::Tuple(vec![Arc::new(Ir::Lam(owner, Arc::new(body))), Arc::new(marked_as(checkers_rt::desc::FUN))])
 }
 
 pub fn inert(g: &Globals, t: &Tm) -> bool {
