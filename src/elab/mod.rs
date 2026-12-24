@@ -1559,6 +1559,8 @@ pub struct Elab {
     pub transparent: HashSet<DefId>,
     /// Constructor invariants, over the type's parameters then the fields.
     pub con_invs: HashMap<ConId, Vec<Pred>>,
+    /// Where each of a constructor's fields' types is written, in its module.
+    pub field_types_at: HashMap<ConId, Vec<Option<Span>>>,
     /// Constructors' type equations (#209), over the type's parameters then
     /// the fields.
     pub con_teqs: HashMap<ConId, Vec<tyeq::TyEq>>,
@@ -2115,6 +2117,7 @@ impl Elab {
             specs: HashMap::new(),
             transparent: HashSet::new(),
             con_invs: HashMap::new(),
+            field_types_at: HashMap::new(),
             con_teqs: HashMap::new(),
             class_teqs: HashMap::new(),
             inst_type_spans: HashMap::new(),
@@ -4818,8 +4821,7 @@ impl Elab {
 
     /// Whether `d` is the prelude's `size`.
     pub fn is_size_fn(&self, d: DefId) -> bool {
-        let info = &self.g.defs[d.0 as usize];
-        &*info.name == "size" && &*info.module == "std.core"
+        self.g.is_size(d)
     }
 
     /// Whether `t` is a `size`, of anything (§5.3).

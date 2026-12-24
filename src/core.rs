@@ -520,7 +520,9 @@ pub struct ConInfo {
 /// What terms mention (`Globals::mentions`).
 #[derive(Default)]
 pub struct Mentions {
-    pub defs: std::collections::HashSet<DefId>,
+    /// In order: a walk over them, and what it proves on the way, goes the
+    /// same way in every run.
+    pub defs: std::collections::BTreeSet<DefId>,
     /// Types, themselves or by a constructor or field.
     pub tys: std::collections::HashSet<TyId>,
     /// Code with a type error (`Tm::Error`).
@@ -849,12 +851,19 @@ impl Globals {
         self.is_printer(d)
     }
 
-    fn is_printer(&self, d: DefId) -> bool {
+    /// Whether `d` is the runtime's printer, `std.string`'s `debug`.
+    pub fn is_printer(&self, d: DefId) -> bool {
         match self.well_known.debug {
             Some(p) => p == d,
             // Before it is looked up (`resolve_descs`): by its name.
             None => self.defs.get(d.0 as usize).is_some_and(|i| &*i.module == "std.string" && &*i.name == "debug" && i.body.is_none()),
         }
+    }
+
+    /// Whether `d` is the prelude's `size`, which counts a value's parts by
+    /// its type (§5.3).
+    pub fn is_size(&self, d: DefId) -> bool {
+        self.defs.get(d.0 as usize).is_some_and(|i| &*i.name == "size" && &*i.module == "std.core")
     }
 
     /// The environment of `l` locals in which each is its own variable,
@@ -1449,7 +1458,8 @@ pub enum Desc {
 }
 
 impl Desc {
-    /// A type the descriptor doesn't name, laid out as `layout`.
+    /// What the descriptor needn't name, laid out as `layout`: a function's
+    /// type, or an argument that is no type.
     pub fn unknown(layout: u8) -> Desc {
         Desc::Known(checkers_rt::desc::tag(None, layout), Vec::new())
     }

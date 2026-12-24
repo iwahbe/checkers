@@ -3,6 +3,7 @@
 //! memory (compile-time evaluation, `eval`) or written as an executable
 //! (`build`). The runtime is the `checkers_rt` crate.
 
+pub mod called;
 pub mod codegen;
 pub mod eval;
 pub mod fold;

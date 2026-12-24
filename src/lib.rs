@@ -840,9 +840,9 @@ fn run_checks(c: &mut Checked, e: &elab::Elab, user: &str) {
         // A closed lemma runs only proved code (§13): one reaching an
         // obligation not proved, a measure's too, is set aside, and the
         // proofs phase reports it.
-        if !pres.iter().chain([&tm]).all(|t| e.may_run(m, l.span, l.def, t, &mut runs)) {
-            continue;
-        }
+        let statement: Vec<&core::Tm> = pres.iter().chain([&tm]).collect();
+        let Some(called) = e.may_run(m, l.span, l.def, &statement, &mut runs) else { continue };
+        ev.may_call(called);
         let name = e.named_def(l.def);
         let failed = |err: String| {
             diag::Diagnostic::error("E0261", text!("lemma `{name}` stopped with a runtime error"), l.span)
@@ -855,10 +855,12 @@ fn run_checks(c: &mut Checked, e: &elab::Elab, user: &str) {
             elab::Ran::False => {
                 let mut d = diag::Diagnostic::error("E0260", text!("lemma `{name}` is false"), l.span)
                     .with_label(text!("evaluates to `{}`", e.g.well_known.false_con.map_or_else(|| text!("False"), |c| e.named_con(c))));
-                if let Some((lt, rt, ty)) = &l.sides {
+                // The sides are shown only if that runs proved code too.
+                let sides = l.sides.as_ref().map(|(lt, rt, ty)| (lt, rt, zonk(ty)));
+                if let Some(((lt, rt, ty), called)) = sides.and_then(|s| e.may_show(&s.2, &mut runs).map(|c| (s, c))) {
+                    ev.may_call(called);
                     match (ev.eval(&e.left_open(lt)), ev.eval(&e.left_open(rt))) {
                         (Ok(lv), Ok(rv)) => {
-                            let ty = zonk(ty);
                             d = d.with_note(text!("left side:  `{}`", ev.show_as(lv, Some(&ty)))).with_note(text!("right side: `{}`", ev.show_as(rv, Some(&ty))));
                             ev.release(lv);
                             ev.release(rv);

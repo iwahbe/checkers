@@ -82,6 +82,7 @@ src/native/tailrec.rs recursion made tail recursion before reference counting: `
 src/native/wide.rs   128-bit arithmetic in generated code: multiplication's overflow, Euclidean division from 64-bit divisions (§14)
 src/native/rc.rs     reference counting, Perceus style: dup/drop, borrowing, reuse (#567)
 src/native/codegen.rs first-order code → Cranelift (JIT and object files)
+src/native/called.rs what running closed code reaches: definitions through their bodies, and what the runtime calls (`Debug` instances, functions computing fields' types), by the types the code describes (§12)
 src/native/eval.rs   compile-time evaluation: closed lemmas and staging, one in-memory module per program (#555)
 src/native/mod.rs    `ckc build` (link with libcheckers_rt.a); in memory only for compile-time evaluation (`eval`)
 rt/src/              runtime crate checkers_rt: words and objects, format, I/O, lock-free scheduler (#563), entry
