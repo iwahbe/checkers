@@ -1,0 +1,31 @@
+error[E0450]: cannot prove that the divisor is not zero
+  --> closed_lemma_unproved_field_type.ck:10:8
+   |
+10 |     if 1 / n == 1 then List Int else Int
+   |        ^^^^^ `/` and `%` need a non-zero right side
+   = note: counterexample: n = 0
+   = help: check the divisor first, e.g. `if d != 0 then n / d else …`
+
+error[E0450]: cannot prove that the divisor is not zero
+  --> closed_lemma_unproved_field_type.ck:18:15
+   |
+18 |     value~(if 1 / n == 1 then List Int else Int)
+   |               ^^^^^ `/` and `%` need a non-zero right side
+   = note: counterexample: n = 0
+   = help: check the divisor first, e.g. `if d != 0 then n / d else …`
+
+error[E0260]: lemma `shows_proved` is false
+  --> closed_lemma_unproved_field_type.ck:34:13
+   |
+34 |     ensures debug (Proved True [2]) == ""
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluates to `False`
+   = note: left side:  `"Proved True [2]"`
+   = note: right side: `""`
+
+error[E0260]: lemma `measures_proved` is false
+  --> closed_lemma_unproved_field_type.ck:37:13
+   |
+37 |     ensures size (Proved True [2]) < size (Proved True [2])
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluates to `False`
+
+closed_lemma_unproved_field_type.ck: 4 errors, 0 warnings

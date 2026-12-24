@@ -4818,8 +4818,7 @@ impl Elab {
 
     /// Whether `d` is the prelude's `size`.
     pub fn is_size_fn(&self, d: DefId) -> bool {
-        let info = &self.g.defs[d.0 as usize];
-        &*info.name == "size" && &*info.module == "std.core"
+        self.g.is_size(d)
     }
 
     /// Whether `t` is a `size`, of anything (§5.3).

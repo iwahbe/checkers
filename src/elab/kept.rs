@@ -779,7 +779,7 @@ persist_struct!(tyeq::TypeTeq { tid, args, q });
 persist_struct!(join::JoinBranch { ty, cx, tm, span });
 persist_struct!(reach::Origin { ty, con, field });
 persist_enum!(eq::Bad { NoEq(a), Unsure(a), Unknown(a, b), Var(a) });
-persist_struct!(settle::Early { settled, unsettled, proving, guesses });
+persist_struct!(settle::Early { settled, unsettled, proving, types, guesses });
 persist_struct!(crate::verify::Verified { diags, proved, asked, reused });
 persist_struct!(termination::NotedCall { caller, callee, args, at });
 persist_struct!(termination::GuessGroup { module, members, candidates, calls, prefer, unshrunk });

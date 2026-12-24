@@ -3,6 +3,7 @@
 //! memory (compile-time evaluation, `eval`) or written as an executable
 //! (`build`). The runtime is the `checkers_rt` crate.
 
+pub mod called;
 pub mod codegen;
 pub mod eval;
 pub mod fold;
@@ -164,6 +165,7 @@ fn field_template(g: &Globals, c: crate::core::ConId, k: usize, fns: &[(crate::c
             Desc::Var(l) if *l < np => Template::Param(*l),
             // One of the type's own header dictionaries (§9.8).
             Desc::Clause(crate::core::Val::Neutral(crate::core::Head::Var(l), sp)) if sp.is_empty() && *l < np => Template::Param(*l),
+            Desc::Stuck(layout) => Template::Con(checkers_rt::desc::tag(None, *layout), Vec::new()),
             _ => Template::Unknown,
         }
     }

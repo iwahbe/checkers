@@ -2405,6 +2405,7 @@ impl<'a> Builder<'a> {
                     format!("{head}({})", parts.join(" "))
                 }
             }
+            Desc::Stuck(layout) => format!("?{layout}"),
             Desc::Clause(_) => return None,
             Desc::Var(l) => match self.peek(env, at(*l)?)? {
                 Ent::Ty(_, key) => key?,
