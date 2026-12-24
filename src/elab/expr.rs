@@ -2032,9 +2032,9 @@ impl Elab {
             let ty = moved(&self.g, k, &at.locals[k].ty);
             inner.bind(&at.locals[k].name, ty, Mult::Zero);
         }
-        for (len, f) in at.facts.iter() {
-            if *len > base {
-                inner.assume(moved_fact(&self.g, at.lvl(), f));
+        for f in at.facts.iter() {
+            if f.lvl > base {
+                inner.assume(moved_fact(&self.g, at.lvl(), &f.v));
             }
         }
         let env = d.env.iter().map(|v| moved(&self.g, at.lvl(), v)).collect();
@@ -2626,7 +2626,7 @@ impl Elab {
             return;
         }
         let v = self.fact(cx, &r);
-        cx.assume(v);
+        cx.assume_have(v);
     }
 
     fn fill_forall(&mut self, cx: &mut Cx, t: &Tm, args: &mut Vec<&Expr>, unfilled: &mut bool) -> Tm {
@@ -2774,7 +2774,7 @@ impl Elab {
                         self.have_hyp(cx, e, e.span, &name, Some(n), fact, &extra);
                         return;
                     }
-                    cx.assume(fact);
+                    cx.assume_have(fact);
                     return;
                 }
             }
@@ -2790,7 +2790,7 @@ impl Elab {
         let text = self.src_marked(cx, e.span, false);
         self.oblige(cx, e.span, ObKind::Have, text, v, None);
         let fact = self.fact(cx, &t);
-        cx.assume(fact);
+        cx.assume_have(fact);
     }
 
     /// `have x~T` (#660): `x`'s type is `T`. Checking `x` against `T` settles

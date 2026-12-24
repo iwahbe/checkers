@@ -31,10 +31,13 @@ pub const VALUE: u32 = u32::MAX - 1;
 /// the run ends there (`named`).
 pub const OPEN: u32 = u32::MAX - 2;
 
+/// The runtime error of a run that looks at `OPEN`.
+pub const OPEN_READ: &str = "a value is shown or measured by a type not known here";
+
 /// The type number `id`, for code that shows or measures values by it.
 pub fn named(id: Option<u32>) -> Option<u32> {
     if id == Some(OPEN) {
-        crate::prog::error(crate::prog::NO_OWNER, "a value is shown or measured by a type not known here");
+        crate::prog::error(crate::prog::NO_OWNER, OPEN_READ);
     }
     id
 }

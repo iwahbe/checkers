@@ -22,6 +22,7 @@ mod interval;
 mod join;
 pub mod kept;
 pub use join::shown_fact;
+pub use closed::Ran;
 pub use interval::CODEGEN_WORK;
 pub mod index;
 pub(crate) mod order;
@@ -259,7 +260,7 @@ impl FnMeta {
 
 /// A closed lemma whose statement can run (§7.2): decided by running it,
 /// never by the prover.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ClosedLemma {
     pub module: String,
     /// Its `ensures`, where what running it finds is reported.
@@ -273,6 +274,9 @@ pub struct ClosedLemma {
     /// and the type compared at, so a false one shows them as values of it
     /// (a `Char` as `c'a'`).
     pub sides: Option<(Tm, Tm, Tm)>,
+    /// Where nothing fixes a type in it: what is proved if running it can't
+    /// tell whether it is so at every type (`Ran::Open`).
+    pub open: Option<KeptOb>,
 }
 
 #[derive(Clone, Debug)]
@@ -389,9 +393,8 @@ pub struct Cx {
     names: Names,
     /// Elaborating a type position (after `~`): `Uname`s prefer the type namespace (#521).
     pub type_pos: bool,
-    /// Facts in scope (§7.1): `Bool` values known to be true, tagged with the
-    /// context length when they were added, in order.
-    pub facts: PVec<(usize, Val)>,
+    /// Facts in scope (§7.1), in order.
+    pub facts: PVec<Fact>,
     /// The levels of the locals of each name, outermost first, so that a
     /// name is looked up in scope (`lookup`, `Scope::count`) in time
     /// logarithmic in the number of names, not linear in the locals.
@@ -575,7 +578,7 @@ impl Cx {
             self.described.pop();
         }
         // In order of the levels they were added at.
-        while self.facts.last().is_some_and(|(l, _)| *l > n) {
+        while self.facts.last().is_some_and(|f| f.lvl > n) {
             self.facts.pop();
         }
     }
@@ -597,7 +600,11 @@ impl Cx {
         crate::core::held_prefix(h, sp, own, |k| self.holding_apps.get(&k).into_iter().flat_map(|ls| ls.iter().copied()), |l| &self.env[l])
     }
     pub fn assume(&mut self, fact: Val) {
-        self.facts.push((self.locals.len(), fact));
+        self.facts.push(Fact { lvl: self.locals.len(), v: fact, by: By::Scope });
+    }
+    /// A `have`'s fact: a lemma's, or one it proves itself.
+    pub fn assume_have(&mut self, fact: Val) {
+        self.facts.push(Fact { lvl: self.locals.len(), v: fact, by: By::Have });
     }
     /// The level of the innermost local named `name`.
     pub fn lookup(&self, name: &str) -> Option<usize> {
@@ -938,14 +945,14 @@ impl ObLocals {
 /// `to` too), then any given it later.
 #[derive(Clone)]
 pub struct ObFacts {
-    shared: PVec<(usize, Val)>,
+    shared: PVec<Fact>,
     from: usize,
     to: usize,
     more: Vec<Val>,
 }
 
 impl ObFacts {
-    fn new(shared: PVec<(usize, Val)>, more: Vec<Val>) -> ObFacts {
+    fn new(shared: PVec<Fact>, more: Vec<Val>) -> ObFacts {
         ObFacts { to: shared.len(), shared, from: 0, more }
     }
 
@@ -958,7 +965,18 @@ impl ObFacts {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Val> + Clone + '_ {
-        self.shared.iter().skip(self.from).take(self.to - self.from).map(|(_, v)| v).chain(&self.more)
+        self.shared.iter().skip(self.from).take(self.to - self.from).map(|f| &f.v).chain(&self.more)
+    }
+
+    /// Every fact known where the obligation was made that isn't a
+    /// `have`'s, those left out too.
+    pub fn scope(&self) -> impl Iterator<Item = &Val> + '_ {
+        self.shared.iter().filter(|f| f.by == By::Scope).map(|f| &f.v).chain(&self.more)
+    }
+
+    /// Each with what it comes from.
+    pub fn iter_by(&self) -> impl Iterator<Item = (&Val, By)> + Clone + '_ {
+        self.shared.iter().skip(self.from).take(self.to - self.from).map(|f| (&f.v, f.by)).chain(self.more.iter().map(|v| (v, By::Scope)))
     }
 
     /// Only the first `n`.
@@ -1014,7 +1032,31 @@ pub struct Obligation {
     /// The levels of the values a `forall` goal is proved at, in the proof
     /// of a lemma that concludes one (`Cx::goal_vars`).
     pub fresh: Vec<usize>,
+    /// The types its calls' postconditions are given at, of the functions
+    /// whose postconditions have free types (§7.2), each a type for each
+    /// unknown, over its locals (`verify::free`).
+    pub post_types: Vec<PostAt>,
+    /// What its facts' free types are known at (`verify::free`).
+    pub free: FreeFacts,
 }
+
+/// An obligation's facts whose statements have free types (§7.2), for its
+/// message.
+#[derive(Clone, Default)]
+pub struct FreeFacts {
+    /// Which of its facts are copies of others at other types: the first,
+    /// and the one after the last.
+    pub copies: (usize, usize),
+    /// Each of its facts with free types, by index: the types it is given
+    /// at, each a type for each unknown given one.
+    pub at: Vec<(usize, Vec<TypesAt>)>,
+}
+
+/// A type for each of some unknowns.
+pub type TypesAt = Vec<(MetaId, Tm)>;
+
+/// A function, and the types put in for the unknowns of its postconditions.
+pub type PostAt = (DefId, Vec<TypesAt>);
 
 /// The names an obligation's diagnostic shows its locals by (§6 rule 8):
 /// its context's, then the variables of the goal's `forall`s it is proved
@@ -1108,6 +1150,25 @@ impl Obligation {
     }
 }
 
+/// A fact in scope (§7.1): a `Bool` value known to be true, and the
+/// context's length where it was added.
+#[derive(Clone)]
+pub struct Fact {
+    pub lvl: usize,
+    pub v: Val,
+    pub by: By,
+}
+
+/// What a fact comes from: a `have`'s holds at every type the `have` leaves
+/// free (§7.2), any other of the types it names.
+#[derive(Clone, Copy, PartialEq)]
+pub enum By {
+    /// A condition, a branch, a type: known of the scope it is in.
+    Scope,
+    /// A `have`, of a lemma or of a proposition it proves.
+    Have,
+}
+
 /// The parts of a context an obligation is over (`KeptOb`): its locals,
 /// their values and the facts in scope, each persistent, so a copy shares
 /// them with the context; not the context's ways of finding its locals.
@@ -1115,7 +1176,7 @@ impl Obligation {
 pub struct ObCx {
     pub env: Env,
     pub locals: PVec<Rc<Local>>,
-    pub facts: PVec<(usize, Val)>,
+    pub facts: PVec<Fact>,
     /// The levels of a `forall` goal's fresh values (`Cx::goal_vars`).
     pub goal_vars: Vec<usize>,
 }
@@ -3034,7 +3095,7 @@ impl Elab {
 }
 
 /// `a`, `a and b`, `a, b and c`.
-fn and_list(xs: &[Text]) -> Text {
+pub fn and_list(xs: &[Text]) -> Text {
     match xs {
         [] => Text::new(),
         [x] => x.clone(),
@@ -4302,7 +4363,7 @@ impl Elab {
                 env[l] = rep(l, &cx.env[l]);
             }
         }
-        let facts = cx.facts.iter().map(|(n, v)| (*n, self.rep_deep_in_as(givens, lvl, v, true))).collect();
+        let facts = cx.facts.iter().map(|f| Fact { v: self.rep_deep_in_as(givens, lvl, &f.v, true), ..f.clone() }).collect();
         let cx = ObCx { env, locals, facts, goal_vars: cx.goal_vars.clone() };
         let goal = rep(lvl, goal);
         KeptOb { reps: self.rep_pairs_in(givens), cx, goal, givens: Vec::new(), ..k }
@@ -4327,6 +4388,8 @@ impl Elab {
             notes: notes.clone(),
             labels: labels.clone(),
             fresh: cx.goal_vars.clone(),
+            post_types: Vec::new(),
+            free: FreeFacts::default(),
         }
     }
 
@@ -4406,8 +4469,8 @@ impl Elab {
             },
             _ => false,
         };
-        let earlier: HashSet<usize> = cx.facts.iter().take(before).flat_map(|(_, v)| levels(v)).collect();
-        let own: Vec<usize> = cx.facts.iter().skip(before).filter(|(_, v)| !always(v)).flat_map(|(_, v)| levels(v)).collect();
+        let earlier: HashSet<usize> = cx.facts.iter().take(before).flat_map(|f| levels(&f.v)).collect();
+        let own: Vec<usize> = cx.facts.iter().skip(before).filter(|f| !always(&f.v)).flat_map(|f| levels(&f.v)).collect();
         own.iter().any(|l| earlier.contains(l) || cx.locals.get(*l).is_some_and(|x| !x.bound || self.refined_ty(&x.ty)))
     }
 
