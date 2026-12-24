@@ -10,8 +10,8 @@ error[E0450]: `auto` cannot prove `measure (debug (unfixed ())) == 2`
    |
 28 |         auto
    |         ^^^^ the goal here
-   = note: counterexample: n = 0
-   = help: split into cases with `match`, or add facts with `have`
+   = note: nothing fixes a type in `measure (debug (unfixed ())) == 2`, so it must hold whatever that type is, but running it shows or measures a value by that type
+   = help: write the type, with `the`: `the (Array _) (unfixed ())`, with a type for `_`
 
 error[E0450]: `auto` cannot prove `measure (debug (held t)) == 2`
   --> known_by_type.ck:40:9

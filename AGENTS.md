@@ -62,6 +62,8 @@ src/elab/descr.rs    showing values by type (#170): which type parameters get de
 src/doc.rs           `ckc doc FILE`: a module's exported declarations and descriptions as JSON lines (§15.6, #623)
 src/elab/termination.rs  structural recursion over call-graph SCCs (§5.3)
 src/elab/testing.rs  `test` declarations (§17): inputs that can be made (E0378), runnable preconditions (E0379), a postcondition (E0380) a run can check (E0381)
+src/elab/making.rs   how a test's inputs are made (§17.2): a maker for each type an input holds, planned from the declarations; the check (E0378) and `ckc build --tests` follow the same plan
+src/elab/remade.rs   which parameters a type remakes (`Nest a` with a field `Nest (List a)`): its maker takes them when it runs, so makers are finitely many
 src/elab/test_build.rs `ckc build --tests`: a generator for each input type, from its structure, as core terms; each test's inputs, shown, run; its key
 src/elab/settle.rs   a module's own functions proved on demand, so their values are known in it (§8.9); the proofs phase reuses those proofs
 src/literate.rs      doc comments' links and code blocks: W030–W033, their index and completion (#642 e, f)
@@ -90,6 +92,7 @@ rt/src/fiber.rs      a stack per behaviour, the switch, parking, `blocking` (M16
 rt/src/poll.rs       epoll (Linux) or kqueue (macOS): our ends of child pipes wait without a thread
 rt/src/blocking.rs   threads for calls that can't be polled
 src/verify/mod.rs    prover driver: in-process Z3, diagnostics, counterexamples (§7)
+src/verify/free.rs   types nothing fixes in a `have`'s fact or a postcondition (§7.2, #982): the types the goal's and facts' calls give them
 src/verify/smt.rs    obligations → SMT-LIB: sorts, datatypes, reflected functions, postconditions
 src/verify/grow.rs   which types and functions have instances without end, and where the prover stops following them (§7.3 *Types without end*)
 stdlib/*.ck          standard library, the package `std` (`stdlib/json.ck` is `std.json`)

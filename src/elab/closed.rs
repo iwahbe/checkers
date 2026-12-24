@@ -1,12 +1,26 @@
 //! Closed lemmas (§7.2, #1464): a lemma with no parameters whose statement
 //! can run is decided by running it when compiling, never by the prover.
 //! A statement that can't run (a `forall`, `==` at a type compiled code
-//! can't compare, a `ghost` value read where it would run) is proved.
+//! can't compare, a `ghost` value read where it would run) is proved, and
+//! so is one whose answer depends on a type nothing fixes (`Ran::Open`).
 
 use super::decls::Sig;
+use super::interval::{looked_at_open, reads_open};
 use super::{ClosedLemma, Elab};
 use crate::core::{eval, quote, DefId, Env, Mult, Prim, Tm, Val};
 use std::rc::Rc;
+
+/// What running a closed lemma's statement finds (`Elab::run_closed`).
+pub enum Ran {
+    /// It is true, whatever the types nothing fixes in it are.
+    Holds,
+    /// It is false, whatever they are.
+    False,
+    /// Its truth may depend on a type nothing fixes: it is to be proved.
+    Open,
+    /// A runtime error.
+    Failed(String),
+}
 
 impl Elab {
     /// Lemma `did`'s statement, of signature `sig` (its `let`s are its
@@ -41,7 +55,45 @@ impl Elab {
             }
             _ => None,
         };
-        Some(ClosedLemma { module: self.cur.clone(), span, def: did, pres, tm, sides })
+        Some(ClosedLemma { module: self.cur.clone(), span, def: did, pres, tm, sides, open: None })
+    }
+
+    /// Run closed lemma `l` (`may_run`): its preconditions first; where one
+    /// is false, it holds.
+    pub fn run_closed(&self, l: &ClosedLemma, ev: &mut crate::native::eval::Evaluator) -> Ran {
+        let mut run = |t: &Tm| {
+            let t = self.left_open(t);
+            if reads_open(&self.g, &t) {
+                return Ran::Open;
+            }
+            match ev.eval(&t) {
+                Ok(v) => {
+                    let b = ev.is_false(v);
+                    ev.release(v);
+                    if b {
+                        Ran::False
+                    } else {
+                        Ran::Holds
+                    }
+                }
+                Err(e) if looked_at_open(&e) => Ran::Open,
+                Err(e) => Ran::Failed(e),
+            }
+        };
+        let mut open = false;
+        for p in &l.pres {
+            match run(p) {
+                Ran::Holds => {}
+                Ran::False => return Ran::Holds,
+                Ran::Open => open = true,
+                e @ Ran::Failed(_) => return e,
+            }
+        }
+        match run(&l.tm) {
+            // False, unless the precondition not decided is too.
+            Ran::False if open => Ran::Open,
+            r => r,
+        }
     }
 
     /// Can the closed term `t`, part of declaration `did`'s statement, run?

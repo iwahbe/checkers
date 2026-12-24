@@ -328,10 +328,10 @@ partial fn outcome label name path exe out written key kept kept_file report o c
     let last = last_line written
     let output = out.stdout ++ out.stderr
     if out.code == 0
-        if last == b"none"
+        if last == b"none" or last == b"unmade"
             do
                 _ <- files.write kept_file b"" c.fs
-                terminal.print_line ("FAIL  " ++ label ++ ": no inputs met its preconditions") c.term
+                terminal.print_line ("FAIL  " ++ label ++ (if last == b"none" then ": no inputs met its preconditions" else ": no inputs could be made")) c.term
                 show_output output c.term
                 pure False
         else
@@ -345,13 +345,21 @@ partial fn outcome label name path exe out written key kept kept_file report o c
                 if o.verbose then show_output output c.term else pure ()
                 pure True
     else
-        let (why, case) = if out.code == 1
-            ("failed", field last b"fail ")
+        let ended = if out.code == 1
+            "failed"
         else if out.code == 124
-            ("ran past its timeout", field last b"case ")
+            "ran past its timeout"
         else
-            ("stopped with exit code " ++ debug out.code, field last b"case ")
-        let (choices, input) = split_tab case
+            "stopped with exit code " ++ debug out.code
+        # A run that ended while it made a case's inputs has none to show:
+        # its last line says which case, by its size, and its choices if
+        # they were known.
+        let making = field last b"making "
+        let why = if len making > 0 then ended ++ " while making an input of size " ++ as_string (size_of making) else ended
+        let (choices, input) = if len making > 0
+            (if making[len making - 1] == ':' then b"" else making, b"")
+        else
+            split_tab (field last (if out.code == 1 then b"fail " else b"case "))
         do
             _ <- files.write kept_file (b"fail\n" ++ choices ++ b"\n" ++ seed ++ b"\n" ++ key ++ b"\n") c.fs
             terminal.print_line ("FAIL  " ++ label ++ ": " ++ why) c.term
@@ -390,6 +398,12 @@ partial fn last_line ls -> r : ls~List Bytes, r~Bytes
 # What follows `prefix` in `l`, if `l` starts with it.
 fn field l prefix -> r : l~Bytes, prefix~Bytes, r~Bytes
     if len prefix <= len l and bytes.matches_at l 0 prefix then bytes.slice l (len prefix) (len l) else b""
+
+# The size a case's size and choices (`5:1,0,3`) start with.
+partial fn size_of case -> r : case~Bytes, r~Bytes
+    match natural case
+        Some (n, _) -> string.bytes (debug n)
+        None        -> b""
 
 partial fn split_tab b -> r : b~Bytes, r~(Bytes, Bytes)
     match tab b 0

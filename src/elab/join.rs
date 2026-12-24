@@ -176,7 +176,7 @@ impl Elab {
     /// binds its pattern's names, so it is left out.
     fn path_condition(&self, cx: &Cx, bcx: &Cx, facts: usize) -> Vec<(Val, Text)> {
         let mut out = Vec::new();
-        for (_, f) in bcx.facts.iter().skip(facts) {
+        for crate::elab::Fact { v: f, .. } in bcx.facts.iter().skip(facts) {
             let f = if self.val_in_scope(f, bcx.lvl(), cx.lvl()) {
                 f.clone()
             } else {

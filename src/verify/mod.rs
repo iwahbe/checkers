@@ -1,5 +1,6 @@
 //! The prover pipeline (SPEC §7, M3): obligations → SMT-LIB → Z3 → diagnostics.
 
+pub mod free;
 pub mod smt;
 mod grow;
 
@@ -1008,6 +1009,24 @@ pub fn proved_before(e: &Elab, user: &str) -> Option<Verified> {
     Some(v)
 }
 
+/// Module `user`'s closed lemmas that running them doesn't decide
+/// (`Ran::Open`), to prove. One reaching code not proved is set aside, as
+/// where it would run: that code's error is reported.
+fn undecided<'a>(e: &'a Elab, user: &str) -> Vec<&'a crate::elab::KeptOb> {
+    let asked = |l: &&crate::elab::ClosedLemma| l.module == user && l.pres.iter().chain([&l.tm]).any(|t| e.unfixed(t));
+    let mut lemmas = e.closed_lemmas.iter().filter(asked).peekable();
+    if lemmas.peek().is_none() {
+        return Vec::new();
+    }
+    let mut ev = crate::native::eval::Evaluator::new(&e.g);
+    let mut runs = crate::elab::settle::Runs::default();
+    let zonk = |t: &Tm| crate::core::zonk_metas(&e.g, 0, t);
+    lemmas
+        .filter(|l| l.pres.iter().chain([&l.tm]).all(|t| e.may_run(user, l.span, l.def, &zonk(t), &mut runs)) && matches!(e.run_closed(l, &mut ev), crate::elab::Ran::Open))
+        .filter_map(|l| l.open.as_ref())
+        .collect()
+}
+
 fn verify(e: &Elab, user: &str) -> Verified {
     // The module's own functions whose calls' values the obligations need
     // are proved first, on demand (§8.9), so that those values are facts.
@@ -1016,7 +1035,7 @@ fn verify(e: &Elab, user: &str) -> Verified {
     // while it was checked or for the values above: taken as proved.
     let (early, open): (Vec<&crate::elab::KeptOb>, Vec<&crate::elab::KeptOb>) =
         e.obligations.iter().filter(|o| o.module == user && o.only_if_nat.as_ref().is_none_or(|t| smt::is_nat(e, t))).partition(|o| o.proved.get());
-    let opened: Vec<Obligation> = open.into_iter().map(|o| e.kept_obligation(o)).collect();
+    let opened: Vec<Obligation> = open.into_iter().chain(undecided(e, user)).map(|o| e.kept_obligation(o)).collect();
     let obs: Vec<&Obligation> = opened.iter().collect();
     let mut v = Verified { diags: Vec::new(), proved: 0, asked: 0, reused: 0 };
     v.proved += early.len();
@@ -1200,7 +1219,13 @@ fn computed(e: &Elab, obs: Vec<&Obligation>) -> (usize, Vec<Obligation>, Vec<boo
         }
     }
     ends_everywhere(e, &rest.iter().collect::<Vec<_>>());
+    let posts = free::post_types(e);
     for o in &mut rest {
+        let copies = free::copies(e, o, &posts);
+        let first = o.facts.len();
+        o.facts.extend(copies.facts);
+        o.free = crate::elab::FreeFacts { copies: (first, o.facts.len()), at: copies.at };
+        o.post_types = copies.posts;
         let known = known_calls(e, o);
         o.facts.extend(known);
     }
@@ -2154,6 +2179,8 @@ fn facts_note(e: &Elab, o: &Obligation) -> Option<Text> {
     // pairs as one), not as a fact of its own.
     let tests: Vec<Option<(Tm, crate::core::ConId, usize)>> = facts.iter().map(|t| one_test(e, t)).collect();
     let mut taken = vec![false; facts.len()];
+    // A copy of a fact at another type says what it says (`free_notes`).
+    taken[o.free.copies.0..o.free.copies.1].fill(true);
     for (k, t) in facts.iter().enumerate() {
         if taken[k] {
             continue;
@@ -2185,6 +2212,78 @@ fn facts_note(e: &Elab, o: &Obligation) -> Option<Text> {
     let n = shown.len();
     let tail: Vec<Text> = shown.into_iter().skip(n.saturating_sub(6)).map(|s| text!("`{s}`")).collect();
     Some(text!("facts in scope{}: {}", if n > 6 { text!(" (last 6)") } else { Text::new() }, tail.joined(", ")))
+}
+
+/// At which types each fact with a type nothing fixes is known (§7.2): a
+/// fact and a goal that read alike may be at different types.
+fn free_notes(e: &Elab, o: &Obligation) -> Vec<Text> {
+    let names = o.scope(&e.g);
+    let lvl = names.names.len();
+    let holds = o.let_holds_where(&e.g, |l| !l.name.starts_with('$'));
+    let fact = |k: usize| {
+        let t = o.facts.iter().nth(k).map(|f| crate::core::quote_held_in(&e.g, lvl, f, &holds))?;
+        Some(crate::elab::shown_fact(&e.g, crate::core::show_marked(&e.g, &names, &t)))
+    };
+    let mut out = Vec::new();
+    for (k, at) in &o.free.at {
+        let Some(f) = fact(*k) else { continue };
+        let unknowns: std::collections::BTreeSet<u32> = at.iter().flatten().map(|(m, _)| m.0).collect();
+        let mut types: Vec<Text> = Vec::new();
+        for given in at {
+            // `None` for one left free, or given another that nothing fixes.
+            let known = |m: u32| {
+                let (_, t) = given.iter().find(|(x, _)| x.0 == m)?;
+                (!free::has_unsolved(e, t)).then(|| crate::core::show_marked(&e.g, &names, &crate::core::shift(t, lvl - o.ctx.len(), 0)))
+            };
+            let known: Vec<Option<Text>> = unknowns.iter().map(|m| known(*m)).collect();
+            let s = known.iter().map(|t| t.as_ref().map_or_else(|| text!("`_`"), |t| text!("`{t}`"))).collect::<Vec<_>>().joined(" with ");
+            if known.iter().any(Option::is_some) && !types.contains(&s) {
+                types.push(s);
+            }
+        }
+        let known = match &types[..] {
+            [] => text!("no other call here is made at a type it could be"),
+            _ => text!("here it is known at {}", crate::elab::and_list(&types)),
+        };
+        let s = text!("nothing fixes a type in `{f}`, so it may be any type; {known}");
+        if !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    // One known at one type only, which nothing says: a precondition, or a
+    // fact that may rest on one.
+    for (k, v) in o.facts.iter().take(o.free.copies.0).enumerate() {
+        if o.free.at.iter().any(|(x, _)| *x == k) || !free::has_free_type(e, &crate::core::quote(&e.g, lvl, v)) {
+            continue;
+        }
+        let Some(f) = fact(k) else { continue };
+        let s = text!("nothing fixes a type in `{f}`, so it is known at one type, which may be no other type here; write the type to fix it");
+        if !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    out
+}
+
+/// Where `o`'s goal has no variables, and running it can't decide it since
+/// that looks at a type nothing fixes: the note saying so, and how to write
+/// that type.
+fn by_type(e: &Elab, o: &Obligation) -> Option<(Text, Text)> {
+    let names = o.scope(&e.g);
+    let goal = crate::core::quote(&e.g, names.names.len(), &o.goal);
+    if !e.truth_by_type(&goal) {
+        return None;
+    }
+    let note = text!("nothing fixes a type in `{}`, so it must hold whatever that type is, but running it shows or measures a value by that type", crate::elab::first_line(&o.text));
+    let help = match free::place(e, &goal) {
+        Some((t, x)) => {
+            let shown = |t: &Tm| crate::core::show_marked(&e.g, &names, t);
+            let the = e.std_named("std.core", "the");
+            text!("write the type, with `{the}`: `{the} ({}) ({})`, with a type for `_`", shown(&t), shown(&x))
+        }
+        None => text!("write the type"),
+    };
+    Some((note, help))
 }
 
 /// `Nat`, as a diagnostic names it (§6 rule 8).
@@ -2499,9 +2598,16 @@ fn failed(e: &Elab, o: &Obligation, model: Option<Text>) -> Diagnostic {
     if let Some((m, at)) = returned(o) {
         d = d.with_secondary_in(m, at, text!("the value returned"));
     }
+    // Why it fails, whatever the facts: a type to write.
+    if let Some((note, help)) = by_type(e, o) {
+        return d.with_note(note).with_help(help);
+    }
     // A case left out: the facts are the case itself.
     if let Some(n) = facts_note(e, o).filter(|_| !matches!(o.kind, ObKind::Uncovered { .. })) {
         d = d.with_note(n);
+        for n in free_notes(e, o) {
+            d = d.with_note(n);
+        }
     }
     // Sealed functions from other modules (#537): what the prover knows
     // of the first it can't see into, by how its calls are translated (a

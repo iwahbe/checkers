@@ -849,32 +849,14 @@ fn run_checks(c: &mut Checked, e: &elab::Elab, user: &str) {
                 .with_label(text!("evaluating this failed"))
                 .with_note(runtime_error_named(e, m, &err))
         };
-        // Its preconditions first: where one is `False`, it holds.
-        let mut holds = false;
-        for t in &pres {
-            match ev.eval(t) {
-                Ok(v) => {
-                    holds |= ev.is_false(v);
-                    ev.release(v);
-                }
-                Err(err) => {
-                    route(c, e, user, m, failed(err));
-                    holds = true;
-                }
-            }
-            if holds {
-                break;
-            }
-        }
-        if holds {
-            continue;
-        }
-        match ev.eval(&tm) {
-            Ok(v) if ev.is_false(v) => {
+        match e.run_closed(l, &mut ev) {
+            // Proved or not in the proofs phase.
+            elab::Ran::Holds | elab::Ran::Open => {}
+            elab::Ran::False => {
                 let mut d = diag::Diagnostic::error("E0260", text!("lemma `{name}` is false"), l.span)
                     .with_label(text!("evaluates to `{}`", e.g.well_known.false_con.map_or_else(|| text!("False"), |c| e.named_con(c))));
                 if let Some((lt, rt, ty)) = &l.sides {
-                    match (ev.eval(&zonk(lt)), ev.eval(&zonk(rt))) {
+                    match (ev.eval(&e.left_open(lt)), ev.eval(&e.left_open(rt))) {
                         (Ok(lv), Ok(rv)) => {
                             let ty = zonk(ty);
                             d = d.with_note(text!("left side:  `{}`", ev.show_as(lv, Some(&ty)))).with_note(text!("right side: `{}`", ev.show_as(rv, Some(&ty))));
@@ -887,8 +869,7 @@ fn run_checks(c: &mut Checked, e: &elab::Elab, user: &str) {
                 }
                 route(c, e, user, m, d);
             }
-            Ok(v) => ev.release(v),
-            Err(err) => route(c, e, user, m, failed(err)),
+            elab::Ran::Failed(err) => route(c, e, user, m, failed(err)),
         }
     }
 }

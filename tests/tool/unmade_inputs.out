@@ -1,0 +1,6 @@
+$ checkers test --seed 1 tests/tool/unmade_inputs.ck
+-- stdout
+FAIL  tests/tool/unmade_inputs.ck: deep: no inputs could be made
+0 passed, 1 failed
+-- stderr
+-- exit 1
