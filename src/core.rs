@@ -578,6 +578,10 @@ pub struct Globals {
     /// `C.Name ?u` with `C.Name s`, takes `?u` as `s`: set only once nothing
     /// else has told `?u` (§9.8, `Elab::default_class_types`).
     pub class_types_by_args: Cell<bool>,
+    /// The types each instance gives for its class's types (its dictionary's
+    /// first fields), as functions of the dictionary's parameters, while its
+    /// dictionary has no body yet: reading one needs only these.
+    pub inst_types: HashMap<DefId, Vec<Tm>>,
     /// Unknowns compared with an error: what they are isn't known because
     /// of an error already reported, so what follows from them isn't
     /// reported either.
@@ -882,6 +886,7 @@ impl Globals {
             set_aside_tys: std::collections::HashSet::new(),
             postponed: RefCell::new(Vec::new()),
             class_types_by_args: Cell::new(false),
+            inst_types: HashMap::new(),
             errored: RefCell::new(std::collections::HashSet::new()),
             value_params: RefCell::new(HashMap::new()),
             bounds: HashMap::new(),
@@ -1318,7 +1323,7 @@ pub fn unfold(g: &Globals, v: &Val) -> Option<Val> {
     }
     let info = &g.defs[d.0 as usize];
     if info.body.is_none() {
-        return builtin_value(g, info, sp);
+        return builtin_value(g, info, sp).or_else(|| inst_type_value(g, *d, sp));
     }
     let body = info.body.as_ref()?;
     if info.opaque || sealed_here(g, info) {
@@ -1343,6 +1348,25 @@ pub fn unfold(g: &Globals, v: &Val) -> Option<Val> {
         r = elim(g, r, e.clone());
     }
     Some(r)
+}
+
+/// A class's type read from the dictionary `d`, not elaborated yet, given
+/// `sp`: the type its instance gives (`Globals::inst_types`).
+fn inst_type_value(g: &Globals, d: DefId, sp: &[Elim]) -> Option<Val> {
+    let types = g.inst_types.get(&d)?;
+    let at = sp.iter().position(|e| matches!(e, Elim::Field(..)))?;
+    let Elim::Field(_, k) = &sp[at] else { return None };
+    let t = types.get(*k)?;
+    if g.fuel.get() == 0 {
+        return None;
+    }
+    g.fuel.set(g.fuel.get() - 1);
+    match g.unfolds_left.get() {
+        0 => return None,
+        n => g.unfolds_left.set(n - 1),
+    }
+    let r = eval(g, &crate::core::Env::new(), t);
+    Some(sp[..at].iter().chain(&sp[at + 1..]).fold(r, |r, e| elim(g, r, e.clone())))
 }
 
 /// Is this the type of a type (or of a function returning one), as for a
@@ -4470,6 +4494,7 @@ mod kept {
                 well_known,
                 postponed,
                 class_types_by_args,
+                inst_types,
                 errored,
                 value_params,
                 bounds,
@@ -4513,6 +4538,7 @@ mod kept {
             well_known.put(w);
             postponed.put(w);
             class_types_by_args.put(w);
+            inst_types.put(w);
             errored.put(w);
             value_params.put(w);
             bounds.put(w);
@@ -4544,6 +4570,7 @@ mod kept {
             g.well_known = Persist::get(r)?;
             g.postponed = Persist::get(r)?;
             g.class_types_by_args = Persist::get(r)?;
+            g.inst_types = Persist::get(r)?;
             g.errored = Persist::get(r)?;
             g.value_params = Persist::get(r)?;
             g.bounds = Persist::get(r)?;
