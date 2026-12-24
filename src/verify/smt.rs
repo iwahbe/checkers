@@ -506,6 +506,23 @@ fn class_args(ty: &Tm) -> Vec<Tm> {
     first.into_iter().chain(args).collect()
 }
 
+/// The free variables of `t`, under `depth` binders, in the order it mentions
+/// them and not the one they were bound in: a type is one type, with one
+/// predicate, wherever it is written.
+fn mentioned(t: &Tm, depth: usize) -> Vec<usize> {
+    fn go(t: &Tm, depth: usize, out: &mut Vec<usize>) {
+        if let Tm::Var(i) = t {
+            if let Some(i) = i.checked_sub(depth).filter(|i| !out.contains(i)) {
+                out.push(i);
+            }
+        }
+        t.each_sub(|x, k| go(x, depth + k, out));
+    }
+    let mut out = Vec::new();
+    go(t, depth, &mut out);
+    out
+}
+
 /// `t` with `by` for its free variable `i`, under `depth` binders.
 fn instead(t: &Tm, i: usize, by: &Tm, depth: usize) -> Tm {
     match t {
@@ -4043,9 +4060,7 @@ impl<'a> Builder<'a> {
     /// type mentions what a definition can't name.
     fn fun_pred(&mut self, env: &[Ent], ty: &Tm, x: &str, xs: &Sort) -> Option<Option<String>> {
         let (env, ty) = &self.named_once(env, ty);
-        let mut fv = BTreeSet::new();
-        crate::core::free_vars(ty, 0, &mut fv);
-        let order: Vec<usize> = fv.iter().copied().collect();
+        let order = mentioned(ty, 0);
         // The type with its free variables numbered in order, each with
         // what it is: a type's sort, a value's sort (a parameter), or a
         // known function.
@@ -5215,18 +5230,7 @@ impl<'a> Builder<'a> {
         let (env, ty) = &self.named_once(env, ty);
         let mut found = Vec::new();
         let ty = self.over_values(env, ty, &mut found);
-        // In the order the type mentions them, not the one they were bound
-        // in: a type is one type, with one predicate, wherever it's written.
-        fn mentioned(t: &Tm, depth: usize, out: &mut Vec<usize>) {
-            if let Tm::Var(i) = t {
-                if let Some(i) = i.checked_sub(depth).filter(|i| !out.contains(i)) {
-                    out.push(i);
-                }
-            }
-            t.each_sub(|x, k| mentioned(x, depth + k, out));
-        }
-        let mut fv = Vec::new();
-        mentioned(&ty, 0, &mut fv);
+        let fv = mentioned(&ty, 0);
         if found.is_empty() && !fv.iter().any(|&i| matches!(self.resolve(env, i), Ok(Ent::Term(..)))) {
             return Some(Skeleton { env: env.to_vec(), ty, vars: Vec::new(), values: Vec::new() });
         }
@@ -5595,16 +5599,14 @@ impl<'a> Builder<'a> {
                 _ => return None,
             },
             _ => {
-                let mut fv = BTreeSet::new();
-                crate::core::free_vars(ty, depth, &mut fv);
+                let order = mentioned(ty, depth);
                 let mut sorts = Vec::new();
-                for &i in &fv {
+                for &i in &order {
                     match self.resolve(env, i) {
                         Ok(e) => sorts.push(self.ent_key(&e)?),
                         _ => return None,
                     }
                 }
-                let order: Vec<usize> = fv.iter().copied().collect();
                 let at = crate::core::rename_free(ty, depth, &|i| order.iter().position(|&j| j == i).unwrap_or(i));
                 return Some(format!("{}{sorts:?}", self.tm_text(&at)?));
             }
