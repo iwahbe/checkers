@@ -1,0 +1,11 @@
+error[E0450]: cannot prove lemma `unseen`
+  --> nested_functions.ck:31:13
+   |
+31 |     ensures height c == 2
+   |             ^^^^^^^^^^^^^ `height c == 2`
+   = note: facts in scope: `(depth c) == 2`
+   = note: counterexample: c = More 3 End
+   = note: some facts could not be given to the prover, so the counterexample may be impossible: they involve `depth` at ever larger types; `height` at ever larger types
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+nested_functions.ck: 1 error, 0 warnings

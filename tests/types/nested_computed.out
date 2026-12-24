@@ -1,0 +1,12 @@
+error[E0450]: cannot prove `r.first >= 0`, the postcondition of `second_bad`
+  --> nested_computed.ck:31:59
+   |
+31 | fn second_bad s -> r : s~Steps 0, r~(Pair Int (Steps 2)), r.first >= 0
+   |                                                           ^^^^^^^^^^^^ promised here
+32 |     match s
+33 |         Step _ (Step y rest) -> (y, rest)
+   |                                 --------- the value returned
+   = note: some facts could not be given to the prover, so the counterexample may be impossible: they involve a constructor of an abstract type
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+nested_computed.ck: 1 error, 0 warnings
