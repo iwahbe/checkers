@@ -1071,7 +1071,8 @@ impl Elab {
     }
 
     /// The constructor a pattern names, and its sub-patterns (None for record patterns).
-    fn pat_ctor(&mut self, p: &Pattern, hint: Option<TyId>) -> Option<(ConId, Option<Vec<Pattern>>)> {
+    /// `typed`: the type matched on has no error.
+    fn pat_ctor(&mut self, p: &Pattern, hint: Option<TyId>, typed: bool) -> Option<(ConId, Option<Vec<Pattern>>)> {
         let wk = self.g.well_known.clone();
         let unknown = |this: &mut Self, name: &ast::Ident| {
             // A constructor of an abstract type of another module (#637).
@@ -1083,6 +1084,11 @@ impl Elab {
                     Diagnostic::error("E0244", text!("unknown constructor `{}`", this.mark_written(&this.cur.clone(), &name.name, false, &[])), name.span)
                 };
                 this.pat_err(d);
+                return;
+            }
+            // Looked for in a type with an error, or in an import with one.
+            if !typed || hint.is_none() && this.unread_name(&name.name) {
+                this.pm.bad = true;
                 return;
             }
             let mut d = Diagnostic::error("E0244", text!("unknown constructor `{}`", this.mark_written(&this.cur.clone(), &name.name, false, &[])), name.span);
@@ -1139,7 +1145,7 @@ impl Elab {
             Val::TyCon(t, _) => Some(*t),
             _ => None,
         };
-        let Some((c0, _)) = self.pat_ctor(pat, hint) else { return Tm::Error };
+        let Some((c0, _)) = self.pat_ctor(pat, hint, !matches!(occ_ty, Val::Error)) else { return Tm::Error };
         let tid = self.g.cons[c0.0 as usize].ty;
         // Its type was left unchecked by a cycle, which E0225 reports.
         if self.cycle_tys.contains(&tid) {
@@ -1246,7 +1252,7 @@ impl Elab {
                     continue;
                 };
                 let p = r.pats[i].1.clone();
-                let Some((pc, args)) = self.pat_ctor(&p, Some(tid)) else { continue };
+                let Some((pc, args)) = self.pat_ctor(&p, Some(tid), true) else { continue };
                 if self.g.cons[pc.0 as usize].ty != tid {
                     let shown = crate::core::mark(Marked::Ty(tid), &self.g.tys[tid.0 as usize].name);
                     let cname = crate::core::mark(Marked::Con(pc), &self.g.cons[pc.0 as usize].name);

@@ -6,7 +6,6 @@ module import_lists_errors
 import import_lists_errors.shapes (Shape, Hidden, Drawing, Point as P, Named, area as area_of)
 import import_lists_errors.again
 import import_lists_errors.named (named)
-import import_lists_errors.again (Circle, area)
 
 fn constructor_of_a_listed_type -> r : r~Shape
     Circle 1

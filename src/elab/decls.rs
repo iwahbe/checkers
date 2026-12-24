@@ -323,6 +323,11 @@ impl Elab {
             self.load_stdlib("std.string");
             self.cur = name.to_string();
         }
+        let unread = &mut self.modules.get_mut(name).unwrap().unread;
+        unread.names.extend(m.imports.unread.names.iter().cloned());
+        unread.qualifiers.extend(m.imports.unread.names.iter().cloned());
+        unread.any_name |= m.imports.unread.any_name;
+        unread.any_qualifier |= m.imports.unread.any_qualifier;
         for imp in &m.imports {
             let path = imp.path.dotted();
             self.cur = name.to_string();
@@ -395,6 +400,12 @@ impl Elab {
             }
             if self.loading.contains(&path) && path != name {
                 self.err(Diagnostic::error("E0222", text!("module `{}` imports itself (import cycle)", module_named(&path)), imp.path.span));
+                self.import_failed(name, imp);
+                continue;
+            }
+            // Its syntax errors are reported, and nothing of it is read.
+            if self.modules[&path].broken {
+                self.import_failed(name, imp);
                 continue;
             }
             // A module that gives this one nothing (§6 rule 11).
@@ -447,6 +458,9 @@ impl Elab {
                     }
                 }
             }
+            if imp.unfinished {
+                self.modules.get_mut(name).unwrap().unread.modules.push(path.clone());
+            }
             if let Some(items) = &imp.items {
                 let names = items.iter().map(|i| ListedName { name: i.name.name.clone(), at: i.name.span, local: i.local().name.clone() }).collect();
                 self.modules.get_mut(name).unwrap().listed.push(Listed { module: path.clone(), path: imp.path.dotted(), names });
@@ -470,6 +484,7 @@ impl Elab {
                             d = d.with_help(h);
                         }
                         self.err(d);
+                        self.modules.get_mut(name).unwrap().unread.names.insert(local.name.clone());
                         continue;
                     }
                     if let Some(s) = t.or(v) {
@@ -605,7 +620,6 @@ impl Elab {
         true
     }
 
-    /// Remember that `imp` failed, so its qualifier's uses aren't reported again.
     /// Where module `name`'s import of `path` comes from (#613): the first
     /// component says whether `std`, a dependency (#608), or else this
     /// package's own files. The dependency, if one; whether `name` may
@@ -691,12 +705,43 @@ impl Elab {
         Some(found)
     }
 
+    /// Note what `imp`, an import of module `module` that failed, would
+    /// have brought, so that its uses aren't reported again.
     fn import_failed(&mut self, module: &str, imp: &ast::Import) {
+        let unread = &mut self.modules.get_mut(module).unwrap().unread;
         // With a list too: a use of the module's name it doesn't bring is
         // of the module that failed.
         if let Some(q) = imp.alias.as_ref().or(imp.path.parts.last()) {
-            self.modules.get_mut(module).unwrap().failed_imports.insert(q.name.clone());
+            unread.qualifiers.insert(q.name.clone());
         }
+        unread.names.extend(imp.items.iter().flatten().map(|i| i.local().name.clone()));
+        unread.any_name |= imp.unfinished;
+    }
+
+    /// Whether an import of module `module` with an error may have brought
+    /// `name`, which means nothing there.
+    pub fn may_be_imported(&self, module: &str, name: &str) -> bool {
+        self.modules.get(module).is_some_and(|m| {
+            m.unread.any_name
+                || m.unread.names.contains(name)
+                || m.unread.modules.iter().any(|from| [true, false].into_iter().any(|ty_ns| self.sees(module, from, name, ty_ns)))
+        })
+    }
+
+    /// Whether an import of module `module` with an error may have brought
+    /// `q`, which names no module there, as a qualifier.
+    pub fn may_be_qualifier(&self, module: &str, q: &str) -> bool {
+        self.modules.get(module).is_some_and(|m| m.unread.any_qualifier || m.unread.qualifiers.contains(q))
+    }
+
+    /// Whether `name`, which means nothing here, is one an import with an
+    /// error may have brought: the declaration using it has that error.
+    pub(super) fn unread_name(&mut self, name: &str) -> bool {
+        let unread = self.may_be_imported(&self.cur, name);
+        if unread {
+            self.note_error();
+        }
+        unread
     }
 
     /// The package module `m` belongs to: a dependency's name, `std`, or

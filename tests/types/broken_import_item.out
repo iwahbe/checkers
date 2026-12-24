@@ -1,0 +1,13 @@
+error[E0100]: expected an imported name, found `3`
+ --> broken_import_item.ck:5:38
+  |
+5 | import broken_imports.shapes (Shape, 3, Named)
+  |                                      ^ expected an imported name
+
+error[E0204]: unknown name `missing`
+  --> broken_import_item.ck:29:5
+   |
+29 |     missing x
+   |     ^^^^^^^ not found
+
+broken_import_item.ck: 2 errors, 0 warnings

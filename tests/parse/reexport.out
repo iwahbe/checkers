@@ -3,6 +3,7 @@
 (export-import a.b as c)
 (internal-import d (z))
 (import e)
+(export-import g (h))
 (fn f () -> n
   (: (n~Nat))
   1)
