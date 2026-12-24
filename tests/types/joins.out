@@ -4,7 +4,7 @@ error[E0450]: cannot prove lemma `short`
 42 |     ensures xs == ys
    |             ^^^^^^^^ `xs == ys`
    = note: facts in scope: `(len xs) == (len ys)`, `forall ((k~Nat) -> (k + 1) < (len xs) implies xs[k] == ys[k])`
-   = note: counterexample: xs = b"\xcd", ys = b"\xce"
+   = note: counterexample: xs = b"\x04", ys = b"\x06"
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `few`
