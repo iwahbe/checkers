@@ -30,6 +30,10 @@ impl Persist for Elab {
             diags,
             declaring,
             with_errors,
+            errors,
+            inst_types,
+            default_types,
+            wrong_inst_types,
             error_free,
             decl_spans,
             seen,
@@ -249,6 +253,10 @@ impl Persist for Elab {
         diags.put(w);
         declaring.put(w);
         with_errors.put(w);
+        errors.put(w);
+        inst_types.put(w);
+        default_types.put(w);
+        wrong_inst_types.put(w);
         error_free.put(w);
         decl_spans.put(w);
         seen.put(w);
@@ -474,6 +482,10 @@ impl Persist for Elab {
         e.diags = Persist::get(r)?;
         e.declaring = Persist::get(r)?;
         e.with_errors = Persist::get(r)?;
+        e.errors = Persist::get(r)?;
+        e.inst_types = Persist::get(r)?;
+        e.default_types = Persist::get(r)?;
+        e.wrong_inst_types = Persist::get(r)?;
         e.error_free = Persist::get(r)?;
         e.decl_spans = Persist::get(r)?;
         e.seen = Persist::get(r)?;

@@ -731,6 +731,8 @@ fn respan(e: &Expr, s: Span) -> Expr {
         ExprKind::Index(a, b) => ExprKind::Index(go(a), go(b)),
         ExprKind::Neg(a) => ExprKind::Neg(go(a)),
         ExprKind::Own(a) => ExprKind::Own(go(a)),
+        // The instance's code, not the other module's: its own places.
+        ExprKind::InstType(n, t) => ExprKind::InstType(*n, t.clone()),
         ExprKind::SectionL(op, a) => ExprKind::SectionL(*op, go(a)),
         ExprKind::SectionR(op, a) => ExprKind::SectionR(*op, go(a)),
         ExprKind::Field(a, f) => ExprKind::Field(go(a), id(f)),
@@ -771,6 +773,7 @@ fn map_expr_spans(e: &Expr, at: &mut dyn FnMut(Span) -> Span) -> Expr {
         ExprKind::Index(a, b) => ExprKind::Index(Box::new(map_expr_spans(a, at)), Box::new(map_expr_spans(b, at))),
         ExprKind::Neg(a) => ExprKind::Neg(Box::new(map_expr_spans(a, at))),
         ExprKind::Own(a) => ExprKind::Own(Box::new(map_expr_spans(a, at))),
+        ExprKind::InstType(n, t) => ExprKind::InstType(*n, Box::new(map_expr_spans(t, at))),
         ExprKind::SectionL(op, a) => ExprKind::SectionL(*op, Box::new(map_expr_spans(a, at))),
         ExprKind::SectionR(op, a) => ExprKind::SectionR(*op, Box::new(map_expr_spans(a, at))),
         ExprKind::Field(a, f) => ExprKind::Field(Box::new(map_expr_spans(a, at)), id(f, at)),
@@ -1367,6 +1370,7 @@ impl Rewrite<'_> {
             ExprKind::Index(a, b) => ExprKind::Index(go(a), go(b)),
             ExprKind::Neg(a) => ExprKind::Neg(go(a)),
             ExprKind::Own(a) => ExprKind::Own(go(a)),
+            ExprKind::InstType(n, t) => ExprKind::InstType(*n, go(t)),
             ExprKind::SectionL(op, a) => ExprKind::SectionL(*op, go(a)),
             ExprKind::SectionR(op, a) => ExprKind::SectionR(*op, go(a)),
             ExprKind::If(a, b, c) => ExprKind::If(go(a), go(b), go(c)),
@@ -1846,6 +1850,9 @@ impl Elab {
         self.transparent_members.clear();
         self.default_decls.clear();
         self.default_copies.clear();
+        self.inst_types = 0;
+        self.default_types.clear();
+        self.wrong_inst_types.clear();
         let has = m.decls.iter().any(|d| matches!(d.kind, DeclKind::Class { .. } | DeclKind::Instance { .. }));
         if !has {
             return (m.clone(), vec![Origin::Written; m.decls.len()]);
@@ -3253,8 +3260,8 @@ impl Elab {
             if let Some((t, span)) = &given {
                 given_types.push((tn.name.clone(), t.clone(), *span));
             }
-            let given = given.map(|(t, _)| t);
-            let t = match (given, default) {
+            let (given, taken) = (given.is_some(), given.map(|(t, _)| t));
+            let t = match (taken, default) {
                 (Some(t), _) => t,
                 (None, Some(dflt)) => {
                     let module = foreign.clone().unwrap_or_else(|| self.cur.clone());
@@ -3290,6 +3297,24 @@ impl Elab {
                     continue;
                 }
             };
+            // One type, wherever the class names it: an error in it is one
+            // error, reported where it is written.
+            let written = t.span;
+            let n = match default {
+                // A default without the class's parameters: one type for
+                // every instance taking it.
+                Some(d) if !given && !cparams.iter().any(|p| super::decls::mentions_free(d, p)) => {
+                    let of = match class_tid {
+                        Some(t) => default_key(&self.class_defs[&t].module, &self.class_defs[&t].name, &tn.name),
+                        None => default_key(&self.cur, key, &tn.name),
+                    };
+                    let next = self.inst_types;
+                    *self.default_types.entry(of).or_insert(next)
+                }
+                _ => self.inst_types,
+            };
+            self.inst_types += 1;
+            let t = Expr { kind: ExprKind::InstType(n, Box::new(t)), span: written };
             types.push((tn.name.clone(), t));
         }
         let tsub = |n: &str, _s: Span| types.iter().find(|(t, _)| t == n).map(|(_, e)| e.clone());
@@ -4248,7 +4273,7 @@ impl Elab {
             self.eval(&bcx, &t)
         }).collect();
         // Its errors are the class's, reported there.
-        self.diags.truncate(n);
+        self.forget_diags(n);
         let Some(base) = tys.first().cloned() else { return false };
         let t = cx.locals[l].ty.clone();
         let (full, _) = self.class_type_checks.get(lemma).cloned().unwrap_or_default();
@@ -5620,7 +5645,7 @@ impl Elab {
         let diags_before = self.diags.len();
         let csig = self.signature(params, cresult.as_ref(), &ccs);
         // The class's signature was checked where it was declared.
-        self.diags.truncate(diags_before);
+        self.forget_diags(diags_before);
         // Where the class declares it, shown with each error.
         let in_class = |d: Diagnostic| d.with_secondary_in(declared.0.clone(), declared.1, text!("declared in class `{class}`"));
         // Its signature, without the instance's context (in its header).

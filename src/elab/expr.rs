@@ -695,6 +695,7 @@ impl Elab {
             ExprKind::App(..) => self.elab_app(cx, e),
             ExprKind::Binary(op, l, r) => self.elab_binary(cx, *op, l, r, e.span),
             ExprKind::Refine(r) => (self.elab_refine(cx, r), Val::Univ(0)),
+            ExprKind::InstType(n, x) => self.inst_type(cx, *n, x),
             // `own (a -> b)`: a function used exactly once (§8.4).
             ExprKind::Own(x) => {
                 let t = self.elab_type(cx, x);
@@ -4840,7 +4841,7 @@ fn any_forall(e: &Expr) -> Option<Span> {
                 go(a, found);
                 go(b, found);
             }
-            ExprKind::Neg(a) | ExprKind::Own(a) | ExprKind::Field(a, _) | ExprKind::Lambda(_, a) => go(a, found),
+            ExprKind::Neg(a) | ExprKind::Own(a) | ExprKind::InstType(_, a) | ExprKind::Field(a, _) | ExprKind::Lambda(_, a) => go(a, found),
             ExprKind::If(a, b, c) => {
                 go(a, found);
                 go(b, found);

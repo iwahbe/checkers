@@ -1463,6 +1463,17 @@ pub struct Elab {
     /// The declarations elaborated with an error, one for each error
     /// (`note_error`).
     pub(super) with_errors: Vec<Sym>,
+    /// How many errors were met, reported or not.
+    pub(super) errors: usize,
+    /// How many types the module's instances give their classes' types: the
+    /// next `ExprKind::InstType`'s number.
+    pub(super) inst_types: u32,
+    /// The number of each class's type's default, by the class and the type,
+    /// where every instance taking it takes the same type.
+    pub(super) default_types: HashMap<String, u32>,
+    /// Those with an error that is reported, each with how many diagnostics
+    /// there were once it was.
+    pub(super) wrong_inst_types: Vec<(u32, usize)>,
     /// Definitions and types that hold no code with a type error, nor
     /// reach any (`reaches_errors`).
     pub(super) error_free: std::cell::RefCell<HashSet<Sym>>,
@@ -2062,6 +2073,10 @@ impl Elab {
             diags: Vec::new(),
             declaring: None,
             with_errors: Vec::new(),
+            errors: 0,
+            inst_types: 0,
+            default_types: HashMap::new(),
+            wrong_inst_types: Vec::new(),
             error_free: std::cell::RefCell::new(HashSet::new()),
             decl_spans: HashMap::new(),
             seen: HashSet::new(),
@@ -2319,6 +2334,7 @@ impl Elab {
             let (start, end) = if d.code == "E0204" { (0, 0) } else { (d.span.start, d.span.end) };
             self.seen.remove(&(m, start, end, d.message));
         }
+        self.unreport_inst_types(len);
     }
 
     pub fn err(&mut self, d: Diagnostic) {
@@ -2444,6 +2460,7 @@ impl Elab {
         let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, class_call_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed, with_errors] = m.lens;
         self.index.truncate(index);
         self.diags.truncate(diags);
+        self.unreport_inst_types(diags);
         self.with_errors.truncate(with_errors);
         self.deferred.truncate(deferred);
         self.arith_results.truncate(arith);

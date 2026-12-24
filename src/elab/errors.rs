@@ -10,10 +10,33 @@ impl Elab {
     /// error: also one not filed again (the same error at the same place, in
     /// code several declarations are given, such as an instance's type).
     pub(super) fn note_error(&mut self) {
+        self.errors += 1;
         self.with_errors.extend(self.declaring);
         // What was found free of errors may mention it.
         self.error_free.get_mut().clear();
         self.runnable_defs.get_mut().clear();
+    }
+
+    /// The type an instance gives its class's type (`ExprKind::InstType`),
+    /// the module's `n`th: an error in it is reported at its first use
+    /// elaborated, and the uses after are silent, their type what the
+    /// error left (§12 *Errors that follow from an error*).
+    pub(super) fn inst_type(&mut self, cx: &mut Cx, n: u32, t: &crate::syntax::ast::Expr) -> (Tm, Val) {
+        let (errors, diags) = (self.errors, self.diags.len());
+        let reported = self.wrong_inst_types.iter().any(|(k, _)| *k == n);
+        let ty = self.elab_type(cx, t);
+        if reported {
+            self.diags.truncate(diags);
+        } else if self.errors > errors {
+            self.wrong_inst_types.push((n, self.diags.len()));
+        }
+        (ty, Val::Univ(0))
+    }
+
+    /// Diagnostics after the first `len` were dropped: an instance's type
+    /// whose error was among them is still to be reported.
+    pub(super) fn unreport_inst_types(&mut self, len: usize) {
+        self.wrong_inst_types.retain(|(_, diags)| *diags <= len);
     }
 
     /// The declarations with errors, those of `module` or of every module:

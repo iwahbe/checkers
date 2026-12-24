@@ -1,0 +1,15 @@
+error[E0202]: expected a type, found a value of type `(a1~Type) -> Type`
+ --> class_type_default_error_once.ck:6:17
+  |
+6 |     type Held = List
+  |                 ^^^^
+  = help: after `~` write a type, such as `Nat` or `List String`
+
+error[E0202]: expected a type, found a value of type `(a1~Type) -> Type`
+  --> class_type_default_error_once.ck:21:1
+   |
+21 | instance Tagged (List a)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: after `~` write a type, such as `Nat` or `List String`
+
+class_type_default_error_once.ck: 2 errors, 0 warnings

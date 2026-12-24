@@ -2200,7 +2200,7 @@ impl Elab {
                 self.collect_free(cx, b, declared, out);
             }
             ExprKind::Tuple(v) | ExprKind::List(v) => v.iter().for_each(|x| self.collect_free(cx, x, declared, out)),
-            ExprKind::Neg(x) | ExprKind::Own(x) => self.collect_free(cx, x, declared, out),
+            ExprKind::Neg(x) | ExprKind::Own(x) | ExprKind::InstType(_, x) => self.collect_free(cx, x, declared, out),
             // A refinement binds its own names; its predicates name no types.
             ExprKind::Refine(r) => {
                 let mut inner = declared.clone();
@@ -4361,6 +4361,7 @@ fn strip_refinements(e: &Expr) -> Expr {
             arrow: r.arrow.as_ref().map(|(n, t)| (n.clone(), strip_refinements(t))),
             preds: Vec::new(),
         })),
+        ExprKind::InstType(n, t) => ExprKind::InstType(*n, go(t)),
         ExprKind::App(a, b) => ExprKind::App(go(a), go(b)),
         ExprKind::Arrow(a, b) => ExprKind::Arrow(go(a), go(b)),
         ExprKind::Tuple(xs) => ExprKind::Tuple(xs.iter().map(strip_refinements).collect()),
@@ -4391,6 +4392,7 @@ pub(crate) fn mentions_free(e: &Expr, name: &str) -> bool {
             }
             !bound.iter().any(|b| b == name) && r.preds.iter().any(|p| mentions(p, name))
         }
+        ExprKind::InstType(_, t) => mentions_free(t, name),
         ExprKind::App(a, b) | ExprKind::Arrow(a, b) => mentions_free(a, name) || mentions_free(b, name),
         ExprKind::Tuple(v) | ExprKind::List(v) | ExprKind::Par(v) => v.iter().any(|x| mentions_free(x, name)),
         _ => mentions(e, name),

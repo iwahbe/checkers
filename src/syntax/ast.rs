@@ -359,6 +359,13 @@ pub enum ExprKind {
     Neg(Box<Expr>),
     /// `own (a -> b)`: a function used exactly once (§8.4).
     Own(Box<Expr>),
+    /// The type an instance gives for its class's type (§9.8), put where the
+    /// class names it: `List a` for `Part` in a signature of `instance Bundle
+    /// (List a)`. Never written, but made of each instance's `type Part =
+    /// List a`: each use is the same number and the type as written there,
+    /// at its own place, so that an error in it is one error, reported
+    /// there, and the uses after are of an error (§12).
+    InstType(u32, Box<Expr>),
     /// `(+)`
     OpRef(Op),
     /// `(x +)`
@@ -525,6 +532,7 @@ mod kept {
         Refine(a),
         Neg(a),
         Own(a),
+        InstType(a, b),
         OpRef(a),
         SectionL(a, b),
         SectionR(a, b),
