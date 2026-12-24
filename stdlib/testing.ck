@@ -416,19 +416,21 @@ export record Case
 
 # A test of the module, as `ckc build --tests` makes it: its name, what it
 # depends on (`checkers test` runs it again when that changes), whether it
-# has no inputs (it runs once), and its cases.
+# has no inputs (it runs once), whether it takes `Fs` (each case then has a
+# directory of its own), and its cases.
 export record Test
     name~String
     key~String
     once~Bool
+    files~Bool
     case~(Nat -> Choices -> Option Case)
 
 # A test whose inputs, of type `a`, are made by `inputs`, shown by `show`
 # and run by `run`.
-export partial fn make name key once inputs show run -> t : name~String, key~String, once~Bool,
-                                                            inputs~(Nat -> Source -> Draws -> Option (a, Draws)),
-                                                            show~(a -> String), run~(a -> Caps -> Io Verdict), t~Test
-    Test name key once (\size choices -> case_of inputs show run size choices)
+export partial fn make name key once files inputs show run -> t : name~String, key~String, once~Bool, files~Bool,
+                                                                  inputs~(Nat -> Source -> Draws -> Option (a, Draws)),
+                                                                  show~(a -> String), run~(a -> Caps -> Io Verdict), t~Test
+    Test name key once files (\size choices -> case_of inputs show run size choices)
 
 partial fn case_of inputs show run size choices -> r : inputs~(Nat -> Source -> Draws -> Option (a, Draws)),
                                                        show~(a -> String), run~(a -> Caps -> Io Verdict), size~Nat,
@@ -679,7 +681,7 @@ partial fn attempt t size choices report caps fs -> r : t~Test, size~Nat, choice
             Some c ->
                 do
                     _ <- note report ("case " ++ shown_choices size c.tape ++ "\t" ++ c.shown ++ "\n") fs
-                    v <- in_temp_dir c.run caps fs
+                    v <- if t.files then in_temp_dir c.run caps fs else c.run caps
                     match v
                         Fail ->
                             do
