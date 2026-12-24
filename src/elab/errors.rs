@@ -93,6 +93,37 @@ impl Elab {
         out
     }
 
+    /// Does type `v`, at level `lvl`, hold a reported error's type, at any
+    /// depth: written in it, or what a part of it is computed to (a class's
+    /// type, `Option (C.Part (List Int))`, whose instance gives a type with
+    /// an error)? What would be wrong with it follows from that error (§12).
+    pub(super) fn type_in_error(&self, lvl: usize, v: &Val) -> bool {
+        fn written(t: &Tm) -> bool {
+            matches!(t, Tm::Error) || t.any_sub(|x, _| written(x))
+        }
+        if !self.reported_error() {
+            return false;
+        }
+        if written(&crate::core::zonk_metas(&self.g, lvl, &quote(&self.g, lvl, v))) {
+            return true;
+        }
+        let mut work = vec![(lvl, v.clone())];
+        while let Some((lvl, v)) = work.pop() {
+            match self.force(&v) {
+                Val::Error => return true,
+                Val::TyCon(_, args) => work.extend(args.iter().map(|a| (lvl, a.clone()))),
+                Val::Pi(_, _, _, a, c, _) => {
+                    work.push((lvl, (*a).clone()));
+                    work.push((lvl + 1, apply_closure(&self.g, &c, Val::var(lvl))));
+                }
+                Val::Lam(_, _, _, c) => work.push((lvl + 1, apply_closure(&self.g, &c, Val::var(lvl)))),
+                Val::Neutral(_, sp) => work.extend(sp.iter().filter_map(|e| if let Elim::App(a, _) = e { Some((lvl, a.clone())) } else { None })),
+                _ => {}
+            }
+        }
+        false
+    }
+
     /// Does closed term `t`, or what running it reaches, hold code with a
     /// type error, reported or not? What the runtime's printer reaches too:
     /// the program's `Debug` instances, and the types it computes the

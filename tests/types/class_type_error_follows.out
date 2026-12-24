@@ -1,0 +1,21 @@
+error[E0204]: unknown name `Missing`
+  --> class_type_error_follows.ck:12:17
+   |
+12 |     type Held = Missing
+   |                 ^^^^^^^ not found
+
+error[E0284]: no instance of `Size` for `Bool`
+  --> class_type_error_follows.ck:32:5
+   |
+32 |     size b
+   |     ^^^^ needs `Size Bool`
+   = help: declare `instance Size …` for this type, beside the class or the type
+
+error[E0284]: no instance of `Size` for `Bool`
+  --> class_type_error_follows.ck:35:29
+   |
+35 |     size (Holder.held xs) + size b
+   |                             ^^^^ needs `Size Bool`
+   = help: declare `instance Size …` for this type, beside the class or the type
+
+class_type_error_follows.ck: 3 errors, 0 warnings

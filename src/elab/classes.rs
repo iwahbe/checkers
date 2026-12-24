@@ -5142,9 +5142,8 @@ impl Elab {
                     // the failed comparison left in its place (`\x -> ?a`
                     // for a type constructor) is no type the program wrote.
                     let follows = r.tys.iter().any(|t| {
-                        self.unknowns(r.lvl, t).iter().any(|m| self.follows_error(m))
-                            || (self.reported_error() && has_error(&zonk_metas(&self.g, r.lvl, &quote(&self.g, r.lvl, t))))
-                    });
+                        self.unknowns(r.lvl, t).iter().any(|m| self.follows_error(m)) || self.type_in_error(r.lvl, t)
+                    }) || matches!((&why, &self.ctx_missing), (NoDict::None, Some((_, ts, _))) if ts.iter().any(|t| self.type_in_error(r.lvl, t)));
                     // Inside a class's member that doesn't mention the
                     // class's parameter: that error's (E0368).
                     let unmentioned = why == NoDict::Unknown && self.unmentioned.iter().any(|s| s.start <= r.span.start && r.span.end <= s.end);
@@ -6865,11 +6864,6 @@ fn given_pred(path: &[Step], a: &Text, neg: bool) -> Option<Text> {
         [Step::Part, rest @ ..] => Some(text!("have parts that {}", given_pred(rest, a, neg)?)),
         _ => Some(text!("are {}", given_all(path, a, neg)?)),
     }
-}
-
-/// A term with an error in it: one already reported.
-fn has_error(t: &Tm) -> bool {
-    matches!(t, Tm::Error) || t.any_sub(|x, _| has_error(x))
 }
 
 /// Whether `s` embeds in `t` (homeomorphic embedding): `t` is `s` with
