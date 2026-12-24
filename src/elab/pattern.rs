@@ -264,7 +264,7 @@ impl Elab {
     /// Not for a `let`'s or a lambda's pattern, nor where the sequence's
     /// type isn't known yet (there `[]` and `::` would be a list's).
     fn lint_uncons_match(&mut self, cx: &Cx, scrut: &Expr, st: &Tm, sty: &Val, arms: &[(Pattern, Option<&Expr>, ArmBody<'_>)]) {
-        if self.match_binding || self.stdlib_mode || self.package_of(&self.cur) != "." || scrut.span.start >= SYNTHETIC {
+        if self.match_binding || !self.own_code() || scrut.span.start >= SYNTHETIC {
             return;
         }
         let ExprKind::App(_, arg) = &scrut.kind else { return };

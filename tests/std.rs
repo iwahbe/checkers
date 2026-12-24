@@ -122,6 +122,26 @@ fn every_builtin_is_in_the_spec() {
     assert!(missing.is_empty(), "builtins missing from SPEC §16.3: {missing:?}");
 }
 
+/// A standard-library file checked by itself is warned about as any other
+/// file is, a `match` on `Seq.uncons` (W011) too; loaded by a program, not.
+#[test]
+fn a_standard_library_file_is_warned_about() {
+    let (std_dir, prog) = scratch("uncons");
+    let file = std_dir.join("probe.ck");
+    std::fs::write(
+        &file,
+        "module std.probe\n\nimport std.seq (Seq)\nimport std.collection.list (List)\n\nexport fn first xs -> r : xs~List Int, r~Int\n    match Seq.uncons xs\n        None        -> 0\n        Some (x, _) -> x\n",
+    )
+    .unwrap();
+    let out = ckc(&std_dir, &prog, &["check", file.to_str().unwrap()]);
+    let err = text(&out.stderr);
+    assert!(err.starts_with("warning[W011]: match on `xs` itself, not on `Seq.uncons xs`\n"), "{err}");
+    assert!(err.ends_with("probe.ck: 0 errors, 1 warning\n"), "{err}");
+    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.probe\n\nexport fn f n -> r : n~Int, r~Int\n    probe.first [n]\n").unwrap();
+    let out = ckc(&std_dir, &prog, &["check", "p.ck"]);
+    assert_eq!(text(&out.stderr), "p.ck: 0 errors, 0 warnings\n");
+}
+
 /// A standard-library file checked by itself (as an editor does) is checked
 /// as the standard library: `__builtin` is allowed (#629).
 #[test]
