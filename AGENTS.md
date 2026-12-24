@@ -68,7 +68,7 @@ src/elab/test_build.rs `ckc build --tests`: a generator for each input type, fro
 src/elab/settle.rs   a module's own functions proved on demand, so their values are known in it (§8.9); the proofs phase reuses those proofs
 src/literate.rs      doc comments' links and code blocks: W030–W033, their index and completion (#642 e, f)
 src/elab/unused.rs   unused declarations, constructors and fields: references marked from the roots (#633)
-src/elab/order.rs   declaration order by dependencies, cycles (#557); strongly connected components (`sccs`, termination's too)
+src/elab/order.rs   declaration order by dependencies, cycles (#557), an instance's types before the signatures that may read them; strongly connected components (`sccs`, termination's too)
 src/elab/stdlib.rs   finding and loading the standard library from disk (#603), program modules from `a/b.ck` (#548), packages' modules (#608)
 src/usage.rs         `own`/`ghost` usage (QTT multiplicities)
 src/stage.rs         `ckc stage` (§8.9): each function as native code compiles it, what is known computed; copies named by the values put in
