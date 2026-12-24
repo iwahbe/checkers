@@ -130,7 +130,7 @@ fn a_standard_library_file_is_warned_about() {
     let file = std_dir.join("probe.ck");
     std::fs::write(
         &file,
-        "module std.probe\n\nimport std.seq (Seq)\nimport std.collection.list (List)\n\nexport fn first xs -> r : xs~List Int, r~Int\n    match Seq.uncons xs\n        None        -> 0\n        Some (x, _) -> x\n",
+        "module std.probe\n\nimport std.core (Int, Some, None)\nimport std.seq (Seq)\nimport std.collection.list (List)\n\nexport fn first xs -> r : xs~List Int, r~Int\n    match Seq.uncons xs\n        None        -> 0\n        Some (x, _) -> x\n",
     )
     .unwrap();
     let out = ckc(&std_dir, &prog, &["check", file.to_str().unwrap()]);
