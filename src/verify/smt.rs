@@ -1250,6 +1250,20 @@ fn mentions(x: &Sx, a: &Sx) -> bool {
 /// fields, sort at its datatype's parameters `T0`, `T1`, …).
 pub type ConSorts = BTreeMap<String, (ConId, Vec<(usize, Sort)>)>;
 
+/// How a counterexample to a query is shown. Every constructor its
+/// datatypes have is in it, so a query kept for a later step goes without:
+/// where there is a model to show, the query is made again.
+pub struct Shown {
+    /// (SMT name, display name, sort) of the locals; a local's display name
+    /// is marked (`core::show_marked`).
+    pub vars: Vec<(String, crate::core::Text, Sort)>,
+    /// The SMT names of `String` locals (shown as text, not bytes).
+    pub strings: Vec<String>,
+    /// Shown variables that are arrays of anything but `U8` (#624).
+    pub arrays: Vec<String>,
+    pub cons: ConSorts,
+}
+
 /// The lines of a module's open queries (`Text`), each distinct line kept
 /// once and numbered in the order first kept. The queries of a module
 /// repeat most of their lines (the definitions and axioms they reach), and
@@ -1398,18 +1412,6 @@ pub struct Query {
     /// solver (`with_elements`): a model's elements may not be values of
     /// their type.
     pub elements: bool,
-    /// (SMT name, display name, sort) of the locals, for a counterexample;
-    /// a local's display name is marked (`core::show_marked`).
-    pub shown: Vec<(String, crate::core::Text, Sort)>,
-    /// Each datatype constructor by its SMT name (without the quotes):
-    /// which constructor, and its fields the solver has (their indices
-    /// among its fields) with their sorts, at its datatype's parameters
-    /// `T0`, `T1`, …: how a counterexample's value of it is shown.
-    pub con_sorts: ConSorts,
-    /// The SMT names of `String` locals (shown as text, not bytes).
-    pub string_vars: Vec<String>,
-    /// Shown variables that are arrays of anything but `U8` (#624).
-    pub array_vars: Vec<String>,
     /// Where every text's datatypes end, and the instances of parametric
     /// datatypes and tuples it may use: each instance's number, sort and
     /// symbols (`with_inst_sorts`).
@@ -1524,15 +1526,6 @@ impl Query {
         self.facts_lean = None;
         self.focused = None;
         self.premised = None;
-    }
-
-    /// Let go of what a counterexample is shown by once the query is
-    /// proved: no model of it will be shown.
-    pub fn forget_shown(&mut self) {
-        self.shown = Vec::new();
-        self.con_sorts = BTreeMap::new();
-        self.string_vars = Vec::new();
-        self.array_vars = Vec::new();
     }
 
     /// Keep the texts as the numbers of their lines in `table` (`Text`),
@@ -1923,7 +1916,7 @@ pub struct Builder<'a> {
     /// Classes' types whose base types' sorts are being worked out (#360).
     in_base: Vec<(ConId, usize)>,
     pub shown: Vec<(String, crate::core::Text, Sort)>,
-    /// Each constructor and its fields' sorts (`Query::con_sorts`).
+    /// Each constructor and its fields' sorts (`query_shown`).
     con_sorts: ConSorts,
     string_vars: Vec<String>,
     array_vars: Vec<String>,
@@ -9415,7 +9408,12 @@ impl<'a> Builder<'a> {
     }
 
     /// The full query for an obligation: facts, and the negated goal.
-    pub fn query(mut self, ob: &Obligation) -> Tx<Query> {
+    pub fn query(self, ob: &Obligation) -> Tx<Query> {
+        Ok(self.query_shown(ob)?.0)
+    }
+
+    /// `query`, and how a counterexample to it is shown.
+    pub fn query_shown(mut self, ob: &Obligation) -> Tx<(Query, Shown)> {
         self.ctx = vec![None; ob.ctx.len()];
         self.ctx_src = ob.ctx.clone();
         self.names = Some(ob.scope(&self.e.g));
@@ -9742,7 +9740,7 @@ impl<'a> Builder<'a> {
         sorted(&mut text);
         [&mut no_tables, &mut lean, &mut without_axioms, &mut without_bodies, &mut facts_only, &mut facts_lean, &mut focused, &mut premised].into_iter().flatten().for_each(sorted);
         let whole = |t: Option<String>| t.map(Text::Whole);
-        Ok(Query {
+        let query = Query {
             sorts_end,
             inst_syms,
             text: Text::Whole(text),
@@ -9760,11 +9758,9 @@ impl<'a> Builder<'a> {
             ill_typed,
             foralls,
             elements: self.elements_left,
-            shown: self.shown,
-            con_sorts: self.con_sorts,
-            string_vars: self.string_vars,
-            array_vars: self.array_vars,
-        })
+        };
+        let shown = Shown { vars: self.shown, strings: self.string_vars, arrays: self.array_vars, cons: self.con_sorts };
+        Ok((query, shown))
     }
 }
 
