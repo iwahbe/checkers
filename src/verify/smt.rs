@@ -55,6 +55,19 @@ type Tx<T> = Result<T, Outside>;
 const NO_DESC: &str = "showing values of a type the prover can't name";
 const VALUE_TYPE: &str = "a type computed from a value the prover can't see";
 
+/// The sort of a datatype's field whose type its declaration doesn't say
+/// (computed from the type's parameters): a value of any type, written by
+/// a function from each type's sort and read by one to it (`Builder::held`).
+const HELD: &str = "held value";
+
+fn held_sort() -> Sort {
+    Sort::Unin(HELD.into(), Vec::new())
+}
+
+pub fn is_held(s: &Sort) -> bool {
+    matches!(s, Sort::Unin(n, _) if n == HELD)
+}
+
 /// What a sequence in a query is built of (`index_parts`).
 #[derive(Clone)]
 enum SeqPart {
@@ -2119,7 +2132,7 @@ impl<'a> Builder<'a> {
         let env = self.decl_env(id);
         let types = self.e.g.tys[id.0 as usize].ctors.first().map_or(0, |c| self.dict_types(*c));
         let params = self.sort_params(id) + types;
-        if self.computed_fields(id) {
+        if self.opaque(id) {
             return (params, Vec::new());
         }
         let ctors = self.e.g.tys[id.0 as usize].ctors.clone();
@@ -2551,7 +2564,7 @@ impl<'a> Builder<'a> {
             return out("a type constructor with parameters that aren't types");
         }
         let ti = &self.e.g.tys[id.0 as usize];
-        if ti.ctors.is_empty() || self.computed_fields(id) {
+        if self.opaque(id) {
             let name = format!("{}.{}", ti.module, ti.name);
             self.sorts.insert(name.clone(), sorts.len());
             return Ok(Sort::Unin(name, sorts));
@@ -2831,6 +2844,7 @@ impl<'a> Builder<'a> {
                     }
                     // An unknown applied to the locals it may depend on.
                     Tm::Meta(m) => self.unknown_sort(*m),
+                    Tm::Case(..) => out(VALUE_TYPE),
                     _ => out("an unsupported type"),
                 }
             }
@@ -2878,6 +2892,7 @@ impl<'a> Builder<'a> {
                 },
                 _ => out("a class's type at an instance it can't name"),
             },
+            Tm::Case(..) => out(VALUE_TYPE),
             _ => out("an unsupported type"),
         }
     }
@@ -3074,10 +3089,9 @@ impl<'a> Builder<'a> {
     /// `Type`, in order).
     fn sort_at(&mut self, id: TyId, sargs: Vec<Sort>) -> Tx<Sort> {
         let ti = &self.e.g.tys[id.0 as usize];
-        // A type without constructors, or one with a field whose type is
-        // computed from its parameters (`Spawned ss`, #611), is opaque to Z3:
-        // it knows nothing about its values, which can only prove less.
-        if ti.ctors.is_empty() || self.computed_fields(id) {
+        // Z3 knows nothing about an opaque type's values, which can only
+        // prove less.
+        if self.opaque(id) {
             let name = format!("{}.{}", ti.module, ti.name);
             self.sorts.insert(name.clone(), sargs.len());
             return Ok(Sort::Unin(name, sargs));
@@ -3141,7 +3155,14 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// Does a constructor of `id` have a field whose type can't be a sort?
+    /// Whether type `id` is no datatype to Z3: one without constructors, or
+    /// a class's dictionary with a function that has no sort (one of types).
+    fn opaque(&mut self, id: TyId) -> bool {
+        self.e.g.tys[id.0 as usize].ctors.is_empty() || (self.e.class_defs.contains_key(&id) && self.computed_fields(id))
+    }
+
+    /// Does a constructor of `id` have a field whose type, as declared, has
+    /// no sort (`HELD`)?
     fn computed_fields(&mut self, id: TyId) -> bool {
         if let Some(r) = self.computed.get(&id) {
             return *r;
@@ -3289,13 +3310,100 @@ impl<'a> Builder<'a> {
                     env.push(Ent::Term(String::new(), unit));
                 }
                 ty => {
-                    let s = self.sort_of(&env, ty)?;
+                    let s = match self.sort_of(&env, ty) {
+                        Ok(s) => s,
+                        Err(_) if !self.e.class_defs.contains_key(&self.e.g.cons[c.0 as usize].ty) => {
+                            self.sorts.insert(HELD.into(), 0);
+                            held_sort()
+                        }
+                        Err(why) => return Err(why),
+                    };
                     out_.push((k, s.clone()));
                     env.push(Ent::Term(String::new(), s));
                 }
             }
         }
         Ok(out_)
+    }
+
+    /// Field `k` of constructor `c`, read as `sel` of sort `fs`, where the
+    /// constructor's type's arguments and the fields before it are `at`
+    /// (values over a scope): its term, sort and type. A `HELD` one is read
+    /// at the sort of its type there; outside the fragment where that has
+    /// none, or `at` isn't known.
+    fn field_read(&mut self, at: Option<(&[Ent], &[Val])>, c: ConId, k: usize, sel: String, fs: &Sort) -> Tx<(String, Sort)> {
+        if !is_held(fs) {
+            return Ok((sel, fs.clone()));
+        }
+        let (env, vals) = at.ok_or(Outside::Phrase(VALUE_TYPE))?;
+        let g = &self.e.g;
+        let ty = quote(g, env.len(), &eval(g, &crate::core::Env::from(vals.to_vec()), &g.cons[c.0 as usize].fields[k].3));
+        let s = self.sort_of(env, &ty)?;
+        let read = self.held(&s).0;
+        Ok((format!("({read} {sel})"), s))
+    }
+
+    /// The function reading a `HELD` value at sort `s`, and the one writing
+    /// a value of `s` as one.
+    fn held(&mut self, s: &Sort) -> (String, String) {
+        let r = s.render(self.e);
+        let (read, write) = (sym(&format!("held as {r}")), sym(&format!("hold {r}")));
+        let h = sym(HELD);
+        self.sorts.insert(HELD.into(), 0);
+        self.funs.entry(read.clone()).or_insert_with(|| format!("(declare-fun {read} ({h}) {r})"));
+        self.funs.entry(write.clone()).or_insert_with(|| format!("(declare-fun {write} ({r}) {h})"));
+        (read, write)
+    }
+
+    /// The value `t` of sort `s` as a `HELD` one: read back, it is `t`. A
+    /// function isn't written: two that agree where they are used are
+    /// equal, and Z3's needn't be (§7.3 *Function equality*); nor are there
+    /// as many values of any sort as functions of it.
+    fn hold(&mut self, t: &str, s: &Sort) -> Tx<String> {
+        if self.holds_fun(s) || self.holds_bag(s) {
+            return out("a function or a bag in a field whose type is computed");
+        }
+        let (read, write) = self.held(s);
+        if let Some(sel) = t.strip_prefix(&format!("({read} ")).and_then(|r| r.strip_suffix(')')) {
+            if first_term(sel) == sel {
+                return Ok(sel.to_string());
+            }
+        }
+        let h = format!("({write} {t})");
+        if self.in_def {
+            let v = "|held.x|";
+            self.axioms.insert(
+                write.clone(),
+                format!("(forall (({v} {})) (! (= ({read} ({write} {v})) {v}) :pattern (({write} {v}))))", s.render(self.e)),
+            );
+        } else if self.first_met(&h) {
+            self.asserts.push(format!("(= ({read} {h}) {t})"));
+        }
+        Ok(h)
+    }
+
+    fn holds_bag(&mut self, s: &Sort) -> bool {
+        match s {
+            Sort::Bag(_) => true,
+            Sort::Seq(x) => self.holds_bag(x),
+            Sort::Data(_, xs) | Sort::Unin(_, xs) => xs.iter().any(|x| self.holds_bag(x)),
+            Sort::Fun(..) | Sort::Int | Sort::Bool | Sort::Str | Sort::Size => false,
+        }
+    }
+
+    /// Whether values of sort `s` have a field that is `HELD`.
+    fn has_held(&mut self, s: &Sort) -> bool {
+        matches!(s, Sort::Data(id, _) if self.computed_fields(*id))
+    }
+
+    /// Keep the type of `t`, whose term is `x` of sort `s`, where a field
+    /// of it can be read only at its type (`HELD`).
+    fn keep_type(&mut self, env: &[Ent], t: &Tm, x: &str, s: &Sort) {
+        if self.has_held(s) && !self.term_tys.contains_key(x) {
+            if let Some(ty) = self.type_of(env, t) {
+                self.term_tys.insert(x.to_string(), ty);
+            }
+        }
     }
 
     /// Is field `k` of constructor `c` a class's dictionary's field making
@@ -3620,6 +3728,9 @@ impl<'a> Builder<'a> {
                 }
                 if let Sort::Data(..) = &s {
                     self.real_values.push((name.clone(), s.clone(), Vec::new()));
+                }
+                if self.has_held(&s) {
+                    self.term_tys.insert(name.clone(), Typed { env: Rc::new(env.clone()), ty: l.ty.clone() });
                 }
                 if !l.name.starts_with('$') && !l.name.starts_with('_') {
                     self.shown.push((name.clone(), self.shown_name(lvl), s.clone()));
@@ -4323,12 +4434,22 @@ impl<'a> Builder<'a> {
                         None => format!("({} {x})", self.sel_at(c, k, sargs)),
                     };
                     let fty = quote(&self.e.g, n + k, &eval(&self.e.g, &crate::core::Env::from(vals.clone()), &f.3));
-                    for t in self.type_terms(&ext, &fty, &sel, fsort, inside.as_deref_mut(), true) {
-                        if !facts.contains(&t) {
-                            facts.push(t);
+                    match self.field_read(Some((&ext, &vals)), c, k, sel.clone(), fsort) {
+                        Ok((x, xs)) => {
+                            // Read at its type's sort, it is what was written.
+                            if is_held(fsort) && !self.holds_fun(&xs) && !self.holds_bag(&xs) {
+                                let write = self.held(&xs).1;
+                                facts.push(format!("(= ({write} {x}) {sel})"));
+                            }
+                            for t in self.type_terms(&ext, &fty, &x, &xs, inside.as_deref_mut(), true) {
+                                if !facts.contains(&t) {
+                                    facts.push(t);
+                                }
+                            }
+                            ext.push(Ent::Term(x, xs));
                         }
+                        Err(_) => ext.push(Ent::Opaque(VALUE_TYPE.into())),
                     }
-                    ext.push(Ent::Term(sel, fsort.clone()));
                 }
                 None => {
                     let s = self.type_field_sort(c, k, &senv);
@@ -4695,6 +4816,14 @@ impl<'a> Builder<'a> {
                 match fs.iter().find(|(i, _)| *i == k) {
                     Some((_, fsort)) => {
                         let sel = format!("({} {rx})", self.sel_at(c, k, sargs));
+                        if is_held(fsort) {
+                            // No function is written there (`hold`).
+                            let x = self.field_read(Some((&ext, &vals)), c, k, sel.clone(), fsort);
+                            ext.push(x.map_or(Ent::Opaque(VALUE_TYPE.into()), |(x, s)| Ent::Term(x, s)));
+                            parts.push(sel);
+                            vals.push(Val::var(n + k));
+                            continue;
+                        }
                         let fty = quote(&self.e.g, n + k, &eval(&self.e.g, &crate::core::Env::from(vals.clone()), &f.3));
                         let r = self.restrict(&ext, &fty, &sel, fsort)?;
                         changed |= r != sel;
@@ -4823,7 +4952,7 @@ impl<'a> Builder<'a> {
             }
             _ => return ty.clone(),
         };
-        let family = matches!(h, Tm::TyCon(id) | Tm::TyConApp(id, _) if self.growth.valued(*id));
+        let family = matches!(h, Tm::TyCon(id) | Tm::TyConApp(id, _) if self.growth.valued(*id) || (!self.e.class_defs.contains_key(id) && self.computed_fields(*id)));
         let first = if let Tm::TyConApp(_, v) = h { v.clone() } else { Vec::new() };
         let all: Vec<Tm> = first.iter().chain(args.iter().map(|a| &***a)).cloned().collect();
         let mut over = Vec::new();
@@ -4929,9 +5058,23 @@ impl<'a> Builder<'a> {
     /// mentions what a definition can't name. Refinements of its parts
     /// (`List Nat`) and invariants are not part of it.
     fn dom_pred(&mut self, env: &[Ent], ty: &Tm, of: DomOf, xs: &Sort) -> Option<(String, String)> {
-        let sk = self.skeleton(env, ty)?;
+        let sk = self.skeleton(env, ty);
+        let key = sk.as_ref().and_then(|sk| self.type_key(&sk.env, &sk.ty, 0));
+        // What a `HELD` field's value is of its type can't be said by its
+        // sort: the values of such a type are those the program has, a
+        // predicate with no definition. One whose type a definition can't
+        // name is never known to be one.
+        if let (DomOf::Data(id, _), true) = (&of, self.has_held(xs)) {
+            let tname = self.e.g.tys[id.0 as usize].name.to_string();
+            let known = sk.zip(key);
+            let name = self.type_name("in-", &tname, &known.as_ref().map_or_else(|| "?".to_string(), |k| format!("{}{}", k.1, xs.render(self.e))));
+            let sorts = known.as_ref().map_or_else(String::new, |k| k.0.sorts(self.e));
+            self.funs.entry(name.clone()).or_insert_with(|| format!("(declare-fun {name} ({}{sorts}) Bool)", xs.render(self.e)));
+            return Some((name, known.map_or_else(String::new, |k| k.0.at())));
+        }
+        let (sk, key) = (sk?, key?);
         let at = sk.at();
-        let key = format!("{}{}", self.type_key(&sk.env, &sk.ty, 0)?, xs.render(self.e));
+        let key = format!("{key}{}", xs.render(self.e));
         if let Some(r) = self.dom_memo.get(&key) {
             return r.clone().map(|p| (p, at));
         }
@@ -5624,6 +5767,7 @@ impl<'a> Builder<'a> {
                     self.term(&[], &tm)
                 }
                 Ent::Known(_) => out("a function used as a value"),
+                Ent::Opaque(w) if w == VALUE_TYPE => out(VALUE_TYPE),
                 Ent::Opaque(w) => Err(Outside::Of(text!("a value the prover can't see ({})", verbatim(w)))),
             },
             Tm::Meta(m) => match self.e.g.meta(*m) {
@@ -5698,7 +5842,24 @@ impl<'a> Builder<'a> {
                 let Some((_, s)) = fs.iter().find(|(k, _)| k == i).cloned() else {
                     return out("a type-valued field");
                 };
+                let whole = t;
                 let t = format!("({} {xt})", self.sel_at(*c, *i, sargs));
+                // One read at its type, which its record's type says.
+                if is_held(&s) {
+                    let ty = self.type_of(env, whole).ok_or(Outside::Phrase(VALUE_TYPE))?;
+                    let tm = quote(&self.e.g, ty.env.len(), &ty.ty);
+                    let s = self.sort_of(&ty.env, &tm)?;
+                    let t = format!("({} {t})", self.held(&s).0);
+                    if !self.in_def && self.first_met(&t) {
+                        let facts = self.apart(|b| b.value_terms(&ty.env, &tm, &t, &s));
+                        self.reached_facts(facts);
+                        if let Sort::Data(..) = &s {
+                            self.real_values.push((t.clone(), s.clone(), self.path.clone()));
+                        }
+                    }
+                    self.term_tys.entry(t.clone()).or_insert(ty);
+                    return Ok((t, s));
+                }
                 // A field has what its declared type says (`value_terms`), at
                 // the sorts of the type's parameters: a local of the record's
                 // type has more, with its type's arguments.
@@ -5708,6 +5869,7 @@ impl<'a> Builder<'a> {
                     let senv = fenv.clone();
                     for j in 0..*i {
                         match fs.iter().find(|(k, _)| *k == j) {
+                            Some((_, js)) if is_held(js) => fenv.push(Ent::Opaque(VALUE_TYPE.into())),
                             Some((_, js)) => fenv.push(Ent::Term(format!("({} {xt})", self.sel_at(*c, j, sargs)), js.clone())),
                             None => {
                                 let js = self.type_field_sort(*c, j, &senv);
@@ -5744,7 +5906,7 @@ impl<'a> Builder<'a> {
                     }
                 } else {
                     let (vt, vs) = self.term(env, v)?;
-                    if !self.in_def {
+                    if !self.in_def || (self.has_held(&vs) && self.type_of(env, v).is_some()) {
                         let vars = (0..env.len()).map(Val::var).collect::<crate::core::Env>();
                         self.term_tys.entry(vt.clone()).or_insert_with(|| Typed { env: Rc::new(env.to_vec()), ty: eval(&self.e.g, &vars, ty) });
                     }
@@ -5882,6 +6044,18 @@ impl<'a> Builder<'a> {
         }
         let mut ts = Vec::new();
         for (k, s) in &fs {
+            if is_held(s) {
+                // At the sort its type has there, as it is read.
+                let vars = (0..env.len()).map(Val::var).collect::<crate::core::Env>();
+                let vals: Vec<Val> = args[..np + k].iter().map(|a| eval(&self.e.g, &vars, a)).collect();
+                let fty = quote(&self.e.g, env.len(), &eval(&self.e.g, &crate::core::Env::from(vals), &ci[*k].3));
+                let want = self.sort_of(env, &fty)?;
+                let (t, ts1) = self.term(env, &args[np + k])?;
+                self.expect(&ts1, &want)?;
+                let t = self.hold(&t, &want)?;
+                ts.push(t);
+                continue;
+            }
             let t = match s {
                 // A clause's dictionary: not held (`made_clause`).
                 _ if self.made_clause(c, *k) => self.term(env, &crate::core::unit_tm(&self.e.g))?.0,
@@ -5896,6 +6070,17 @@ impl<'a> Builder<'a> {
         }
         let head = format!("(as {} {})", self.con_at(c, sargs), sort.render(self.e));
         let t = if ts.is_empty() { head } else { format!("({head} {})", ts.join(" ")) };
+        // A value the program has is of its type.
+        if self.has_held(&sort) {
+            let vars = (0..env.len()).map(Val::var).collect::<crate::core::Env>();
+            let ty = Tm::TyConApp(id, args[..np].to_vec());
+            self.term_tys.entry(t.clone()).or_insert_with(|| Typed { env: Rc::new(env.to_vec()), ty: eval(&self.e.g, &vars, &ty) });
+            if !self.in_def && self.first_met(&t) {
+                if let Some((p, vs)) = self.dom_pred(env, &ty, DomOf::Data(id, sargs), &sort) {
+                    self.reached_facts(vec![format!("({p} {t}{vs})")]);
+                }
+            }
+        }
         Ok((t, sort))
     }
 
@@ -5995,6 +6180,7 @@ impl<'a> Builder<'a> {
     fn forall_body_at(&mut self, lvl: usize, pi: &Tm, names: &[String], sorts: &[Sort]) -> Tx<Option<(String, Vec<String>)>> {
         let mut inner: Vec<Ent> = (0..lvl).map(|k| Ent::Opaque(format!("@{k}"))).collect();
         let mut guards = Vec::new();
+        let mut tys: Vec<(String, Typed)> = Vec::new();
         let mut t = pi.clone();
         let mut k = 0;
         while let Tm::Pi(_, _, _, a, b, _) = t {
@@ -6003,6 +6189,10 @@ impl<'a> Builder<'a> {
                 return Ok(None);
             }
             guards.extend(self.domain_terms(&inner, &a, &names[k], &s));
+            if self.has_held(&s) {
+                let vars = (0..inner.len()).map(Val::var).collect::<crate::core::Env>();
+                tys.push((names[k].clone(), Typed { env: Rc::new(inner.clone()), ty: eval(&self.e.g, &vars, &a) }));
+            }
             inner.push(Ent::Term(names[k].clone(), s));
             t = (*b).clone();
             k += 1;
@@ -6010,8 +6200,15 @@ impl<'a> Builder<'a> {
         if k != sorts.len() {
             return Ok(None);
         }
-        // Its body is about values of its variables' types.
-        let (bt, bs) = self.reached_under(&guards, |b| b.term(&inner, &t))?;
+        // Its body is about values of its variables' types: another
+        // `forall` given at the same values may have others.
+        let saved = (!tys.is_empty()).then(|| self.term_tys.clone());
+        self.term_tys.extend(tys);
+        let r = self.reached_under(&guards, |b| b.term(&inner, &t));
+        if let Some(saved) = saved {
+            self.term_tys = saved;
+        }
+        let (bt, bs) = r?;
         Ok((bs == Sort::Bool).then_some((bt, guards)))
     }
 
@@ -7179,6 +7376,7 @@ impl<'a> Builder<'a> {
                 let ps = self.sort_of(&inner, &a)?;
                 let (at, s) = self.term(env, arg)?;
                 self.expect(&s, &ps)?;
+                self.keep_type(env, arg, &at, &s);
                 vals.push(at.clone());
                 inner.push(Ent::Term(at.clone(), ps.clone()));
                 post_env.push(Ent::Term(at, ps));
@@ -7953,7 +8151,8 @@ impl<'a> Builder<'a> {
                 let senv = self.sort_env(*id, sargs);
                 // The type's arguments, where the query knows the type of
                 // the value matched: its fields' types are at them.
-                let of = (!self.in_def).then(|| self.type_of(env, s)).flatten();
+                let held = self.has_held(&ss);
+                let of = (!self.in_def || held).then(|| self.type_of(env, s)).flatten();
                 let of = of.and_then(|t| match force(&self.e.g, t.ty) {
                     Val::TyCon(i, args) if i == *id => Some((t.env, args)),
                     _ => None,
@@ -7977,10 +8176,17 @@ impl<'a> Builder<'a> {
                         match fs.iter().find(|(i, _)| *i == k) {
                             Some((_, fsort)) => {
                                 let sel = format!("({} {x})", self.sel_at(*con, k, sargs));
-                                if let Some((tenv, vals)) = &at {
-                                    self.pattern_facts(tenv, vals, *con, k, &sel, fsort, &cond, used.contains(&(n - 1 - k)));
-                                }
-                                env2.push(Ent::Term(sel, fsort.clone()));
+                                let read = self.field_read(at.as_ref().map(|(e, v)| (&e[..], &v[..])), *con, k, sel, fsort);
+                                env2.push(match read {
+                                    Ok((x, xs)) => {
+                                        if let Some((tenv, vals)) = &at {
+                                            self.pattern_facts(tenv, vals, *con, k, &x, &xs, &cond, used.contains(&(n - 1 - k)));
+                                        }
+                                        Ent::Term(x, xs)
+                                    }
+                                    // Its type has no sort: outside where it is used.
+                                    Err(_) => Ent::Opaque(VALUE_TYPE.into()),
+                                });
                             }
                             None => {
                                 let s = self.type_field_sort(*con, k, &senv);
@@ -8053,7 +8259,7 @@ impl<'a> Builder<'a> {
         let g = &self.e.g;
         let fty = eval(g, &crate::core::Env::from(vals.to_vec()), &g.cons[c.0 as usize].fields[k].3);
         self.term_tys.entry(sel.to_string()).or_insert_with(|| Typed { env: Rc::new(env.to_vec()), ty: fty.clone() });
-        if !used || !self.first_met(&format!("pattern {sel}")) {
+        if self.in_def || !used || !self.first_met(&format!("pattern {sel}")) {
             return;
         }
         let ty = quote(g, env.len(), &fty);
@@ -8089,6 +8295,12 @@ impl<'a> Builder<'a> {
                 _ => None,
             },
             Tm::Def(d) => Some(Typed { env: Rc::default(), ty: eval(g, &crate::core::Env::new(), &g.defs[d.0 as usize].ty) }),
+            Tm::ConApp(c, args) => {
+                let id = g.cons[c.0 as usize].ty;
+                let vars = (0..env.len()).map(Val::var).collect::<crate::core::Env>();
+                let ty = Tm::TyConApp(id, args[..g.arity_ty(id)].to_vec());
+                Some(Typed { env: Rc::new(env.to_vec()), ty: eval(g, &vars, &ty) })
+            }
             Tm::App(f, a, ..) => {
                 let f = self.type_of(env, f)?;
                 let Val::Pi(_, _, _, _, c, _) = force(&self.e.g, f.ty) else { return None };
@@ -8958,7 +9170,11 @@ impl<'a> Builder<'a> {
     }
 
     fn define(&mut self, inst: &Inst) -> Tx<Defn> {
-        self.apart(|b| b.define_apart(inst))
+        // Its body's values are its own, as its parameters' names are.
+        let saved = std::mem::take(&mut self.term_tys);
+        let r = self.apart(|b| b.define_apart(inst));
+        self.term_tys = saved;
+        r
     }
 
     fn define_apart(&mut self, inst: &Inst) -> Tx<Defn> {
@@ -8970,6 +9186,18 @@ impl<'a> Builder<'a> {
                 Tm::Lam(_, _, _, b) => body = (*b).clone(),
                 _ => return out("a body that is not a function"),
             }
+        }
+        // Its parameters' types, where a field is read only at its type.
+        let mut ty = self.e.g.defs[inst.def.0 as usize].ty.clone();
+        for k in 0..env.len() {
+            let Tm::Pi(_, _, _, dom, cod, _) = ty else { break };
+            if let Ent::Term(x, s) = &env[k] {
+                if self.has_held(s) {
+                    let vars = (0..k).map(Val::var).collect::<crate::core::Env>();
+                    self.term_tys.insert(x.clone(), Typed { env: Rc::new(env[..k].to_vec()), ty: eval(&self.e.g, &vars, &dom) });
+                }
+            }
+            ty = (*cod).clone();
         }
         let saved = self.in_def;
         self.in_def = true;
