@@ -664,6 +664,7 @@ impl KnownCache {
                     deps.push(Item::Def(c.of.0));
                     let body = match &c.body {
                         crate::native::spec::Body::Term(t) => self.render(p, t, &mut deps),
+                        crate::native::spec::Body::Lambda => unreachable!("no code names a lambda's copy"),
                         // Made where a call is folded: the code it copies,
                         // and the static data put in.
                         crate::native::spec::Body::Folded { from, put, .. } => {
