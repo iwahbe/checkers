@@ -2,7 +2,7 @@ module closed_lemma_unproved_field_type
 
 # To show or measure a value whose field's type is computed from an earlier
 # field, the runtime computes that type: a lemma that does isn't run where
-# computing it isn't proved.
+# computing it isn't proved. What another field's type needs doesn't count.
 
 import std.string (debug)
 
@@ -21,6 +21,11 @@ record Proved
     b~Bool
     value~(if b then List Int else Int)
 
+record Other
+    n~(n~Int, 1 / n > 0)
+    b~Bool
+    value~(if b then List Int else Int)
+
 lemma shows_by_function
     ensures debug (ByFunction 1 [2]) == ""
 
@@ -35,3 +40,6 @@ lemma shows_proved
 
 lemma measures_proved
     ensures size (Proved True [2]) < size (Proved True [2])
+
+lemma shows_other
+    ensures debug (Other 1 True [2]) == ""

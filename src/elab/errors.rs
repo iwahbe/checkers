@@ -80,7 +80,7 @@ impl Elab {
         let mut found = Mentions::default();
         self.g.mentions(t, &mut found);
         found.defs.extend(&called.insts);
-        found.tys.extend(&called.fields);
+        found.tys.extend(called.fields.iter().map(|(c, _)| self.g.cons[c.0 as usize].ty));
         let mut todo = Vec::new();
         loop {
             if found.error {
@@ -194,7 +194,7 @@ impl Elab {
                 match x {
                     Reached::Def(d) if aside.contains(&Sym::Def(d)) => return true,
                     Reached::Def(d) => reach.enter(d),
-                    Reached::Fields(_) => {}
+                    Reached::Field(..) => {}
                 }
             }
             false

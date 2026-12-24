@@ -20,9 +20,9 @@ pub struct Early {
     /// Those being proved now: they don't run yet (a call of one in its own
     /// obligations, whose value would be a fact, isn't known).
     pub proving: HashSet<DefId>,
-    /// Types whose own obligations (their fields' types', §8.9) were asked
-    /// for, and whether they are proved.
-    pub types: HashMap<TyId, bool>,
+    /// Fields whose types' obligations were asked for (`field_proved`), and
+    /// whether they are proved.
+    pub fields: HashMap<(ConId, usize), bool>,
     /// Recursive groups whose guessed measure was proved (#641), each with
     /// how many obligations that took. The other obligations proved say so
     /// themselves (`KeptOb::proved`).
@@ -306,27 +306,37 @@ impl Elab {
                 let gs: Vec<&termination::GuessGroup> = self.guess_groups.iter().filter(|g| g.members.contains(&d)).collect();
                 self.prove_these(&info.module, obs, gs)
             }
-            Reached::Fields(t) => {
-                let module = &self.g.tys[t.0 as usize].module;
+            Reached::Field(c, _) => {
+                let module = &self.g.tys[self.g.cons[c.0 as usize].ty.0 as usize].module;
                 self.proved_already(module) || self.prove_these(module, obs, Vec::new())
             }
         }
     }
 
-    /// Are the obligations in type `t`'s declaration proved, so that the
-    /// types of its fields may be computed (§8.9)? As `def_proved`.
-    pub fn type_proved(&self, t: TyId) -> bool {
+    /// Are the obligations in the type of constructor `c`'s field `k`
+    /// proved, so that it may be computed (§8.9)? As `def_proved`.
+    pub fn field_proved(&self, c: ConId, k: usize) -> bool {
+        let t = self.g.cons[c.0 as usize].ty;
         let m = &*self.g.tys[t.0 as usize].module;
         if !self.on_demand(m) {
             return self.module_proved(m);
         }
-        if let Some(p) = self.early.borrow().types.get(&t) {
+        if let Some(p) = self.early.borrow().fields.get(&(c, k)) {
             return *p;
         }
-        let here = |o: &&KeptOb| o.module == m && self.declared_around(m, o.span) == Some(Sym::Ty(t));
+        let here = |o: &&KeptOb| o.module == m && self.field_around(t, o.span) == Some((c, k));
         let ok = !self.decls_with_errors(Some(m), &[]).contains(&Sym::Ty(t)) && self.prove_these(m, self.obligations.iter().filter(here).collect(), Vec::new());
-        self.early.borrow_mut().types.insert(t, ok);
+        self.early.borrow_mut().fields.insert((c, k), ok);
         ok
+    }
+
+    /// The field of type `t`'s constructors whose type, as written, holds
+    /// `span`.
+    fn field_around(&self, t: TyId, span: Span) -> Option<(ConId, usize)> {
+        self.g.tys[t.0 as usize].ctors.iter().find_map(|c| {
+            let k = self.field_types_at.get(c)?.iter().position(|s| s.is_some_and(|s| s.start <= span.start && span.end <= s.end))?;
+            Some((*c, k))
+        })
     }
 
     /// What the declaration of module `module` that holds `span` declares.
@@ -334,14 +344,15 @@ impl Elab {
         self.decl_spans.get(module)?.iter().find(|(s, _)| s.start <= span.start && span.end <= s.end)?.1
     }
 
-    /// Each obligation by the definition or type it belongs to: its owner, or
-    /// the declaration it is in (a signature's); the others by module.
+    /// Each obligation by what it belongs to: its owner, or the definition
+    /// whose declaration it is in (a signature's), or the field whose type
+    /// it is in; the others by module.
     fn obligations_by_owner(&self) -> Owners<'_> {
         let mut by = Owners::default();
         for o in &self.obligations {
             let decl = || match self.declared_around(&o.module, o.span)? {
                 Sym::Def(d) => Some(Reached::Def(d)),
-                Sym::Ty(t) => Some(Reached::Fields(t)),
+                Sym::Ty(t) => self.field_around(t, o.span).map(|(c, k)| Reached::Field(c, k)),
                 _ => None,
             };
             match o.owner.map(Reached::Def).or_else(decl) {

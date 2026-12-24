@@ -527,8 +527,8 @@ impl Elab {
         while let Some(x) = reach.next() {
             let d = match x {
                 Reached::Def(d) => d,
-                Reached::Fields(t) if self.type_proved(t) => continue,
-                Reached::Fields(_) => return None,
+                Reached::Field(c, k) if self.field_proved(c, k) => continue,
+                Reached::Field(..) => return None,
             };
             if self.runnable_defs.borrow().contains(&d) {
                 reach.pass(d);

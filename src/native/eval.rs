@@ -88,13 +88,12 @@ impl<'g> Evaluator<'g> {
                 }
             }
         }
-        if self.may_call.fields.iter().any(|t| !self.given.fields.contains(t)) {
-            let fns: Vec<_> = super::field_fns(g).into_iter().enumerate().map(|(i, (con, k, t))| (i, g.cons[con.0 as usize].ty, con, k, t)).collect();
-            let new: Vec<_> = fns.into_iter().filter(|(_, ty, ..)| self.may_call.fields.contains(ty) && !self.given.fields.contains(ty)).collect();
-            self.given.fields.extend(new.iter().map(|(_, ty, ..)| *ty));
-            for (i, _, con, k, t) in new {
-                if let Ok(f) = self.eval_ir(&c.field_type_fn(con, k, &t)) {
-                    self.within(|| checkers_rt::prog::set_field_type(i, f));
+        if self.may_call.fields.iter().any(|f| !self.given.fields.contains(f)) {
+            for (i, (con, k, t)) in super::field_fns(g).into_iter().enumerate() {
+                if self.may_call.fields.contains(&(con, k)) && self.given.fields.insert((con, k)) {
+                    if let Ok(f) = self.eval_ir(&c.field_type_fn(con, k, &t)) {
+                        self.within(|| checkers_rt::prog::set_field_type(i, f));
+                    }
                 }
             }
         }

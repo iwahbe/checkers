@@ -21,9 +21,9 @@ use std::rc::Rc;
 pub struct Called {
     /// Hand-written `Debug` instances' functions.
     pub insts: BTreeSet<DefId>,
-    /// Types with fields whose types are computed from earlier ones: the
-    /// functions computing them.
-    pub fields: BTreeSet<TyId>,
+    /// Fields, by constructor, whose types are computed from earlier ones:
+    /// the functions computing them.
+    pub fields: BTreeSet<(ConId, usize)>,
 }
 
 impl Called {
@@ -31,7 +31,7 @@ impl Called {
     pub fn all(g: &Globals) -> Called {
         Called {
             insts: g.shown_by().map(|(_, d)| *d).collect(),
-            fields: super::field_fns(g).into_iter().map(|(c, ..)| g.cons[c.0 as usize].ty).collect(),
+            fields: super::field_fns(g).into_iter().map(|(c, k, _)| (c, k)).collect(),
         }
     }
 
@@ -57,8 +57,8 @@ pub type Memo = Rc<RefCell<HashMap<DefId, Rc<Described>>>>;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Reached {
     Def(DefId),
-    /// The types of this type's fields, computed from earlier ones.
-    Fields(TyId),
+    /// The type of this constructor's field, computed from earlier ones.
+    Field(ConId, usize),
 }
 
 /// Code to look through for the types it describes.
@@ -253,16 +253,16 @@ impl<'g> Reach<'g> {
                 continue;
             }
             for c in &g.tys[t.0 as usize].ctors {
-                self.open(t, *c);
+                self.open(*c);
             }
         }
     }
 
     /// The types of constructor `c`'s fields.
-    fn open(&mut self, t: TyId, c: ConId) {
+    fn open(&mut self, c: ConId) {
         let g = self.g;
         let fields = &g.cons[c.0 as usize].fields;
-        let np = g.arity_ty(t);
+        let np = g.arity_ty(g.cons[c.0 as usize].ty);
         for (k, f) in fields.iter().enumerate() {
             if !g.is_runtime_field(c, k) || f.2 != crate::core::Icit::Expl {
                 continue;
@@ -274,8 +274,8 @@ impl<'g> Reach<'g> {
                     self.add(&d);
                 }
                 FieldType::FromFields(ty) => {
-                    if self.called.fields.insert(t) {
-                        self.todo.push(Reached::Fields(t));
+                    if self.called.fields.insert((c, k)) {
+                        self.todo.push(Reached::Field(c, k));
                     }
                     self.mention(&ty);
                     self.code.push(Code::Field(c, k, ty));
