@@ -7,6 +7,7 @@
 
 use super::decls::Sig;
 use super::making::{Origin, Plan, Slot};
+use super::remade::type_fn_params;
 use super::*;
 use crate::syntax::ast::{Constraint, Ident};
 
@@ -52,6 +53,23 @@ pub(super) enum Unmade {
 /// constructor.
 pub(super) type Through = Vec<(ConId, usize)>;
 
+/// What a type is, for the refinements in it (`Elab::refining`).
+enum Refining {
+    /// A refinement, by its alias, of this type.
+    Of(DefId, Val),
+    /// Not one.
+    Not(Val),
+}
+
+/// The scope of a test whose parameters have the types `before`.
+fn test_scope(g: &Globals, before: &[Val]) -> Vec<Slot> {
+    before
+        .iter()
+        .enumerate()
+        .map(|(l, ty)| if crate::core::is_type_former(&quote(g, l, ty)) { Slot::Type(ty.clone(), Origin::Test(l)) } else { Slot::Value(ty.clone()) })
+        .collect()
+}
+
 impl Elab {
     /// The test's result type `rty` with the refinements its body isn't
     /// checked against removed (§17): the result's own, or, for an action,
@@ -82,9 +100,64 @@ impl Elab {
     pub fn unrefined(&self, v: &Val) -> Val {
         let v = self.unrefined_head(v);
         match force(&self.g, v.clone()) {
-            Val::TyCon(t, args) => Val::TyCon(t, args.iter().map(|a| self.unrefined(a)).collect()),
+            Val::TyCon(t, args) => Val::TyCon(t, self.dicts_at(t, args.iter().map(|a| self.unrefined(a)).collect()).into()),
             _ => v,
         }
+    }
+
+    /// `args`, type `t`'s, where its types may not be those its header's
+    /// dictionaries were found at: each instance's then taken at them. A
+    /// class's type (`Seq.Elem s`) is what the dictionary says.
+    fn dicts_at(&self, t: TyId, mut args: Vec<Val>) -> Vec<Val> {
+        for k in 0..args.len() {
+            if self.g.is_ty_dict(t, k) {
+                let class = without_delta(&self.g, || eval(&self.g, &args[..k].iter().cloned().collect(), &self.g.tys[t.0 as usize].params[k].1));
+                args[k] = self.dict_at(&args[k], &class);
+            }
+        }
+        args
+    }
+
+    /// Dictionary `d`, where it is an instance's, as one of `class` (a
+    /// class at types, which differ from its own only in refinements): the
+    /// instance is the same.
+    fn dict_at(&self, d: &Val, class: &Val) -> Val {
+        let g = &self.g;
+        // One in scope is of the types it was given at.
+        if let Val::Neutral(Head::Var(_) | Head::Meta(_), _) = force_meta(g, d.clone()) {
+            return d.clone();
+        }
+        let Val::TyCon(class, tys) = force(g, class.clone()) else { return d.clone() };
+        let tys: Vec<(Val, Val)> = tys.iter().map(|t| (t.clone(), force(g, t.clone()))).collect();
+        // An instance's variables, from the class's types.
+        let vars = |i: &classes::InstInfo| {
+            let mut vars: Vec<Option<Val>> = vec![None; i.n_vars];
+            for (p, (whole, ty)) in i.pats.iter().zip(&tys) {
+                match (p, ty) {
+                    (classes::InstPat::Var(v), _) => vars[*v] = Some(whole.clone()),
+                    (classes::InstPat::Head(k, vs), Val::TyCon(t, of)) if k == t && of.len() >= vs.len() => {
+                        for (v, a) in vs.iter().zip(&of[of.len() - vs.len()..]) {
+                            vars[*v] = Some(a.clone());
+                        }
+                    }
+                    _ => return None,
+                }
+            }
+            vars.into_iter().collect::<Option<Vec<Val>>>()
+        };
+        let Some((_, Val::TyCon(key, _))) = tys.first() else { return d.clone() };
+        let found = self.instances.get(&(class, *key)).into_iter().flatten().find_map(|i| vars(i).map(|vars| (i.def, vars)));
+        let Some((def, mut args)) = found else { return d.clone() };
+        // Then its context's dictionaries, at those.
+        let mut elims = Vec::new();
+        for (k, (_, _, icit, ty)) in type_fn_params(&g.defs[def.0 as usize].ty).into_iter().enumerate() {
+            if k >= args.len() {
+                let class = without_delta(g, || eval(g, &args.iter().cloned().collect(), &ty));
+                args.push(self.dict_at(&Val::Error, &class));
+            }
+            elims.push(Elim::App(args[k].clone(), icit));
+        }
+        Val::Neutral(Head::Def(def), Rc::new(elims))
     }
 
     /// Whether `v` has a refinement, at any depth.
@@ -105,42 +178,133 @@ impl Elab {
         }
     }
 
-    /// A refinement in a test's result type that no run can check: inside a
-    /// function type, or inside an abstract type a run can't look into, or
-    /// one with `forall`. The alias, and why: the function's type, the
-    /// abstract type, or neither (`forall`). `inside`: what it is inside.
-    pub fn unrunnable_refinement(&self, v: &Val, inside: Option<Option<TyId>>) -> Option<(DefId, Option<Option<TyId>>)> {
+    /// The refinements in `v`, over `scope`, that no run can check of a
+    /// value of that type (§17.1): the number of each (as `each_refinement`
+    /// counts them), why, and the fields it is reached through. Each is
+    /// asked about alone, as what a check of it would do (`making`).
+    fn unrunnable_refinements(&self, v: &Val, scope: &[Slot]) -> Vec<(usize, Unmade, Through)> {
+        let lvl = scope.len();
+        let env: crate::core::Env = (0..lvl).map(Val::var).collect();
+        let mut out = Vec::new();
+        for (k, (d, _)) in self.each_refinement(v, lvl).into_iter().enumerate() {
+            let (want, have) = self.with_one(v, lvl, k, &mut 0);
+            let (want, have) = without_delta(&self.g, || (eval(&self.g, &env, &want), eval(&self.g, &env, &have)));
+            let mut plan = Plan::default();
+            let m = plan.check(self, &want, &have, scope);
+            match plan.cant(&m) {
+                // Of the type it refines, a refinement of its own.
+                Some((Unmade::Forall(other), _)) if other != d => {}
+                Some((why, through)) => out.push((k, why, through)),
+                None => {}
+            }
+        }
+        out
+    }
+
+    /// Type `v` as a refinement of another, or as far as its aliases that
+    /// refine nothing unfold (and whether one did).
+    fn refining(&self, v: &Val) -> (Refining, bool) {
         let mut v = force_meta(&self.g, v.clone());
+        let mut unfolded = false;
         loop {
-            if let Some((d, _)) = self.refined_alias(&v) {
-                if inside.is_some() {
-                    return Some((d, inside));
-                }
-                if self.alias_preds.get(&d).into_iter().flatten().any(|p| !Self::forall_free(&p.tm)) {
-                    return Some((d, None));
-                }
+            let base = unfold(&self.g, &v).map(|u| force_meta(&self.g, u));
+            match (self.refined_alias(&v), base) {
+                (Some((d, _)), Some(base)) => return (Refining::Of(d, base), unfolded),
+                (_, Some(u)) => v = u,
+                (_, None) => return (Refining::Not(force(&self.g, v)), unfolded),
             }
-            match unfold(&self.g, &v) {
-                Some(u) => v = force_meta(&self.g, u),
-                None => break,
+            unfolded = true;
+        }
+    }
+
+    /// The refinements written in type `v`, at `lvl`, at any depth, from the
+    /// outermost in and from left to right: the alias of each, and the way to
+    /// it, by argument (of a function type: its parameter's, then its
+    /// result's); `None` is into what an alias stands for.
+    fn each_refinement(&self, v: &Val, lvl: usize) -> Vec<(DefId, Vec<Option<usize>>)> {
+        let mut out = Vec::new();
+        let mut todo = vec![(v.clone(), lvl, Vec::new())];
+        while let Some((v, lvl, mut path)) = todo.pop() {
+            let (shape, unfolded) = self.refining(&v);
+            if unfolded {
+                path.push(None);
+            }
+            let to = |i: usize| path.iter().copied().chain([Some(i)]).collect::<Vec<_>>();
+            match shape {
+                Refining::Of(d, base) => {
+                    let mut inner = path.clone();
+                    if !crate::core::is_anon_alias(&self.g, d) {
+                        inner.push(None);
+                    }
+                    out.push((d, path));
+                    todo.push((base, lvl, inner));
+                }
+                // By the place each argument is written in: a dictionary
+                // has none, and holds no refinement of its own.
+                Refining::Not(Val::TyCon(t, args)) => {
+                    let written: Vec<usize> = self.g.ty_order(t).into_iter().filter(|k| !self.g.is_ty_dict(t, *k)).collect();
+                    let at = |k: usize| written.iter().position(|w| *w == k);
+                    todo.extend(args.iter().enumerate().rev().filter_map(|(k, a)| Some((a.clone(), lvl, to(at(k)?)))));
+                }
+                Refining::Not(Val::Pi(_, _, _, dom, c, _)) => {
+                    todo.push((apply_closure(&self.g, &c, Val::var(lvl)), lvl + 1, to(1)));
+                    todo.push(((*dom).clone(), lvl, to(0)));
+                }
+                Refining::Not(_) => {}
             }
         }
-        let wk = &self.g.well_known;
-        match force(&self.g, v) {
-            Val::TyCon(t, args) => {
-                // What a run can look into: the built-in sequences, and a
-                // type whose constructors are seen.
-                let open = Some(t) == wk.array || Some(t) == wk.list || !self.g.tys[t.0 as usize].is_abstract;
-                let here = if open { inside } else { inside.or(Some(Some(t))) };
-                args.iter().find_map(|a| self.unrunnable_refinement(a, here))
+        out
+    }
+
+    /// Type `v`, at `lvl`, with only its refinement of number `k`, and
+    /// without that one too. `next` is the number of the next one.
+    fn with_one(&self, v: &Val, lvl: usize, k: usize, next: &mut usize) -> (Tm, Tm) {
+        match self.refining(v).0 {
+            Refining::Of(_, base) => {
+                *next += 1;
+                let one = *next - 1 == k;
+                let (with, without) = self.with_one(&base, lvl, k, next);
+                if one { (quote(&self.g, lvl, v), without) } else { (with, without) }
             }
-            Val::Pi(_, _, _, dom, clo, _) => {
-                // Its result's type, over a parameter no other level is.
-                let cod = apply_closure(&self.g, &clo, Val::var(1 << 20));
-                self.unrunnable_refinement(&dom, Some(None)).or_else(|| self.unrunnable_refinement(&cod, Some(None)))
+            Refining::Not(Val::TyCon(t, args)) => {
+                let (with, without): (Vec<Tm>, Vec<Tm>) = args.iter().map(|a| self.with_one(a, lvl, k, next)).unzip();
+                let env: crate::core::Env = (0..lvl).map(Val::var).collect();
+                let at = |args: Vec<Tm>| {
+                    let args = without_delta(&self.g, || args.iter().map(|a| eval(&self.g, &env, a)).collect());
+                    let args = self.dicts_at(t, args);
+                    Tm::TyConApp(t, without_delta(&self.g, || args.iter().map(|a| quote(&self.g, lvl, a)).collect()))
+                };
+                (at(with), at(without))
             }
-            _ => None,
+            Refining::Not(Val::Pi(x, m, i, dom, c, once)) => {
+                let dom = self.with_one(&dom, lvl, k, next);
+                let cod = self.with_one(&apply_closure(&self.g, &c, Val::var(lvl)), lvl + 1, k, next);
+                let pi = |d: Tm, c: Tm| Tm::Pi(x.clone(), m, i, Rc::new(d), Rc::new(c), once);
+                (pi(dom.0, cod.0), pi(dom.1, cod.1))
+            }
+            Refining::Not(v) => (quote(&self.g, lvl, &v), quote(&self.g, lvl, &v)),
         }
+    }
+
+    /// Type `v`, at `lvl`, without its refinements of the numbers in `drop`,
+    /// and as it is written where it has none of them. `next` is the number
+    /// of the next one.
+    fn without_refinements(&self, v: &Val, lvl: usize, drop: &BTreeSet<usize>, next: &mut usize) -> Tm {
+        let start = *next;
+        let t = match self.refining(v).0 {
+            Refining::Of(_, base) => {
+                *next += 1;
+                self.without_refinements(&base, lvl, drop, next)
+            }
+            Refining::Not(Val::TyCon(t, args)) => Tm::TyConApp(t, args.iter().map(|a| self.without_refinements(a, lvl, drop, next)).collect()),
+            Refining::Not(Val::Pi(x, m, i, dom, c, once)) => {
+                let dom = self.without_refinements(&dom, lvl, drop, next);
+                let cod = self.without_refinements(&apply_closure(&self.g, &c, Val::var(lvl)), lvl + 1, drop, next);
+                Tm::Pi(x, m, i, Rc::new(dom), Rc::new(cod), once)
+            }
+            Refining::Not(v) => quote(&self.g, lvl, &v),
+        };
+        if drop.range(start..*next).next().is_none() { quote(&self.g, lvl, v) } else { t }
     }
 
     /// The capability type `v` is, by module and name, if it is one.
@@ -172,13 +336,8 @@ impl Elab {
     /// `before`) can't be made for its input, and through which fields;
     /// `None` if they can: what planning their maker finds (`making`).
     fn unmade(&self, before: &[Val], v: &Val) -> Option<(Unmade, Through)> {
-        let scope: Vec<Slot> = before
-            .iter()
-            .enumerate()
-            .map(|(l, ty)| if crate::core::is_type_former(&quote(&self.g, l, ty)) { Slot::Type(ty.clone(), Origin::Test(l)) } else { Slot::Value(ty.clone()) })
-            .collect();
         let mut plan = Plan::default();
-        plan.input(self, v, &scope, None);
+        plan.input(self, v, &test_scope(&self.g, before), None);
         plan.unmade
     }
 
@@ -232,8 +391,7 @@ impl Elab {
             self.solve_instances(false);
             let Some((why, through)) = self.unmade(&before, &tv) else { continue };
             let shown_ty = self.src_marked(&cx, ty_at, true);
-            let path: Vec<Text> = through.iter().map(|(c, f)| text!("`{}`'s field `{}`", self.named_con(*c), crate::core::local_named(&self.g.cons[c.0 as usize].fields[*f].0))).collect();
-            let inside = if path.is_empty() { Text::new() } else { text!(" (in {})", path.joined(", in ")) };
+            let inside = self.shown_through(&through);
             let (label, help) = match why {
                 Unmade::Abstract(t) => {
                     let ty = self.named_ty(t);
@@ -259,8 +417,7 @@ impl Elab {
                     (text!("`{a}`'s predicate has `forall`{inside}, which can't run"), text!("take a type whose predicates run, and check the rest in the test"))
                 }
                 Unmade::Class(c, i) => {
-                    let class = (0..self.g.defs.len() as u32).map(DefId).find(|d| self.g.assoc_def(*d).is_some_and(|(c2, i2, _)| (c2, i2) == (c, i)));
-                    let a = class.map(|d| self.named_def(d)).unwrap_or_default();
+                    let a = self.named_class_type(c, i);
                     (text!("`{a}`{inside} is a type each instance gives, and which instance is known only when the test runs"), text!("take the values it is built from, and build it in the test"))
                 }
                 Unmade::Stuck => (text!("this type doesn't compute to a type{inside}"), text!("write the type out")),
@@ -287,25 +444,42 @@ impl Elab {
         let has_post = sig.preds.iter().any(|p| p.is_post) || self.refined_anywhere(&rty);
         // What it states of its result is checked by running: a refinement
         // no run can check is an error.
+        let action = matches!(force(&self.g, rty.clone()), Val::TyCon(t, _) if Some(t) == self.g.well_known.io);
         let given = match force(&self.g, rty.clone()) {
-            Val::TyCon(t, args) if Some(t) == self.g.well_known.io && args.len() == 1 => args[0].clone(),
+            Val::TyCon(_, args) if action && args.len() == 1 => args[0].clone(),
             _ => rty.clone(),
         };
-        let unrunnable = self.unrunnable_refinement(&given, None);
-        if let Some((d, why)) = unrunnable {
+        let env = sig.cx.env.to_vec();
+        let before: Vec<Val> = sig.binders.iter().enumerate().map(|(j, b)| eval(&self.g, &crate::core::Env::from(env[..j].to_vec()), &b.3)).collect();
+        let mut scope = test_scope(&self.g, &before);
+        scope.resize(sig.cx.lvl(), Slot::Value(Val::Error));
+        self.solve_instances(false);
+        let unrunnable = self.unrunnable_refinements(&given, &scope);
+        if let Some((k, why, through)) = unrunnable.first() {
             let typed = typing_expr(&sig.result_name);
             let at = typed.map(|e| e.span).unwrap_or(name.span);
             let r = crate::core::local_named(&sig.result_name);
             let written = self.src_marked(&sig.cx, at, true);
             // The refinement, where it is written: the alias's name, or an
-            // inline refinement, inside what a run can't look into.
-            let place = typed.and_then(|e| self.refinement_written(e, d, false)).unwrap_or(at);
+            // inline refinement; or the alias of what holds it.
+            let (d, path) = self.each_refinement(&given, scope.len()).swap_remove(*k);
+            let path: Vec<Option<usize>> = action.then_some(Some(0)).into_iter().chain(path).collect();
+            let place = typed.map(|e| type_at(e, &path)).map(|e| self.refinement_written(e, d, true).unwrap_or(e.span)).unwrap_or(at);
+            let inside = self.shown_through(through);
             let label = match why {
-                Some(Some(t)) => text!("this refinement is inside `{}`, a sealed type a run can't look into", self.named_ty(t)),
-                Some(None) => text!("this refinement is inside a function type: a run can't check every input"),
-                None => text!("this refinement's predicate has `forall`, which no run can check"),
+                Unmade::Abstract(t) => text!("this refinement is inside `{}`{inside}, a sealed type a run can't look into", self.named_ty(*t)),
+                Unmade::Function => text!("this refinement is inside a function type{inside}: a run can't check every input"),
+                Unmade::Forall(_) => text!("this refinement's predicate has `forall`, which no run can check"),
+                Unmade::Ghost => text!("checking this refinement needs a `ghost` value{inside}, which no run has"),
+                Unmade::Class(c, i) => text!("this refinement is inside `{}`{inside}, a type each instance gives, and which instance is known only when the test runs", self.named_class_type(*c, *i)),
+                Unmade::Type => text!("this refinement is inside a type that a value holds{inside}, which no run knows"),
+                Unmade::Param(_) | Unmade::Equation(_) | Unmade::Stuck => text!("this refinement is inside a type that doesn't compute to a type{inside}"),
             };
-            let without = self.show_runnable(&sig.cx, &rty);
+            let drop: BTreeSet<usize> = unrunnable.iter().map(|(k, _, _)| *k).collect();
+            let without = self.without_refinements(&rty, sig.cx.lvl(), &drop, &mut 0);
+            let shown = crate::core::show_marked(&self.g, &sig.cx, &without);
+            // After `r~`, a function type is written in parentheses.
+            let without = if matches!(without, Tm::Pi(..)) { text!("({shown})") } else { shown };
             self.err(
                 Diagnostic::error("E0381", text!("cannot check `{r}~{written}` by running the test"), place)
                     .with_label(label)
@@ -313,10 +487,8 @@ impl Elab {
                     .with_help(text!("drop the refinement from `{r}`'s type, `{r}~{without}`, and state what you need of `{r}` as a postcondition, which runs")),
             );
         }
-        if !has_post && has_result && unrunnable.is_none() {
+        if !has_post && has_result && unrunnable.is_empty() {
             let r = crate::core::local_named(&sig.result_name);
-            let rty = eval(&self.g, &sig.cx.env(), &sig.result);
-            let action = matches!(force(&self.g, rty), Val::TyCon(t, _) if Some(t) == self.g.well_known.io);
             let help = if action {
                 text!("state what the action must give: `{}`", self.example(&format!("{}~Io (ok~Bool, ok)", sig.result_name)))
             } else {
@@ -332,6 +504,18 @@ impl Elab {
 }
 
 impl Elab {
+    /// The fields a type is reached through, for a message.
+    fn shown_through(&self, through: &Through) -> Text {
+        let path: Vec<Text> = through.iter().map(|(c, f)| text!("`{}`'s field `{}`", self.named_con(*c), crate::core::local_named(&self.g.cons[c.0 as usize].fields[*f].0))).collect();
+        if path.is_empty() { Text::new() } else { text!(" (in {})", path.joined(", in ")) }
+    }
+
+    /// The class's type that is field `i` of dictionary `c`.
+    fn named_class_type(&self, c: ConId, i: usize) -> Text {
+        let class = (0..self.g.defs.len() as u32).map(DefId).find(|d| self.g.assoc_def(*d).is_some_and(|(c2, i2, _)| (c2, i2) == (c, i)));
+        class.map(|d| self.named_def(d)).unwrap_or_default()
+    }
+
     /// An example of code for a `help:`, as the module refers to the names
     /// in it; a word that names nothing in scope is a local.
     fn example(&self, text: &str) -> Text {
@@ -382,41 +566,54 @@ impl Elab {
             _ => None,
         }
     }
+}
 
-    /// `v` with the refinements a run can't check removed, as a
-    /// diagnostic shows a type: those inside a function type or a sealed
-    /// type, and those with `forall`. The others are kept: a run checks them.
-    fn show_runnable(&self, cx: &Cx, v: &Val) -> Text {
-        let t = quote(&self.g, cx.lvl(), v);
-        let t = self.runnable_tm(&t, cx.lvl(), false);
-        let shown = crate::core::show_marked(&self.g, cx, &t);
-        // After `r~`, a function type is written in parentheses.
-        if matches!(t, Tm::Pi(..)) { text!("({shown})") } else { shown }
-    }
-
-    fn runnable_tm(&self, t: &Tm, lvl: usize, inside: bool) -> Tm {
-        let wk = &self.g.well_known;
-        // A refinement alias applied: dropped where a run can't check it.
-        let (h, _) = t.spine_cloned();
-        if let Tm::Def(d) = h {
-            if self.alias_preds.contains_key(d) {
-                let unrunnable = inside || self.alias_preds[d].iter().any(|p| !Self::forall_free(&p.tm));
-                if unrunnable {
-                    let v = eval(&self.g, &crate::core::Env::from((0..lvl).map(Val::var).collect::<Vec<_>>()), t);
-                    if let Some(u) = unfold(&self.g, &v) {
-                        let base = quote(&self.g, lvl, &u);
-                        return self.runnable_tm(&base, lvl, inside);
-                    }
-                }
+/// The part of type `e`, as written, that `path` leads to
+/// (`Elab::each_refinement`), or as far as `e` writes it out.
+fn type_at<'a>(mut e: &'a crate::syntax::ast::Expr, path: &[Option<usize>]) -> &'a crate::syntax::ast::Expr {
+    use crate::syntax::ast::ExprKind;
+    let mut path = path.iter().copied();
+    loop {
+        // What these are written around is no step of the way.
+        match &e.kind {
+            ExprKind::Own(a) => {
+                e = a;
+                continue;
             }
+            ExprKind::Refine(r) if r.arrow.is_none() && path.len() > 0 => {
+                e = &r.dom;
+                continue;
+            }
+            _ => {}
         }
-        match t {
-            Tm::TyConApp(id, args) => {
-                let sealed = self.g.tys[id.0 as usize].is_abstract && Some(*id) != wk.array && Some(*id) != wk.list && Some(*id) != wk.io;
-                Tm::TyConApp(*id, args.iter().map(|a| self.runnable_tm(a, lvl, inside || sealed)).collect())
+        let Some(Some(k)) = path.next() else { return e };
+        let next = match &e.kind {
+            ExprKind::App(..) => {
+                let mut args = Vec::new();
+                let mut h = e;
+                while let ExprKind::App(f, a) = &h.kind {
+                    args.push(&**a);
+                    h = f;
+                }
+                args.into_iter().rev().nth(k)
             }
-            Tm::Pi(..) => t.map_sub(|x, n| self.runnable_tm(x, lvl + n, true)),
-            _ => t.map_sub(|x, n| self.runnable_tm(x, lvl + n, inside)),
+            ExprKind::Arrow(a, b) => [&**a, &**b].get(k).copied(),
+            ExprKind::Refine(r) => r.types().get(k).copied(),
+            // `(a, b, c)` is a pair of `a` and a pair of `b` and `c`.
+            ExprKind::Tuple(xs) => {
+                let (mut i, mut k) = (0, k);
+                while k == 1 && i + 2 < xs.len() {
+                    i += 1;
+                    let Some(Some(next)) = path.next() else { return e };
+                    k = next;
+                }
+                xs.get(i + k)
+            }
+            _ => None,
+        };
+        match next {
+            Some(a) => e = a,
+            None => return e,
         }
     }
 }
