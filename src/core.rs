@@ -520,7 +520,9 @@ pub struct ConInfo {
 /// What terms mention (`Globals::mentions`).
 #[derive(Default)]
 pub struct Mentions {
-    pub defs: std::collections::HashSet<DefId>,
+    /// In order: a walk over them, and what it proves on the way, goes the
+    /// same way in every run.
+    pub defs: std::collections::BTreeSet<DefId>,
     /// Types, themselves or by a constructor or field.
     pub tys: std::collections::HashSet<TyId>,
     /// Code with a type error (`Tm::Error`).

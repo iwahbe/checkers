@@ -267,7 +267,7 @@ impl Elab {
     /// Is everything `reach` gives proved, and none of it `partial`? What
     /// the runtime may call, if so.
     fn all_proved<'a>(&'a self, mut reach: Reach<'a>, memo: &mut Runs<'a>) -> Option<Called> {
-        while let Some(x) = reach.next() {
+        while let Some(x) = reach.next_reached() {
             if let Reached::Def(d) = x {
                 if memo.ran.contains(&d) {
                     reach.pass(d);

@@ -524,7 +524,7 @@ impl Elab {
         }
         let mut reach = Reach::new(&self.g, Default::default());
         reach.run(t);
-        while let Some(x) = reach.next() {
+        while let Some(x) = reach.next_reached() {
             let d = match x {
                 Reached::Def(d) => d,
                 Reached::Field(c, k) if self.field_proved(c, k) => continue,

@@ -130,7 +130,7 @@ impl<'g> Reach<'g> {
     }
 
     /// Something reached and not given before.
-    pub fn next(&mut self) -> Option<Reached> {
+    pub fn next_reached(&mut self) -> Option<Reached> {
         loop {
             if let Some(x) = self.todo.pop() {
                 return Some(x);
@@ -158,7 +158,7 @@ impl<'g> Reach<'g> {
         self.prints || self.measures || self.derives
     }
 
-    /// What the runtime may call, once `next` has given everything.
+    /// What the runtime may call, once `next_reached` has given everything.
     pub fn called(self) -> Called {
         self.called
     }

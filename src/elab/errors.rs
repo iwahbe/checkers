@@ -190,7 +190,7 @@ impl Elab {
         let shows_bad = |c: &ClosedLemma| {
             let mut reach = Reach::new(&self.g, described.clone());
             c.pres.iter().chain([&c.tm]).for_each(|t| reach.run(&crate::core::zonk_metas(&self.g, 0, t)));
-            while let Some(x) = reach.next() {
+            while let Some(x) = reach.next_reached() {
                 match x {
                     Reached::Def(d) if aside.contains(&Sym::Def(d)) => return true,
                     Reached::Def(d) => reach.enter(d),
