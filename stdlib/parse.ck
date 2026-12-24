@@ -40,7 +40,7 @@ export lemma suffix_trans a b c : Seq s, a~s, b~s, c~s, suffix a b, suffix b c
             []        -> auto
             _ :: rest -> if b == c then auto else have suffix_trans a b rest
 
-# What is left is no longer than what it was left of.
+# What is left holds no more than what it was left of.
 export lemma suffix_size rest xs : Seq s, rest~s, xs~s, suffix rest xs
     ensures size rest <= size xs
     proof
@@ -49,7 +49,7 @@ export lemma suffix_size rest xs : Seq s, rest~s, xs~s, suffix rest xs
             _ :: tail -> if rest == xs then auto else have suffix_size rest tail
 
 # Whether parsing `xs` gave `r` and read at least one element: what is left
-# is a suffix of `xs`, and shorter. A failure says nothing.
+# is a suffix of `xs`, and smaller. A failure says nothing.
 export transparent fn consumed r xs -> b : Seq s, Eq s, r~Result e (a, s), xs~s, b~Bool
     match r
         Ok (_, rest) -> suffix rest xs and size rest < size xs
@@ -67,7 +67,7 @@ export class Parsable a t
     # Why nothing could be read.
     type Error
     # A value read from the front of `xs`, and what is left of `xs` after
-    # it: a suffix of `xs`, and shorter, since a value takes at least one
+    # it: a suffix of `xs`, and smaller, since a value takes at least one
     # token. A type that may take none (an optional field) reports that as
     # an error.
     fn parse xs a t -> r : Seq s, Token (Seq.Elem s) t, xs~s, a~ghost Type, t~ghost Type,

@@ -217,8 +217,8 @@ pub enum SNode {
     Big(num_bigint::BigInt),
     /// Bytes, or a string's bytes (a `K_BYTES` object).
     Bytes(Arc<[u8]>),
-    /// A constructor (`K_CON`, its tag), a tuple (`K_TUPLE`) or a partial
-    /// application (`K_PAP`: the function, then the arguments given): its
+    /// A constructor (`K_CON`, its tag), a tuple (`K_TUPLE`), a size
+    /// (`K_SIZE`, `Static::size`) or a partial application (`K_PAP`: the function, then the arguments given): its
     /// fields.
     Obj { kind: u64, tag: u64, fields: Box<[u32]> },
     /// An array (`K_ARRAY`) laid out by `layout`, a word per element or
@@ -263,12 +263,29 @@ impl Static {
         }
     }
 
-    /// The integers of the tuple at `id`, if it is a tuple of them.
+    /// The integers a measure's component at `id` compares by, in order: an
+    /// integer itself, a size's parts and then its numbers (§5.3), a
+    /// tuple's components' each.
     pub fn ints(&self, id: u32) -> Option<Vec<num_bigint::BigInt>> {
+        use checkers_rt::word as w;
         match self.node(id) {
-            SNode::Obj { kind, fields, .. } if *kind == checkers_rt::word::K_TUPLE => fields.iter().map(|f| self.int(*f)).collect(),
-            _ => None,
+            SNode::Obj { kind, fields, .. } if *kind == w::K_SIZE => fields[..2].iter().map(|f| self.int(*f)).collect(),
+            SNode::Obj { kind, fields, .. } if *kind == w::K_TUPLE => {
+                let mut out = Vec::new();
+                for f in fields {
+                    out.extend(self.ints(*f)?);
+                }
+                Some(out)
+            }
+            _ => Some(vec![self.int(id)?]),
         }
+    }
+
+    /// A size (§5.3) of the parts and the numbers at these nodes, laid out
+    /// as at run time: with no array whose numbers are still to add.
+    pub fn size(&mut self, parts: u32, numbers: u32) -> u32 {
+        let pending = self.add(SNode::Word(checkers_rt::word::ERASED));
+        self.add(SNode::Obj { kind: checkers_rt::word::K_SIZE, tag: 0, fields: [parts, numbers, pending].into() })
     }
 
     /// How large the value at `id` is (`spec::magnitude`): an integer's

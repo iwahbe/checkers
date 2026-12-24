@@ -59,7 +59,7 @@ Without either, a call through it is E0301.
 
 ## `decreasing`
 
-When the recursion isn't structural, the first line of the body may give a **measure**: `decreasing e`, where `e` is a `Nat`, or a tuple of `Nat`s compared lexicographically (first components first). At every recursive call, the measure at the call's arguments must be smaller than at the function's parameters, given the facts there. Each is an obligation, proved like any other.
+When the recursion isn't structural, the first line of the body may give a **measure**: `decreasing e`, where `e` is a `Nat` or a [size](#sizes), or a tuple of them compared lexicographically (first components first). At every recursive call, the measure at the call's arguments must be smaller than at the function's parameters, given the facts there. Each is an obligation, proved like any other.
 
 ```checkers
 # The position of the first space at or after `i`.
@@ -77,7 +77,7 @@ fn ack m n -> r : m~Nat, n~Nat, r~Nat
         ack (m - 1) (ack m (n - 1))
 ```
 
-Functions that call each other share one measure: each gives its own `decreasing`, and every call between them must make the callee's measure, at the call's arguments, smaller than the caller's at its parameters. So their measures must have the same number of parts (E0304): a `Nat` can't be compared with a pair.
+Functions that call each other share one measure: each gives its own `decreasing`, and every call between them must make the callee's measure, at the call's arguments, smaller than the caller's at its parameters. So their measures must have the same number of parts (E0304): a `Nat` can't be compared with a pair. Nor can it be compared with a [size](#sizes): each part is a size in all of them, or a number in all.
 
 ```checkers,compile_fail,E0304
 fn one n -> r : n~Nat, r~Nat
@@ -93,7 +93,9 @@ A recursive function used as a value inside its own recursion (passed to another
 
 ## Sizes
 
-`size x` is how much `x` holds, for a value of any type: a list's, an array's or a string's elements (a string's characters), a number's distance from zero, the sum of a record's fields' sizes, and for a type with fields of its own type (a tree), how many values of it are below. Elements are not looked into: `[5]` holds less than `[0, 0]`. A size can only be compared, with `<`, `<=`, `==` and the others, and only with a size of a value of the same type; it never becomes a number. That makes it a measure for any type:
+`size x` is how much `x` holds, however deep, for a value of any type. It counts **parts**: each element of a list or an array, each character of a string and each constructor that has fields (a record's, an enum's or a tuple's) is one, plus the parts it holds. A constructor without fields is none, and neither is a number. The value with fewer parts is smaller. Where two have as many, their numbers decide: the one whose numbers' distances from zero add up to less is smaller.
+
+A size can only be compared, with `<`, `<=`, `==` and the others, and only with a size of a value of the same type; it never becomes a number. That makes it a measure for any type: anything inside a value is smaller than the value.
 
 ```checkers
 enum Tree
@@ -106,19 +108,39 @@ fn depth t -> n : t~Tree, n~Nat
         Leaf       -> 0
         Node l _ r -> 1 + depth l + depth r
 
-lemma size_ignores_elements
+lemma size_counts_elements
     ensures size [5] < size [0, 0]
+lemma size_counts_what_they_hold
+    ensures size [[], []] < size [[1, 2, 3]]
 lemma size_counts_chars
     ensures size "é" == size "a"
 lemma size_counts_nodes
     ensures size (Node Leaf 100 Leaf) < size (Node Leaf 0 (Node Leaf 0 Leaf))
+lemma size_ties_by_numbers
+    ensures size [1, 2] < size [2, -2]
 ```
 
-Code can call `size` too: it counts at run time, by the type of what it measures.
+A list with fewer elements isn't always the smaller one, as its elements may hold more: a function that makes a list shorter while its elements grow is measured by `len`.
+
+Code can call `size` too: it walks the value, by its type, and counts at run time. The size of an array whose elements hold no parts (`Bytes`, an array of numbers) takes constant time; its numbers are added up only if it is compared with a size of as many parts.
 
 ## Guessed measures
 
-A function whose recursion isn't structural and that has no `decreasing` gets a measure guessed by the compiler, which checks it as if it had been written. The candidates are, for each parameter, its size (a number itself, the length of a list, array, string or bytes, and its [`size`](#sizes)), the distance each comparison guarding a recursive call bounds (`i < len src` gives `len src - i`, `x < 0` gives `0 - x`), and the sum of two parameters' sizes; each alone, then pairs compared lexicographically. The first that every recursive call makes smaller is the measure. So a parameter taken apart with `[]` and `x :: rest` at a type other than a list ([sequence patterns](patterns.md#sequence-patterns)) needs no `decreasing`: `uncons` promises that the rest's `size` is smaller.
+A function whose recursion isn't structural and that has no `decreasing` gets a measure guessed by the compiler, which checks it as if it had been written. The candidates are, for each parameter, its size (a number itself, the length of a list, array, string or bytes, and its [`size`](#sizes)), the distance each comparison guarding a recursive call bounds (`i < len src` gives `len src - i`, `x < 0` gives `0 - x`), and the sum of two parameters' sizes; each alone, then pairs compared lexicographically. The first that every recursive call makes smaller is the measure. So a function with a list of what is left to do needs no `decreasing`: putting an item's parts in its place leaves a smaller list, though it may be a longer one.
+
+```checkers
+enum Rose
+    Tip
+    Branch xs : xs~List Rose
+
+fn count todo -> n : todo~List Rose, n~Nat
+    match todo
+        []                -> 0
+        Tip :: rest       -> 1 + count rest
+        Branch xs :: rest -> 1 + count (xs ++ rest)
+```
+
+A parameter taken apart with `[]` and `x :: rest` at a type other than a list ([sequence patterns](patterns.md#sequence-patterns)) needs no `decreasing`: `uncons` promises that the rest's `size` is smaller.
 
 ```checkers
 fn fib n -> r : n~Nat, r~Nat

@@ -1232,11 +1232,11 @@ fn ends(g: &Globals, of: u32, before: &[(usize, Arc<Ir>)], after: &[(usize, Arc<
         // The size §5.3 gives a value of the binder's type, where the type
         // has no variables; else how large the value is laid out.
         let (m1, m0) = match (size_code(g, of, *b, v), size_code(g, of, *b, w)) {
-            (Some(c1), Some(c0)) => match (measure(c1).and_then(|n| n.into_iter().next()), measure(c0).and_then(|n| n.into_iter().next())) {
+            (Some(c1), Some(c0)) => match (measure(c1), measure(c0)) {
                 (Some(m1), Some(m0)) => (m1, m0),
                 _ => return false,
             },
-            _ => (magnitude(v), magnitude(w)),
+            _ => (vec![magnitude(v)], vec![magnitude(w)]),
         };
         if m1 > m0 {
             return false;
@@ -1316,22 +1316,23 @@ pub fn measure_code(g: &Globals, of: u32, known: &[(usize, Arc<Ir>)]) -> Option<
     Some(Arc::new(put_in_code(&ir, &put)))
 }
 
-/// A measure's components, folded to static data: each a `Nat` or a size.
+/// The integers a measure folded to static data compares by, in order: a
+/// component that is a `Nat` is one, a size two, its parts and then its
+/// numbers.
 pub fn nats(ir: &Ir) -> Option<Vec<num_bigint::BigInt>> {
-    use num_bigint::BigInt;
-    let one = |x: &Ir| -> Option<BigInt> {
-        match x {
-            Ir::Lit(crate::native::ir::Lit::Num(n)) => Some(BigInt::from(*n)),
-            Ir::Lit(crate::native::ir::Lit::Big(s)) => s.parse().ok(),
-            Ir::Static(v, id) => v.int(*id),
-            Ir::At(_, x) => nats(x).and_then(|v| v.into_iter().next()),
-            _ => None,
-        }
-    };
     match ir {
-        Ir::Tuple(xs) => xs.iter().map(|x| one(x)).collect(),
-        Ir::Static(v, id) if v.int(*id).is_none() => v.ints(*id),
-        _ => Some(vec![one(ir)?]),
+        Ir::Lit(crate::native::ir::Lit::Num(n)) => Some(vec![num_bigint::BigInt::from(*n)]),
+        Ir::Lit(crate::native::ir::Lit::Big(s)) => Some(vec![s.parse().ok()?]),
+        Ir::Static(v, id) => v.ints(*id),
+        Ir::At(_, x) => nats(x),
+        Ir::Tuple(xs) => {
+            let mut out = Vec::new();
+            for x in xs {
+                out.extend(nats(x)?);
+            }
+            Some(out)
+        }
+        _ => None,
     }
 }
 

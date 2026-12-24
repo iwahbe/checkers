@@ -1019,6 +1019,9 @@ pub struct Obligation {
     pub ctx: ObLocals,
     pub facts: ObFacts,
     pub goal: Val,
+    /// Of a measure that is a parameter's `len`: the goal for its `size`
+    /// (§5.3), over `ctx`, and that measure, suggested if it does hold.
+    pub by_size: Option<Box<(Tm, Text)>>,
     /// Only an obligation if this type turns out to be `Nat` (subtraction).
     pub only_if_nat: Option<Val>,
     pub owner: Option<DefId>,
@@ -1214,6 +1217,7 @@ pub struct KeptOb {
     pub kind: ObKind,
     pub text: Text,
     pub goal: Val,
+    pub by_size: Option<Box<(Tm, Text)>>,
     /// Only an obligation if this type turns out to be `Nat` (subtraction).
     pub only_if_nat: Option<Val>,
     /// Facts given it after it was made (`Elab::rely_on_conditions`), as
@@ -1280,6 +1284,8 @@ pub struct Spec {
     pub ensures: Option<Pred>,
     /// `decreasing e` / `decreasing (a, b)`: components over the binders, its text and where it is.
     pub measure: Option<(Vec<Tm>, Text, Span)>,
+    /// Which of the measure's components are sizes: the others are numbers.
+    pub sized: Vec<bool>,
     /// Parameters whose refinements mention later parameters (#102).
     pub late: Vec<Late>,
     /// Explicit parameter `k` is a function whose precondition is a
@@ -4329,6 +4335,7 @@ impl Elab {
             kind,
             text,
             goal,
+            by_size: None,
             only_if_nat: None,
             facts: Vec::new(),
             notes: Vec::new(),
@@ -4373,7 +4380,7 @@ impl Elab {
     /// context's locals and facts, shared with it.
     pub fn kept_obligation(&self, k: &KeptOb) -> Obligation {
         let k = if k.givens.is_empty() { std::borrow::Cow::Borrowed(k) } else { std::borrow::Cow::Owned(self.with_reps(k.clone())) };
-        let KeptOb { cx, module, owner, span, kind, text, goal, only_if_nat, facts, notes, labels, reps, .. } = k.as_ref();
+        let KeptOb { cx, module, owner, span, kind, text, goal, by_size, only_if_nat, facts, notes, labels, reps, .. } = k.as_ref();
         Obligation {
             module: module.clone(),
             span: *span,
@@ -4382,6 +4389,7 @@ impl Elab {
             ctx: ObLocals { env: cx.env.clone(), locals: cx.locals.clone() },
             facts: ObFacts::new(cx.facts.clone(), facts.clone()),
             goal: goal.clone(),
+            by_size: by_size.clone(),
             only_if_nat: only_if_nat.clone(),
             owner: *owner,
             reps: reps.clone(),
@@ -4812,6 +4820,11 @@ impl Elab {
     pub fn is_size_fn(&self, d: DefId) -> bool {
         let info = &self.g.defs[d.0 as usize];
         &*info.name == "size" && &*info.module == "std.core"
+    }
+
+    /// Whether `t` is a `size`, of anything (§5.3).
+    pub fn is_size_tm(&self, t: &Tm) -> bool {
+        matches!(t.head(), Tm::Def(d) if self.is_size_fn(*d))
     }
 
     /// Whether `ty` is a size, the prelude's `Size a`.

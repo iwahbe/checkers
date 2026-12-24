@@ -793,6 +793,19 @@ pub fn from_word(v: w::W, code: &mut dyn FnMut(w::W) -> Option<crate::known::Cod
                 let tag = if k == w::K_CON { w::con_of(x)? as u64 } else { 0 };
                 s.add(SNode::Obj { kind: k, tag, fields })
             }
+            // A size, its numbers all added.
+            w::K_SIZE => {
+                let int = |s: &mut Static, n: checkers_rt::num::Num| -> Option<u32> {
+                    let n: num_bigint::BigInt = n.to_string().parse().ok()?;
+                    Some(match i64::try_from(&n).ok().filter(|i| w::fits(*i as i128)) {
+                        Some(i) => s.add(SNode::Word(w::mk_int(i))),
+                        None => s.add(SNode::Big(n)),
+                    })
+                };
+                let parts = int(&mut s, checkers_rt::obj::num_of(w::slot(x, 0)))?;
+                let numbers = int(&mut s, checkers_rt::size::numbers(x))?;
+                s.size(parts, numbers)
+            }
             checkers_rt::array::K_ARRAY => {
                 use checkers_rt::array as a;
                 let (layout, n) = (a::layout(x), a::len(x));

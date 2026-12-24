@@ -505,7 +505,7 @@ impl<'g> Evaluator<'g> {
         let root = root?;
         let k = Arc::new(r.b.finish());
         Some(match k.node(root) {
-            Node::Unit | Node::Erased | Node::Con(..) | Node::Tuple(_) | Node::Array(..) | Node::Closure(_) | Node::Pap(_) => Tm::Known(crate::known::Value::new(k, root)),
+            Node::Unit | Node::Erased | Node::Con(..) | Node::Tuple(_) | Node::Array(..) | Node::Closure(_) | Node::Pap(_) | Node::Size(_) => Tm::Known(crate::known::Value::new(k, root)),
             _ => Tm::Lit(k.lit(root)?),
         })
     }
@@ -533,6 +533,8 @@ enum Make {
     /// An array laid out by this layout's code.
     Array(u8),
     Pap,
+    /// A size: its parts and its numbers.
+    Size,
     /// A lambda's closure: its code given the values it captured.
     Lam(Arc<super::lower::LamCode>),
 }
@@ -640,6 +642,7 @@ impl Reifier<'_, '_> {
                 Make::Tuple => self.b.add(Node::Tuple(ids.into())),
                 Make::Array(l) => self.b.add(Node::Array(l, ids.into())),
                 Make::Pap => self.b.add(Node::Pap(ids.into())),
+                Make::Size => self.b.add(Node::Size(ids.into())),
                 Make::Lam(code) => {
                     let clo = self.b.add(Node::Closure(crate::known::Code::Lam(code)));
                     let parts: Vec<u32> = std::iter::once(clo).chain(ids).collect();
@@ -760,6 +763,12 @@ impl Reifier<'_, '_> {
                     }
                     c => Some(Step::Leaf(Node::Closure(c))),
                 }
+            }
+            // Its parts and its numbers, all added.
+            w::K_SIZE => {
+                let numbers = checkers_rt::obj::of_num(checkers_rt::size::numbers(v));
+                self.held.push(numbers);
+                Some(Step::Parts(Make::Size, vec![(w::slot(v, 0), None), (numbers, None)]))
             }
             // Its function, then the arguments it holds.
             w::K_PAP => Some(Step::Parts(Make::Pap, (0..=w::nfields(v)).map(|i| (w::slot(v, i), None)).collect())),

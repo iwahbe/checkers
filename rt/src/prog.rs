@@ -41,8 +41,8 @@ pub struct TyInfo {
     /// That `debug` is the standard library's, so the derived form (a
     /// false closed lemma's sides) uses it too.
     pub std_debug: bool,
-    /// A constructor has a counted field of the type itself (§5.3).
-    pub recursive: bool,
+    /// A constructor has a counted field, so its value is a part (§5.3).
+    pub holds: bool,
     /// The order the type takes its arguments in, as positions among them,
     /// where it isn't their order (§9.8): empty otherwise.
     pub order: Vec<usize>,
@@ -107,11 +107,6 @@ pub struct Prog {
 
 impl Prog {
     /// Type `id`'s entry, made if it isn't there yet.
-    /// Whether type `id` has a counted field of the type itself (§5.3).
-    pub fn recursive(&self, id: u32) -> bool {
-        self.tys.get(id as usize).is_some_and(|t| t.recursive)
-    }
-
     fn ty_mut(&mut self, id: u32) -> &mut TyInfo {
         let i = id as usize;
         if self.tys.len() <= i {
@@ -222,8 +217,8 @@ fn parse(desc: &str, invoke: Invoke) -> Prog {
                 };
                 let unboxed = it.next().and_then(|x| x.split_once(':')).and_then(|(c, f)| Some((c.parse().ok()?, f.parse().ok()?)));
                 let flat = it.next().and_then(|x| x.parse().ok());
-                let (recursive, order) = p.tys.get(id as usize).map_or((false, Vec::new()), |t| (t.recursive, t.order.clone()));
-                *p.ty_mut(id) = TyInfo { kind, unboxed, flat, debug: None, std_debug: false, recursive, order };
+                let (holds, order) = p.tys.get(id as usize).map_or((false, Vec::new()), |t| (t.holds, t.order.clone()));
+                *p.ty_mut(id) = TyInfo { kind, unboxed, flat, debug: None, std_debug: false, holds, order };
             }
             Some("order") => {
                 let Some(id) = it.next().and_then(|x| x.parse().ok()) else { continue };
@@ -274,35 +269,13 @@ fn parse(desc: &str, invoke: Invoke) -> Prog {
             Some("system") => p.system_fields.push(it.next().unwrap_or("").to_string()),
             _ => {}
         }
-        // A constructor with a counted field of its own type makes its
-        // type recursive (§5.3).
-        if let Some(ci) = p.cons.last().filter(|_| line.starts_with("con ")) {
-            if let Some(ty) = ci.ty {
-                let np = ci.np;
-                let own = ci.templates.iter().zip(&ci.counted).any(|(t, c)| *c && is_self(t, ty, np));
-                if own {
-                    p.ty_mut(ty).recursive = true;
-                }
-            }
+        // A constructor with a counted field makes its type's values parts
+        // (§5.3).
+        if let Some(ty) = p.cons.last().filter(|ci| line.starts_with("con ") && ci.counted.contains(&true)).and_then(|ci| ci.ty) {
+            p.ty_mut(ty).holds = true;
         }
     }
     p
-}
-
-/// Whether a field's template is its own type, `id` applied to its own
-/// parameters (`np` of them): a parameter that isn't a type (`Vec a n`'s
-/// `n`) may differ.
-pub fn is_self(t: &crate::desc::Template, id: u32, np: usize) -> bool {
-    use crate::desc::Template;
-    let Template::Con(tag, args) = t else { return false };
-    crate::desc::tag_id(*tag) == Some(id)
-        && args.len() == np
-        && args.iter().enumerate().all(|(i, a)| match a {
-            Template::Param(j) => *j == i,
-            Template::Unknown => true,
-            Template::Con(tag, xs) => crate::desc::tag_id(*tag).is_none() && xs.is_empty(),
-            Template::Fn(_) => false,
-        })
 }
 
 /// What the printer calls (owned): a pair of the hand-written `Debug`

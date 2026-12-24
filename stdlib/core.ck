@@ -259,9 +259,11 @@ instance Ord (Size a)
     transparent fn le x y
         x <= y
 
-# How much `x` holds: a list's, an array's or a string's elements, as `len`
-# counts them; a number's distance from zero. What a recursive call on a
-# part of `x`, or on the rest `uncons` leaves, has less of.
+# How much `x` holds, however deep. Each element of a list or an array,
+# each character of a string and each constructor that has fields is a
+# part: the value with fewer parts is smaller, and of two with as many, the
+# one whose numbers' distances from zero add up to less. So a part of `x`,
+# or the rest `uncons` leaves, is smaller than `x`.
 export fn size x -> r : x~a, r~Size a
     __builtin
 
