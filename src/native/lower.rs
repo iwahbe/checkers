@@ -690,8 +690,8 @@ pub struct Program {
     /// Each function's code folded with no copies made, for whether a
     /// copy of it pays (`Lowerer::pays`).
     pub general_folded: HashMap<u32, Arc<Ir>>,
-    /// Definitions given a function and not lowered yet.
-    pub wanted: Vec<u32>,
+    /// The code given a function and not lowered into it yet.
+    pub wanted: Vec<Wanted>,
     /// Functions' copies specialized to known instances' dictionaries
     /// (`spec`), numbered after the definitions.
     pub specs: std::cell::RefCell<crate::native::spec::Specs>,
@@ -731,6 +731,16 @@ pub struct Program {
     /// The function of each closed lambda (`lambda`): by its code, as
     /// `LamCode` writes it, and the definition whose code it is.
     pub closed_fns: HashMap<(u32, String), u32>,
+}
+
+/// Code given a function and not lowered into it yet (`Program::wanted`):
+/// what refers to it names the function, so code that reaches itself, or
+/// through any number of others, is lowered once each, with no recursion.
+pub enum Wanted {
+    Def(u32),
+    /// A closed lambda: its function, code, and the definition whose code
+    /// it is.
+    Lambda { func: u32, ir: Arc<Ir>, owner: u32 },
 }
 
 /// Where a lambda's function came from (`Program::lambdas`): its code, and
@@ -1023,17 +1033,37 @@ impl<'a, 'g> Lowerer<'a, 'g> {
         });
         let shape = if n > 0 { DefShape::Fn { func, arity: n } } else { DefShape::Caf { func } };
         self.p.defs.insert(d, shape.clone());
-        self.p.wanted.push(d);
+        self.p.wanted.push(Wanted::Def(d));
         Some(shape)
     }
 
-    /// Lower each definition given a function by `shape` and not lowered
-    /// yet, and those they refer to.
+    /// Lower each definition given a function by `shape`, and each closed
+    /// lambda given one by `closed_lambda`, not lowered yet, and those they
+    /// refer to.
     fn lower_wanted(&mut self) {
-        while let Some(d) = self.p.wanted.pop() {
-            let ir = self.inline_def(d);
-            crate::phase::time("closure conversion", || self.lower_one(d, &ir));
+        while let Some(w) = self.p.wanted.pop() {
+            match w {
+                Wanted::Def(d) => {
+                    let ir = self.inline_def(d);
+                    crate::phase::time("closure conversion", || self.lower_one(d, &ir));
+                }
+                Wanted::Lambda { func, ir, owner } => crate::phase::time("closure conversion", || self.lower_lambda(func, &ir, owner)),
+            }
         }
+    }
+
+    /// Closure-convert the closed lambda `ir`'s body into its function.
+    fn lower_lambda(&mut self, func: u32, ir: &Ir, owner: u32) {
+        self.owner = owner;
+        self.next = 0;
+        let (n, body) = lams(ir);
+        let params: Vec<V> = (0..n).map(|_| self.fresh()).collect();
+        let mut ctx = params.clone();
+        let body = self.expr(body, &mut ctx, true);
+        let f = &mut self.p.funcs[func as usize];
+        f.params = params;
+        f.body = body;
+        f.nvars = self.next;
     }
 
     /// Closure-convert definition `d`'s code `ir` into its function.
@@ -1529,18 +1559,10 @@ impl Lowerer<'_, '_> {
 
     /// A lambda chain at an expression: a new function, and its closure.
     fn lambda(&mut self, ir: &Ir, ctx: &[V]) -> E {
-        // A closed lambda is one function for its code, wherever it is
-        // (§8.9: equal values are one object).
-        let closed = {
-            let mut free = BTreeSet::new();
-            crate::native::ir::free_vars(ir, &mut free);
-            free.is_empty().then(|| {
-                let (text, _) = code_text(&canonical(self.g, ir), 0);
-                (self.owner, text)
-            })
-        };
-        if let Some(f) = closed.as_ref().and_then(|k| self.p.closed_fns.get(k)) {
-            return Self::closed_closure(*f);
+        let mut free = BTreeSet::new();
+        crate::native::ir::free_vars(ir, &mut free);
+        if free.is_empty() {
+            return Self::closed_closure(self.closed_lambda(ir));
         }
         let (n, body) = lams(ir);
         // Lower the body in a fresh numbering, mapping the enclosing
@@ -1587,13 +1609,41 @@ impl Lowerer<'_, '_> {
             rets: 1,
             bounds: HashMap::new(),
         });
-        if let Some(k) = closed {
-            self.p.closed_fns.insert(k, f);
-        }
         if captured_outer.is_empty() {
             return Self::closed_closure(f);
         }
         E::MkClo { f, captured: captured_outer }
+    }
+
+    /// The function of a closed lambda, one for its code, wherever it is
+    /// (§8.9: equal values are one object). Its body is lowered by
+    /// `lower_wanted`: static data in it may hold this same lambda (a
+    /// dictionary holding a function that gives the dictionary).
+    fn closed_lambda(&mut self, ir: &Ir) -> u32 {
+        let (text, _) = code_text(&canonical(self.g, ir), 0);
+        let key = (self.owner, text);
+        if let Some(f) = self.p.closed_fns.get(&key) {
+            return *f;
+        }
+        let func = self.p.funcs.len() as u32;
+        let Ir::Lam(o, b) = ir else { unreachable!("a lambda") };
+        let ir = Arc::new(Ir::Lam(*o, b.clone()));
+        if self.p.keep_lambdas {
+            self.p.lambdas.insert(func, LamSource { ir: ir.clone(), captured: Vec::new() });
+        }
+        self.p.funcs.push(Func {
+            name: format!("lambda{func}"),
+            owner: self.owner,
+            kind: FnKind::Lambda { captured: Vec::new() },
+            params: Vec::new(),
+            body: E::Erased,
+            nvars: 0,
+            rets: 1,
+            bounds: HashMap::new(),
+        });
+        self.p.closed_fns.insert(key, func);
+        self.p.wanted.push(Wanted::Lambda { func, ir, owner: self.owner });
+        func
     }
 
     /// The definition a runtime error in the code being lowered names.
@@ -1736,10 +1786,8 @@ impl Lowerer<'_, '_> {
         let ir = if o == NO_OWNER { Arc::new(ir) } else { self.fold(o, Arc::new(ir)) };
         let ir = self.float_in(&ir);
         let saved = std::mem::replace(&mut self.owner, o);
-        let e = self.lambda(&ir, &[]);
+        let f = self.closed_lambda(&ir);
         self.owner = saved;
-        let E::Static(v, id) = e else { unreachable!("closed code captures nothing") };
-        let SNode::Code(f) = *v.node(id) else { unreachable!("a lambda's closure") };
         self.p.lam_fns.insert(key, f);
         f
     }
