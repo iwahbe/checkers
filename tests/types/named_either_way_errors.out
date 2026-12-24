@@ -1,0 +1,71 @@
+error[E0450]: cannot prove that `half` can be called here
+  --> named_either_way_errors.ck:12:10
+   |
+12 |     call half
+   |          ^^^^ `call` may call this with any `Int`
+   = note: it needs `x > 0`
+   = note: counterexample: x = 0
+   = help: pass a function that accepts every `Int`
+
+error[E0450]: cannot prove that `shapes.half` can be called here
+  --> named_either_way_errors.ck:15:10
+   |
+15 |     call shapes.half
+   |          ^^^^^^^^^^^ `call` may call this with any `Int`
+   = note: it needs `x > 0`
+   = note: counterexample: x = 0
+   = help: pass a function that accepts every `Int`
+
+error[E0450]: cannot prove that `Positive` can be called here
+  --> named_either_way_errors.ck:18:10
+   |
+18 |     call Positive
+   |          ^^^^^^^^ `call` may call this with any `Int`
+   = note: it needs `n > 0`
+   = note: counterexample: n = 0
+   = help: pass a function that accepts every `Int`
+
+error[E0450]: cannot prove that `shapes.Positive` can be called here
+  --> named_either_way_errors.ck:21:10
+   |
+21 |     call shapes.Positive
+   |          ^^^^^^^^^^^^^^^ `call` may call this with any `Int`
+   = note: it needs `n > 0`
+   = note: counterexample: n = 0
+   = help: pass a function that accepts every `Int`
+
+error[E0450]: cannot prove that `Sign.Plus` can be called here
+  --> named_either_way_errors.ck:24:10
+   |
+24 |     call Sign.Plus
+   |          ^^^^^^^^^ `call` may call this with any `Int`
+   = note: it needs `n > 0`
+   = note: counterexample: n = 0
+   = help: pass a function that accepts every `Int`
+
+error[E0450]: cannot prove that `shapes.Sign.Plus` can be called here
+  --> named_either_way_errors.ck:27:10
+   |
+27 |     call shapes.Sign.Plus
+   |          ^^^^^^^^^^^^^^^^ `call` may call this with any `Int`
+   = note: it needs `n > 0`
+   = note: counterexample: n = 0
+   = help: pass a function that accepts every `Int`
+
+error[E0450]: cannot prove that `shapes.Plus` can be called here
+  --> named_either_way_errors.ck:30:10
+   |
+30 |     call shapes.Plus
+   |          ^^^^^^^^^^^ `call` may call this with any `Int`
+   = note: it needs `n > 0`
+   = note: counterexample: n = 0
+   = help: pass a function that accepts every `Int`
+
+error[E0450]: cannot prove `x > 0`, required to call `f`
+  --> named_either_way_errors.ck:34:7
+   |
+34 |     f 0
+   |       ^ `f` requires `x > 0`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+named_either_way_errors.ck: 8 errors, 0 warnings

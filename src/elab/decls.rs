@@ -1,6 +1,7 @@
 //! Modules, imports, and declarations.
 
 use super::*;
+use super::classes::DEFAULT_REF;
 use super::stdlib::PRELUDE;
 use crate::syntax::ast::{Constraint, DeclKind, Export, Expr, ExprKind, Ident, Reexport};
 use crate::syntax::token::Kw;
@@ -714,6 +715,36 @@ impl Elab {
             return Some(Sym::Univ);
         }
         None
+    }
+
+    /// What the name `e` means where it is written, in a type when
+    /// `type_pos` (§6 rule 15): `x` or `T`; `m.x` or `m.T`, through an
+    /// import's qualifier; or, through any of those, a class's function or
+    /// lemma (`C.f`) or an enum's constructor (`Shape.Circle`). What asks
+    /// which declaration an expression names asks here, so that every form
+    /// of a name means the same. In an expression (`cx`) a local hides a
+    /// declaration or a qualifier of its name: then, and where `e` is no
+    /// such name, `None`.
+    pub fn named(&self, e: &Expr, cx: Option<&Cx>, type_pos: bool) -> Option<Sym> {
+        let global = |n: &str| cx.is_none_or(|cx| cx.lookup(n).is_none());
+        match &e.kind {
+            // In a default an instance takes: the function it stands for.
+            ExprKind::Var(n) if n.starts_with(DEFAULT_REF) => self.named(&self.default_ref(n)?, cx, type_pos),
+            ExprKind::Con(n) => self.resolve(n, type_pos),
+            ExprKind::Var(n) if global(n) => self.resolve(n, type_pos),
+            ExprKind::Field(q, n) => match &q.kind {
+                ExprKind::Var(q) if global(q) => self.resolve_qualified(&self.qualifier(q)?, &n.name, type_pos),
+                ExprKind::Var(_) => None,
+                _ => match self.named(q, cx, true)? {
+                    Sym::Ty(t) => match self.class_defs.get(&t) {
+                        Some(c) => self.class_member(c, &n.name),
+                        None => self.constructor(t, &n.name).filter(|_| self.sealed_from(t).is_none()).map(Sym::Con),
+                    },
+                    _ => None,
+                },
+            },
+            _ => None,
+        }
     }
 
     pub fn qualifier(&self, q: &str) -> Option<String> {
@@ -3017,14 +3048,7 @@ impl Elab {
 
     /// Does `e`, a type as written, name the type constructor `me`?
     fn names_ty(&self, e: &Expr, me: TyId) -> bool {
-        match &e.kind {
-            ExprKind::Con(n) => self.resolve(n, true) == Some(Sym::Ty(me)),
-            ExprKind::Field(q, n) => match &q.kind {
-                ExprKind::Var(q) => self.qualifier(q).and_then(|m| self.resolve_qualified(&m, &n.name, true)) == Some(Sym::Ty(me)),
-                _ => false,
-            },
-            _ => false,
-        }
+        self.type_named(e, None) == Some(Sym::Ty(me))
     }
 
     /// The first place `e` names `me`, in the order of the text.
@@ -3073,7 +3097,7 @@ impl Elab {
                 let positive: Vec<bool> = match &h.kind {
                     _ if self.names_ty(h, me) => Vec::new(),
                     ExprKind::Var(n) if locals.contains(&n.as_str()) => Vec::new(),
-                    ExprKind::Con(n) | ExprKind::Var(n) => match self.resolve(n, true) {
+                    _ => match self.named(h, None, true) {
                         Some(Sym::Ty(t)) => self.g.tys[t.0 as usize].positive.clone(),
                         Some(Sym::Def(d)) => {
                             // The explicit parameters', as the text gives them.
@@ -3092,7 +3116,6 @@ impl Elab {
                         }
                         _ => Vec::new(),
                     },
-                    _ => Vec::new(),
                 };
                 args.into_iter().enumerate().find_map(|(k, a)| {
                     if positive.get(k).copied().unwrap_or(false) {

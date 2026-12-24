@@ -175,14 +175,15 @@ impl Elab {
         // A name where a type is expected is the type, not a record's
         // constructor of the same name (`String`, #170), applied too
         // (`Box b`): no constructor builds a type. So is one where a type
-        // constructor is (`Box` for `f~ghost (Type -> Type)`).
+        // constructor is (`Box` for `f~ghost (Type -> Type)`), and one
+        // through its module's qualifier (`shapes.Point`).
         if !cx.type_pos
             && {
                 let mut h = e;
                 while let ExprKind::App(f, _) = &h.kind {
                     h = f;
                 }
-                matches!(h.kind, ExprKind::Con(_))
+                self.type_named(h, Some(cx)).is_some()
             }
             && (matches!(exp, Val::Univ(_)) || matches!(exp, Val::Pi(..)) && crate::core::is_type_former(&quote(&self.g, cx.lvl(), &exp)))
         {
@@ -616,32 +617,15 @@ impl Elab {
                 if let (Tm::Var(_), Some((m, f, _, false))) = (&t, self.class_use(cx, &t)) {
                     self.class_value_uses.push((m, f, e.span, false));
                 }
-                // A function with a specification, as a value (#579).
-                let ty = self.refined_fn_type(cx, &t, ty);
                 (t, ty)
             }
             ExprKind::Con(n) => match self.resolve(n, cx.type_pos) {
-                Some(s) if self.class_as_value(s, cx.type_pos, e.span) => (Tm::Error, Val::Error),
                 Some(s) => {
-                    self.name_span = e.span;
                     self.index_sym(e.span, s);
-                    let (t, ty) = self.sym_term(cx, s, e.span);
-                    let (t, ty) = self.insert(cx, t, ty);
-                    if self.in_app_head || cx.type_pos {
-                        return (t, ty);
-                    }
-                    // A constructor with invariants, as a value (§7.1).
-                    let ty = self.refined_fn_type(cx, &t, ty);
-                    (t, ty)
+                    self.named_term(cx, s, e.span)
                 }
                 None => {
-                    let mut d = Diagnostic::error("E0204", text!("unknown name `{}`", verbatim(n)), e.span).with_label(text!("not found"));
-                    if let Some(h) = self.listed_help(n) {
-                        d = d.with_help(h);
-                    } else if let Some(m) = self.private_in_imports(n) {
-                        d = self.private_help(d, &self.cur, &m, n);
-                    }
-                    self.err(d);
+                    self.unknown_con(n, e.span);
                     (Tm::Error, Val::Error)
                 }
             },
@@ -1005,18 +989,10 @@ impl Elab {
         }
         match self.resolve(n, cx.type_pos) {
             Some(s) => {
-                self.name_span = span;
-                if self.class_as_value(s, cx.type_pos, span) {
-                    return (Tm::Error, Val::Error);
-                }
                 if !Self::is_template_call(n) {
                     self.index_sym(span, s);
                 }
-                if let Sym::Def(d) = s {
-                    self.note_reference(d, span);
-                }
-                let (t, ty) = self.sym_term(cx, s, span);
-                self.insert(cx, t, ty)
+                self.named_term(cx, s, span)
             }
             None => {
                 let class_help = self.class_fn_help(n);
@@ -1082,6 +1058,28 @@ impl Elab {
             None => (vec![], vec![]),
         };
         self.calls.push(CallRec { caller, callee: d, args, same: Vec::new(), span, conds, through: None });
+    }
+
+    /// The declaration `s`, used at `span` by a name for it, whichever that
+    /// is (`f`, `m.f`, `C.f`, `Shape.Circle`): its term and type, its
+    /// implicit arguments put in.
+    fn named_term(&mut self, cx: &mut Cx, s: Sym, span: Span) -> (Tm, Val) {
+        self.name_span = span;
+        if self.class_as_value(s, cx.type_pos, span) {
+            return (Tm::Error, Val::Error);
+        }
+        if let Sym::Def(d) = s {
+            self.note_reference(d, span);
+        }
+        let (t, ty) = self.sym_term(cx, s, span);
+        let (t, ty) = self.insert(cx, t, ty);
+        if self.in_app_head {
+            return (t, ty);
+        }
+        // As a value, a function with a specification (#579) or a
+        // constructor with invariants (§7.1) is only as good as they say.
+        let ty = self.refined_fn_type(cx, &t, ty);
+        (t, ty)
     }
 
     pub fn sym_term(&mut self, _cx: &Cx, s: Sym, span: Span) -> (Tm, Val) {
@@ -1446,14 +1444,14 @@ impl Elab {
         self.in_app_head = saved_head;
         self.note_tag_call(cx, head, &fty, e.span, args[0]);
         // `debug x` shows each of `x`'s fields: they are read (#126).
-        if let (ExprKind::Var(n), Some(d)) = (&head.kind, self.std_def("debug")) {
-            if cx.lookup(n).is_none() && self.resolve(n, false) == Some(Sym::Def(d)) {
+        if let Some(d) = self.std_def("debug") {
+            if self.named(head, Some(cx), false) == Some(Sym::Def(d)) {
                 if let Val::Pi(_, _, _, dom, _, _) = self.force(&fty) {
                     self.observe(args[0].span, (*dom).clone());
                 }
             }
         }
-        let head_call = (self.calls.len() == ncalls + 1 && matches!(head.kind, ExprKind::Var(_))).then_some(ncalls);
+        let head_call = (self.calls.len() == ncalls + 1 && self.named(head, Some(cx), cx.type_pos).is_some()).then_some(ncalls);
         if let Some(i) = head_call {
             let mut conds = Vec::new();
             let mut classified = Vec::new();
@@ -1534,7 +1532,7 @@ impl Elab {
         let mut ty = fty.clone();
         let head_text = self.src_marked(cx, head.span, false);
         let saved_arg_of = self.arg_of.replace(head_text);
-        let head_fns = if matches!(head.kind, ExprKind::Var(_)) { Vec::new() } else { self.fns_given(cx, head, args.len()) };
+        let head_fns = if matches!(head.kind, ExprKind::Var(_) | ExprKind::Field(..)) { Vec::new() } else { self.fns_given(cx, head, args.len()) };
         let saved_head_fns = std::mem::replace(&mut self.head_fns, head_fns);
         let mut pending_own = Vec::new();
         for (k, a) in args.iter().enumerate() {
@@ -2279,8 +2277,8 @@ impl Elab {
         }
         while let Some(e) = todo.pop() {
             match &e.kind {
-                ExprKind::Var(n) if cx.lookup(n).is_none() => {
-                    if let Some(super::Sym::Def(d)) = self.resolve(n, false) {
+                ExprKind::Var(_) | ExprKind::Field(..) => {
+                    if let Some(super::Sym::Def(d)) = self.named(e, Some(cx), false) {
                         out.push((e.span, d));
                     }
                 }
@@ -2834,15 +2832,7 @@ impl Elab {
             let _ = a;
             h = f;
         }
-        let sym = match &h.kind {
-            ExprKind::Var(x) if cx.lookup(x).is_none() => self.resolve(x, false),
-            ExprKind::Field(q, x) => match &q.kind {
-                ExprKind::Var(q) if cx.lookup(q).is_none() => self.qualifier(q).and_then(|m| self.resolve_qualified(&m, &x.name, false)),
-                _ => None,
-            },
-            _ => None,
-        };
-        let Some(Sym::Def(d)) = sym else { return (e, Vec::new()) };
+        let Some(Sym::Def(d)) = self.named(h, Some(cx), false) else { return (e, Vec::new()) };
         let Some(spec) = self.specs.get(&d) else { return (e, Vec::new()) };
         // A `forall` anywhere in the conclusion (#912): `fill_forall` finds
         // those in its positive places.
@@ -2982,15 +2972,7 @@ impl Elab {
                 return (n == 0).then(|| cx.locals[l].ty.clone());
             }
         }
-        let sym = match &head.kind {
-            ExprKind::Var(x) => self.resolve(x, false),
-            ExprKind::Field(q, x) => match &q.kind {
-                ExprKind::Var(q) if cx.lookup(q).is_none() => self.qualifier(q).and_then(|m| self.resolve_qualified(&m, &x.name, false)),
-                _ => None,
-            },
-            _ => None,
-        };
-        let Some(Sym::Def(d)) = sym else { return None };
+        let Some(Sym::Def(d)) = self.named(head, Some(cx), false) else { return None };
         let mut ty = &self.g.defs[d.0 as usize].ty;
         for _ in 0..n {
             match ty {
@@ -3753,21 +3735,17 @@ impl Elab {
         // its module's qualifier.
         if let Some(cd) = self.class_named(x, Some(cx)).and_then(|t| self.class_defs.get(&t).cloned()) {
             let tid = cd.tid;
-            let member = self.class_fn_sym(&cd.module, &name.name);
+            let member = self.class_member(&cd, &name.name);
             if let Some(acc) = self.assoc_defs.get(&(tid, name.name.clone())).copied() {
                 return self.assoc_without_types(tid, acc, x, name, span);
             }
-            let is_member = cd.members.iter().any(|m| !matches!(m, ast::ClassMember::Type { .. }) && m.name().name == name.name);
             return match member {
-                Some(s @ Sym::Def(d)) if is_member => {
+                Some(s) => {
                     self.index_class(x, tid);
                     self.index_sym(name.span, s);
-                    self.note_reference(d, span);
-                    self.name_span = span;
-                    let (t, ty) = self.sym_term(cx, s, span);
-                    self.insert(cx, t, ty)
+                    self.named_term(cx, s, span)
                 }
-                _ => {
+                None => {
                     let cur = self.cur.clone();
                     let names: Vec<Text> = cd
                         .members
@@ -3823,43 +3801,23 @@ impl Elab {
             if cx.lookup(q).is_none() {
                 if let Some(m) = self.qualifier(q) {
                     return match self.resolve_qualified(&m, &name.name, cx.type_pos) {
-                        Some(s) if self.class_as_value(s, cx.type_pos, span) => (Tm::Error, Val::Error),
                         Some(s) => {
                             self.index_module(x.span, &m);
                             self.index_sym(name.span, s);
-                            if let Sym::Def(d) = s {
-                                self.note_reference(d, span);
-                            }
-                            self.name_span = span;
-                            let (t, ty) = self.sym_term(cx, s, span);
-                            self.insert(cx, t, ty)
+                            self.named_term(cx, s, span)
                         }
                         None => {
-                            let written = self.mark_written(&self.cur, &name.name, cx.type_pos, &[]);
-                            let mut d = Diagnostic::error("E0206", text!("module `{}` has no export named `{written}`", module_named(&m)), name.span);
-                            if self.declares_privately(&m, &name.name) {
-                                d = self.private_help(d, &self.cur, &m, &name.name);
-                            } else if let Some(s) = self.resolve(&name.name, cx.type_pos) {
-                                // In scope without the module's name: the
-                                // prelude's, or imported.
-                                d = d.with_help(text!("`{}` is in scope here without a module's name", self.named_sym(s)));
-                            } else if let Some(h) = self.inside_help(&self.cur, &m, &name.name, Some(q)) {
-                                d = d.with_help(h);
-                            }
-                            self.err(d);
+                            self.unknown_qualified(q, x.span, name, cx.type_pos);
                             (Tm::Error, Val::Error)
                         }
                     };
                 }
-                if self.resolve(q, false).is_none() && self.module().failed_imports.contains(q.as_str()) {
+                if self.resolve(q, false).is_none()
+                    && (self.module().failed_imports.contains(q.as_str())
+                        || self.list_qualifier_help(q, Some(&name.name)).or_else(|| self.std_module_help(q)).is_some())
+                {
+                    self.unknown_qualified(q, x.span, name, cx.type_pos);
                     return (Tm::Error, Val::Error);
-                }
-                // A qualifier: a module of that name before a declaration.
-                if self.resolve(q, false).is_none() {
-                    if let Some(h) = self.list_qualifier_help(q, Some(&name.name)).or_else(|| self.std_module_help(q)) {
-                        self.err(Diagnostic::error("E0204", text!("unknown name `{}`", verbatim(q)), x.span).with_label(text!("not found")).with_help(h));
-                        return (Tm::Error, Val::Error);
-                    }
                 }
             }
         }
@@ -3971,6 +3929,46 @@ impl Elab {
         }
     }
 
+    /// Report `n`, a type's or constructor's name that names nothing here.
+    pub fn unknown_con(&mut self, n: &str, span: Span) {
+        let mut d = Diagnostic::error("E0204", text!("unknown name `{}`", verbatim(n)), span).with_label(text!("not found"));
+        if let Some(h) = self.listed_help(n) {
+            d = d.with_help(h);
+        } else if let Some(m) = self.private_in_imports(n) {
+            d = self.private_help(d, &self.cur, &m, n);
+        }
+        self.err(d);
+    }
+
+    /// Report `q.name`, which names nothing: the module `q` doesn't give
+    /// `name` (E0206), or `q` is no module's name here (E0204), unless its
+    /// import failed, which is reported.
+    pub fn unknown_qualified(&mut self, q: &str, at: Span, name: &Ident, type_pos: bool) {
+        let Some(m) = self.qualifier(q) else {
+            if self.module().failed_imports.contains(q) {
+                return;
+            }
+            // A qualifier: a module of that name before a declaration.
+            let mut d = Diagnostic::error("E0204", text!("unknown name `{}`", verbatim(q)), at).with_label(text!("not found"));
+            if let Some(h) = self.list_qualifier_help(q, Some(&name.name)).or_else(|| self.std_module_help(q)) {
+                d = d.with_help(h);
+            }
+            self.err(d);
+            return;
+        };
+        let written = self.mark_written(&self.cur, &name.name, type_pos, &[]);
+        let mut d = Diagnostic::error("E0206", text!("module `{}` has no export named `{written}`", module_named(&m)), name.span);
+        if self.declares_privately(&m, &name.name) {
+            d = self.private_help(d, &self.cur, &m, &name.name);
+        } else if let Some(s) = self.resolve(&name.name, type_pos) {
+            // In scope without the module's name: the prelude's, or imported.
+            d = d.with_help(text!("`{}` is in scope here without a module's name", self.named_sym(s)));
+        } else if let Some(h) = self.inside_help(&self.cur, &m, &name.name, Some(q)) {
+            d = d.with_help(h);
+        }
+        self.err(d);
+    }
+
     /// `name`, a constructor of the type `tid`, which `x` names: `x.name`,
     /// at `span` (§6 rule 15).
     fn constructor_of(&mut self, cx: &mut Cx, x: &Expr, tid: TyId, name: &Ident, span: Span) -> (Tm, Val) {
@@ -4001,15 +3999,7 @@ impl Elab {
             return (Tm::Error, Val::Error);
         };
         self.index_sym(name.span, Sym::Con(c));
-        self.name_span = span;
-        let (t, ty) = self.sym_term(cx, Sym::Con(c), span);
-        let (t, ty) = self.insert(cx, t, ty);
-        if self.in_app_head || cx.type_pos {
-            return (t, ty);
-        }
-        // A constructor with invariants, as a value (§7.1).
-        let ty = self.refined_fn_type(cx, &t, ty);
-        (t, ty)
+        self.named_term(cx, Sym::Con(c), span)
     }
 
     /// E0206: `name` through the alias `d`, which has no constructors of
