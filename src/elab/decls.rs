@@ -4038,8 +4038,16 @@ impl Elab {
                         }
                     };
                     // A closed lemma whose statement can run is decided by
-                    // running it (§7.2): its proof is never used.
-                    if let Some(c) = self.closed_lemma(*did, &sig, &ens.tm, ensures.span) {
+                    // running it (§7.2): its proof is never used. Where
+                    // nothing fixes a type in it, that may not decide it.
+                    let closed = self.closed_lemma(*did, &sig, &ens.tm, ensures.span);
+                    let unfixed = closed.as_ref().is_some_and(|c| c.pres.iter().chain([&c.tm]).any(|t| self.unfixed(t)));
+                    if let Some(mut c) = closed.filter(|_| proof.is_none() || !unfixed) {
+                        if unfixed {
+                            let goal = self.eval(&sig.cx, &ens.tm);
+                            let text = self.text_marked(&sig.cx, sig.cx.lvl(), &ens.text, false, &[]);
+                            c.open = Some(self.keep_obligation(&sig.cx, ensures.span, ObKind::Lemma { name: self.named_def(*did) }, text, goal));
+                        }
                         if let Some(p) = proof {
                             let name = self.named_def(*did);
                             self.err(
