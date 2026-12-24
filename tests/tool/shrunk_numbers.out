@@ -1,0 +1,41 @@
+$ checkers test --seed 1 --timeout 60s tests/tool/shrunk_numbers.ck
+-- stdout
+FAIL  tests/tool/shrunk_numbers.ck: from_thousands: failed
+      input: x = 100000
+      seed:  1
+      again: checkers test --seed 1 --run '^from_thousands$' tests/tool/shrunk_numbers.ck
+FAIL  tests/tool/shrunk_numbers.ck: from_billions: failed
+      input: x = 1000000000000
+      seed:  1
+      again: checkers test --seed 1 --run '^from_billions$' tests/tool/shrunk_numbers.ck
+FAIL  tests/tool/shrunk_numbers.ck: from_width: failed
+      input: x = 4294967296
+      seed:  1
+      again: checkers test --seed 1 --run '^from_width$' tests/tool/shrunk_numbers.ck
+FAIL  tests/tool/shrunk_numbers.ck: negative: failed
+      input: x = -100000
+      seed:  1
+      again: checkers test --seed 1 --run '^negative$' tests/tool/shrunk_numbers.ck
+FAIL  tests/tool/shrunk_numbers.ck: above_bound: failed
+      input: x = 100000
+      seed:  1
+      again: checkers test --seed 1 --run '^above_bound$' tests/tool/shrunk_numbers.ck
+FAIL  tests/tool/shrunk_numbers.ck: below_bound: failed
+      input: x = -100000
+      seed:  1
+      again: checkers test --seed 1 --run '^below_bound$' tests/tool/shrunk_numbers.ck
+FAIL  tests/tool/shrunk_numbers.ck: between: failed
+      input: x = 5000
+      seed:  1
+      again: checkers test --seed 1 --run '^between$' tests/tool/shrunk_numbers.ck
+FAIL  tests/tool/shrunk_numbers.ck: in_lists: failed
+      input: xss = [[100000]]
+      seed:  1
+      again: checkers test --seed 1 --run '^in_lists$' tests/tool/shrunk_numbers.ck
+FAIL  tests/tool/shrunk_numbers.ck: every_third: failed
+      input: x = 100002
+      seed:  1
+      again: checkers test --seed 1 --run '^every_third$' tests/tool/shrunk_numbers.ck
+0 passed, 9 failed
+-- stderr
+-- exit 1
