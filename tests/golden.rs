@@ -495,11 +495,12 @@ fn doc_case(exe: &Path, root: &Path, doc_dir: &Path, case: &Path, update: bool) 
 }
 
 /// What the commands of a tests/tool/NAME.args give, run in order in a copy
-/// of what they name of the repository at `root`.
+/// of the repository at `root`: of tests/ (a command may name a file of any
+/// kind of case), examples/ and stdlib/.
 fn tool_case(exe: &Path, root: &Path, path: &Path) -> String {
     let mut actual = String::new();
     let name = path.file_stem().unwrap().to_string_lossy();
-    let copy = copy_from(root, &format!("tool-{name}"), &["tests/tool", "tests/fmt", "tests/doc", "examples", "stdlib"]);
+    let copy = copy_from(root, &format!("tool-{name}"), &["tests", "examples", "stdlib"]);
     let tmp = own_dir(&format!("tool-{name}-tmp"));
     let tmp_text = tmp.0.display().to_string();
     for line in fs::read_to_string(path).unwrap().lines() {
@@ -536,7 +537,7 @@ fn tool_case(exe: &Path, root: &Path, path: &Path) -> String {
 fn clean_tool_case(exe: &Path) -> Vec<String> {
     const TEST: &str = "module fails\n\ntest small n -> ok : n~Nat, ok~Bool, ok\n    n < 5\n";
     let repository = copy_of("clean-repository", &["stdlib"]);
-    for dir in ["tests/tool", "tests/fmt", "tests/doc", "examples"] {
+    for dir in ["tests/tool", "examples"] {
         fs::create_dir_all(repository.0.join(dir)).unwrap();
     }
     fs::write(repository.0.join("tests/tool/fails.ck"), TEST).unwrap();
