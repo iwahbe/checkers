@@ -62,6 +62,8 @@ src/elab/descr.rs    showing values by type (#170): which type parameters get de
 src/doc.rs           `ckc doc FILE`: a module's exported declarations and descriptions as JSON lines (§15.6, #623)
 src/elab/termination.rs  structural recursion over call-graph SCCs (§5.3)
 src/elab/testing.rs  `test` declarations (§17): inputs that can be made (E0378), runnable preconditions (E0379), a postcondition (E0380) a run can check (E0381)
+src/elab/making.rs   how a test's inputs are made (§17.2): a maker for each type an input holds, planned from the declarations; the check (E0378) and `ckc build --tests` follow the same plan
+src/elab/remade.rs   which parameters a type remakes (`Nest a` with a field `Nest (List a)`): its maker takes them when it runs, so makers are finitely many
 src/elab/test_build.rs `ckc build --tests`: a generator for each input type, from its structure, as core terms; each test's inputs, shown, run; its key
 src/elab/settle.rs   a module's own functions proved on demand, so their values are known in it (§8.9); the proofs phase reuses those proofs
 src/literate.rs      doc comments' links and code blocks: W030–W033, their index and completion (#642 e, f)

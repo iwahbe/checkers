@@ -149,7 +149,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0375` | a class that holds itself through the clauses on its parameters (`class Left a : Right a` with `class Right a : Left a`, or `class Selfish a : Selfish a`) |
 | `E0376` | a class's function or lemma taking the class's parameter at another kind than its own: as a `ghost Type` when the class applies it to types (`f` in `f a`), so it isn't a `Type`, or a `Type` as `ghost (Type -> Type)` |
 | `E0377` | a `proof` on a lemma with no parameters that is run: it would never be used |
-| `E0378` | a test's input whose values a run can't make: an abstract type, a function, a type parameter, a `ghost` input or field, a constructor with a type equation, a type that holds itself at other arguments |
+| `E0378` | a test's input whose values a run can't make: an abstract type, a function, a type parameter, a `ghost` input or field, a constructor with a type equation, or a type holding one of these |
 | `E0379` | a test's precondition that can't run (`forall`) |
 | `E0380` | a test that states nothing of its result: no postcondition, and no refinement of its result's type |
 | `E0381` | a refinement in a test's result type that no run can check: inside a function type, inside an abstract type, or with `forall` |
