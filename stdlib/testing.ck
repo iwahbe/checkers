@@ -29,9 +29,9 @@ import std.collection.array
 
 # Where a test's choices come from: random from a seed, or the choices of a
 # case made before, to run it again or to shrink it. Every value a test is
-# given is made from its choices, each a number below a bound its maker
-# gives: a smaller choice makes a simpler value. Past the end of a case's
-# choices, each is 0.
+# given is made from its choices, each a number, below a bound its maker
+# gives where there is one: a smaller choice makes a simpler value. Past the
+# end of a case's choices, each is 0.
 export enum Choices
     Random seed : seed~Int
     Replay tape : tape~Array Nat
@@ -46,8 +46,8 @@ export record Source
 fn random seed pos -> r : seed~Int, pos~Nat, r~U64
     __builtin
 
-# What has been made of a case so far: how many choices, and each, the last
-# first; and how many parts: elements of lists and arrays, characters of
+# What has been made of a case so far: how many numbers its source has given;
+# its choices, the last first; and how many parts: elements of lists and arrays, characters of
 # strings, and constructors that have fields.
 export record Draws
     pos~Nat
@@ -59,9 +59,13 @@ export fn draw n src d -> r : n~Nat, n > 0, src~Source, d~Draws, r~(Nat, Draws)
     let Draws { pos, taken, used } = d
     let raw = match src.choices
         Random seed -> random seed pos
-        Replay tape -> if pos < len tape then tape[pos] else 0
+        Replay tape -> replayed tape pos
     let c = raw % n
     (c, Draws (pos + 1) (c :: taken) used)
+
+# The choice at `pos` of a case made before.
+fn replayed tape pos -> r : tape~Array Nat, pos~Nat, r~Nat
+    if pos < len tape then tape[pos] else 0
 
 # The choices made, in order, without the zeros at the end, which a case
 # replayed makes past the end of its choices: each no larger than the
@@ -217,32 +221,63 @@ partial fn at xs k -> r : xs~List a, k~Nat, r~Option a
 let EDGES = [0, 1, -1, 2, 127, 128, 255, 256, 65535, 65536, 2147483647, -2147483648, 4294967295, 4294967296,
              9223372036854775807, -9223372036854775808, 18446744073709551615, 18446744073709551616]
 
-let WORD = 18446744073709551616
-
-# An integer, between `lo` and `hi` where they are given: mostly small (no
-# further from 0 than one more than the case's size, wherever in the input it
-# is), sometimes any 64-bit number, sometimes a limit of fixed-width numbers.
-# Shrinks toward 0, or toward the bound nearer it.
+# An integer, between `lo` and `hi` where they are given. Its choices say
+# which it is, not how it was made: whether it is below the simplest one,
+# where there are some on both sides, and how far from it. So one made at
+# random in any way shrinks toward the simplest as any other does.
 export partial fn int lo hi size src d -> r : lo~Option Int, hi~Option Int, size~Nat, src~Source, d~Draws,
                                               r~Option (Int, Draws)
-    let (kind, e) = draw 8 src d
-    let (negative, f) = draw 2 src e
-    let (choice, g) = if kind < 6 then draw (src.scale + 2) src f else if kind == 6 then draw WORD src f else draw (len EDGES) src f
-    let v = if kind < 7 then signed (negative == 1) choice else edge choice
-    let fitted = match (lo, hi)
-        (None, None)     -> Some v
-        (Some l, None)   -> Some (if v >= l then v else l + (l - v) % (src.scale + 1))
-        (None, Some h)   -> Some (if v <= h then v else h - (v - h) % (src.scale + 1))
-        (Some l, Some h) ->
-            if h < l
-                None
-            else if l <= v and v <= h
-                Some v
-            else
-                Some (l + abs v % (h - l + 1))
-    match fitted
-        None   -> None
-        Some n -> Some (n, g)
+    let zero = simplest lo hi
+    let below = apart_from zero lo
+    let above = apart_from zero hi
+    let both = below != Some 0 and above != Some 0
+    if none_between lo hi
+        None
+    else
+        match src.choices
+            Random seed ->
+                let v = random_int lo hi src.scale seed d.pos
+                let e = Draws (d.pos + 3) d.taken d.used
+                let f = if both then chosen (if v < zero then 1 else 0) e else e
+                Some (v, chosen (apart v zero) f)
+            Replay tape ->
+                let (side, e) = if both then draw 2 src d else (if above == Some 0 then 1 else 0, d)
+                let (far, f) = match if side == 1 then below else above
+                    Some most -> draw (most + 1) src e
+                    None      -> (replayed tape e.pos, chosen (replayed tape e.pos) (Draws (e.pos + 1) e.taken e.used))
+                Some (if side == 1 then zero - far else zero + far, f)
+
+# `d` with the choice `c` too.
+fn chosen c d -> r : c~Nat, d~Draws, r~Draws
+    Draws d.pos (c :: d.taken) d.used
+
+# Whether no integer is between `lo` and `hi`.
+fn none_between lo hi -> r : lo~Option Int, hi~Option Int, r~Bool
+    match (lo, hi)
+        (Some l, Some h) -> h < l
+        _                -> False
+
+# The simplest integer between `lo` and `hi`: 0, or the bound nearest it.
+fn simplest lo hi -> r : lo~Option Int, hi~Option Int, r~Int
+    match (lo, hi)
+        (Some l, _) if l > 0 -> l
+        (_, Some h) if h < 0 -> h
+        _ -> 0
+
+# An integer between `lo` and `hi`, from the numbers random at `pos` and the
+# two places after it: mostly small (no further from 0 than one more than
+# the case's size, wherever in the input it is), sometimes any 64-bit number,
+# sometimes a limit of fixed-width numbers.
+partial fn random_int lo hi scale seed pos -> v : lo~Option Int, hi~Option Int, scale~Nat, seed~Int, pos~Nat, v~Int
+    let kind = random seed pos % 8
+    let negative = random seed (pos + 1) % 2 == 1
+    let n = random seed (pos + 2)
+    let v = if kind < 6 then signed negative (n % (scale + 2)) else if kind == 6 then signed negative n else edge (n % len EDGES)
+    match (lo, hi)
+        (None, None)     -> v
+        (Some l, None)   -> if v >= l then v else l + (l - v) % (scale + 1)
+        (None, Some h)   -> if v <= h then v else h - (v - h) % (scale + 1)
+        (Some l, Some h) -> if l <= v and v <= h then v else l + apart v 0 % (apart h l + 1)
 
 fn signed negative n -> r : negative~Bool, n~Nat, r~Int
     if negative then 0 - n else n
@@ -252,8 +287,15 @@ partial fn edge k -> r : k~Nat, r~Int
         Some x -> x
         None   -> 0
 
-fn abs v -> r : v~Int, r~Nat
-    if v < 0 then 0 - v else v
+# How far `bound` is from `a`, if there is one.
+fn apart_from a bound -> r : a~Int, bound~Option Int, r~Option Nat
+    match bound
+        Some b -> Some (apart a b)
+        None   -> None
+
+# How far apart `a` and `b` are.
+fn apart a b -> n : a~Int, b~Int, n~Nat
+    if a < b then b - a else a - b
 
 # A Unicode scalar value: mostly a lower-case letter, sometimes any printable
 # ASCII character, sometimes any.
@@ -420,7 +462,10 @@ export fn skip -> r : r~Io Verdict
 # `seed N`, before its timeout starts; then adds a line before each case's
 # inputs are made, `making SIZE:CHOICES` (no CHOICES if they are random), and
 # one before it runs, `case CHOICES\tINPUT`, so that if either ends the
-# process, the parent knows which (the last such line); then at the end
+# process, the parent knows which (the last such line); one after a case that
+# failed, `failing CHOICES\tINPUT`, so that if the timeout ends the process
+# while it shrinks a failure, the parent knows the smallest found (the last
+# such line); then at the end
 # `pass N` (N cases passed), or `fail CHOICES\tINPUT` with the failing case
 # shrunk (after a line `kept` if it is the case given), `none`: no inputs
 # met the preconditions, or `unmade`: no inputs could be made. CHOICES are a case's size and choices, as
@@ -636,7 +681,10 @@ partial fn attempt t size choices report caps fs -> r : t~Test, size~Nat, choice
                     _ <- note report ("case " ++ shown_choices size c.tape ++ "\t" ++ c.shown ++ "\n") fs
                     v <- in_temp_dir c.run caps fs
                     match v
-                        Fail -> pure (Failed c.tape c.shown)
+                        Fail ->
+                            do
+                                _ <- note report ("failing " ++ shown_choices size c.tape ++ "\t" ++ c.shown ++ "\n") fs
+                                pure (Failed c.tape c.shown)
                         Pass -> pure Passed
                         Skip -> pure Skipped
 
@@ -658,66 +706,68 @@ partial fn in_temp_dir run caps fs -> r : run~(Caps -> Io Verdict), caps~Caps, f
                     _ <- remove_dir path fs
                     pure v
 
-# A failing case, shrunk, written to the report.
+# A failing case, shrunk, written to the report, after `before`.
 partial fn failed t size tape shown before report caps fs -> code : t~Test, size~Nat, tape~Array Nat, shown~String,
                                                                     before~String, report~Report, caps~Caps, fs~Fs,
                                                                     code~Io ExitCode
     do
-        small <- shrink t size tape shown report caps fs
-        let (best, best_shown) = small
-        _ <- note report (before ++ "fail " ++ shown_choices size best ++ "\t" ++ best_shown ++ "\n") fs
+        _ <- note report before fs
+        small <- shrink (Failing tape shown) (\smaller -> attempt t size (Replay smaller) report caps fs)
+        _ <- note report ("fail " ++ shown_choices size small.tape ++ "\t" ++ small.shown ++ "\n") fs
         pure (Failure 1)
 
-# A failing case's choices made smaller until no smaller one fails: pieces
-# left out, then each choice made 0, halved, less by one. A case's choices
-# as it uses them are no larger than those it was made from, so each step
-# makes them fewer, or earlier ones smaller, and shrinking ends.
-partial fn shrink t size tape shown report caps fs -> r : t~Test, size~Nat, tape~Array Nat, shown~String, report~Report,
-                                                          caps~Caps, fs~Fs, r~Io (Array Nat, String)
+# A case that fails: its choices, and its inputs shown.
+record Failing
+    tape~Array Nat
+    shown~String
+
+# A failing case made smaller until nothing smaller that is tried fails:
+# pieces of its choices left out, then each choice made as small as it can
+# be. A case's choices as it uses them are no larger than those it was made
+# from, so each step makes them fewer, or an earlier one smaller, and
+# shrinking ends.
+partial fn shrink best try -> r : best~Failing, try~(Array Nat -> Io Outcome), r~Io Failing
     do
-        found <- first_failing t size (candidates tape) report caps fs
-        match found
-            Some (smaller, s) -> shrink t size smaller s report caps fs
-            None              -> pure (tape, shown)
+        shorter <- without_pieces best 8 0 try
+        smaller <- lowered shorter 0 try
+        if smaller.tape == best.tape then pure smaller else shrink smaller try
 
-partial fn first_failing t size tapes report caps fs -> r : t~Test, size~Nat, tapes~List (Array Nat), report~Report,
-                                                            caps~Caps, fs~Fs, r~Io (Option (Array Nat, String))
-    match tapes
-        []           -> pure None
-        tape :: rest ->
-            do
-                r <- attempt t size (Replay tape) report caps fs
-                match r
-                    Failed used s -> pure (Some (used, s))
-                    _             -> first_failing t size rest report caps fs
-
-# The cases to try in place of `tape`, each before it.
-partial fn candidates tape -> r : tape~Array Nat, r~List (Array Nat)
-    append (cuts tape [8, 4, 2, 1]) (lowered tape 0)
-
-partial fn append xs ys -> r : xs~List a, ys~List a, r~List a
-    match xs
-        []        -> ys
-        x :: rest -> x :: append rest ys
-
-# `tape` without `k` choices in a row, for each `k` of `ks`, from each place.
-partial fn cuts tape ks -> r : tape~Array Nat, ks~List Nat, r~List (Array Nat)
-    match ks
-        []        -> []
-        k :: rest -> append (cuts_from tape k 0) (cuts tape rest)
-
-partial fn cuts_from tape k i -> r : tape~Array Nat, k~Nat, i~Nat, r~List (Array Nat)
-    if i + k > len tape then [] else without tape i k :: cuts_from tape k (i + 1)
-
-# `tape` without the `k` choices from `i`.
-partial fn without tape i k -> r : tape~Array Nat, i~Nat, k~Nat, i + k <= len tape, r~Array Nat
-    array.concat [array.slice tape 0 i, array.slice tape (i + k) (len tape)]
-
-# `tape` with each choice from `i` on made smaller: 0, half, one less.
-partial fn lowered tape i -> r : tape~Array Nat, i~Nat, r~List (Array Nat)
-    if i >= len tape
-        []
+# `best` without each piece of its choices it fails without, from the place
+# `i` on for pieces `k` long, then for shorter ones.
+partial fn without_pieces best k i try -> r : best~Failing, k~Nat, i~Nat, try~(Array Nat -> Io Outcome), r~Io Failing
+    if k == 0
+        pure best
+    else if i + k > len best.tape
+        without_pieces best (k - 1) 0 try
     else
-        let v = tape[i]
-        let tries = if v == 0 then [] else if v == 1 then [0] else if v == 2 then [0, 1] else [0, v / 2, v - 1]
-        append (list.map (\w -> array.set tape i w) tries) (lowered tape (i + 1))
+        do
+            r <- try (array.concat [array.slice best.tape 0 i, array.slice best.tape (i + k) (len best.tape)])
+            match r
+                Failed tape shown -> without_pieces (Failing tape shown) k i try
+                _                 -> without_pieces best k (i + 1) try
+
+# `best` with each choice from the place `i` on made as small as `nearer`
+# finds.
+partial fn lowered best i try -> r : best~Failing, i~Nat, try~(Array Nat -> Io Outcome), r~Io Failing
+    if i >= len best.tape
+        pure best
+    else
+        do
+            next <- nearer best i best.tape[i] try
+            lowered next (i + 1) try
+
+# `best` with the choice at `i` made smaller by `step`, or made 0 if it is
+# less: where that fails, again by twice the step; where not, by half of it,
+# until that is 0. So a step that was too small grows, and where every larger
+# choice than a failing one fails too, this finds the smallest that does, in
+# a few tries for each of its binary digits.
+partial fn nearer best i step try -> r : best~Failing, i~Nat, step~Nat, try~(Array Nat -> Io Outcome), r~Io Failing
+    let now = replayed best.tape i
+    if i >= len best.tape or now == 0 or step == 0
+        pure best
+    else
+        do
+            r <- try (array.set best.tape i (less now step))
+            match r
+                Failed tape shown -> nearer (Failing tape shown) i (step * 2) try
+                _                 -> nearer best i (step / 2) try
