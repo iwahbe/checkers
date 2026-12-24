@@ -136,7 +136,15 @@ impl Elab {
             .iter()
             .filter_map(|(k, c)| default_of.get(c.key.as_str()).map(|j| (*k, *j)))
             .collect();
-        let plan = super::order::plan(m, &dicts, &classes, &after);
+        // Each instance's members, with its dictionary.
+        let dict_of: HashMap<usize, usize> = self.decl_origin.iter().enumerate().filter_map(|(k, o)| if let super::classes::Origin::InstDict(ix) = o { Some((*ix, k)) } else { None }).collect();
+        let members: Vec<(usize, usize)> = self
+            .decl_origin
+            .iter()
+            .enumerate()
+            .filter_map(|(k, o)| if let super::classes::Origin::InstMember(ix) = o { dict_of.get(ix).map(|d| (k, *d)) } else { None })
+            .collect();
+        let plan = super::order::plan(m, &dicts, &classes, &after, &members);
         for chain in &plan.cycles {
             let name = |k: usize| {
                 let plain = decl_name(&m.decls[k]).map(|n| n.name.clone()).unwrap_or_default();
@@ -195,9 +203,20 @@ impl Elab {
                         self.settle_type_fn(d);
                     }
                 }
+                super::order::Node::Types(k) => {
+                    if let (Some(Sym::Def(d)), Some(sig)) = (ids[k], sigs.get(&k)) {
+                        self.phase_instance_types(&m.decls[k], d, sig);
+                    }
+                }
                 super::order::Node::Dicts(_) | super::order::Node::TypeDicts(_) => unreachable!("a plan's groups don't hold the dictionaries' node"),
             }
             self.declaring = None;
+        }
+        // Each dictionary has its body.
+        for (k, _) in &dicts {
+            if let Some(Sym::Def(d)) = ids[*k] {
+                self.g.inst_types.remove(&d);
+            }
         }
         self.elab_class_type_preds();
         self.phase_positivity(m, &ids);
@@ -3942,6 +3961,40 @@ impl Elab {
         self.instance_sig = None;
         self.inst_fn_sig = false;
         sigs
+    }
+
+    /// The types an instance gives for its class's types, known before its
+    /// dictionary (`did`, declared by `d`) has a body: what reads one from it
+    /// (`Seq.Elem Bits`, in a signature) computes it (`Globals::inst_types`).
+    /// Elaborated as a trial, since the dictionary's body, which holds them,
+    /// reports what is wrong with them; where something is, they aren't known.
+    fn phase_instance_types(&mut self, d: &ast::Decl, did: DefId, sig: &Sig) {
+        let given = super::order::types_given(d);
+        if given.is_empty() {
+            return;
+        }
+        self.g.fuel.set(DEFAULT_FUEL);
+        let saved_givens = std::mem::take(&mut self.givens);
+        let saved_fn = self.cur_fn.replace(did);
+        let types = self.trial(|e| {
+            let errors = e.diags.len();
+            let mut cx = sig.cx.clone();
+            let mut env = cx.env.to_vec();
+            env.push(Val::var(cx.lvl()));
+            e.assume_sig_teqs(sig, &crate::core::Env::from(env));
+            let types: Vec<Tm> = given.iter().map(|t| e.check(&mut cx, t, &Val::Univ(0), false)).collect();
+            e.solve_deferred();
+            let types: Vec<Tm> = types.into_iter().map(|t| crate::core::zonk_metas(&e.g, 0, &Self::lam_of(&sig.binders, t))).collect();
+            let mut unknown = HashSet::new();
+            types.iter().for_each(|t| crate::core::metas_in(t, &mut unknown));
+            let good = !e.diags[errors..].iter().any(|(_, d)| d.is_error()) && unknown.is_empty();
+            good.then_some(types)
+        });
+        self.cur_fn = saved_fn;
+        self.givens = saved_givens;
+        if let Some(types) = types {
+            self.g.inst_types.insert(did, types);
+        }
     }
 
     /// Declaration `id` of this module, by qualified name, as unknowns

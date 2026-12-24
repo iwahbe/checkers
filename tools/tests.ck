@@ -345,8 +345,13 @@ partial fn outcome label name path exe out written key kept kept_file report o c
                 if o.verbose then show_output output c.term else pure ()
                 pure True
     else
+        # A failure whose shrinking the timeout ended: the last case found
+        # to fail.
+        let failing = if out.code == 124 then last_failing written b"" else b""
         let ended = if out.code == 1
             "failed"
+        else if len failing > 0
+            "failed (its timeout ended shrinking)"
         else if out.code == 124
             "ran past its timeout"
         else
@@ -354,12 +359,12 @@ partial fn outcome label name path exe out written key kept kept_file report o c
         # A run that ended while it made a case's inputs has none to show:
         # its last line says which case, by its size, and its choices if
         # they were known.
-        let making = field last b"making "
+        let making = if len failing > 0 then b"" else field last b"making "
         let why = if len making > 0 then ended ++ " while making an input of size " ++ as_string (size_of making) else ended
         let (choices, input) = if len making > 0
             (if making[len making - 1] == ':' then b"" else making, b"")
         else
-            split_tab (field last (if out.code == 1 then b"fail " else b"case "))
+            split_tab (if len failing > 0 then failing else field last (if out.code == 1 then b"fail " else b"case "))
         do
             _ <- files.write kept_file (b"fail\n" ++ choices ++ b"\n" ++ seed ++ b"\n" ++ key ++ b"\n") c.fs
             terminal.print_line ("FAIL  " ++ label ++ ": " ++ why) c.term
@@ -371,7 +376,7 @@ partial fn outcome label name path exe out written key kept kept_file report o c
             # A failure's output is the failing case's alone: it runs once
             # more, by itself. A case that ran past its timeout or stopped
             # the process doesn't run again; the process's output is shown.
-            alone <- if out.code == 1 and len choices > 0
+            alone <- if (out.code == 1 or len failing > 0) and len choices > 0
                 proc.run exe [name, seed, b"0", string.bytes (debug o.timeout), report, choices] b"" c.proc
             else
                 pure (Ok out)
@@ -394,6 +399,14 @@ partial fn last_line ls -> r : ls~List Bytes, r~Bytes
         []        -> b""
         [l]       -> l
         _ :: rest -> last_line rest
+
+# The last case a report says failed, or `found`.
+partial fn last_failing ls found -> r : ls~List Bytes, found~Bytes, r~Bytes
+    match ls
+        []        -> found
+        l :: rest ->
+            let case = field l b"failing "
+            last_failing rest (if len case > 0 then case else found)
 
 # What follows `prefix` in `l`, if `l` starts with it.
 fn field l prefix -> r : l~Bytes, prefix~Bytes, r~Bytes
