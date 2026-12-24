@@ -1266,6 +1266,12 @@ impl Elab {
                 let mut sub_pats: Vec<(usize, Pattern)> = match (args, &p.kind) {
                     (Some(args), _) => {
                         if args.len() != explicit.len() {
+                            // Two fields of one name (E0350): how many it
+                            // was to have isn't known.
+                            if self.takes_twice.contains(&Sym::Con(c)) {
+                                self.pm.bad = true;
+                                continue;
+                            }
                             let cname = self.named_con(c);
                             self.pat_err(Diagnostic::error(
                                 "E0242",
