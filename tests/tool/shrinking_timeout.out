@@ -1,0 +1,9 @@
+$ checkers test --seed 1 --timeout 10s tests/tool/shrinking_timeout.ck
+-- stdout
+FAIL  tests/tool/shrinking_timeout.ck: ends_nowhere: failed (its timeout ended shrinking)
+      input: x = 3187578035
+      seed:  1
+      again: checkers test --seed 1 --run '^ends_nowhere$' tests/tool/shrinking_timeout.ck
+0 passed, 1 failed
+-- stderr
+-- exit 1
