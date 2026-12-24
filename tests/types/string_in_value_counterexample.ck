@@ -1,8 +1,8 @@
 # A counterexample's strings are as long as the facts in scope say, wherever
-# a string is and wherever its length is: in a list, a record or a tuple,
-# with the length only in the definition of a recursive function, or in a
-# size. Two strings the facts say differ are shown different, and every string
-# is one a program can build: UTF-8.
+# a string is and wherever its length is: in a list, a record, a tuple or a
+# view, with the length only in the definition of a recursive function, or
+# in a size. Two strings the facts say differ are shown different, and every
+# string is one a program can build: UTF-8.
 module string_in_value_counterexample
 
 record Named
@@ -24,6 +24,11 @@ fn paired xs -> r : xs~List (a, String), r~Nat
         []             -> 0
         (_, x) :: rest -> len x + paired rest
 
+fn viewed xs -> r : xs~List (View String), r~Nat
+    match xs
+        []        -> 0
+        x :: rest -> 1 + len x + viewed rest
+
 lemma in_list xs : xs~List String, len xs == 1, total xs > 3
     ensures False
 
@@ -31,6 +36,9 @@ lemma in_record xs : xs~List Named, len xs == 1, named xs == 5
     ensures False
 
 lemma in_tuple xs : xs~List (Int, String), len xs == 1, paired xs == 4
+    ensures False
+
+lemma in_view xs : xs~List (View String), len xs == 1, viewed xs == 4
     ensures False
 
 lemma in_size xs ys : xs~List String, ys~List String, size xs < size ys, len xs == 2, len ys == 1
