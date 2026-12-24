@@ -2845,8 +2845,7 @@ impl Elab {
     /// (§8.9): in `t` (under `depth` binders of its own), what computing it
     /// waits for (a `match`'s scrutinee, a primitive's or a function's
     /// argument) that is a local of `cx` holding a value (not a type, nor a
-    /// clause's dictionary), or
-    /// a field read from one: that subject, over
+    /// clause's dictionary), or a field read from one: that subject, over
     /// `cx`, and the local's level.
     pub(crate) fn type_on_variable(&self, cx: &Cx, t: &Tm, depth: usize) -> Option<(Tm, usize)> {
         // What computing `t` waits for: a `match`'s scrutinee, a
