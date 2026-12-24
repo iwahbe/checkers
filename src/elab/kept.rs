@@ -30,10 +30,6 @@ impl Persist for Elab {
             diags,
             declaring,
             with_errors,
-            errors,
-            inst_types,
-            default_types,
-            wrong_inst_types,
             error_free,
             decl_spans,
             seen,
@@ -226,6 +222,10 @@ impl Persist for Elab {
             inst_member_of,
             instances,
             inst_reqs,
+            errors,
+            inst_types,
+            default_types,
+            wrong_inst_types,
             type_dict_reqs,
             forall_ok,
             cur_hyps,
@@ -253,10 +253,6 @@ impl Persist for Elab {
         diags.put(w);
         declaring.put(w);
         with_errors.put(w);
-        errors.put(w);
-        inst_types.put(w);
-        default_types.put(w);
-        wrong_inst_types.put(w);
         error_free.put(w);
         decl_spans.put(w);
         seen.put(w);
@@ -452,6 +448,10 @@ impl Persist for Elab {
         inst_member_of.put(w);
         instances.put(w);
         inst_reqs.put(w);
+        errors.put(w);
+        inst_types.put(w);
+        default_types.put(w);
+        wrong_inst_types.put(w);
         type_dict_reqs.put(w);
         forall_ok.put(w);
         cur_hyps.put(w);
@@ -482,10 +482,6 @@ impl Persist for Elab {
         e.diags = Persist::get(r)?;
         e.declaring = Persist::get(r)?;
         e.with_errors = Persist::get(r)?;
-        e.errors = Persist::get(r)?;
-        e.inst_types = Persist::get(r)?;
-        e.default_types = Persist::get(r)?;
-        e.wrong_inst_types = Persist::get(r)?;
         e.error_free = Persist::get(r)?;
         e.decl_spans = Persist::get(r)?;
         e.seen = Persist::get(r)?;
@@ -673,6 +669,10 @@ impl Persist for Elab {
         e.inst_member_of = Persist::get(r)?;
         e.instances = Persist::get(r)?;
         e.inst_reqs = Persist::get(r)?;
+        e.errors = Persist::get(r)?;
+        e.inst_types = Persist::get(r)?;
+        e.default_types = Persist::get(r)?;
+        e.wrong_inst_types = Persist::get(r)?;
         e.type_dict_reqs = Persist::get(r)?;
         e.forall_ok = Persist::get(r)?;
         e.cur_hyps = Persist::get(r)?;

@@ -1463,17 +1463,6 @@ pub struct Elab {
     /// The declarations elaborated with an error, one for each error
     /// (`note_error`).
     pub(super) with_errors: Vec<Sym>,
-    /// How many errors were met, reported or not.
-    pub(super) errors: usize,
-    /// How many types the module's instances give their classes' types: the
-    /// next `ExprKind::InstType`'s number.
-    pub(super) inst_types: u32,
-    /// The number of each class's type's default, by the class and the type,
-    /// where every instance taking it takes the same type.
-    pub(super) default_types: HashMap<String, u32>,
-    /// Those with an error that is reported, each with how many diagnostics
-    /// there were once it was.
-    pub(super) wrong_inst_types: Vec<(u32, usize)>,
     /// Definitions and types that hold no code with a type error, nor
     /// reach any (`reaches_errors`).
     pub(super) error_free: std::cell::RefCell<HashSet<Sym>>,
@@ -2016,6 +2005,17 @@ pub struct Elab {
     pub instances: HashMap<(TyId, classes::HeadKey), Vec<classes::InstInfo>>,
     /// Dictionaries to find once types are known.
     pub inst_reqs: Vec<classes::InstReq>,
+    /// How many errors were met, reported or not.
+    pub(super) errors: usize,
+    /// How many types the module's instances give their classes' types: the
+    /// next `ExprKind::InstType`'s number.
+    pub(super) inst_types: u32,
+    /// The number of each class's type's default, by the class and the type,
+    /// where every instance taking it takes the same type.
+    pub(super) default_types: HashMap<String, u32>,
+    /// Those with an error that is reported, each with how many diagnostics
+    /// there were once it was.
+    pub(super) wrong_inst_types: Vec<(u32, usize)>,
     /// While a signature's implied clauses are looked for (#385): each
     /// dictionary a type's header asks for where the type is written.
     pub type_dict_reqs: Option<Vec<classes::InstReq>>,
@@ -2073,10 +2073,6 @@ impl Elab {
             diags: Vec::new(),
             declaring: None,
             with_errors: Vec::new(),
-            errors: 0,
-            inst_types: 0,
-            default_types: HashMap::new(),
-            wrong_inst_types: Vec::new(),
             error_free: std::cell::RefCell::new(HashSet::new()),
             decl_spans: HashMap::new(),
             seen: HashSet::new(),
@@ -2278,6 +2274,10 @@ impl Elab {
             inst_member_of: HashMap::new(),
             instances: HashMap::new(),
             inst_reqs: Vec::new(),
+            errors: 0,
+            inst_types: 0,
+            default_types: HashMap::new(),
+            wrong_inst_types: Vec::new(),
             type_dict_reqs: None,
             forall_ok: 0,
             cur_hyps: Vec::new(),
