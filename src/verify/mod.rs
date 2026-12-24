@@ -1112,7 +1112,7 @@ fn verify(e: &Elab, user: &str) -> Verified {
                 // them, and one without every array's elements refined may
                 // hold elements no program can build (#692): shown only once
                 // checked against them.
-                let (shown, broken) = if q.foralls || q.elements { check_model(e, user, o, q, weak[k], &defs, &model) } else { (Some(model.clone()), None) };
+                let (shown, broken) = checked_model(e, user, o, q, weak[k], &defs, model);
                 let shown = shown.map(|m| render_model(e, &m, &ShownVars { query: &q.text.get(), shown: &q.shown, strings: &q.string_vars, arrays: &q.array_vars, cons: &q.con_sorts }, &private_cons(e, user)));
                 let any = shown.is_some();
                 let mut d = failed(e, o, shown);
@@ -2739,17 +2739,18 @@ fn returned(o: &Obligation) -> Option<(String, crate::source::Span)> {
 /// A model of the query without the quantified axioms (`weak`, Z3 having
 /// given up on the full one, §7.2) is checked in that query: with the
 /// axioms, Z3 would give up again. Any other in the full query for a model
-/// (`Query::without_lemmas`), whose answers are the full query's.
-fn check_model(e: &Elab, user: &str, o: &Obligation, asked: &smt::Query, weak: bool, defs: &smt::Defs, model: &str) -> (Option<String>, Option<Text>) {
+/// (`Query::without_lemmas`), whose answers are the full query's. With a
+/// counterexample, the query it is a model of.
+fn check_model(e: &Elab, user: &str, o: &Obligation, asked: &smt::Query, weak: bool, defs: &smt::Defs, model: &str) -> Result<(String, String), Text> {
     let why = |broken: bool| {
-        Some(if asked.foralls {
+        if asked.foralls {
             text!(
                 "no counterexample: the one Z3 found {} a `forall` in scope, which the prover uses only by name, with `have`",
                 if broken { text!("breaks") } else { text!("could not be checked against") }
             )
         } else {
             text!("no counterexample: the one Z3 found holds array elements that are not values of their type, and it found none that are")
-        })
+        }
     };
     let builder = || {
         let b = smt::Builder::new(e, user).sharing(defs).with_body_posts();
@@ -2759,23 +2760,18 @@ fn check_model(e: &Elab, user: &str, o: &Obligation, asked: &smt::Query, weak: b
             b
         }
     };
-    // The text Z3 is asked: the full query's (without its lemmas, which a
-    // model of the definitions satisfies, and which Z3 can't check one
-    // against), or the one without the quantified axioms that gave a
-    // `weak` model.
-    let asked_text = |q: &smt::Query| {
-        if weak {
-            q.without_axioms.as_ref().unwrap_or(&q.text).get().into_owned()
-        } else {
-            let t = q.text.get();
-            q.without_lemmas(&t).unwrap_or_else(|| t.into_owned())
-        }
+    // A `weak` model is of the text without the quantified axioms, and
+    // without the definitions they are lemmas of: those with the facts here
+    // are too much for Z3 at once, and `realized` checks them.
+    let asked_text = |q: &smt::Query| match (&q.without_axioms, weak) {
+        (Some(t), true) => t.get().into_owned(),
+        _ => model_text(q, false),
     };
     let b = if asked.elements { builder().with_elements() } else { builder() };
-    let Ok(q) = b.query(o) else { return (None, why(false)) };
+    let Ok(q) = b.query(o) else { return Err(why(false)) };
     let text = with_limit(&asked_text(&q), QUICK_RLIMIT);
     let broken = match ask(&pinned(&text, model)) {
-        Answer::Sat(m) => return (Some(m), None),
+        Answer::Sat(m) => return Ok((m, text)),
         // Broken by a `forall`, unless its elements could be what broke.
         Answer::Unsat => !asked.elements,
         Answer::Unknown(_) => false,
@@ -2788,22 +2784,336 @@ fn check_model(e: &Elab, user: &str, o: &Obligation, asked: &smt::Query, weak: b
             let lean = shaped.without_bodies.as_ref().filter(|_| !weak).map(|t| t.get()).map(|t| with_limit(&shaped.without_lemmas(&t).unwrap_or_else(|| t.into_owned()), QUICK_RLIMIT));
             if let Answer::Sat(m) = ask(lean.as_deref().unwrap_or(&full)) {
                 if lean.is_none() {
-                    return (Some(m), None);
+                    return Ok((m, full));
                 }
                 // As where Z3 gives up on the full query (§7.2): shown
                 // unless it breaks those postconditions.
                 match ask(&pinned(&full, &m)) {
-                    Answer::Sat(m) => return (Some(m), None),
-                    Answer::Unknown(_) => return (Some(m), None),
+                    Answer::Sat(m) => return Ok((m, full)),
+                    Answer::Unknown(_) => return Ok((m, full)),
                     Answer::Unsat => {}
                 }
             }
         }
     }
     match ask(&text) {
-        Answer::Sat(m) => (Some(m), None),
-        _ => (None, why(broken)),
+        Answer::Sat(m) => Ok((m, text)),
+        _ => Err(why(broken)),
     }
+}
+
+/// The text of `q` whose models are counterexamples: the full query's
+/// (without its lemmas, which a model of the definitions satisfies, and
+/// which Z3 can't check one against), or, where that gave none, the one
+/// without the quantified axioms (`weak`), with those definitions too.
+fn model_text(q: &smt::Query, weak: bool) -> String {
+    let t = if weak { q.without_axioms.as_ref().unwrap_or(&q.text).get() } else { q.text.get() };
+    q.without_lemmas(&t).unwrap_or_else(|| t.into_owned())
+}
+
+/// The counterexample `model` gives, a model of `q` or, if `weak`, of `q`
+/// without the quantified axioms; or none, with why, where it is known. It
+/// is made to agree with the definitions a `weak` one lacks (`realized`),
+/// checked against the facts `q` left out (`check_model`), and its strings
+/// made UTF-8, which Z3 isn't told a string is: only what a program can
+/// build is shown.
+fn checked_model(e: &Elab, user: &str, o: &Obligation, q: &smt::Query, weak: bool, defs: &smt::Defs, mut model: String) -> (Option<String>, Option<Text>) {
+    let built = |m: &str| shape_of(q, m, true).0.iter().all(Stood::is_built);
+    let realize = |m: &str| {
+        // The query again, with its texts, which an answered one let go of.
+        let q = smt::Builder::new(e, user).sharing(defs).with_body_posts().query(o).ok()?;
+        realized(e, &q, &model_text(&q, weak), m)
+    };
+    let none = |m: &str| {
+        Some(if built(m) {
+            text!("Z3 gave up (unknown)")
+        } else {
+            text!("no counterexample: the one Z3 found holds a string that is not UTF-8, and it found none whose strings are")
+        })
+    };
+    if weak {
+        match realize(&model) {
+            Some(m) => model = m,
+            None => return (None, none(&model)),
+        }
+    }
+    let mut asked = None;
+    if q.foralls || q.elements {
+        match check_model(e, user, o, q, weak, defs, &model) {
+            Ok((m, text)) => {
+                // Another than the one checked, against those definitions.
+                asked = Some((text, weak && !same_values(&m, &model)));
+                model = m;
+            }
+            Err(why) => return (None, Some(why)),
+        }
+    }
+    if asked.as_ref().is_some_and(|a| a.1) || !built(&model) {
+        let Some(m) = realize(&model) else { return (None, none(&model)) };
+        // Each part of what it must satisfy, asked with its values fixed.
+        if asked.is_some_and(|(text, _)| !same_values(&m, &model) && !matches!(ask(&pinned(&text, &m)), Answer::Sat(_))) {
+            return (None, none(&model));
+        }
+        model = m;
+    }
+    (Some(model), None)
+}
+
+/// Whether two models give the variables they show the same values.
+fn same_values(a: &str, b: &str) -> bool {
+    let values = |m: &str| model_values(m).map(|(k, v)| (k, unlet(&v, &[]))).collect::<Vec<_>>();
+    values(a) == values(b)
+}
+
+/// A model of `text`, a text of `q` with every definition (`model_text`),
+/// from `model`, which may be one of less: without the quantified axioms, a
+/// string's length and what an array's elements hold are functions Z3 knows
+/// nothing of, so the model gives each value one of its own, not the one it
+/// has. Each string in it is UTF-8. `None` where Z3 finds no such model.
+///
+/// The model's values are kept where they agree with the definitions. Else
+/// Z3 is asked again for a model of the same shape: first how long each
+/// string is, where a string is as many bytes as characters or, failing that,
+/// at most four for each; then, with the definitions, for its bytes, which
+/// are letters or, failing that, any UTF-8. Given how long each string and
+/// array is, Z3 unfolds the definitions only so far. The other values are the
+/// model's or, failing that, any: a number may be a length the model made up.
+fn realized(e: &Elab, q: &smt::Query, text: &str, model: &str) -> Option<String> {
+    let text = with_limit(text, QUICK_RLIMIT);
+    if shape_of(q, model, true).0.iter().all(Stood::is_built) {
+        if let Answer::Sat(m) = ask(&pinned(&text, model)) {
+            return Some(m);
+        }
+    }
+    let weak = with_limit(&q.without_axioms.as_ref().unwrap_or(&q.text).get(), QUICK_RLIMIT);
+    for values in [true, false] {
+        let (consts, pins) = shape_of(q, model, values);
+        let given = format!("{}{pins}", declared(e, &consts));
+        let strings: Vec<&str> = consts.iter().filter(|c| c.sort == Sort::Str).map(|c| c.name.as_str()).collect();
+        for letters in [true, false] {
+            let Some(lengths) = string_lengths(&weak, &given, &strings, letters) else { continue };
+            let bytes: String = strings.iter().zip(lengths).map(|(s, n)| string_of(s, n, letters)).collect();
+            if let Answer::Sat(m) = ask(&with_facts(&text, &format!("{given}{bytes}"))) {
+                return Some(m);
+            }
+            if strings.is_empty() {
+                break;
+            }
+        }
+    }
+    None
+}
+
+/// The shape of `model`'s values (`Shape`), each shown variable's said to
+/// be its: the constants in it, and those facts.
+fn shape_of(q: &smt::Query, model: &str, values: bool) -> (Vec<Stood>, String) {
+    let mut s = Shape { cons: &q.con_sorts, values, consts: Vec::new() };
+    let mut pins = String::new();
+    for (k, v) in model_values(model) {
+        let Some((_, _, sort)) = q.shown.iter().find(|(n, _, _)| *n == k) else { continue };
+        if let Some(v) = s.of(&unlet(&v, &[]), sort) {
+            pins += &format!("(assert (= {k} {}))\n", print_sx(&v));
+        }
+    }
+    (s.consts, pins)
+}
+
+/// A value of a model a constant stands for in its shape (`Shape`).
+struct Stood {
+    name: String,
+    sort: Sort,
+    value: Sx,
+}
+
+impl Stood {
+    /// Whether it is a value a program can build, a string UTF-8.
+    fn is_built(&self) -> bool {
+        self.sort != Sort::Str || seq_bytes(&self.value).is_some_and(|b| std::str::from_utf8(&b).is_ok())
+    }
+}
+
+/// The shape of a model's values: each value with a constant for each
+/// string in it, for each value of a sort without values to write (a type
+/// variable's), and, unless `values`, for each number. Equal strings are
+/// one constant, and so are equal values of one such sort.
+struct Shape<'a> {
+    cons: &'a smt::ConSorts,
+    values: bool,
+    consts: Vec<Stood>,
+}
+
+impl Shape<'_> {
+    /// The shape of `x`, of sort `s`; `None` for a value not understood.
+    fn of(&mut self, x: &Sx, s: &Sort) -> Option<Sx> {
+        let atom = |a: &str| Sx::Atom(a.to_string());
+        match s {
+            Sort::Str => Some(self.stood(x, s)),
+            Sort::Int if !self.values => Some(self.stood(x, s)),
+            Sort::Int | Sort::Bool | Sort::Size => Some(x.clone()),
+            Sort::Unin(..) => Some(self.stood(x, s)),
+            Sort::Seq(el) => {
+                let items = seq_items(x)?;
+                let mut units = items.iter().map(|i| Some(Sx::List(vec![atom("seq.unit"), self.of(i, el)?]))).collect::<Option<Vec<_>>>()?;
+                Some(match units.len() {
+                    0 => x.clone(),
+                    1 => units.pop()?,
+                    _ => Sx::List(std::iter::once(atom("seq.++")).chain(units).collect()),
+                })
+            }
+            Sort::Bag(k) => self.table(x, k, &Sort::Int),
+            Sort::Fun(p, r) => self.table(x, p, r),
+            Sort::Data(_, sargs) => {
+                let (head, args) = match x {
+                    Sx::List(l) if !matches!(l.first(), Some(Sx::Atom(a)) if a == "as") => (l.first()?, &l[1..]),
+                    _ => (x, &[][..]),
+                };
+                let con = match head {
+                    Sx::Atom(c) => c,
+                    Sx::List(l) => match l.get(1)? {
+                        Sx::Atom(c) => c,
+                        _ => return None,
+                    },
+                };
+                if args.is_empty() {
+                    return (!con.contains("!val!")).then(|| x.clone());
+                }
+                let (_, fields) = self.cons.get(con.trim_matches('|'))?;
+                if fields.len() != args.len() {
+                    return None;
+                }
+                let args = fields.iter().zip(args).map(|((_, f), a)| self.of(a, &subst(f, sargs))).collect::<Option<Vec<_>>>()?;
+                Some(Sx::List(std::iter::once(head.clone()).chain(args).collect()))
+            }
+        }
+    }
+
+    /// The shape of an array Z3 gives as a table (`array_table`), from
+    /// sort `k` to sort `v`.
+    fn table(&mut self, x: &Sx, k: &Sort, v: &Sort) -> Option<Sx> {
+        match x {
+            Sx::List(l) if l.len() == 4 && matches!(&l[0], Sx::Atom(a) if a == "store") => {
+                Some(Sx::List(vec![l[0].clone(), self.table(&l[1], k, v)?, self.of(&l[2], k)?, self.of(&l[3], v)?]))
+            }
+            Sx::List(l) if l.len() == 2 && is_const(&l[0]) => Some(Sx::List(vec![l[0].clone(), self.of(&l[1], v)?])),
+            _ => None,
+        }
+    }
+
+    /// The constant that stands for `x`, of sort `s`: a number's is its own,
+    /// as two equal numbers may be so by chance.
+    fn stood(&mut self, x: &Sx, s: &Sort) -> Sx {
+        let known = self.consts.iter().find(|c| *s != Sort::Int && c.sort == *s && c.value == *x);
+        let name = known.map(|c| c.name.clone()).unwrap_or_else(|| {
+            let name = format!("|stood!{}|", self.consts.len());
+            self.consts.push(Stood { name: name.clone(), sort: s.clone(), value: x.clone() });
+            name
+        });
+        Sx::Atom(name)
+    }
+}
+
+/// The declarations of `consts`: those of one sort differ, but for numbers.
+fn declared(e: &Elab, consts: &[Stood]) -> String {
+    let mut out: String = consts.iter().map(|c| format!("(declare-const {} {})\n", c.name, c.sort.render(e))).collect();
+    for (k, c) in consts.iter().enumerate().filter(|(_, c)| c.sort != Sort::Int) {
+        if consts[..k].iter().any(|d| d.sort == c.sort) {
+            continue;
+        }
+        let same: Vec<&str> = consts[k..].iter().filter(|d| d.sort == c.sort).map(|d| d.name.as_str()).collect();
+        if same.len() > 1 {
+            out += &format!("(assert (distinct {}))\n", same.join(" "));
+        }
+    }
+    out
+}
+
+/// Query `text` with `facts` too.
+fn with_facts(text: &str, facts: &str) -> String {
+    let Some(at) = text.rfind("(check-sat)") else { return text.to_string() };
+    format!("{}{facts}{}", &text[..at], &text[at..])
+}
+
+/// How many bytes each of `strings` has in a model of `text`, a query
+/// without the quantified axioms, with `given`: as many as its characters
+/// (`ascii`), or one to four for each.
+fn string_lengths(text: &str, given: &str, strings: &[&str], ascii: bool) -> Option<Vec<usize>> {
+    let chars = smt::CHARS;
+    if strings.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut facts = given.to_string();
+    if text.contains(&format!("(declare-fun {chars} ")) {
+        for s in strings {
+            facts += &if ascii {
+                format!("(assert (= ({chars} {s}) (seq.len {s})))\n")
+            } else {
+                format!("(assert (and (<= ({chars} {s}) (seq.len {s})) (<= (seq.len {s}) (* 4 ({chars} {s})))))\n")
+            };
+        }
+    }
+    let text = with_facts(text, &facts);
+    let at = text.rfind("(check-sat)")?;
+    let lengths: String = strings.iter().map(|s| format!(" (seq.len {s})")).collect();
+    let Answer::Sat(m) = ask(&format!("{}(check-sat)\n(get-value ({}))\n", &text[..at], lengths.trim_start())) else { return None };
+    let Some(Sx::List(pairs)) = parse_sx(&m).into_iter().next() else { return None };
+    pairs
+        .iter()
+        .map(|p| match p {
+            Sx::List(kv) => match kv.get(1)? {
+                Sx::Atom(n) => n.parse().ok(),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// That string `s` is `n` bytes, each a constant of its own: `letters`, or
+/// together UTF-8 (RFC 3629).
+fn string_of(s: &str, n: usize, letters: bool) -> String {
+    let b = |i: usize| format!("|{}.{i}|", s.trim_matches('|'));
+    let mut out: String = (0..n).map(|i| format!("(declare-const {} Int)\n", b(i))).collect();
+    let units: Vec<String> = (0..n).map(|i| format!("(seq.unit {})", b(i))).collect();
+    out += &match &units[..] {
+        [] => format!("(assert (= {s} (as seq.empty (Seq Int))))\n"),
+        [u] => format!("(assert (= {s} {u}))\n"),
+        _ => format!("(assert (= {s} (seq.++ {})))\n", units.join(" ")),
+    };
+    let within = |i: usize, lo: u8, hi: u8| format!("(<= {lo} {} {hi})", b(i));
+    for i in 0..n {
+        if letters {
+            out += &format!("(assert {})\n", within(i, b'a', b'z'));
+            continue;
+        }
+        // The character that starts here: its first byte, what its second
+        // may be, and how many bytes it has.
+        const STARTS: [(u8, u8, u8, u8, usize); 9] = [
+            (0x00, 0x7F, 0, 0, 1),
+            (0xC2, 0xDF, 0x80, 0xBF, 2),
+            (0xE0, 0xE0, 0xA0, 0xBF, 3),
+            (0xE1, 0xEC, 0x80, 0xBF, 3),
+            (0xED, 0xED, 0x80, 0x9F, 3),
+            (0xEE, 0xEF, 0x80, 0xBF, 3),
+            (0xF0, 0xF0, 0x90, 0xBF, 4),
+            (0xF1, 0xF3, 0x80, 0xBF, 4),
+            (0xF4, 0xF4, 0x80, 0x8F, 4),
+        ];
+        let mut cases: Vec<String> = STARTS
+            .iter()
+            .filter(|c| i + c.4 <= n)
+            .map(|&(lo, hi, lo2, hi2, len)| {
+                let rest = (1..len).map(|k| if k == 1 { within(i + 1, lo2, hi2) } else { within(i + k, 0x80, 0xBF) });
+                format!("(and true {} {})", within(i, lo, hi), rest.collect::<Vec<_>>().join(" "))
+            })
+            .collect();
+        // Or it continues one: the byte `k` before starts one longer.
+        cases.extend((1..4).filter(|k| *k <= i).map(|k| {
+            let between = (1..k).map(|j| within(i - j, 0x80, 0xBF)).collect::<Vec<_>>().join(" ");
+            format!("(and true {} (<= {} {}) {between})", within(i, 0x80, 0xBF), [0xC2, 0xE0, 0xF0][k - 1], b(i - k))
+        }));
+        out += &format!("(assert (or {}))\n", cases.join(" "));
+    }
+    out
 }
 
 /// The (name, value) pairs of a model.
@@ -3614,6 +3924,25 @@ mod tests {
             let (e, _) = e.unwrap();
             assert_eq!(super::render_model(&e, model, &vars, &hide).plain(), "xs = …, ys = …");
         })
+    }
+
+    /// The bytes a counterexample's string may have (`string_of`) are
+    /// exactly those that are UTF-8.
+    #[test]
+    fn a_strings_bytes_are_utf8() {
+        let texts: [&[u8]; 24] = [
+            b"", b"a", b"\x7F", b"\x80", b"\xC2\x80", b"\xC1\x80", b"\xC2", b"\xC2\xC2", b"a\xDF\xBFb", b"\xDF\xBF\x80", b"\xE0\xA0\x80",
+            b"\xE0\x9F\xBF", b"\xED\x9F\xBF", b"\xED\xA0\x80", b"\xEF\xBF\xBF", b"\xE1\x80", b"\xE1\x80\x80\x80", b"\xF0\x90\x80\x80", b"\xF0\x8F\x80\x80",
+            b"\xF4\x8F\xBF\xBF", b"\xF4\x90\x80\x80", b"\xF5\x80\x80\x80", b"\xF1\x80\x80\x80\x80", b"\xF1\x80\x80a",
+        ];
+        for t in texts {
+            let mut q = format!("(declare-const |s| (Seq Int))\n{}", super::string_of("|s|", t.len(), false));
+            for (i, b) in t.iter().enumerate() {
+                q += &format!("(assert (= (seq.nth |s| {i}) {b}))\n");
+            }
+            let found = matches!(super::answer(super::run_z3(&(q + "(check-sat)\n"))), super::Answer::Sat(_));
+            assert_eq!(found, std::str::from_utf8(t).is_ok(), "{t:x?}");
+        }
     }
 
     /// A module verified before (#628) is proved for the compile-time gate

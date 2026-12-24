@@ -253,6 +253,9 @@ const SIZE_SEL: [&str; 2] = ["size.parts", "size.numbers"];
 /// begin (declared after the others, which their definitions may use), and
 /// how those definitions do.
 const SIZE_FNS: [&str; 2] = ["parts<", "numbers<"];
+/// The function giving how many characters a string's bytes are
+/// (`Builder::chars_fun`).
+pub const CHARS: &str = "|#chars|";
 const SUM: &str = "sum.";
 const SUM_BODY: &str = " (ite (= (seq.len s) 0) 0 ";
 /// `<` and `<=` of sizes, over their parts and numbers: what a query is
@@ -7666,7 +7669,7 @@ impl<'a> Builder<'a> {
     /// string. With the facts, Z3 would check a candidate model against
     /// them byte by byte, never done.
     fn chars_fun(&mut self) -> String {
-        let f = sym("chars");
+        let f = CHARS.to_string();
         if !self.funs.contains_key(&f) {
             self.funs.insert(f.clone(), format!("(declare-fun {f} ((Seq Int)) Int)"));
             let cont = "(and (<= 128 (seq.nth s 0)) (< (seq.nth s 0) 192))";
