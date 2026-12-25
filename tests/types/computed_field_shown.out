@@ -35,7 +35,7 @@ error[E0450]: cannot prove lemma `record_field`
    |
 78 |     ensures r.x > r.n
    |             ^^^^^^^^^ `r.x > r.n`
-   = note: counterexample: r = Tagged 0 7719
+   = note: counterexample: r = Tagged 0 0
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `text`
@@ -66,7 +66,7 @@ error[E0450]: cannot prove lemma `function`
    = note: `match t …` in full:
                match t
                Of f -> f 1 == 0
-   = note: counterexample: t = Of (\x -> 3)
+   = note: counterexample: t = Of (\x -> 2)
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `numbers`
@@ -77,7 +77,7 @@ error[E0450]: cannot prove lemma `numbers`
    = note: `match t …` in full:
                match t
                Of xs -> len xs < 2
-   = note: counterexample: t = Of [0, 6]
+   = note: counterexample: t = Of [0, 5]
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `refined`

@@ -11,7 +11,7 @@ error[E0450]: cannot prove lemma `unknown`
    |
 36 |     ensures call b t > 0
    |             ^^^^^^^^^^^^ `call b t > 0`
-   = note: counterexample: b = False, t = Full …
+   = note: counterexample: b = False, t = Full 1
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `quantified`
@@ -19,7 +19,7 @@ error[E0450]: cannot prove lemma `quantified`
    |
 40 |     ensures forall t : t~Box b, call b t > 0
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `forall t : t~Box b, call b t > 0`
-   = note: counterexample: b = False, t = Full …
+   = note: counterexample: b = False, t = Full 1
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 axiom_computed_field.ck: 3 errors, 0 warnings
