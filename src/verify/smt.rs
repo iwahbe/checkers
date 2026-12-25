@@ -486,6 +486,18 @@ struct Typed {
     ty: Val,
 }
 
+/// A type's membership predicate (`Builder::dom_pred`).
+#[derive(Clone)]
+struct Member {
+    /// Its declaration.
+    decl: String,
+    /// What it says of its values, as facts Z3 uses at the terms it has.
+    axioms: Vec<String>,
+    /// What it is of a value, `|dom.x|`, where that is all it says: given as
+    /// a definition where the type isn't recursive (`defined_doms`).
+    is: Option<String>,
+}
+
 /// Which type of its sort a type parameter is (`Ent::Ty`), for what is
 /// said of its values.
 #[derive(Clone)]
@@ -1702,7 +1714,7 @@ struct Delta {
     /// written (see `query`).
     inst_sorts: Vec<Sort>,
     /// Membership predicates' definitions (`dom_pred`).
-    doms: Vec<(String, (String, Vec<String>))>,
+    doms: Vec<(String, Member)>,
     dom_guards: Vec<String>,
     lam_sorts: Vec<(String, String)>,
     /// What it refers to grown (`Builder::grown`).
@@ -2101,7 +2113,7 @@ pub struct Builder<'a> {
     /// The types found to say something.
     dom_said: HashSet<String>,
     /// The membership predicates' definitions, by name, defined together.
-    doms: BTreeMap<String, (String, Vec<String>)>,
+    doms: BTreeMap<String, Member>,
     /// The membership predicates used as guards: only these, and those
     /// their definitions use, are kept in the query. Of a value, the fact
     /// that it is a member is of use only to meet a guard, and Z3 unfolds
@@ -5621,14 +5633,16 @@ impl<'a> Builder<'a> {
         self.grown.doms.remove(name);
         self.dom_way.push((Rc::new(node), xs.clone()));
         let gap = std::mem::replace(&mut self.gap, false);
-        let axioms = match of {
+        let (axioms, is) = match of {
             DomOf::Data(id, sargs) => self.dom_axioms(sk, id, sargs, xs, name),
-            DomOf::Array(es) => self.array_dom_axioms(sk, es, xs, name),
-            DomOf::Bag(es) => self.bag_dom_axioms(sk, es, xs, name),
+            DomOf::Array(es) => (self.array_dom_axioms(sk, es, xs, name), None),
+            DomOf::Bag(es) => (self.bag_dom_axioms(sk, es, xs, name), None),
         };
         self.gap = gap;
         self.dom_way.pop();
-        self.doms.insert(name.to_string(), (format!("(declare-fun {name} ({}{}) Bool)", xs.render(self.e), sk.sorts(self.e)), axioms));
+        let decl = format!("(declare-fun {name} ({}{}) Bool)", xs.render(self.e), sk.sorts(self.e));
+        let is = is.map(|is| format!("(define-fun {name} ((|dom.x| {}){}) Bool {is})", xs.render(self.e), sk.binds(self.e)));
+        self.doms.insert(name.to_string(), Member { decl, axioms, is });
     }
 
     /// The membership predicate `p` of `ty` (sort `xs`), as facts Z3 uses
@@ -5637,7 +5651,7 @@ impl<'a> Builder<'a> {
     /// where its predicate is (a member of a field's datatype, where that
     /// field is read); and a value it builds of members, meeting its
     /// invariants, is a member.
-    fn dom_axioms(&mut self, sk: &Skeleton, id: TyId, sargs: &[Sort], xs: &Sort, p: &str) -> Vec<String> {
+    fn dom_axioms(&mut self, sk: &Skeleton, id: TyId, sargs: &[Sort], xs: &Sort, p: &str) -> (Vec<String>, Option<String>) {
         let env = &sk.env[..];
         let (vs, binds) = (sk.tail(), sk.binds(self.e));
         let (h, mut args) = sk.ty.spine_cloned();
@@ -5648,7 +5662,7 @@ impl<'a> Builder<'a> {
         }
         // Not a type of its declaration's parameters: known only by name.
         if args.len() != self.e.g.tys[id.0 as usize].params.len() {
-            return Vec::new();
+            return (Vec::new(), None);
         }
         let saved = std::mem::replace(&mut self.in_def, true);
         let saved_body = std::mem::replace(&mut self.in_dom_body, true);
@@ -5662,15 +5676,30 @@ impl<'a> Builder<'a> {
             _ => format!("(and {})", xs.join(" ")),
         };
         let mut out = Vec::new();
+        // What it is of `x`, one part for each constructor, while all it says
+        // is stated.
+        let mut is = Some(Vec::new());
         for &c in &ctors {
-            let Ok(fs) = self.con_fields(c, &senv) else { continue };
+            let Ok(fs) = self.con_fields(c, &senv) else {
+                is = None;
+                continue;
+            };
             let guard = if ctors.len() == 1 {
                 format!("({p} {x}{vs})")
             } else {
                 self.inst_sorts.insert(Sort::Data(id, sargs.to_vec()));
                 format!("(and ({p} {x}{vs}) ({} {x}))", self.tester_at(c, sargs))
             };
-            let Some(facts) = self.apart(|b| b.con_terms(env, &args, x, None, id, sargs, c, None)) else { continue };
+            self.gap = false;
+            let Some(facts) = self.apart(|b| b.con_terms(env, &args, x, None, id, sargs, c, None)) else {
+                is = None;
+                continue;
+            };
+            if self.gap {
+                is = None;
+            } else if let Some(is) = &mut is {
+                is.extend((!facts.is_empty()).then(|| if ctors.len() == 1 { conj(&facts) } else { format!("(=> ({} {x}) {})", self.tester_at(c, sargs), conj(&facts)) }));
+            }
             // A field's own membership where the field is read: stated at
             // the predicate's term, it would make another, without end.
             let (inner, flat): (Vec<String>, Vec<String>) = facts.into_iter().partition(|t| Self::doms_named(t).is_some());
@@ -5690,9 +5719,13 @@ impl<'a> Builder<'a> {
             };
             let names: Vec<String> = fields.iter().map(|v| v.0.clone()).collect();
             self.gap = false;
-            let Some(facts) = self.apart(|b| b.con_terms(env, &args, &con, Some(names), id, sargs, c, None)) else { continue };
+            let Some(facts) = self.apart(|b| b.con_terms(env, &args, &con, Some(names), id, sargs, c, None)) else {
+                is = None;
+                continue;
+            };
             // Something its fields must satisfy is left out.
             if self.gap {
+                is = None;
                 continue;
             }
             let up = if facts.is_empty() { format!("({p} {con}{vs})") } else { format!("(=> {} ({p} {con}{vs}))", conj(&facts)) };
@@ -5707,7 +5740,7 @@ impl<'a> Builder<'a> {
         }
         self.in_def = saved;
         self.in_dom_body = saved_body;
-        out
+        (out, is.map(|is| conj(&is)))
     }
 
     /// The argument of `t` where `t` applies a membership predicate of a
@@ -8984,7 +9017,7 @@ impl<'a> Builder<'a> {
         // What is left grown is declared: a function Z3 knows nothing of.
         for (name, g) in std::mem::take(&mut self.grown.doms) {
             let decl = format!("(declare-fun {name} ({}{}) Bool)", g.sort.render(self.e), g.ty.sorts(self.e));
-            self.doms.entry(name).or_insert((decl, Vec::new()));
+            self.doms.entry(name).or_insert(Member { decl, axioms: Vec::new(), is: None });
         }
         for s in std::mem::take(&mut self.grown.sizes).into_keys() {
             if !self.size_defs.contains_key(&self.size_name(0, &s)) {
@@ -10417,10 +10450,10 @@ impl<'a> Builder<'a> {
             if !needed.insert(p.clone()) {
                 continue;
             }
-            if let Some((_, axioms)) = self.doms.get(&p) {
-                todo.extend(self.doms.keys().filter(|q| axioms.iter().any(|a| a.contains(q.as_str()))).cloned());
+            if let Some(m) = self.doms.get(&p) {
+                todo.extend(self.doms.keys().filter(|q| m.axioms.iter().any(|a| a.contains(q.as_str()))).cloned());
             }
-            todo.extend(self.doms.iter().filter(|(_, (_, axioms))| axioms.iter().any(|a| a.contains(p.as_str()))).map(|(q, _)| q.clone()));
+            todo.extend(self.doms.iter().filter(|(_, m)| m.axioms.iter().any(|a| a.contains(p.as_str()))).map(|(q, _)| q.clone()));
         }
         let unneeded: HashSet<String> = self.doms.keys().filter(|p| !needed.contains(*p)).cloned().collect();
         if !unneeded.is_empty() {
@@ -10459,8 +10492,8 @@ impl<'a> Builder<'a> {
                 text += "\n";
             }
         }
-        for (decl, _) in self.doms.values() {
-            text += decl;
+        for m in self.doms.values() {
+            text += &m.decl;
             text += "\n";
         }
         for f in self.funs.values() {
@@ -10480,8 +10513,8 @@ impl<'a> Builder<'a> {
         // functions whether Z3 sees their bodies or not.
         text += &self.reached_text();
         let mut axioms = String::new();
-        for (_, ds) in self.doms.values() {
-            for a in ds {
+        for m in self.doms.values() {
+            for a in &m.axioms {
                 axioms += &format!("(assert {a})\n");
             }
         }
@@ -10593,9 +10626,21 @@ impl<'a> Builder<'a> {
         // A string's is `valid_utf8`.
         let members = self.funs.iter().filter(|(p, d)| (p.starts_with("|in-#") || *p == UTF8) && d.starts_with("(declare-fun")).map(|(p, _)| p);
         let doms: Vec<&str> = self.doms.keys().chain(members).map(String::as_str).collect();
+        // The functions that have a definition: `(define-fun-rec f ((`, or
+        // `(f ((` among the heads of `define-funs-rec`.
+        let bodies: Vec<&str> = text.lines().filter(|l| l.starts_with("(define-fun")).collect();
+        let computed: HashSet<&str> = self
+            .doms
+            .values()
+            .filter_map(|m| m.is.as_deref())
+            .flat_map(|is| is.split('|').skip(1).step_by(2))
+            .filter(|f| bodies.iter().any(|b| b.contains(&format!("|{f}| (("))))
+            .collect();
+        let computed: HashSet<String> = computed.into_iter().map(str::to_string).collect();
         let lone = |t: String| {
             let t = unasked_doms(&t, &self.doms).unwrap_or(t);
-            unguarded_doms(&t, &doms).unwrap_or(t)
+            let t = unguarded_doms(&t, &doms).unwrap_or(t);
+            defined_doms(&t, &self.doms, &computed).unwrap_or(t)
         };
         let (text, no_tables, lean, without_axioms, without_bodies) = (lone(text), no_tables.map(lone), lean.map(lone), without_axioms.map(lone), without_bodies.map(lone));
         let (facts_only, facts_lean, focused, premised) = (facts_only.map(lone), facts_lean.map(lone), focused.map(lone), premised.map(lone));
@@ -10756,11 +10801,11 @@ fn with_inst_sorts(t: &str, sorts_end: usize, inst: &[(usize, String, Vec<String
 /// definition this variant doesn't have was the one to ask. What is left out
 /// is that values are members, so it says less. A bag's stays: a value it
 /// counts has its type's facts only by it.
-fn unasked_doms(t: &str, doms: &BTreeMap<String, (String, Vec<String>)>) -> Option<String> {
+fn unasked_doms(t: &str, doms: &BTreeMap<String, Member>) -> Option<String> {
     if doms.is_empty() {
         return None;
     }
-    let axioms: HashSet<String> = doms.values().flat_map(|(_, ds)| ds).map(|a| format!("(assert {a})\n")).collect();
+    let axioms: HashSet<String> = doms.values().flat_map(|m| &m.axioms).map(|a| format!("(assert {a})\n")).collect();
     let rest: String = t.split_inclusive('\n').filter(|l| !axioms.contains(*l)).collect();
     let names: Vec<&str> = doms.keys().map(String::as_str).collect();
     let free = undecided(&rest, &names).0;
@@ -10768,17 +10813,75 @@ fn unasked_doms(t: &str, doms: &BTreeMap<String, (String, Vec<String>)>) -> Opti
     let mut asked: HashSet<&str> = HashSet::new();
     while let Some(p) = todo.pop() {
         if asked.insert(p) {
-            let its = &doms[p].1;
-            todo.extend(doms.iter().filter(|(q, (_, ds))| its.iter().any(|a| a.contains(q.as_str())) || ds.iter().any(|a| a.contains(p))).map(|(q, _)| q.as_str()));
+            let its = &doms[p].axioms;
+            todo.extend(doms.iter().filter(|(q, m)| its.iter().any(|a| a.contains(q.as_str())) || m.axioms.iter().any(|a| a.contains(p))).map(|(q, _)| q.as_str()));
         }
     }
     let unasked: HashSet<String> = names.iter().filter(|p| !asked.contains(*p)).map(|p| p.to_string()).collect();
     if unasked.is_empty() {
         return None;
     }
-    let out: HashSet<String> = unasked.iter().flat_map(|p| &doms[p].1).map(|a| format!("(assert {a})\n")).collect();
+    let out: HashSet<String> = unasked.iter().flat_map(|p| &doms[p].axioms).map(|a| format!("(assert {a})\n")).collect();
     let kept: String = t.split_inclusive('\n').filter(|l| !out.contains(*l) && !unasked.iter().any(|d| l.starts_with(&format!("(declare-fun {d} ")))).collect();
     Some(strip_apps(&kept, &unasked))
+}
+
+/// `t`, a variant of a query, with each membership predicate that is all it
+/// says of a value (`Member::is`) defined as that, in place of its
+/// declaration and axioms: Z3 then has no quantified facts to use, and a
+/// model it gives is one of the values the types have. Not one of a
+/// recursive type, whose definition would use itself; nor one that mentions
+/// a function among `computed`, whose definition comes later; nor one Z3
+/// finds a fact to use by (in a pattern, which can't have a defined one).
+fn defined_doms(t: &str, doms: &BTreeMap<String, Member>, computed: &HashSet<String>) -> Option<String> {
+    let mut own: HashSet<String> = HashSet::new();
+    let mut open: BTreeMap<&str, &str> = BTreeMap::new();
+    for (p, m) in doms {
+        let Some(is) = &m.is else { continue };
+        let mut names = is.split('|').skip(1).step_by(2);
+        // One it mentions that this variant leaves out can't be called true:
+        // a guard would then say less.
+        if t.contains(&m.decl) && !names.any(|f| computed.contains(f) || ((f.starts_with("in-#") || UTF8 == format!("|{f}|")) && !t.contains(&format!("(declare-fun |{f}| ")))) {
+            open.insert(p, is);
+        }
+    }
+    // Those a pattern has, of a fact that isn't their own.
+    let axiom_of: HashMap<String, &str> = open.keys().flat_map(|p| doms[*p].axioms.iter().map(move |a| (format!("(assert {a})\n"), *p))).collect();
+    for l in t.split_inclusive('\n') {
+        let mut rest = l;
+        while let Some(k) = rest.find(":pattern (") {
+            rest = &rest[k + 9..];
+            let pattern = first_term(rest);
+            open.retain(|p, _| axiom_of.get(l) == Some(p) || !pattern.contains(p));
+        }
+    }
+    // Each after those it mentions.
+    let mut defs = String::new();
+    while let Some(p) = open.iter().find(|(_, is)| {
+        let body = is.split_once(") Bool ").map_or(**is, |b| b.1);
+        !open.keys().any(|q| body.contains(q))
+    }).map(|(p, _)| *p) {
+        defs += open.remove(p)?;
+        defs += "\n";
+        own.insert(p.to_string());
+    }
+    if own.is_empty() {
+        return None;
+    }
+    let out: HashSet<String> = own.iter().flat_map(|p| doms[p].axioms.iter().map(|a| format!("(assert {a})\n")).chain([format!("{}\n", doms[p].decl)])).collect();
+    let mut kept = String::with_capacity(t.len() + defs.len());
+    // After the last declaration of a function before the first definition.
+    let lines: Vec<&str> = t.split_inclusive('\n').collect();
+    let end = lines.iter().position(|l| l.starts_with("(define-fun") || l.starts_with("(assert") || l.starts_with("(declare-const")).unwrap_or(lines.len());
+    for (k, l) in lines.iter().enumerate() {
+        if k == end {
+            kept += &defs;
+        }
+        if !out.contains(*l) {
+            kept += l;
+        }
+    }
+    Some(kept)
 }
 
 /// `t` without the membership predicates among `doms` that decide nothing in

@@ -28,3 +28,15 @@ fn total xs -> r : xs~List Pos, r~Int, r >= len xs
 # Not at `n = 0`.
 lemma in_list n : n~Int
     ensures (if n > 0 then total [n] else 1) >= 1 and n > 0
+
+fn first n xs -> r : n~Int, xs~List (x~Nat, x < n), r~Int, r > 3
+    match xs
+        x :: _ -> if x >= 0 and n <= 0 then -1 else 4
+        []     -> 4
+
+fn of_first n xs -> r : n~Int, xs~List (x~Nat, x < n), r~Int
+    first n xs
+
+# Not at `n = 0`.
+lemma of_elements n x : n~Int, x~Int
+    ensures if x >= 0 and x < n then of_first n [x] != -7 else n > 0

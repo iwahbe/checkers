@@ -25,4 +25,19 @@ error[E0450]: cannot prove lemma `in_list`
    = note: counterexample: n = 0
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
-axiom_nested.ck: 2 errors, 1 warning
+warning[W022]: this condition is always false
+  --> axiom_nested.ck:34:22
+   |
+34 |         x :: _ -> if x >= 0 and n <= 0 then -1 else 4
+   |                      ^^^^^^^^^^^^^^^^^ `x >= 0 and n <= 0` can't be true here
+   = help: remove the `if`, keeping its `else` branch
+
+error[E0450]: cannot prove lemma `of_elements`
+  --> axiom_nested.ck:42:13
+   |
+42 |     ensures if x >= 0 and x < n then of_first n [x] != -7 else n > 0
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `if x >= 0 and x < n then of_first n [x] != -7 else n > 0`
+   = note: counterexample: n = 0, x = -1
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+axiom_nested.ck: 3 errors, 2 warnings
