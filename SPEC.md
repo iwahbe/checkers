@@ -1471,9 +1471,9 @@ export class Seq s
             _ :: rest -> 1 + Seq.len rest
     # `len` counts what `uncons` takes off.
     lemma len_uncons xs : xs~s
-        ensures Seq.len xs == match uncons xs
-            None           -> 0
-            Some (_, rest) -> 1 + Seq.len rest
+        ensures Seq.len xs == match xs
+            []        -> 0
+            _ :: rest -> 1 + Seq.len rest
     fn at_least n xs -> r : n~Nat, xs~s, r~Bool, r == (Seq.len xs >= n)
         have len_uncons xs
         if n == 0
@@ -1500,18 +1500,18 @@ export class Seq s
             []        -> False
             y :: rest -> y == x or contains rest x
     lemma contains_uncons xs x : Eq Elem, xs~s, x~Elem
-        ensures contains xs x == match uncons xs
-            None           -> False
-            Some (y, rest) -> y == x or contains rest x
+        ensures contains xs x == match xs
+            []        -> False
+            y :: rest -> y == x or contains rest x
     transparent fn count xs x -> n : Eq Elem, xs~s, x~Elem, n~Nat, n <= Seq.len xs
         have len_uncons xs
         match xs
             []        -> 0
             y :: rest -> (if y == x then 1 else 0) + count rest x
     lemma count_uncons xs x : Eq Elem, xs~s, x~Elem
-        ensures count xs x == match uncons xs
-            None           -> 0
-            Some (y, rest) -> (if y == x then 1 else 0) + count rest x
+        ensures count xs x == match xs
+            []        -> 0
+            y :: rest -> (if y == x then 1 else 0) + count rest x
 
 fn tally xs -> n : Seq s, xs~s, n~Nat
     match xs
@@ -1528,7 +1528,7 @@ fn tally xs -> n : Seq s, xs~s, n~Nat
 - **Mixing** these patterns with the type's own constructors in one `match` (`String b` and `[]` on a string) is E0248. A type with no instance and no clause is E0241, as before.
 - **With literals.** A type with literals (`String`, `Bytes`) may be matched with these patterns and literals (`"abc"`, `b"ab"`) in one `match`, in any order. The arms are tried in order, as always: a literal matches where the value equals it, a sequence pattern as above. `uncons` is called where an arm with a sequence pattern is tried, at most once on any path. A pattern of another type (a tuple, `()`) is a type error at it.
 - **Exhaustiveness** is that of a `match` on `Option`: `[]` and `_ :: _` cover everything. A missing case is shown as a pattern of the sequence (`[]`, `_ :: []`).
-- **Written as patterns (W011, #269).** A `match` on `Seq.uncons e` (however `uncons` is named) whose every arm is `None`, `Some (p, q)`, `Some _`, `_`, or `|` of these, is a warning: it is the `match e` with `[]`, `p :: q` and `_ :: _` in their places, and the `help:` gives those arms. Not warned: an arm that binds the `Option` or the pair (`r`, `Some pair`), a `let`'s or a lambda's pattern, a `match` whose sequence's type isn't known yet (there `[]` and `::` would be a list's), and the standard library and dependencies.
+- **Written as patterns (W011, #269).** A `match` on `Seq.uncons e` (however `uncons` is named) whose every arm is `None`, `Some (p, q)`, `Some _`, `_`, or `|` of these, is a warning: it is the `match e` with `[]`, `p :: q` and `_ :: _` in their places, and the `help:` gives those arms. Not warned: an arm that binds the `Option` or the pair (`r`, `Some pair`), a `let`'s or a lambda's pattern, a `match` whose sequence's type isn't known yet (there `[]` and `::` would be a list's), and the standard library and dependencies, where a program loads them (a standard-library file checked by itself is warned about as any other).
 - **Termination (§5.3).** `uncons`'s postcondition is a fact after each of its calls, as for any call (#538), so in a `::` arm `size rest < size xs` is known; guessed measures try the `size` of each parameter. Each instance proves the postcondition in its `uncons`.
 - **In the prover (§7.3)** the patterns are the `match` on `uncons`'s result they stand for.
 - **At run time** `uncons` on an array takes constant time: the rest is a slice sharing the array's storage (§14). On a string it is written in Checkers from two builtins on a non-empty string, `string_first` (the first character, decoded) and `string_rest` (the rest of the bytes, a slice sharing them): `if len s.bytes == 0 then None else Some (string_first s, string_rest s)`.
