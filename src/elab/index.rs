@@ -72,8 +72,9 @@ impl Elab {
     }
 
     fn index_name(&mut self, span: Span, t: Target) {
-        // Code shown from another module (#615) isn't in this file.
-        if self.indexing() && span.start < super::SYNTHETIC {
+        // Code shown from another module (#615) isn't in this file, and a
+        // name of no length isn't written: the compiler added it.
+        if self.indexing() && span.start < super::SYNTHETIC && span.start < span.end {
             self.index.push(NameUse { module: self.cur.clone(), span, what: Use::Global(t) });
         }
     }
@@ -97,7 +98,8 @@ impl Elab {
 
     /// The local at level `l` used (or bound) at `span`.
     pub fn index_local(&mut self, cx: &Cx, l: usize, span: Span) {
-        if !self.indexing() {
+        // As in `index_name`: a name of no length isn't written.
+        if !self.indexing() || span.start == span.end {
             return;
         }
         let local = &cx.locals[l];
