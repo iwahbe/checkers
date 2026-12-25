@@ -7998,7 +7998,9 @@ impl<'a> Builder<'a> {
     /// The number of characters in a string's bytes: those that don't
     /// continue a character (`0x80`–`0xBF`). Z3 is given what it is for no
     /// bytes, for one, and for bytes after bytes, which is enough for
-    /// literals and `++`, and doesn't unfold down a sequence. Those facts
+    /// literals and `++`, and doesn't unfold down a sequence; and its
+    /// bounds: no more than the bytes, and in UTF-8, whose characters take
+    /// up to four bytes, no fewer than a quarter of them. Those facts
     /// are lemmas (`lemmas`): the query for a model defines it by
     /// recursion on the bytes instead, which Z3 evaluates on a model's
     /// string. With the facts, Z3 would check a candidate model against
@@ -8013,11 +8015,19 @@ impl<'a> Builder<'a> {
                 format!("(define-fun-rec {f} ((s (Seq Int))) Int (ite (= (seq.len s) 0) 0 (+ (ite {cont} 0 1) ({f} (seq.extract s 1 (- (seq.len s) 1))))))"),
             );
             self.nat_axiom(&f, &["(Seq Int)".to_string()], true);
-            let facts = [
+            let mut facts = vec![
                 ("empty", format!("(= ({f} (as seq.empty (Seq Int))) 0)")),
                 ("unit", format!("(forall ((b Int)) (! (= ({f} (seq.unit b)) (ite (and (<= 128 b) (< b 192)) 0 1)) :pattern (({f} (seq.unit b)))))")),
                 ("concat", format!("(forall ((x (Seq Int)) (y (Seq Int))) (! (= ({f} (seq.++ x y)) (+ ({f} x) ({f} y))) :pattern (({f} (seq.++ x y)))))")),
+                ("most", format!("(forall ((a0 (Seq Int))) (! (<= ({f} a0) (seq.len a0)) :pattern (({f} a0))))")),
             ];
+            // `a0` is the axiom's own: nothing is asserted of it on the way.
+            let saved = std::mem::replace(&mut self.in_def, true);
+            let utf8 = self.valid_utf8("a0");
+            self.in_def = saved;
+            if let Some(utf8) = utf8 {
+                facts.push(("least", format!("(forall ((a0 (Seq Int))) (! (=> {utf8} (<= (seq.len a0) (* 4 ({f} a0)))) :pattern (({f} a0))))")));
+            }
             for (k, a) in facts {
                 let key = format!("{f}.{k}");
                 self.axioms.insert(key.clone(), a);
