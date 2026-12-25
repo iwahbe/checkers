@@ -4447,10 +4447,11 @@ impl Elab {
         self.root.as_deref() == Some(self.cur.as_str()) || !self.stdlib_mode && self.package_of(&self.cur) == "."
     }
 
-    /// Whether branches here are asked about (#633 d): the program's own
-    /// code, outside specifications, written by its author.
-    pub fn probing(&self, span: Span) -> bool {
-        self.in_spec == 0 && !self.loaded_std() && self.completing.is_none() && span.start < SYNTHETIC && span.end > span.start
+    /// Whether a branch here is asked about (#633 d): the program's own
+    /// code, written by its author; in a specification a `match`'s arms, as
+    /// in a body, but not an `if`'s branches.
+    fn probing(&self, span: Span, kind: ProbeKind) -> bool {
+        (self.in_spec == 0 || matches!(kind, ProbeKind::Arm | ProbeKind::Types)) && !self.loaded_std() && self.completing.is_none() && span.start < SYNTHETIC && span.end > span.start
     }
 
     /// Ask, in the proofs phase, whether the conditions in `cx`'s facts can
@@ -4473,7 +4474,7 @@ impl Elab {
 
     /// Ask, in the proofs phase, whether the branch entered here can run.
     pub fn probe(&mut self, cx: &Cx, span: Span, kind: ProbeKind, region: Span, before: usize) {
-        if !self.probing(span) || cx.facts.is_empty() || !self.may_contradict(cx, before) {
+        if !self.probing(span, kind) || cx.facts.is_empty() || !self.may_contradict(cx, before) {
             return;
         }
         let f = self.false_val();
@@ -4486,7 +4487,7 @@ impl Elab {
     /// Ask, in the proofs phase, whether the type equations assumed here can
     /// hold (`ProbeKind::Types`, `Body`); if not, `says` is the warning.
     pub fn probe_teqs(&mut self, cx: &Cx, span: Span, kind: ProbeKind, region: Span, before: usize, says: Text) {
-        if !self.probing(span) {
+        if !self.probing(span, kind) {
             return;
         }
         let f = self.false_val();
