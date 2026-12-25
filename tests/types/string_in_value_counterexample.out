@@ -61,13 +61,13 @@ error[E0450]: cannot prove lemma `not_ascii`
    = note: counterexample: xs = ["\0\u{100630}"], s = "\0\u{100630}"
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
-error[E0450]: cannot prove lemma `no_characters`
-  --> string_in_value_counterexample.ck:56:13
+error[E0450]: cannot prove lemma `continues`
+  --> string_in_value_counterexample.ck:57:13
    |
-56 |     ensures False
+57 |     ensures False
    |             ^^^^^ `False`
-   = note: facts in scope: `(len s) == 0`, `s != ""`
-   = note: no counterexample: the one Z3 found holds a string that is not UTF-8, and it found none whose strings are
+   = note: facts in scope: `(len s.bytes) > 0`, `s.bytes[0] == 128`
+   = note: no counterexample found: the only one Z3 gave holds a string that isn't valid UTF-8, so this may be true though Z3 can't prove it
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 string_in_value_counterexample.ck: 8 errors, 0 warnings

@@ -2815,7 +2815,7 @@ fn model_text(q: &smt::Query, weak: bool) -> String {
 /// without the quantified axioms; or none, with why, where it is known. It
 /// is made to agree with the definitions a `weak` one lacks (`realized`),
 /// checked against the facts `q` left out (`check_model`), and its strings
-/// made UTF-8, which Z3 isn't told a string is: only what a program can
+/// made UTF-8, of which Z3 is told little: only what a program can
 /// build is shown.
 fn checked_model(e: &Elab, user: &str, o: &Obligation, q: &smt::Query, weak: bool, defs: &smt::Defs, mut model: String) -> (Option<String>, Option<Text>) {
     let built = |m: &str| shape_of(q, m, true).0.iter().all(Stood::is_built);
@@ -2828,7 +2828,7 @@ fn checked_model(e: &Elab, user: &str, o: &Obligation, q: &smt::Query, weak: boo
         Some(if built(m) {
             text!("Z3 gave up (unknown)")
         } else {
-            text!("no counterexample: the one Z3 found holds a string that is not UTF-8, and it found none whose strings are")
+            text!("no counterexample found: the only one Z3 gave holds a string that isn't valid UTF-8, so this may be true though Z3 can't prove it")
         })
     };
     if weak {
