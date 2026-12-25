@@ -3,7 +3,7 @@ error[E0450]: `auto` cannot prove `debug s == debug (string.bytes s)`
    |
 12 |         auto
    |         ^^^^ the goal here
-   = note: counterexample: s = "\u{4}"
+   = note: counterexample: s = ""
    = help: split into cases with `match`, or add facts with `have`
 
 error[E0450]: cannot prove `r`, the postcondition of `through`
@@ -13,7 +13,7 @@ error[E0450]: cannot prove `r`, the postcondition of `through`
    |                                       ^ promised here
 18 |     shown (Some s) == shown (Some (string.bytes s))
    |     ----------------------------------------------- the value returned
-   = note: counterexample: s = "\u{4}"
+   = note: counterexample: s = ""
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 debug_by_type.ck: 2 errors, 0 warnings
