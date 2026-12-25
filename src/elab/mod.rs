@@ -41,6 +41,7 @@ pub mod testing;
 mod making;
 mod remade;
 mod test_build;
+mod twice;
 pub mod unused;
 
 use crate::core::*;
@@ -1463,6 +1464,14 @@ pub struct Elab {
     /// The declarations elaborated with an error, one for each error
     /// (`note_error`).
     pub(super) with_errors: Vec<Sym>,
+    /// Where the module being elaborated gives a name it gave already, one
+    /// that may be given once (`twice`).
+    pub(super) given_twice: Vec<Span>,
+    /// Definitions with such a name in them.
+    pub(super) twice_in: HashSet<DefId>,
+    /// Declarations with such a name among their parameters or fields: what
+    /// they take isn't known, so a use of one is an error's.
+    pub(super) takes_twice: HashSet<Sym>,
     /// Definitions and types that hold no code with a type error, nor
     /// reach any (`reaches_errors`).
     pub(super) error_free: std::cell::RefCell<HashSet<Sym>>,
@@ -1559,6 +1568,8 @@ pub struct Elab {
     pub transparent: HashSet<DefId>,
     /// Constructor invariants, over the type's parameters then the fields.
     pub con_invs: HashMap<ConId, Vec<Pred>>,
+    /// Where each of a constructor's fields' types is written, in its module.
+    pub field_types_at: HashMap<ConId, Vec<Option<Span>>>,
     /// Constructors' type equations (#209), over the type's parameters then
     /// the fields.
     pub con_teqs: HashMap<ConId, Vec<tyeq::TyEq>>,
@@ -2062,6 +2073,9 @@ impl Elab {
             diags: Vec::new(),
             declaring: None,
             with_errors: Vec::new(),
+            given_twice: Vec::new(),
+            twice_in: HashSet::new(),
+            takes_twice: HashSet::new(),
             error_free: std::cell::RefCell::new(HashSet::new()),
             decl_spans: HashMap::new(),
             seen: HashSet::new(),
@@ -2115,6 +2129,7 @@ impl Elab {
             specs: HashMap::new(),
             transparent: HashSet::new(),
             con_invs: HashMap::new(),
+            field_types_at: HashMap::new(),
             con_teqs: HashMap::new(),
             class_teqs: HashMap::new(),
             inst_type_spans: HashMap::new(),
@@ -4824,8 +4839,7 @@ impl Elab {
 
     /// Whether `d` is the prelude's `size`.
     pub fn is_size_fn(&self, d: DefId) -> bool {
-        let info = &self.g.defs[d.0 as usize];
-        &*info.name == "size" && &*info.module == "std.core"
+        self.g.is_size(d)
     }
 
     /// Whether `t` is a `size`, of anything (§5.3).
@@ -5476,7 +5490,10 @@ pub fn check_module(name_hint: &str, file: &SourceFile, m: &ast::Module, dir: Op
 /// `check_module`; completing at byte `at` (#626), only the body there is
 /// checked, and other modules' signatures.
 pub fn check_module_at(name_hint: &str, file: &SourceFile, m: &ast::Module, dir: Option<&std::path::Path>, at: Option<u32>) -> Elab {
-    let name = m.name.as_ref().map(|q| q.dotted()).unwrap_or_else(|| name_hint.to_string());
+    let name = m.name.as_ref().map(|q| q.dotted()).unwrap_or_else(|| {
+        // A file's name isn't a module's path: `std.x.ck` isn't `std.x`.
+        name_hint.rsplit('.').next().unwrap_or(name_hint).to_string()
+    });
     let base = dir.map(|d| program_root(d, &name));
     // A standard-library file, checked by itself, is the standard library
     // (#629); it may be one of the core modules loaded next, so it is

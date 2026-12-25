@@ -1,0 +1,25 @@
+error[E0450]: cannot prove lemma `by_list`
+  --> axiom_type_parameter.ck:17:13
+   |
+17 |     ensures (if n > 0 then last_positive 1 [n] else n) == n and n > 0
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(if n > 0 then last_positive 1 [n] else n) == n and n > 0`
+   = note: counterexample: n = 0
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `by_size`
+  --> axiom_type_parameter.ck:35:13
+   |
+35 |     ensures (if n > 0 then deep_positive (Node n []) else n) == n and n > 0
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(if n > 0 then deep_positive (Node n []) else n) == n and n > 0`
+   = note: counterexample: n = 0
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `by_equality`
+  --> axiom_type_parameter.ck:45:13
+   |
+45 |     ensures (if n > 0 then either_positive n n else n) == n and n > 0
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(if n > 0 then either_positive n n else n) == n and n > 0`
+   = note: counterexample: n = 0
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+axiom_type_parameter.ck: 3 errors, 0 warnings

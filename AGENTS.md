@@ -64,6 +64,7 @@ src/doc.rs           `ckc doc FILE`: a module's exported declarations and descri
 src/elab/termination.rs  structural recursion over call-graph SCCs (§5.3)
 src/elab/testing.rs  `test` declarations (§17): inputs that can be made (E0378), runnable preconditions (E0379), a postcondition (E0380) a run can check (E0381)
 src/elab/making.rs   how a test's inputs are made (§17.2): a maker for each type an input holds, planned from the declarations; the check (E0378) and `ckc build --tests` follow the same plan
+src/elab/twice.rs    names given twice where each may be given once (§5.1): fields, a header's parameters, members, a pattern's variables; reported before the module is elaborated, as if nothing were known of them
 src/elab/remade.rs   which parameters a type remakes (`Nest a` with a field `Nest (List a)`): its maker takes them when it runs, so makers are finitely many
 src/elab/test_build.rs `ckc build --tests`: a generator for each input type, from its structure, as core terms; each test's inputs, shown, run; its key
 src/elab/settle.rs   a module's own functions proved on demand, so their values are known in it (§8.9); the proofs phase reuses those proofs
@@ -83,6 +84,7 @@ src/native/tailrec.rs recursion made tail recursion before reference counting: `
 src/native/wide.rs   128-bit arithmetic in generated code: multiplication's overflow, Euclidean division from 64-bit divisions (§14)
 src/native/rc.rs     reference counting, Perceus style: dup/drop, borrowing, reuse (#567)
 src/native/codegen.rs first-order code → Cranelift (JIT and object files)
+src/native/called.rs what running closed code reaches: definitions through their bodies, and what the runtime calls (`Debug` instances, functions computing fields' types), by the types the code describes (§12)
 src/native/eval.rs   compile-time evaluation: closed lemmas and staging, one in-memory module per program (#555)
 src/native/mod.rs    `ckc build` (link with libcheckers_rt.a); in memory only for compile-time evaluation (`eval`)
 rt/src/              runtime crate checkers_rt: words and objects, format, I/O, lock-free scheduler (#563), entry

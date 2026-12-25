@@ -1,0 +1,33 @@
+error[E0450]: cannot prove that the divisor is not zero
+  --> closed_lemma_unproved_debug.ck:14:12
+   |
+14 |         if 1 / x.value == 1 then "one" else "other"
+   |            ^^^^^^^^^^^ `/` and `%` need a non-zero right side
+   = note: counterexample: x = Box 0
+   = help: check the divisor first, e.g. `if d != 0 then n / d else …`
+
+error[E0260]: lemma `shows_int` is false
+  --> closed_lemma_unproved_debug.ck:63:13
+   |
+63 |     ensures debug 1 == ""
+   |             ^^^^^^^^^^^^^ evaluates to `False`
+   = note: left side:  `"1"`
+   = note: right side: `""`
+
+error[E0260]: lemma `shows_field` is false
+  --> closed_lemma_unproved_debug.ck:66:13
+   |
+66 |     ensures shown (Box 1).value == ""
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^ evaluates to `False`
+   = note: left side:  `"1"`
+   = note: right side: `""`
+
+error[E0260]: lemma `compares` is false
+  --> closed_lemma_unproved_debug.ck:69:13
+   |
+69 |     ensures Box 0 == Box 1
+   |             ^^^^^^^^^^^^^^ evaluates to `False`
+   = note: left side:  `Box 0`
+   = note: right side: `Box 1`
+
+closed_lemma_unproved_debug.ck: 4 errors, 0 warnings

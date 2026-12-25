@@ -260,12 +260,12 @@ fn super_shape(c: &Expr, params: &[String]) -> bool {
         args += 1;
         f = g;
     }
-    args > 0 && matches!(f.kind, ExprKind::Con(_) | ExprKind::Field(..))
+    args > 0 && module_name(f)
 }
 
 /// `C Name`: a clause on the class's type `Name` itself.
 fn clause_on(e: &Expr, name: &str) -> bool {
-    matches!(&e.kind, ExprKind::App(f, a) if matches!(f.kind, ExprKind::Con(_)) && matches!(&a.kind, ExprKind::Con(n) if n == name))
+    matches!(&e.kind, ExprKind::App(f, a) if module_name(f) && matches!(&a.kind, ExprKind::Con(n) if n == name))
 }
 
 /// `C t …`: a type constructor applied to arguments.
@@ -276,7 +276,17 @@ fn is_clause_shape(e: &Expr) -> bool {
         f = g;
         n += 1;
     }
-    n > 0 && matches!(f.kind, ExprKind::Con(_))
+    n > 0 && module_name(f)
+}
+
+/// `T`, or `m.T` through a module's qualifier: a type's, a class's or a
+/// constructor's name, by how it is written.
+fn module_name(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Con(_) => true,
+        ExprKind::Field(q, n) => matches!(q.kind, ExprKind::Var(_)) && n.name.starts_with(char::is_uppercase),
+        _ => false,
+    }
 }
 
 /// A class's type's predicates (#176): the name of its value (`u` of
@@ -1593,14 +1603,7 @@ impl Elab {
     /// What `e`, `T` or `m.T`, names where a type is wanted, as
     /// `class_named` names a class.
     pub fn type_named(&self, e: &Expr, cx: Option<&Cx>) -> Option<Sym> {
-        match &e.kind {
-            ExprKind::Con(n) => self.resolve(n, true),
-            ExprKind::Field(q, n) => match &q.kind {
-                ExprKind::Var(q) if cx.is_none_or(|cx| cx.lookup(q).is_none()) => self.resolve_qualified(&self.qualifier(q)?, &n.name, true),
-                _ => None,
-            },
-            _ => None,
-        }
+        if matches!(e.kind, ExprKind::Var(_)) { None } else { self.named(e, cx, true) }
     }
 
     /// Index a use of the class or type `tid` written as `e` (`C` or `m.C`).
@@ -1838,7 +1841,7 @@ impl Elab {
 
     /// Desugar the module's classes and instances (#615). Returns the new
     /// module and where each of its declarations came from.
-    pub fn desugar_classes(&mut self, m: &ast::Module) -> (ast::Module, Vec<Origin>) {
+    pub fn desugar_classes(&mut self, m: ast::Module) -> (ast::Module, Vec<Origin>) {
         // What another module's instances left is about its declarations.
         self.member_heads.clear();
         self.unmentioned.clear();
@@ -1848,7 +1851,8 @@ impl Elab {
         self.default_copies.clear();
         let has = m.decls.iter().any(|d| matches!(d.kind, DeclKind::Class { .. } | DeclKind::Instance { .. }));
         if !has {
-            return (m.clone(), vec![Origin::Written; m.decls.len()]);
+            let origins = vec![Origin::Written; m.decls.len()];
+            return (m, origins);
         }
         let mut decls = Vec::new();
         let mut origins = Vec::new();
@@ -1922,7 +1926,7 @@ impl Elab {
                 }
             }
         }
-        (ast::Module { name: m.name.clone(), imports: m.imports.clone(), decls, templates: m.templates }, origins)
+        (ast::Module { decls, ..m }, origins)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1944,20 +1948,9 @@ impl Elab {
         for p in params {
             clause = app(clause, var(&p.name, sp));
         }
-        // Each parameter once.
-        for (k, p) in params.iter().enumerate() {
-            if let Some(first) = params[..k].iter().find(|q| q.name == p.name) {
-                let class = self.mark_written(&self.cur, &name.name, true, &[]);
-                self.err(
-                    Diagnostic::error("E0350", text!("`{}` is defined twice in class `{class}`", local_named(&p.name)), p.span)
-                        .with_secondary(first.span, text!("first defined here")),
-                );
-            }
-        }
         let mut fields = Vec::new();
         let mut type_fields = Vec::new();
         let mut clause_fields = Vec::new();
-        let mut seen: HashMap<String, Span> = HashMap::new();
         // Its types (#133): in the dictionary, a field of its own; in its
         // functions' and lemmas' signatures, `C.Name a`.
         let tnames = type_names(members);
@@ -2006,16 +1999,6 @@ impl Elab {
         }
         for mem in members {
             let (mname, mspan) = (mem.name(), mem.span());
-            if let Some(&first) = seen.get(&mname.name) {
-                let member = self.mark_written(&self.cur, &mname.name, matches!(mem, ClassMember::Type { .. }), &[]);
-                let class = self.mark_written(&self.cur, &name.name, true, &[]);
-                self.err(
-                    Diagnostic::error("E0350", text!("`{member}` is defined twice in class `{class}`"), mname.span)
-                        .with_secondary(first, text!("first defined here")),
-                );
-                continue;
-            }
-            seen.insert(mname.name.clone(), mname.span);
             // A member left out of the class (its error is reported below)
             // is still declared, as a value with an error's type: its uses
             // follow from that error, and report nothing more.
@@ -2512,7 +2495,7 @@ impl Elab {
                     let ExprKind::App(f, _) = &e.kind else { continue };
                     if !clause_on(e, &t.name) {
                         let shown = match &f.kind {
-                            ExprKind::Con(n) => self.mark_written(&self.cur.clone(), n, true, &[]),
+                            _ if module_name(f) => self.mark_written(&self.cur.clone(), self.src_text(f.span).trim(), true, &[]),
                             _ => crate::core::mark(Marked::Local, "C"),
                         };
                         self.err(
@@ -2526,11 +2509,19 @@ impl Elab {
                     let ty = if self.is_class_clause(e, local) {
                         frw.expr(e, &[])
                     } else {
-                        let ExprKind::Con(n) = &f.kind else { continue };
-                        self.err(
-                            Diagnostic::error("E0280", text!("`{}` is not a class", self.mark_written(&self.cur.clone(), n, true, &[])), f.span)
-                                .with_help(text!("a clause on `{}` names a class declared with `class`", on)),
-                        );
+                        match &f.kind {
+                            ExprKind::Field(x, n) if self.type_named(f, None).is_none() => {
+                                let ExprKind::Var(q) = &x.kind else { continue };
+                                self.unknown_qualified(q, x.span, n, true);
+                            }
+                            _ => {
+                                let shown = self.mark_written(&self.cur.clone(), self.src_text(f.span).trim(), true, &[]);
+                                self.err(
+                                    Diagnostic::error("E0280", text!("`{shown}` is not a class"), f.span)
+                                        .with_help(text!("a clause on `{}` names a class declared with `class`", on)),
+                                );
+                            }
+                        }
                         Expr { kind: ExprKind::Unit, span: e.span }
                     };
                     // Made when generic code asks for it (`() -> D Name`):
@@ -2726,19 +2717,17 @@ impl Elab {
         match &ty.kind {
             ExprKind::Unit => true,
             ExprKind::Tuple(xs) => xs.is_empty(),
-            ExprKind::Con(n) if !self.local_ty_params.contains_key(n) && !self.local_names.contains_key(n) => match self.resolve(n, true) {
-                Some(Sym::Ty(t)) => Some(t) == self.g.well_known.unit,
-                _ => false,
-            },
-            _ => false,
+            ExprKind::Con(n) if self.local_ty_params.contains_key(n) || self.local_names.contains_key(n) => false,
+            _ => matches!(self.type_named(ty, None), Some(Sym::Ty(t)) if Some(t) == self.g.well_known.unit),
         }
     }
 
-    /// A clause of type `n`'s header that mentions one of its parameters
+    /// A clause of the header of the type `h` names that mentions one of its parameters
     /// after the first `given` (§9.8): the clause, shown, that parameter,
     /// and where the clause is written, if in this module.
-    fn open_clause(&self, n: &str, given: usize, local: &HashMap<String, (Vec<String>, Vec<ClassMember>, Span)>) -> Option<(Text, Text, Option<Span>)> {
-        if let Some((params, preds)) = self.local_ty_headers.get(n) {
+    fn open_clause(&self, h: &Expr, given: usize, local: &HashMap<String, (Vec<String>, Vec<ClassMember>, Span)>) -> Option<(Text, Text, Option<Span>)> {
+        let own = if let ExprKind::Con(n) = &h.kind { self.local_ty_headers.get(n) } else { None };
+        if let Some((params, preds)) = own {
             let open = params.get(given..)?;
             for e in preds {
                 let mut f: &Expr = e;
@@ -2756,7 +2745,7 @@ impl Elab {
             }
             return None;
         }
-        let Some(Sym::Ty(t)) = self.resolve(n, true) else { return None };
+        let Some(Sym::Ty(t)) = self.type_named(h, None) else { return None };
         let ti = &self.g.tys[t.0 as usize];
         let explicit = ti.params.len() - ti.dicts;
         if ti.dicts == 0 || given >= explicit {
@@ -2840,7 +2829,8 @@ impl Elab {
         }
         args.reverse();
         let ok = match &h.kind {
-            ExprKind::Con(_) => args.iter().all(|a| matches!(&a.kind, ExprKind::Var(v) if !vars.contains(v) && { vars.push(v.clone()); true })),
+            // `T`, or `m.T` through its module's qualifier.
+            _ if module_name(h) => args.iter().all(|a| matches!(&a.kind, ExprKind::Var(v) if !vars.contains(v) && { vars.push(v.clone()); true })),
             ExprKind::Tuple(xs) if args.is_empty() && matches!(xs.len(), 0 | 2) => xs.iter().all(|a| matches!(&a.kind, ExprKind::Var(v) if !vars.contains(v) && { vars.push(v.clone()); true })),
             _ => false,
         };
@@ -2873,36 +2863,38 @@ impl Elab {
         }
         // This module's names aren't registered yet: its types are in
         // `local_ty_params`, its other names in `local_names`.
-        let alias = |n: &str| match self.local_names.get(n) {
-            Some(is_alias) => *is_alias,
-            None => matches!(self.resolve(n, true), Some(Sym::Def(_))),
-        };
+        let own = if let ExprKind::Con(n) = &h.kind { Some(n) } else { None };
+        let own_ty = own.and_then(|n| self.local_ty_params.get(n)).copied();
+        let own_name = own.and_then(|n| self.local_names.get(n)).copied();
+        let sym = self.type_named(h, None);
         let have = match &h.kind {
-            ExprKind::Con(n) if !self.local_ty_params.contains_key(n) && alias(n) => {
+            ExprKind::Con(_) | ExprKind::Field(..) if own_ty.is_none() && own_name.unwrap_or(matches!(sym, Some(Sym::Def(_)))) => {
                 self.err(
                     Diagnostic::error("E0281", text!("`instance {text}` is for a type alias"), ty.span)
                         .with_help(text!("write the instance for the type the alias stands for: the class at the alias uses it, where its signature shows that the values it gives are of the alias")),
                 );
                 return None;
             }
-            ExprKind::Con(n) => match self.local_ty_params.get(n) {
-                Some(k) => Some(*k),
-                None => match self.resolve(n, true) {
+            ExprKind::Con(_) | ExprKind::Field(..) => match own_ty {
+                Some(k) => Some(k),
+                None => match sym {
                     // Its header's dictionaries (§9.8) aren't written.
                     Some(Sym::Ty(t)) => Some(self.g.tys[t.0 as usize].params.len() - self.g.tys[t.0 as usize].dicts),
                     // An unknown type: nothing of the instance can be checked.
-                    None if !self.local_names.contains_key(n) => {
-                        let mut e = Diagnostic::error("E0204", text!("unknown name `{}`", verbatim(n)), h.span).with_label(text!("not found"));
-                        if let Some(h) = self.listed_help(n) {
-                            e = e.with_help(h);
-                        } else if let Some(m) = self.private_in_imports(n) {
-                            e = self.private_help(e, &self.cur, &m, n);
+                    None if own_name.is_none() => {
+                        match &h.kind {
+                            ExprKind::Con(n) => self.unknown_con(n, h.span),
+                            ExprKind::Field(x, n) => {
+                                if let ExprKind::Var(q) = &x.kind {
+                                    self.unknown_qualified(q, x.span, n, true);
+                                }
+                            }
+                            _ => {}
                         }
-                        self.err(e);
                         return None;
                     }
                     // A class declared here: its kind is checked later.
-                    _ if local.contains_key(n) => None,
+                    _ if own.is_some_and(|n| local.contains_key(n)) => None,
                     // `Type`, a constructor, a value: not a type, so nothing
                     // of the instance can be checked.
                     s => {
@@ -2956,8 +2948,8 @@ impl Elab {
         // A header clause about a parameter the head leaves open (§9.8):
         // the class's functions choose that parameter, so the clause can't
         // be found where the type is applied.
-        if let (ExprKind::Con(n), true) = (&h.kind, want > 0) {
-            if let Some((clause, param, at)) = self.open_clause(n, args.len(), local) {
+        if want > 0 {
+            if let Some((clause, param, at)) = self.open_clause(h, args.len(), local) {
                 let written = self.src_text(head_ty.span);
                 let written = written.trim();
                 let written = written.strip_prefix('(').and_then(|w| w.strip_suffix(')')).unwrap_or(written);
@@ -2984,7 +2976,8 @@ impl Elab {
         let name = match &h.kind {
             ExprKind::Tuple(xs) => format!("tuple{}", xs.len()),
             ExprKind::Con(n) => n.clone(),
-            _ => String::new(),
+            // `m.T` is what it names, as `context_class` names a class.
+            _ => sym.map(Self::sym_name).unwrap_or_default(),
         };
         Some((head_ty, Some(name)))
     }
@@ -3012,24 +3005,9 @@ impl Elab {
     fn not_a_class(&mut self, written: &Expr, class: &Ident) {
         if let ExprKind::Field(x, n) = &written.kind {
             if let ExprKind::Var(q) = &x.kind {
-                match self.qualifier(q) {
-                    None => {
-                        let mut d = Diagnostic::error("E0204", text!("unknown name `{}`", verbatim(q)), x.span).with_label(text!("not found"));
-                        if let Some(h) = self.list_qualifier_help(q, Some(&n.name)).or_else(|| self.std_module_help(q)) {
-                            d = d.with_help(h);
-                        }
-                        self.err(d);
-                        return;
-                    }
-                    Some(m) if self.resolve_qualified(&m, &n.name, true).is_none() => {
-                        let mut d = Diagnostic::error("E0206", text!("module `{}` has no export named `{}`", module_named(&m), verbatim(&n.name)), n.span);
-                        if self.declares_privately(&m, &n.name) {
-                            d = self.private_help(d, &self.cur, &m, &n.name);
-                        }
-                        self.err(d);
-                        return;
-                    }
-                    Some(_) => {}
+                if self.type_named(written, None).is_none() {
+                    self.unknown_qualified(q, x.span, n, true);
+                    return;
                 }
             }
         }
@@ -3086,6 +3064,10 @@ impl Elab {
                 }
             },
         };
+        // One of them given twice (E0350): how many it was to have isn't known.
+        if cparams.iter().enumerate().any(|(k, p)| cparams[..k].contains(p)) {
+            return;
+        }
         // A type for each of the class's parameters (#145).
         if tys.len() != cparams.len() {
             let want = count(cparams.len(), "type");
@@ -4361,14 +4343,7 @@ impl Elab {
             while let ExprKind::App(f, _) = &h.kind {
                 h = f;
             }
-            match &h.kind {
-                ExprKind::Con(n) => ty_vis(self.resolve(n, true)),
-                ExprKind::Field(q, n) => match &q.kind {
-                    ExprKind::Var(q) => ty_vis(self.qualifier(q).and_then(|m| self.resolve_qualified(&m, &n.name, true))),
-                    _ => Vis::Public,
-                },
-                _ => Vis::Public,
-            }
+            ty_vis(self.type_named(h, None))
         });
         tys.fold(class, Vis::min)
     }
@@ -4416,7 +4391,7 @@ impl Elab {
                     pats.push(InstPat::Head(pair, vs));
                     continue;
                 }
-                ExprKind::Con(n) => match self.resolve(n, true) {
+                ExprKind::Con(_) | ExprKind::Field(..) => match self.type_named(h, None) {
                     Some(Sym::Ty(t)) => t,
                     Some(Sym::Def(_)) => {
                         self.err(
@@ -4584,20 +4559,30 @@ impl Elab {
             // A type constructor not applied to its last argument (`List`
             // for `Functor`, M25): `\y -> T … y`.
             Val::Lam(_, _, _, c) => {
-                let y = Val::var(lvl + 1000);
-                match self.force(&apply_closure(&self.g, &c, y)) {
+                // The argument, the next local: `ty` mentions only those
+                // before it, and the shape must too.
+                let is_last = |a: &Val| matches!(a, Val::Neutral(Head::Var(v), sp) if *v == lvl && sp.is_empty());
+                match self.force(&apply_closure(&self.g, &c, Val::var(lvl))) {
                     // The parameter it takes last (§9.8: its header's
                     // dictionaries come right after what their clauses
                     // mention), without the dictionaries.
                     Val::TyCon(t, args)
                         if self.g.ty_order(t).last().is_some_and(|s| {
                             !self.g.is_ty_dict(t, *s)
-                                && args.get(*s).is_some_and(|a| matches!(a, Val::Neutral(Head::Var(v), sp) if *v == lvl + 1000 && sp.is_empty()))
+                                && args.get(*s).is_some_and(is_last)
                         }) =>
                     {
                         let s = *self.g.ty_order(t).last().unwrap();
-                        let kept = args.iter().enumerate().filter(|(k, _)| *k != s && !self.g.is_ty_dict(t, *k)).map(|(_, a)| a.clone()).collect();
-                        Shape::Known(t, kept)
+                        let kept: Vec<Val> = args.iter().enumerate().filter(|(k, _)| *k != s && !self.g.is_ty_dict(t, *k)).map(|(_, a)| a.clone()).collect();
+                        // One that varies with the last (`\y -> T y y`): no
+                        // `T a`. One that may, by what an unknown turns out
+                        // to be (`\y -> T (?m y) y`): not known yet.
+                        let varies = kept.iter().map(|a| depends_on_last(&zonk_metas(&self.g, lvl + 1, &quote(&self.g, lvl + 1, a)), 0)).max();
+                        match varies {
+                            Some(Depends::Yes) => Shape::Other,
+                            Some(Depends::Maybe) => Shape::Unknown,
+                            Some(Depends::No) | None => Shape::Known(t, kept),
+                        }
                     }
                     // `\y -> ?m y`: not known yet (an unknown pruned of a
                     // `match` arm's locals).
@@ -4951,7 +4936,7 @@ impl Elab {
                     vars = xs.iter().filter_map(|x| if let ExprKind::Var(v) = &x.kind { Some(v.clone()) } else { None }).collect();
                     self.g.well_known.pair?
                 }
-                ExprKind::Con(n) => match self.resolve(n, true) {
+                ExprKind::Con(_) | ExprKind::Field(..) => match self.type_named(h, None) {
                     Some(Sym::Ty(t)) => t,
                     _ => return None,
                 },
@@ -6777,6 +6762,37 @@ fn mentions_from(t: &Tm, n: usize) -> bool {
     go(t, 0, n)
 }
 
+/// Whether a term depends on a local.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Depends {
+    No,
+    /// As its unknowns turn out.
+    Maybe,
+    Yes,
+}
+
+/// Whether `t` depends on the last local, which is `Var(i)` in it. Where a
+/// call or a `match` still waits for an unknown, what it mentions may go
+/// once that is known.
+fn depends_on_last(t: &Tm, i: usize) -> Depends {
+    let mut out = if matches!(t, Tm::Var(j) if *j == i) { Depends::Yes } else { Depends::No };
+    t.any_sub(|x, n| {
+        out = out.max(depends_on_last(x, i + n));
+        out == Depends::Yes
+    });
+    let waits = match t.head() {
+        Tm::Meta(_) => true,
+        Tm::Def(_) | Tm::Case(..) | Tm::PrimApp(..) | Tm::Field(..) => has_unknown(t),
+        _ => false,
+    };
+    if waits { out.min(Depends::Maybe) } else { out }
+}
+
+/// Whether `t`, its solved unknowns put in, has any unknown.
+fn has_unknown(t: &Tm) -> bool {
+    matches!(t, Tm::Meta(_)) || t.any_sub(|x, _| has_unknown(x))
+}
+
 /// The first level of the placeholders standing for an instance function's
 /// own binders, which no context binds.
 const PLACEHOLDER: usize = usize::MAX / 4;
@@ -6873,5 +6889,11 @@ impl Elab {
     /// The value `name` names in module `module`: a class's function there.
     pub fn class_fn_sym(&self, module: &str, name: &str) -> Option<Sym> {
         self.modules.get(module)?.values.get(name).copied()
+    }
+
+    /// The function or lemma `name` of the class `c`, if it has one.
+    pub fn class_member(&self, c: &ClassDef, name: &str) -> Option<Sym> {
+        let has = c.members.iter().any(|m| !matches!(m, ClassMember::Type { .. }) && m.name().name == name);
+        self.class_fn_sym(&c.module, name).filter(|s| has && matches!(s, Sym::Def(_)))
     }
 }

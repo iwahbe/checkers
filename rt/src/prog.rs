@@ -97,12 +97,14 @@ pub struct Prog {
     /// Types by number (#170).
     pub tys: Vec<TyInfo>,
     pub invoke: Invoke,
-    /// The hand-written `Debug` instances' functions (#126), set once
-    /// after `install` (`set_debug`); kept for good.
-    pub debug: std::sync::OnceLock<Vec<W>>,
+    /// The hand-written `Debug` instances' functions (#126), in the
+    /// descriptor's order, each set once after `install`: a program's all
+    /// at its start (`set_debug`), the compiler's each when code that may
+    /// call it is about to run (`set_instance`). Kept for good.
+    pub debug: Vec<std::sync::OnceLock<W>>,
     /// The functions computing fields' types from earlier fields (#170),
-    /// set with `debug`.
-    pub field_types: std::sync::OnceLock<Vec<W>>,
+    /// set as `debug`'s are (`set_field_type`).
+    pub field_types: Vec<std::sync::OnceLock<W>>,
 }
 
 impl Prog {
@@ -185,8 +187,8 @@ fn parse(desc: &str, invoke: Invoke) -> Prog {
         system_fields: Vec::new(),
         tys: Vec::new(),
         invoke,
-        debug: std::sync::OnceLock::new(),
-        field_types: std::sync::OnceLock::new(),
+        debug: Vec::new(),
+        field_types: Vec::new(),
     };
     for line in desc.lines() {
         let mut it = line.split(' ');
@@ -201,6 +203,12 @@ fn parse(desc: &str, invoke: Invoke) -> Prog {
                     None | Some("-") => Vec::new(),
                     Some(ts) => ts.split(';').map(crate::desc::Template::parse).collect(),
                 };
+                for t in &templates {
+                    if let crate::desc::Template::Fn(i) = t {
+                        let n = p.field_types.len().max(i + 1);
+                        p.field_types.resize_with(n, Default::default);
+                    }
+                }
                 let counted = it.next().unwrap_or("").bytes().map(|b| b == b'1').collect();
                 p.cons.push(ConInfo { name, arity, np, shown, debug: None, ty, templates, counted });
             }
@@ -231,6 +239,8 @@ fn parse(desc: &str, invoke: Invoke) -> Prog {
                 let std = it.next() == Some("std");
                 let dicts: usize = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
                 let (Some(ty), Some(k)) = (ty, k) else { continue };
+                let len = p.debug.len().max(k + 1);
+                p.debug.resize_with(len, Default::default);
                 p.ty_mut(ty).debug = Some((k, n, dicts));
                 p.ty_mut(ty).std_debug = std;
                 for ci in p.cons.iter_mut().filter(|c| c.ty == Some(ty)) {
@@ -283,18 +293,47 @@ fn parse(desc: &str, invoke: Invoke) -> Prog {
 /// from earlier fields (#170), each a list in the descriptor's order.
 pub fn set_debug(table: W) {
     let (fs, ts) = (slot(table, 0), slot(table, 1));
-    let items: Vec<W> = list_items(fs).into_iter().map(dup).collect();
-    let types: Vec<W> = list_items(ts).into_iter().map(dup).collect();
+    for (k, f) in list_items(fs).into_iter().enumerate() {
+        set_instance(k, dup(f));
+    }
+    for (i, f) in list_items(ts).into_iter().enumerate() {
+        set_field_type(i, dup(f));
+    }
     drop_w(table);
-    let _ = prog().debug.set(items);
-    let _ = prog().field_types.set(types);
+}
+
+/// Hand-written `Debug` instance `k`'s function (owned).
+pub fn set_instance(k: usize, f: W) {
+    let _ = prog().debug[k].set(f);
+}
+
+/// The function computing the `i`th of the types computed from earlier
+/// fields (owned).
+pub fn set_field_type(i: usize, f: W) {
+    let _ = prog().field_types[i].set(f);
+}
+
+/// A function of the program's the runtime calls. The compiler sets those
+/// it finds a run may call (`called::Reach`) before the run: one missing
+/// is a checkers bug, and the run ends rather than show a value otherwise
+/// than its type says.
+fn called(table: &[std::sync::OnceLock<W>], i: usize) -> W {
+    match table.get(i).and_then(|f| f.get()) {
+        Some(f) => *f,
+        None => error(NO_OWNER, "code that shows a value was not compiled: this is a bug in checkers"),
+    }
+}
+
+/// Hand-written `Debug` instance `k`'s function (borrowed).
+pub fn instance(k: usize) -> W {
+    called(&prog().debug, k)
 }
 
 /// The descriptor of a field whose type is computed from earlier fields
 /// (#170): function `i` of the table, given the type's arguments' words and
 /// those fields (borrowed). An owned word.
 pub fn field_type(i: usize, targs: Vec<W>, fields: &[W]) -> W {
-    let Some(f) = prog().field_types.get().and_then(|t| t.get(i)).copied() else { return ERASED };
+    let f = called(&prog().field_types, i);
     let mut args = targs;
     args.extend(fields.iter().map(|w| dup(*w)));
     // A field of a type without parameters before it (`inner~ByParam True`
@@ -306,11 +345,11 @@ pub fn field_type(i: usize, targs: Vec<W>, fields: &[W]) -> W {
     crate::apply::apply(dup(f), args)
 }
 
-/// The hand-written `debug` of constructor `c`'s type, if it has one, how
+/// The hand-written `debug` (`instance`) of constructor `c`'s type, if it has one, how
 /// many type parameters it takes before the value, and whether it is the
 /// standard library's. Not one that takes its type's header's dictionaries
 /// (§9.8): a value shown without its type has none to give it.
-pub fn debug_fn(c: u32) -> Option<(W, usize, bool)> {
+pub fn debug_fn(c: u32) -> Option<(usize, usize, bool)> {
     let p = prog();
     let ci = p.cons.get(c as usize)?;
     let k = ci.debug?;
@@ -319,7 +358,7 @@ pub fn debug_fn(c: u32) -> Option<(W, usize, bool)> {
     if dicts > 0 {
         return None;
     }
-    Some((*p.debug.get()?.get(k)?, n, t.is_some_and(|t| t.std_debug)))
+    Some((k, n, t.is_some_and(|t| t.std_debug)))
 }
 
 /// Where among the arguments a type constructor of type `ty` applied to
@@ -336,10 +375,9 @@ pub fn applied_at(ty: u32, given: usize) -> usize {
 /// The hand-written `debug` of type `ty`, if it has one, how many arguments
 /// it takes before the value, and how many of them, the last, are its
 /// header's dictionaries.
-pub fn debug_fn_of_type(ty: u32) -> Option<(W, usize, usize)> {
+pub fn debug_fn_of_type(ty: u32) -> Option<(usize, usize, usize)> {
     let p = prog();
-    let (k, n, dicts) = p.tys.get(ty as usize)?.debug?;
-    Some((*p.debug.get()?.get(k)?, n, dicts))
+    p.tys.get(ty as usize)?.debug
 }
 
 // ── values the runtime builds ───────────────────────────────────────────────

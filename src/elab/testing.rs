@@ -348,9 +348,8 @@ impl Elab {
     fn refinement_written(&self, e: &crate::syntax::ast::Expr, d: DefId, inside: bool) -> Option<Span> {
         use crate::syntax::ast::ExprKind;
         let anon = crate::core::is_anon_alias(&self.g, d);
-        let name = self.g.defs[d.0 as usize].name.to_string();
         match &e.kind {
-            ExprKind::Con(n) if inside && !anon && *n == name => Some(e.span),
+            _ if inside && !anon && self.type_named(e, None) == Some(Sym::Def(d)) => Some(e.span),
             ExprKind::Refine(r) if inside && anon && r.arrow.is_none() => Some(e.span),
             ExprKind::Refine(r) => {
                 let inner = inside || r.arrow.is_some();
@@ -367,14 +366,11 @@ impl Elab {
                     args.push(&**a);
                     h = f;
                 }
-                let sealed = match &h.kind {
-                    ExprKind::Con(n) => match self.resolve(n, true) {
-                        Some(Sym::Ty(t)) => {
-                            let wk = &self.g.well_known;
-                            self.g.tys[t.0 as usize].is_abstract && Some(t) != wk.array && Some(t) != wk.list && Some(t) != wk.io
-                        }
-                        _ => false,
-                    },
+                let sealed = match self.type_named(h, None) {
+                    Some(Sym::Ty(t)) => {
+                        let wk = &self.g.well_known;
+                        self.g.tys[t.0 as usize].is_abstract && Some(t) != wk.array && Some(t) != wk.list && Some(t) != wk.io
+                    }
                     _ => false,
                 };
                 args.into_iter().rev().find_map(|a| self.refinement_written(a, d, inside || sealed))

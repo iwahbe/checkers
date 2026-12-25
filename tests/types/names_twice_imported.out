@@ -1,0 +1,23 @@
+error[E0350]: `f` is defined twice in record `Rec`
+ --> tests/types/names_twice/m.ck:7:5
+  |
+6 |     f~Int
+  |     - first defined here
+7 |     f~String
+  |     ^
+
+error[E0350]: `a` is defined twice in class `C`
+ --> tests/types/names_twice/m.ck:9:18
+  |
+9 | export class C a a
+  |                - first defined here
+  |                  ^
+
+error[E0350]: `x` is defined twice in the header of `both`
+  --> tests/types/names_twice/m.ck:12:18
+   |
+12 | export fn both x x -> r : x~Int, r~Int
+   |                - first defined here
+   |                  ^
+
+names_twice_imported.ck: 3 errors, 0 warnings

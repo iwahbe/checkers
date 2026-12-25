@@ -30,6 +30,9 @@ impl Persist for Elab {
             diags,
             declaring,
             with_errors,
+            given_twice,
+            twice_in,
+            takes_twice,
             error_free,
             decl_spans,
             seen,
@@ -72,6 +75,7 @@ impl Persist for Elab {
             specs,
             transparent,
             con_invs,
+            field_types_at,
             con_teqs,
             class_teqs,
             inst_type_spans,
@@ -249,6 +253,9 @@ impl Persist for Elab {
         diags.put(w);
         declaring.put(w);
         with_errors.put(w);
+        given_twice.put(w);
+        twice_in.put(w);
+        takes_twice.put(w);
         error_free.put(w);
         decl_spans.put(w);
         seen.put(w);
@@ -291,6 +298,7 @@ impl Persist for Elab {
         specs.put(w);
         transparent.put(w);
         con_invs.put(w);
+        field_types_at.put(w);
         con_teqs.put(w);
         class_teqs.put(w);
         inst_type_spans.put(w);
@@ -474,6 +482,9 @@ impl Persist for Elab {
         e.diags = Persist::get(r)?;
         e.declaring = Persist::get(r)?;
         e.with_errors = Persist::get(r)?;
+        e.given_twice = Persist::get(r)?;
+        e.twice_in = Persist::get(r)?;
+        e.takes_twice = Persist::get(r)?;
         e.error_free = Persist::get(r)?;
         e.decl_spans = Persist::get(r)?;
         e.seen = Persist::get(r)?;
@@ -516,6 +527,7 @@ impl Persist for Elab {
         e.specs = Persist::get(r)?;
         e.transparent = Persist::get(r)?;
         e.con_invs = Persist::get(r)?;
+        e.field_types_at = Persist::get(r)?;
         e.con_teqs = Persist::get(r)?;
         e.class_teqs = Persist::get(r)?;
         e.inst_type_spans = Persist::get(r)?;
@@ -779,7 +791,7 @@ persist_struct!(tyeq::TypeTeq { tid, args, q });
 persist_struct!(join::JoinBranch { ty, cx, tm, span });
 persist_struct!(reach::Origin { ty, con, field });
 persist_enum!(eq::Bad { NoEq(a), Unsure(a), Unknown(a, b), Var(a) });
-persist_struct!(settle::Early { settled, unsettled, proving, guesses });
+persist_struct!(settle::Early { settled, unsettled, proving, fields, guesses });
 persist_struct!(crate::verify::Verified { diags, proved, asked, reused });
 persist_struct!(termination::NotedCall { caller, callee, args, at });
 persist_struct!(termination::GuessGroup { module, members, candidates, calls, prefer, unshrunk });

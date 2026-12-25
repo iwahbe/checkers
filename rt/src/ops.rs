@@ -954,7 +954,7 @@ impl<'a> Shower<'a> {
             let given = |n: usize, dicts: usize| ty.with(|t| (n.saturating_sub(dicts)..n).all(|i| matches!(t.arg(i), Ty::Value(_))));
             if let Some((f, n, _)) = crate::prog::debug_fn_of_type(id).filter(|(_, n, d)| given(*n, *d)) {
                 let targs = ty.with(|t| (0..n).map(|i| t.arg(i).to_arg()).collect());
-                let s = custom(f, targs, w, p);
+                let s = custom(crate::prog::instance(f), targs, w, p);
                 self.out.push_str(&s);
                 return true;
             }
@@ -1110,7 +1110,7 @@ impl<'a> Shower<'a> {
         }
         if let Some(c) = con_of(w) {
             if let Some((f, n, _)) = debug_fn(c).filter(|d| self.hand || d.2) {
-                let s = custom(f, vec![ERASED; n], w, p);
+                let s = custom(crate::prog::instance(f), vec![ERASED; n], w, p);
                 self.out.push_str(&s);
                 return;
             }

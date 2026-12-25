@@ -1,6 +1,7 @@
 //! Modules, imports, and declarations.
 
 use super::*;
+use super::classes::DEFAULT_REF;
 use super::stdlib::PRELUDE;
 use crate::syntax::ast::{Constraint, DeclKind, Export, Expr, ExprKind, Ident, Reexport};
 use crate::syntax::token::Kw;
@@ -79,7 +80,8 @@ impl Elab {
         self.pending_insts.clear();
         self.desc_uses.clear();
         self.desc_reported.clear();
-        let (desugared, origins) = self.desugar_classes(m);
+        let once = self.names_once(m);
+        let (desugared, origins) = self.desugar_classes(once);
         self.decl_origin = origins;
         let m = &desugared;
         let ids = self.register(m);
@@ -735,6 +737,36 @@ impl Elab {
         None
     }
 
+    /// What the name `e` means where it is written, in a type when
+    /// `type_pos` (§6 rule 15): `x` or `T`; `m.x` or `m.T`, through an
+    /// import's qualifier; or, through any of those, a class's function or
+    /// lemma (`C.f`) or an enum's constructor (`Shape.Circle`). What asks
+    /// which declaration an expression names asks here, so that every form
+    /// of a name means the same. In an expression (`cx`) a local hides a
+    /// declaration or a qualifier of its name: then, and where `e` is no
+    /// such name, `None`.
+    pub fn named(&self, e: &Expr, cx: Option<&Cx>, type_pos: bool) -> Option<Sym> {
+        let global = |n: &str| cx.is_none_or(|cx| cx.lookup(n).is_none());
+        match &e.kind {
+            // In a default an instance takes: the function it stands for.
+            ExprKind::Var(n) if n.starts_with(DEFAULT_REF) => self.named(&self.default_ref(n)?, cx, type_pos),
+            ExprKind::Con(n) => self.resolve(n, type_pos),
+            ExprKind::Var(n) if global(n) => self.resolve(n, type_pos),
+            ExprKind::Field(q, n) => match &q.kind {
+                ExprKind::Var(q) if global(q) => self.resolve_qualified(&self.qualifier(q)?, &n.name, type_pos),
+                ExprKind::Var(_) => None,
+                _ => match self.named(q, cx, true)? {
+                    Sym::Ty(t) => match self.class_defs.get(&t) {
+                        Some(c) => self.class_member(c, &n.name),
+                        None => self.constructor(t, &n.name).filter(|_| self.sealed_from(t).is_none()).map(Sym::Con),
+                    },
+                    _ => None,
+                },
+            },
+            _ => None,
+        }
+    }
+
     pub fn qualifier(&self, q: &str) -> Option<String> {
         self.module().qualifiers.get(q).cloned()
     }
@@ -1255,6 +1287,7 @@ impl Elab {
                 }
                 DeclKind::Class { .. } | DeclKind::Instance { .. } => None,
             };
+            self.note_twice(d, id);
             ids.push(id);
         }
         // The built-in length, which the `Seq` instances of the built-in
@@ -2006,6 +2039,8 @@ impl Elab {
             conds.push(Some(p.text));
         }
         let mut fields: Vec<(Name, Mult, Icit, Tm)> = Vec::new();
+        // Where each field's type is written.
+        let mut types_at: Vec<Option<Span>> = Vec::new();
         let mut invs: Vec<FieldInv> = Vec::new();
         // Auto-bound implicit fields (#504), e.g. `m` in `xs~Vec a m`.
         let declared: HashSet<String> = names.iter().map(|n| n.name.clone()).collect();
@@ -2020,6 +2055,7 @@ impl Elab {
             let v = self.eval(&cx, &mv);
             cx.bind(a, v, Mult::Zero);
             fields.push((Rc::from(a.as_str()), Mult::Zero, Icit::Impl, mv));
+            types_at.push(None);
         }
         let is_class = self.class_defs.contains_key(&tid);
         let methods = self.class_defs.get(&tid).map(|c| c.methods()).unwrap_or_default();
@@ -2083,6 +2119,7 @@ impl Elab {
                 invs.push((tm, text, n.span, cx.lvl(), Some((at, alias)), via));
             }
             fields.push((Rc::from(n.name.as_str()), mult, Icit::Expl, ty));
+            types_at.push(Self::typed_constraint(cs, &n.name).map(|(e, _)| e.span));
         }
         // A field's typings after the first: their refinements are
         // invariants too.
@@ -2190,6 +2227,7 @@ impl Elab {
             out.push((n.clone(), *m, *ic, quote(&self.g, np + i, &v)));
         }
         self.g.cons[cid.0 as usize].fields = out;
+        self.field_types_at.insert(cid, types_at);
         // A plain product (§14): its fields its type parameters, and
         // nothing said of them.
         let ti = &self.g.tys[tid.0 as usize];
@@ -3036,14 +3074,7 @@ impl Elab {
 
     /// Does `e`, a type as written, name the type constructor `me`?
     fn names_ty(&self, e: &Expr, me: TyId) -> bool {
-        match &e.kind {
-            ExprKind::Con(n) => self.resolve(n, true) == Some(Sym::Ty(me)),
-            ExprKind::Field(q, n) => match &q.kind {
-                ExprKind::Var(q) => self.qualifier(q).and_then(|m| self.resolve_qualified(&m, &n.name, true)) == Some(Sym::Ty(me)),
-                _ => false,
-            },
-            _ => false,
-        }
+        self.type_named(e, None) == Some(Sym::Ty(me))
     }
 
     /// The first place `e` names `me`, in the order of the text.
@@ -3092,7 +3123,7 @@ impl Elab {
                 let positive: Vec<bool> = match &h.kind {
                     _ if self.names_ty(h, me) => Vec::new(),
                     ExprKind::Var(n) if locals.contains(&n.as_str()) => Vec::new(),
-                    ExprKind::Con(n) | ExprKind::Var(n) => match self.resolve(n, true) {
+                    _ => match self.named(h, None, true) {
                         Some(Sym::Ty(t)) => self.g.tys[t.0 as usize].positive.clone(),
                         Some(Sym::Def(d)) => {
                             // The explicit parameters', as the text gives them.
@@ -3111,7 +3142,6 @@ impl Elab {
                         }
                         _ => Vec::new(),
                     },
-                    _ => Vec::new(),
                 };
                 args.into_iter().enumerate().find_map(|(k, a)| {
                     if positive.get(k).copied().unwrap_or(false) {
@@ -4048,7 +4078,11 @@ impl Elab {
                     self.report_unsolved_sig(*did, &sig, d.span);
                     // Dictionaries found after the body was checked (#615).
                     let full = crate::core::zonk_metas(&self.g, 0, &Self::lam_of(&sig.binders, bt));
-                    crate::usage::check_fn(self, *did, &full);
+                    // How often each variable is used isn't known where one
+                    // name is two.
+                    if !self.twice_in.contains(did) {
+                        crate::usage::check_fn(self, *did, &full);
+                    }
                     self.g.defs[did.0 as usize].body = Some(full);
                     self.cur_fn = None;
                     // A class's default (#338): what its check in the class
