@@ -1,0 +1,21 @@
+error[E0450]: cannot prove lemma `read_false`
+  --> computed_field_function.ck:24:13
+   |
+24 |     ensures match h
+   |             ^^^^^^^ `match h …`
+   = note: `match h …` in full:
+               match h
+               Hold f -> f 1 == 0
+   = note: counterexample: h = Hold …
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0451]: cannot prove lemma `differ_false`
+  --> computed_field_function.ck:28:13
+   |
+28 |     ensures h != Hold clamp
+   |             ^^^^^^^^^^^^^^^ `h != Hold clamp`
+   = note: this obligation is outside what the prover handles: it involves a function or a bag in a field whose type is computed
+   = note: facts in scope: `h == (Hold ident)`
+   = help: state the fact you need as a lemma and bring it in with `have`
+
+computed_field_function.ck: 2 errors, 0 warnings

@@ -3397,6 +3397,8 @@ fn model_con(con: &str, args: &[Sx], s: Option<&Sort>, m: &Shown) -> Option<Tm> 
             Some(v) => v,
             // A nested type's value further in than the query looks: Z3
             // chose nothing about it (§7.3).
+            // Of a type its declaration doesn't say.
+            None if smt::is_held(&f) => Tm::Shown(S::Elided),
             None if matches!((x, &f), (Sx::Atom(a), Sort::Data(t, _)) if a.contains("!val!") && grow::growth(m.e).nested(m.e, *t)) => Tm::Shown(S::Elided),
             None => return None,
         };

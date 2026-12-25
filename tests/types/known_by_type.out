@@ -27,7 +27,7 @@ error[E0451]: `auto` cannot prove `measure (debug (chosen t)) == 2`
    |
 52 |         auto
    |         ^^^^ the goal here
-   = note: this obligation is outside what the prover handles: it involves an unsupported type
+   = note: this obligation is outside what the prover handles: it involves a type computed from a value the prover can't see
    = help: state the fact you need as a lemma and bring it in with `have`
 
 error[E0450]: `auto` cannot prove `measure (debug (elems (List t))) == 2`
