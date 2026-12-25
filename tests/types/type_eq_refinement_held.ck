@@ -25,5 +25,8 @@ fn deeper h -> r : h~Deep (n~Int, n > 0), r~Deep (n~Int, n >= 0)
 fn param e -> r : e~f (n~Int, n > 0), r~f (n~Int, n >= 1)
     e
 
+fn param_narrower e -> r : e~f (n~Int, n > 0), r~f (n~Int, n > 1)
+    e                                           # error E0450
+
 export abstract record Marked +t : t~Type       # error E0359
     w~W t
