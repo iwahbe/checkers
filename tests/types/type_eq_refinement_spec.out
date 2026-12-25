@@ -11,13 +11,7 @@ error[E0240]: this `match` does not cover `Some IsNat`
    |
 23 |     ensures match e                             # error E0240: `Some IsNat`
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not exhaustive
+   = note: counterexample: e = Some IsNat, x = 1
    = help: add an arm `Some IsNat -> …`, or a catch-all `_ -> …`
 
-error[E0240]: this `match` does not cover `None`
-  --> type_eq_refinement_spec.ck:28:13
-   |
-28 |     ensures match x                             # error E0240: `None`
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not exhaustive
-   = help: add an arm `None -> …`, or a catch-all `_ -> …`
-
-type_eq_refinement_spec.ck: 3 errors, 0 warnings
+type_eq_refinement_spec.ck: 2 errors, 0 warnings

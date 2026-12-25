@@ -96,10 +96,6 @@ pub struct PatState {
     /// For an `if`, its condition and its `then` branch: the branches'
     /// probes are at the condition (§7.1).
     as_if: Option<(Span, Span)>,
-    /// How many of the constructors chosen on the current path have type
-    /// equations whose refinements may contradict the value's type: the
-    /// prover says whether they do, in a specification too.
-    by_types: usize,
 }
 
 /// What to do about a case a binding's pattern (`let y :: _ = l`) leaves
@@ -174,13 +170,12 @@ impl Elab {
     }
 
     /// A case the arms leave out (#633 e): an obligation that it can't
-    /// occur here. In a specification it is an error, but where the types
-    /// may rule it out by their refinements (SPEC §5.2).
+    /// occur here, in a specification as in a body (SPEC §5.2).
     fn uncovered(&mut self, cx: &Cx, item: Text) {
         if self.pm.unreached {
             return;
         }
-        if self.in_spec > 0 && self.pm.by_types == 0 || self.completing.is_some() {
+        if self.completing.is_some() {
             self.note_missing(item);
             return;
         }
@@ -1363,7 +1358,7 @@ impl Elab {
             // the arm, unless the type contradicts them, and then the case
             // can't occur.
             let givens_before = self.givens.len();
-            let (mut never, mut by_types) = (false, false);
+            let mut never = false;
             if let Some(teqs) = self.con_teqs.get(&c).cloned() {
                 let env = crate::core::Env::from(all.to_vec());
                 let eqs = teqs.iter().map(|q| (eval(&self.g, &env, &q.lhs), eval(&self.g, &env, &q.rhs), q.text.clone())).collect();
@@ -1372,7 +1367,7 @@ impl Elab {
                 never = self.contradiction().is_some();
                 // Types of one shape whose refinements may still differ: the
                 // prover says (SPEC §5.2).
-                by_types = !never && cx.facts.len() > assumed;
+                let by_types = !never && cx.facts.len() > assumed;
                 if (never || by_types) && !named.is_empty() {
                     let built = self.built_type(cx, c, &teqs, &all);
                     let here = self.show_val(cx, &Val::TyCon(tid, params.clone()));
@@ -1457,7 +1452,6 @@ impl Elab {
                     }
                 }
             }
-            self.pm.by_types += by_types as usize;
             let leaves = self.pm.leaves.len();
             let body = if rs.is_empty() {
                 // A case its type equations rule out needn't be covered (#209).
@@ -1469,7 +1463,6 @@ impl Elab {
             } else {
                 self.compile(cx, rs, &refined, tail)
             };
-            self.pm.by_types -= by_types as usize;
             arms.push(self.leaves_from(leaves));
             cx.known_as.truncate(known);
             self.givens.truncate(givens_before);
@@ -1805,7 +1798,7 @@ fn rebuild(t: &Tm, depth: usize, var: &dyn Fn(usize, usize) -> Tm, lvl: &dyn Fn(
 impl PatState {
     /// Whether no `match` is being compiled: the state between modules.
     pub fn is_initial(&self) -> bool {
-        let PatState { roots, frames, missing, bad, dropped, uncovered, reached, reached_rows, leaves, unreached, bodies, facts_before, as_if, by_types } = self;
+        let PatState { roots, frames, missing, bad, dropped, uncovered, reached, reached_rows, leaves, unreached, bodies, facts_before, as_if } = self;
         roots.is_empty()
             && frames.is_empty()
             && missing.is_empty()
@@ -1819,6 +1812,5 @@ impl PatState {
             && bodies.is_empty()
             && *facts_before == 0
             && as_if.is_none()
-            && *by_types == 0
     }
 }
