@@ -43,6 +43,10 @@ enum Perhaps b : b~Bool
     Sure x : x~(if b then Nat else Never)
     Unsure
 
+# No value until `n` is 6.
+enum Late n : n~Nat
+    Later x : x~(if n < 6 then Never else Nat)
+
 # Every value holds another, without end.
 enum Endless n : n~Nat
     More x : x~(if n < 1000000 then Endless (n + 1) else Unit)
@@ -139,6 +143,10 @@ lemma no_value b t : b~Bool, t~Perhaps b, not b
     ensures match t
         Sure _ -> False
         Unsure -> False
+
+lemma late n t : n~Nat, t~Late n
+    ensures match t
+        Later _ -> False
 
 lemma endless t : t~Endless 0
     ensures t != t
