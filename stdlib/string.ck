@@ -45,12 +45,12 @@ instance Seq String
     type Elem = Char
     type Piece = String
     transparent fn uncons s
-        if builtin_len s.bytes == 0 then None else Some (string_first s, string_rest s)
+        if s == "" then None else Some (string_first s, string_rest s)
     transparent fn len s
         builtin_len s
     lemma len_uncons s
         proof
-            if builtin_len s.bytes == 0
+            if s == ""
                 auto
             else
                 have len (string_rest s) + 1 == builtin_len s
