@@ -4058,10 +4058,13 @@ impl Elab {
                     let full = crate::core::zonk_metas(&self.g, 0, &Self::lam_of(&sig.binders, bt));
                     // How often each variable is used isn't known where one
                     // name is two; a class's type's check is no code.
-                    if !self.twice_in.contains(did) && !self.type_checks.contains_key(&k) {
+                    let is_type_check = self.type_checks.contains_key(&k);
+                    if !self.twice_in.contains(did) && !is_type_check {
                         crate::usage::check_fn(self, *did, &full);
                     }
-                    self.g.defs[did.0 as usize].body = Some(full);
+                    // Nothing uses it: what is kept of it is its errors and
+                    // obligations.
+                    self.g.defs[did.0 as usize].body = (!is_type_check).then_some(full);
                     self.cur_fn = None;
                     // A class's default (#338): what its check in the class
                     // reports, a copy at an instance would repeat.
