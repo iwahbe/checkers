@@ -1947,7 +1947,10 @@ fn unreachable(e: &Elab, user: &str) -> Vec<Diagnostic> {
         |k| {
             // Marked, so a cached answer is never taken for an obligation's.
             let q = smt::Builder::new(e, user).sharing(&defs).query(&e.kept_obligation(&probes[k].ob)).ok();
-            q.map(|q| with_limit(&q.facts_only.as_ref().unwrap_or(q.lean_text()).get(), PROBE_RLIMIT) + ";; reachable?\n")
+            q.map(|q| {
+                let t = q.facts_only.as_ref().unwrap_or(q.lean_text()).get();
+                with_limit(&q.without_lemmas(&t).unwrap_or_else(|| t.into_owned()), PROBE_RLIMIT) + ";; reachable?\n"
+            })
         },
         |_, _| {},
     );

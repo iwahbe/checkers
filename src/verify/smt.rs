@@ -4141,7 +4141,12 @@ impl<'a> Builder<'a> {
         // A string is an array of characters (§7.3).
         if let (Tm::TyCon(id) | Tm::TyConApp(id, _), Sort::Str) = (shape.head(), xs) {
             if let (true, Some(chars)) = (Some(*id) == self.e.g.well_known.string, self.chars_ty()) {
+                // That each is one is not left out of a counterexample's
+                // query, to be asked again (`elements`): a counterexample's
+                // strings are chosen of characters (`mod::realized`).
+                let saved = (std::mem::take(&mut self.elements), self.elements_left);
                 let ts = self.type_terms(env, &chars, x, &Sort::Seq(Box::new(Sort::Int)), inside, true);
+                (self.elements, self.elements_left) = saved;
                 add(&mut out, ts);
                 return out;
             }
