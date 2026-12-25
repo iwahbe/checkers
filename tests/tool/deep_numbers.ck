@@ -1,6 +1,5 @@
 # Numbers deep inside an input are small in some cases and large in others:
-# each test fails on one it says there is none of. The large ones are even
-# so that shrinking them ends soon.
+# each test fails on one it says there is none of.
 module deep_numbers
 
 import std.collection.list
@@ -13,7 +12,7 @@ fn small x -> r : x~Int, r~Bool
     0 < x and x < 10
 
 fn large x -> r : x~Int, r~Bool
-    x > 4294967296 and x % 2 == 0
+    x > 4294967296
 
 fn any_in p xss -> r : p~(Int -> Bool), xss~List (List Int), r~Bool
     list.any (list.any p) xss

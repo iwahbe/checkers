@@ -82,6 +82,12 @@
 //! step of `bind`'s recursion; in place, it calls `count 2 term`, a step
 //! of `count`'s.
 //!
+//! The function of a lambda known when compiling, with the values it
+//! captured put in, is on the chain too (`Specs::lambda`). One is made
+//! unless the values grew: none is smaller than in an earlier one of the
+//! same lambda in the chain, and one is larger. So a dictionary whose
+//! function gives an ever larger one is read when the program runs.
+//!
 //! A release build also unrolls only a linear recursion, and only where
 //! it pays (§8.9 *Unrolling*): `linear_only` writes the steps of a
 //! recursion that some path through a function's folded code steps twice
@@ -92,6 +98,7 @@
 
 use crate::core::{max_var, DefId, Globals, Mult, Tm};
 use crate::native::ir::Ir;
+use crate::native::lower::LamCode;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -155,8 +162,13 @@ pub struct Copy {
 /// the next, as unrolling makes, is made in time proportional to it.
 #[derive(Clone, Default)]
 pub struct Lineage {
+    /// How many functions it is: a lambda's code (`Body::Lambda`) is not
+    /// one more.
     len: usize,
     nearest: crate::pmap::PMap<u32, u32>,
+    /// The least sizes of the values put into each lambda's code
+    /// (`Specs::lam_codes`), in the copies of it (`Specs::lambda`).
+    lams: crate::pmap::PMap<u32, Arc<Vec<Sizes>>>,
 }
 
 /// A copy's code.
@@ -169,6 +181,11 @@ pub enum Body {
     /// the static data `put` (one per parameter, `None` for those the copy
     /// takes) in place of its parameters, made where a call is folded.
     Folded { from: u32, put: Vec<Option<Arc<Ir>>>, code: Arc<Ir> },
+    /// The function of a lambda known when compiling, with the values it
+    /// captured put into its code (`Specs::lambda`).
+    /// No code names it as a definition: it is on the chain of the copies
+    /// made in its code.
+    Lambda,
 }
 
 /// The binder (`Copy::binders`) of variable `j` of the functions put into
@@ -184,6 +201,10 @@ pub struct Specs {
     pub base: u32,
     memo: HashMap<String, u32>,
     pub copies: Vec<Copy>,
+    /// Each lambda's code copied (`Body::Lambda`), numbered.
+    lam_codes: HashMap<Arc<LamCode>, u32>,
+    /// How many of `copies` are lambdas'.
+    lams: usize,
     /// Whether a function's parameter is used as a value (`kept`).
     kept: HashMap<(u32, usize), bool>,
     /// How many parameters each definition's native function takes
@@ -211,6 +232,8 @@ impl Specs {
             base,
             memo: HashMap::new(),
             copies: Vec::new(),
+            lam_codes: HashMap::new(),
+            lams: 0,
             kept: HashMap::new(),
             arities: HashMap::new(),
             for_values: false,
@@ -226,13 +249,17 @@ impl Specs {
         d.checked_sub(self.base).and_then(|i| self.copies.get(i as usize))
     }
 
-    /// The chain (`Copy::lineage`) of a copy `id` of `of` made in the code
-    /// of `parent`.
-    fn lineage(&self, id: u32, of: DefId, parent: Option<u32>) -> Lineage {
-        let mut l = match parent {
+    /// The chain (`Copy::lineage`) of code `parent`.
+    fn chain(&self, parent: Option<u32>) -> Lineage {
+        match parent {
             None => Lineage::default(),
             Some(p) => self.copy(p).map_or_else(|| Lineage { len: 1, ..Lineage::default() }, |c| c.lineage.clone()),
-        };
+        }
+    }
+
+    /// The chain of a copy `id` of `of` made in the code of `parent`.
+    fn lineage(&self, id: u32, of: DefId, parent: Option<u32>) -> Lineage {
+        let mut l = self.chain(parent);
         l.len += 1;
         l.nearest.insert(of.0, id);
         l
@@ -249,6 +276,47 @@ impl Specs {
     fn chain_len(&self, d: u32) -> usize {
         step();
         self.copy(d).map_or(1, |c| c.lineage.len)
+    }
+
+    /// The copy of a lambda's `code` with the values `caps` it captured put
+    /// in, found in the code of `here`; its code is `owner`'s. `None` where
+    /// the values grew from those of a copy of that code in the chain of
+    /// `here` (`grew`): they are then read when the program runs. The caller
+    /// keeps one per code and values, so a chain has no two alike.
+    ///
+    /// So a chain has finitely many copies of each lambda's code: of
+    /// infinitely many, there would be infinitely many each at least as
+    /// large in every value as the one before (Dickson's lemma), so of one
+    /// size, as none grew; but only finitely many values are of one size
+    /// (`magnitude`). It has finitely many of each function too (`ends`), a
+    /// program has finitely many functions and lambdas, and each copy's
+    /// code leads to finitely many others, so the tree of copies is finite.
+    /// A lambda's code comes from a definition's (`eval::lam_code`), never
+    /// with values put in, so that there are finitely many.
+    pub fn lambda(&mut self, here: u32, code: &Arc<LamCode>, caps: &[Arc<Ir>], owner: Option<DefId>) -> Option<u32> {
+        let next = self.lam_codes.len() as u32;
+        let k = *self.lam_codes.entry(code.clone()).or_insert(next);
+        let mut lineage = self.chain(Some(here));
+        let sizes: Sizes = caps.iter().map(|c| magnitude(c)).collect();
+        // The least of the sizes before: one that grew from any grew from
+        // one of these.
+        let mut least: Vec<Sizes> = Vec::new();
+        for before in lineage.lams.get(&k).into_iter().flat_map(|l| l.iter()) {
+            step();
+            if grew(before, &sizes) {
+                return None;
+            }
+            if !grew(&sizes, before) {
+                least.push(before.clone());
+            }
+        }
+        least.push(sizes);
+        lineage.lams.insert(k, Arc::new(least));
+        let id = self.base + self.copies.len() as u32;
+        let of = owner.unwrap_or(DefId(crate::native::lower::NO_OWNER));
+        self.copies.push(Copy { of, body: Body::Lambda, parent: Some(here), label: String::new(), binders: Vec::new(), owner, for_fn: false, lineage });
+        self.lams += 1;
+        Some(id)
     }
 
     /// Take on the copies of `other` made since the last call: this
@@ -1173,7 +1241,7 @@ impl Specs {
     /// Whether a copy made in the code of `here`, with an argument of
     /// `arg_size` nodes put in, is past the limits of a development build.
     fn past_limits(&self, here: Option<u32>, arg_size: usize) -> bool {
-        self.limited && (arg_size > MAX_ARG || self.copies.len() >= MAX_COPIES || here.map_or(0, |h| self.chain_len(h)) > MAX_DEPTH)
+        self.limited && (arg_size > MAX_ARG || self.copies.len() - self.lams >= MAX_COPIES || here.map_or(0, |h| self.chain_len(h)) > MAX_DEPTH)
     }
 
     /// The static data known for the binders of the function definition
@@ -1270,8 +1338,21 @@ pub fn size_code(g: &Globals, of: u32, b: usize, v: &Arc<Ir>) -> Option<Arc<Ir>>
     Some(Arc::new(crate::native::ir::apply_closed(&ir, std::slice::from_ref(v))))
 }
 
+/// How large each value a lambda captured is (`magnitude`).
+pub type Sizes = Vec<num_bigint::BigInt>;
+
+/// Whether values of sizes `after`, captured by a lambda, grew from those
+/// of sizes `before`, captured by the same one: none is smaller, and one is
+/// larger.
+pub fn grew(before: &Sizes, after: &Sizes) -> bool {
+    before != after && before.iter().zip(after).all(|(b, a)| b <= a)
+}
+
 /// How large static data is, for `ends`: a number's distance from zero, a
-/// string's or bytes' length, and any other value's parts, each once.
+/// string's or bytes' length, and any other value's parts, each once, and
+/// an array's or tuple's length.
+/// Finitely many values are as large as a given one, but for functions'
+/// copies.
 pub fn magnitude(ir: &Ir) -> num_bigint::BigInt {
     use num_bigint::BigInt;
     use num_traits::Signed;
@@ -1283,7 +1364,7 @@ pub fn magnitude(ir: &Ir) -> num_bigint::BigInt {
         Ir::Static(v, id) => v.magnitude(*id),
         Ir::At(_, x) => magnitude(x),
         _ => {
-            let mut n = BigInt::from(1);
+            let mut n = BigInt::from(if let Ir::Tuple(xs) = ir { 1 + xs.len() } else { 1 });
             for (x, _) in ir.subterms() {
                 n += magnitude(x);
             }
