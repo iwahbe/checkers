@@ -1,9 +1,11 @@
-error[E0262]: type mismatch: expected `Holds Int`, found `Holds (n~Int, n > 0)`
+error[E0450]: cannot prove that every `Int` is a `(n~Int, n > 0)`
   --> type_eq_refinement_held.ck:20:5
    |
-20 |     h                                           # error E0262
-   |     ^ this expression has type `Holds (n~Int, n > 0)`
+20 |     h                                           # error E0450
+   |     ^ `h` holds `(n~Int, n > 0)` values where exactly `Int` values are expected
    = note: field `w` of `Holds` holds it in a `W`, and constructor `IsPos` of `W` fixes its parameter with `t == (n~Int, n > 0)`, so `(n~Int, n > 0)` and `Int` must match exactly
+   = note: it needs `n > 0`
+   = note: counterexample: n = 0
 
 error[E0450]: cannot prove that every `(n~Int, n >= 0)` is a `(n~Int, n > 0)`
   --> type_eq_refinement_held.ck:23:5

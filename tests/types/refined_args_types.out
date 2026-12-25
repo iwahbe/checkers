@@ -22,12 +22,14 @@ error[E0262]: type mismatch: expected `List (List Small)`, found `List (List Nat
    = note: a refinement inside a type is never gained from an existing value: that would need a proof about every element
    = help: give the value the type `List (List Small)` where it is built, so that each part is checked there
 
-error[E0262]: type mismatch: expected `Cown Nat`, found `Cown Small`
+error[E0450]: cannot prove that every `Nat` is a `Small`
   --> refined_args_types.ck:29:5
    |
-29 |     c                                           # error: `Cown Small` is not `Cown Nat`
-   |     ^ this expression has type `Cown Small`
+29 |     c                                           # error E0450: `Cown Small` is not `Cown Nat`
+   |     ^ `c` holds `Small` values where exactly `Nat` values are expected
    = note: a cown's contents type must match exactly: `Small` and `Nat` differ, and a behaviour on either side could write a value the other doesn't allow
+   = note: it needs `n < 10`
+   = note: counterexample: n = 10
    = help: create the cown with the type `Cown Nat`
 
 refined_args_types.ck: 4 errors, 0 warnings

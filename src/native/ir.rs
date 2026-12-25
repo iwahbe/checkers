@@ -152,17 +152,25 @@ pub struct Compiler<'g> {
     /// The functions known to be bound to the variables in scope: one entry
     /// per binder the code being compiled is under (`spec`).
     fns: super::spec::Fns,
+    /// Where to note each type described, if anywhere (`called`).
+    noted: Option<&'g std::cell::RefCell<Vec<crate::core::Desc>>>,
 }
 
 impl<'g> Compiler<'g> {
     /// Erasure without specialization.
     pub fn new(g: &'g Globals, owner: Option<DefId>) -> Self {
-        Compiler { g, owner, spec: None, fns: Default::default() }
+        Compiler { g, owner, spec: None, fns: Default::default(), noted: None }
     }
 
     /// Erasure with specialization, in `spec`.
     pub fn specializing(g: &'g Globals, owner: Option<DefId>, spec: super::spec::SpecCx<'g>) -> Self {
-        Compiler { g, owner, spec: Some(spec), fns: Default::default() }
+        Compiler { g, owner, spec: Some(spec), fns: Default::default(), noted: None }
+    }
+
+    /// Erasure without specialization, noting in `noted` each type the code
+    /// gives a descriptor of.
+    pub fn noting(g: &'g Globals, owner: Option<DefId>, noted: &'g std::cell::RefCell<Vec<crate::core::Desc>>) -> Self {
+        Compiler { noted: Some(noted), ..Compiler::new(g, owner) }
     }
 
     /// This compiler, for code under `n` more binders.
@@ -884,6 +892,9 @@ impl<'g> Compiler<'g> {
         let depth = max_var(a).map_or(0, |m| m + 1);
         let env = (0..depth).map(Val::var).collect::<crate::core::Env>();
         let d = self.in_module(|| crate::core::desc_of(self.g, &eval(self.g, &env, a)));
+        if let Some(noted) = self.noted {
+            noted.borrow_mut().push(d.clone());
+        }
         self.desc_ir(&d, depth)
     }
 
@@ -906,6 +917,7 @@ impl<'g> Compiler<'g> {
                 parts.push(Arc::new(Ir::Lit(Lit::Num(*tag as i128))));
                 Ir::Tuple(parts)
             }
+            Desc::Stuck(layout) => Ir::Lit(Lit::Num(checkers_rt::desc::tag(None, *layout) as i128)),
             Desc::Var(level) if *level < depth => self.var(depth - 1 - level),
             Desc::Dict(level, c, i) if *level < depth => self.dict_field(depth - 1 - level, *c, *i),
             // A value, or a header's dictionary: computed here, and marked

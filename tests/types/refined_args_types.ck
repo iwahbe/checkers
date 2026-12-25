@@ -1,7 +1,7 @@
 module refined_args_types
 
 # #554: refinements inside type arguments are checked.
-# The type errors (E0262); the obligations are in refined_args.ck.
+# The type errors; the obligations are in refined_args.ck.
 # Expected: an error on each line marked `error`, none elsewhere.
 
 import std.cown (Cown)
@@ -26,4 +26,4 @@ fn takes_nested xss -> r : xss~List (List Small), r~Nat
 
 # Forgetting a refinement is free, except through a cown, which is invariant.
 fn forget_cown c -> d : c~Cown Small, d~Cown Nat
-    c                                           # error: `Cown Small` is not `Cown Nat`
+    c                                           # error E0450: `Cown Small` is not `Cown Nat`

@@ -15,6 +15,16 @@
 //! (`remade`) is given to it when it runs: a value, or a type with its own
 //! maker. Every other argument is a part of which maker it is. That leaves
 //! finitely many, so planning ends, however many types a value may hold.
+//!
+//! How a test's result is checked (§17.1) is planned the same way (`Plan::
+//! check`): a check for each type it holds, which follows the type as its
+//! maker would. The result's type is known twice there: as written, and as
+//! its body was proved to meet it, without the refinements a run is to
+//! check. Both are followed together, so a field's type, however it is
+//! computed, says what is left to check of it: what the first has and the
+//! second doesn't. Where they are the same nothing is. Where they aren't and
+//! no run can look (`How::Cant`), the test is an error (E0381), never
+//! passed over.
 
 use super::remade::{type_fn_params, Node, Remade};
 use super::testing::{Through, Unmade};
@@ -25,6 +35,8 @@ use super::*;
 pub(super) enum Slot {
     /// A value of this type.
     Value(Val),
+    /// A `ghost` value of this type: no run has it.
+    Ghost(Val),
     /// A type, or a type constructor, of this kind.
     Type(Val, Origin),
     /// The maker of the type at the level before; of a type constructor's,
@@ -38,6 +50,8 @@ pub(super) enum Origin {
     /// A parameter of the test, by its level.
     Test(usize),
     Param,
+    /// The same, given a type with refinements a check is to look for.
+    Refined,
     /// A value a type is computed from holds it.
     Held,
 }
@@ -49,9 +63,22 @@ pub(super) struct MadeType {
     pub scope: Vec<Slot>,
     /// The type, over those.
     pub ty: Val,
+    /// In the plan of a check: the type its values are known to have.
+    have: Option<Val>,
     pub how: Parts,
     /// The fields it was first reached through.
     through: Through,
+}
+
+impl MadeType {
+    /// How each part of its values is made.
+    fn parts(&self) -> Box<dyn Iterator<Item = &Maker> + '_> {
+        match &self.how {
+            Parts::Todo => Box::new(std::iter::empty()),
+            Parts::Ctors(cs) => Box::new(cs.iter().flat_map(|(_, fields)| fields)),
+            Parts::Is(m) => Box::new(std::iter::once(m)),
+        }
+    }
 }
 
 /// How a `MadeType`'s values are made.
@@ -65,12 +92,12 @@ pub(super) enum Parts {
     Is(Maker),
 }
 
-/// How values of a type are made.
+/// How values of a type are made, or checked.
 pub(super) struct Maker {
     /// The type without its refinements.
     pub ty: Val,
     /// Its refinements, from the outermost in: their aliases, and the
-    /// arguments.
+    /// arguments. Of a check, those left to check.
     pub links: Vec<(DefId, Vec<Val>)>,
     pub how: How,
 }
@@ -88,6 +115,11 @@ pub(super) enum How {
     Match(Val, Vec<(Arm, Maker)>),
     /// Not a type that can be made: reported.
     Unmade,
+    /// Nothing more to check.
+    Holds,
+    /// There is something to check, and no run can: why, and through which
+    /// fields.
+    Cant(Unmade, Through),
 }
 
 pub(super) enum Arm {
@@ -97,8 +129,17 @@ pub(super) enum Arm {
     Default,
 }
 
+impl Arm {
+    /// How many values its body is under.
+    pub fn binds(&self) -> usize {
+        if let Arm::Con(_, n) = self { *n } else { 0 }
+    }
+}
+
 pub(super) enum Arg {
     Value(Val),
+    /// A value that mentions one no run has.
+    Ghost(Val),
     Type(Val),
     /// A maker, as a function of these (a type constructor's arguments).
     Maker(Vec<Slot>, Maker),
@@ -119,14 +160,14 @@ impl Maker {
                 }
             }
             How::Match(_, arms) => arms.iter().for_each(|(_, m)| m.uses(out)),
-            How::Int(_) | How::String | How::Seq(..) | How::Unmade => {}
+            How::Int(_) | How::String | How::Seq(..) | How::Unmade | How::Holds | How::Cant(..) => {}
         }
     }
 
     /// Whether its values may have more parts than its smallest.
     pub fn varies(&self, facts: &[Facts]) -> bool {
         match &self.how {
-            How::Int(_) | How::Unmade => false,
+            How::Int(_) | How::Unmade | How::Holds | How::Cant(..) => false,
             How::String | How::Seq(..) | How::Given(..) => true,
             How::Made(i, _) => facts[*i].varies,
             How::Match(_, arms) => {
@@ -150,18 +191,17 @@ impl Maker {
         };
         self.links.iter().any(|(_, args)| args.iter().any(value))
             || match &self.how {
-                How::Int(_) | How::String | How::Unmade => false,
+                How::Int(_) | How::String | How::Unmade | How::Holds | How::Cant(..) => false,
                 How::Seq(_, ty, m) => value(ty) || m.mentions_in(e, levels.clone(), depth),
                 How::Made(_, args) | How::Given(_, args) => {
                     matches!(&self.how, How::Given(l, _) if levels.contains(l))
                         || args.iter().any(|a| match a {
-                            Arg::Value(v) | Arg::Type(v) => value(v),
+                            Arg::Value(v) | Arg::Ghost(v) | Arg::Type(v) => value(v),
                             Arg::Maker(over, m) => m.mentions_in(e, levels.clone(), depth + over.len()),
                         })
                 }
                 How::Match(on, arms) => {
-                    let binds = |a: &Arm| if let Arm::Con(_, n) = a { *n } else { 0 };
-                    value(on) || arms.iter().any(|(a, m)| m.mentions_in(e, levels.clone(), depth + binds(a)))
+                    value(on) || arms.iter().any(|(a, m)| m.mentions_in(e, levels.clone(), depth + a.binds()))
                 }
             }
     }
@@ -232,6 +272,18 @@ pub(super) struct Plan {
     /// Why some type's values can't be made, and the fields it is reached
     /// through: the first found.
     pub unmade: Option<(Unmade, Through)>,
+    /// Of checks: which of `made` have something to check.
+    checks: Vec<bool>,
+    /// Of checks: the scope's checks each of `made` may use, by level.
+    used: HashSet<(usize, usize)>,
+}
+
+/// What a check runs, of what it is planned from.
+enum Runs<'a> {
+    /// The check at this level of its scope.
+    Given(usize),
+    Made(usize),
+    Cant(&'a Unmade, &'a Through),
 }
 
 impl Plan {
@@ -241,18 +293,134 @@ impl Plan {
     pub fn input(&mut self, e: &Elab, v: &Val, scope: &[Slot], range: Option<crate::range::Range>) -> Maker {
         let remade = e.remade(v);
         let start = self.made.len();
-        let mut p = Planner { e, plan: self, remade };
-        let m = p.maker(v, scope, range, &Vec::new());
-        // Looking at a type's constructors adds the types their fields
-        // hold, in the order they are reached.
-        let mut i = start;
-        while i < p.plan.made.len() {
-            let parts = p.parts(i);
-            p.plan.made[i].how = parts;
-            i += 1;
-        }
+        let mut p = Planner { e, plan: self, remade, check: false };
+        let m = p.maker(v, None, scope, range, &Vec::new());
+        p.finish(start);
         self.find_facts(e, start);
         m
+    }
+
+    /// How a value known to be of type `have` is checked to be of type `v`,
+    /// over `scope`, and with it every type it holds. A plan is of checks or
+    /// of inputs, not both.
+    pub fn check(&mut self, e: &Elab, v: &Val, have: &Val, scope: &[Slot]) -> Maker {
+        let remade = e.remade(v);
+        let start = self.made.len();
+        let mut p = Planner { e, plan: self, remade, check: true };
+        let m = p.maker(v, Some(have), scope, None, &Vec::new());
+        p.finish(start);
+        self.find_checks(start);
+        m
+    }
+
+    /// Whether check `m` has anything to check.
+    pub fn checks(&self, m: &Maker) -> bool {
+        !m.links.is_empty()
+            || match &m.how {
+                How::Seq(_, _, m) => self.checks(m),
+                How::Made(i, _) => self.made_checks(*i),
+                How::Given(..) => true,
+                How::Match(_, arms) => arms.iter().any(|(_, m)| self.checks(m)),
+                How::Int(_) | How::String | How::Unmade | How::Holds | How::Cant(..) => false,
+            }
+    }
+
+    /// Whether the check of `made[i]` has.
+    pub fn made_checks(&self, i: usize) -> bool {
+        self.checks[i]
+    }
+
+    /// Whether the check `made[i]` is given at `level` is used.
+    pub fn uses(&self, i: usize, level: usize) -> bool {
+        self.used.contains(&(i, level))
+    }
+
+    /// Why check `m` can't be run on some value, and through which fields:
+    /// the first found. A check that is given but never used doesn't count.
+    pub fn cant(&self, m: &Maker) -> Option<(Unmade, Through)> {
+        let mut found = None;
+        let mut seen = HashSet::new();
+        let mut todo = std::collections::VecDeque::new();
+        let mut look = |m: &Maker, todo: &mut std::collections::VecDeque<usize>| {
+            self.runs(m, &mut |r| match r {
+                Runs::Cant(why, through) => {
+                    found.get_or_insert_with(|| (why.clone(), through.clone()));
+                }
+                Runs::Made(i) => {
+                    if seen.insert(i) {
+                        todo.push_back(i);
+                    }
+                }
+                Runs::Given(_) => {}
+            });
+        };
+        look(m, &mut todo);
+        while let Some(i) = todo.pop_front() {
+            self.made[i].parts().for_each(|m| look(m, &mut todo));
+        }
+        found
+    }
+
+    /// What running check `m` runs, but for what the checks of `made` do.
+    fn runs<'a>(&'a self, m: &'a Maker, f: &mut dyn FnMut(Runs<'a>)) {
+        match &m.how {
+            How::Seq(_, _, m) => self.runs(m, f),
+            How::Made(i, args) => {
+                f(Runs::Made(*i));
+                for (k, a) in args.iter().enumerate().filter(|(k, _)| self.uses(*i, *k)) {
+                    match a {
+                        Arg::Maker(_, m) => self.runs(m, f),
+                        // One this check was given, given on.
+                        Arg::Value(Val::Neutral(Head::Var(l), _)) if matches!(self.made[*i].scope[k], Slot::Maker) => f(Runs::Given(*l)),
+                        _ => {}
+                    }
+                }
+            }
+            How::Given(l, args) => {
+                f(Runs::Given(*l));
+                for a in args {
+                    if let Arg::Maker(_, m) = a {
+                        self.runs(m, f);
+                    }
+                }
+            }
+            How::Match(_, arms) => arms.iter().for_each(|(_, m)| self.runs(m, f)),
+            How::Cant(why, through) => f(Runs::Cant(why, through)),
+            How::Int(_) | How::String | How::Unmade | How::Holds => {}
+        }
+    }
+
+    /// What of `made` from `start` on is used, and has something to check:
+    /// each only becomes so, so repeating ends.
+    fn find_checks(&mut self, start: usize) {
+        self.checks.resize(self.made.len(), false);
+        loop {
+            let before = self.used.len();
+            for i in start..self.made.len() {
+                let n = self.made[i].scope.len();
+                let mut given = Vec::new();
+                self.made[i].parts().for_each(|m| {
+                    self.runs(m, &mut |r| {
+                        if let Runs::Given(l) = r {
+                            given.push(l);
+                        }
+                    })
+                });
+                // A deeper level is a parameter of a type constructor's
+                // check, not of this one.
+                self.used.extend(given.into_iter().filter(|l| *l < n).map(|l| (i, l)));
+            }
+            if self.used.len() == before {
+                break;
+            }
+        }
+        loop {
+            let found: Vec<usize> = (start..self.made.len()).filter(|i| !self.checks[*i] && self.made[*i].parts().any(|m| self.checks(m))).collect();
+            if found.is_empty() {
+                break;
+            }
+            found.into_iter().for_each(|i| self.checks[i] = true);
+        }
     }
 
     /// How many parts the smallest value of `m`, over a scope of `depth`,
@@ -261,12 +429,12 @@ impl Plan {
         // Known only once values made later are.
         let later = |l: Fewest| if matches!(l, Fewest::Given(_)) && m.mentions(e, at, depth) { Fewest::AtLeast(l.parts()) } else { l };
         match &m.how {
-            How::Int(_) | How::String | How::Seq(..) | How::Unmade => Some(Fewest::Is(0)),
+            How::Int(_) | How::String | How::Seq(..) | How::Unmade | How::Holds | How::Cant(..) => Some(Fewest::Is(0)),
             How::Given(..) => Some(later(Fewest::Given(0))),
             How::Made(i, _) => self.facts[*i].least.map(later),
             // Which arm it is isn't known: the largest, if each is known.
             How::Match(_, arms) => {
-                let of = |(a, m): &(Arm, Maker)| self.least(e, m, depth + if let Arm::Con(_, n) = a { *n } else { 0 }, at);
+                let of = |(a, m): &(Arm, Maker)| self.least(e, m, depth + a.binds(), at);
                 let each: Vec<Option<Fewest>> = arms.iter().map(of).collect();
                 let known = each.iter().try_fold(Fewest::Is(0), |a, l| l.filter(|l| l.known()).map(|l| a.with(l, a.parts().max(l.parts()))));
                 known.or_else(|| each.into_iter().flatten().map(|l| l.parts()).min().map(Fewest::AtLeast))
@@ -353,13 +521,36 @@ impl Plan {
     }
 }
 
+/// What a maker's parameter is given.
+#[derive(Clone, Copy)]
+enum Given {
+    Value,
+    Ghost,
+    /// A type: whether it has refinements to check, and whether its maker is
+    /// given with it.
+    Type { refined: bool, maker: bool },
+}
+
 struct Planner<'a> {
     e: &'a Elab,
     plan: &'a mut Plan,
     remade: Remade,
+    /// Whether what is planned is a check.
+    check: bool,
 }
 
 impl Planner<'_> {
+    /// Looking at a type's constructors adds the types their fields hold, in
+    /// the order they are reached.
+    fn finish(&mut self, start: usize) {
+        let mut i = start;
+        while i < self.plan.made.len() {
+            let parts = self.parts(i);
+            self.plan.made[i].how = parts;
+            i += 1;
+        }
+    }
+
     fn eval(&self, env: &[Val], t: &Tm) -> Val {
         without_delta(&self.e.g, || eval(&self.e.g, &crate::core::Env::from(env.to_vec()), t))
     }
@@ -369,21 +560,101 @@ impl Planner<'_> {
     }
 
     fn unmade(&mut self, why: Unmade, through: &Through) -> How {
+        if self.check {
+            return How::Cant(why, through.clone());
+        }
         self.plan.unmade.get_or_insert_with(|| (why, through.clone()));
         How::Unmade
     }
 
-    /// How values of type `v` are made, over `scope`.
-    fn maker(&mut self, v: &Val, scope: &[Slot], range: Option<crate::range::Range>, through: &Through) -> Maker {
+    /// Whether a value known to be of type `have` is of type `v`, over
+    /// `scope`: whether they are one type, and it mentions no parameter given
+    /// a type with refinements to check.
+    fn holds(&self, v: &Val, have: Option<&Val>, scope: &[Slot]) -> bool {
+        let Some(have) = have.filter(|_| self.check) else { return false };
+        let want = self.written(v, scope.len());
+        !self.refined(&want, scope) && format!("{want:?}") == format!("{:?}", self.written(have, scope.len()))
+    }
+
+    /// Whether `t`, over `scope`, mentions a parameter given a type with
+    /// refinements to check, or a class's dictionary at one, which says what
+    /// the class's types are.
+    fn refined(&self, t: &Tm, scope: &[Slot]) -> bool {
+        let mut free = BTreeSet::new();
+        crate::core::free_vars(t, 0, &mut free);
+        free.into_iter().filter_map(|i| scope.len().checked_sub(i + 1)).any(|l| match &scope[l] {
+            Slot::Type(_, from) => matches!(from, Origin::Refined),
+            Slot::Value(ty) => {
+                let class = matches!(force(&self.e.g, ty.clone()), Val::TyCon(t, _) if self.e.class_defs.contains_key(&t));
+                class && self.refined(&self.quote(l, ty), &scope[..l])
+            }
+            Slot::Ghost(_) | Slot::Maker => false,
+        })
+    }
+
+    /// Type `v` written one way: `Elab::plain`, in function types too.
+    fn written(&self, v: &Val, depth: usize) -> Tm {
+        let g = &self.e.g;
+        match self.e.plain(v) {
+            Val::TyCon(t, args) => Tm::TyConApp(t, args.iter().map(|a| self.written(a, depth)).collect()),
+            Val::Pi(_, m, i, dom, c, once) => {
+                let cod = without_delta(g, || apply_closure(g, &c, Val::var(depth)));
+                Tm::Pi(Rc::from("_"), m, i, Rc::new(self.written(&dom, depth)), Rc::new(self.written(&cod, depth + 1)), once)
+            }
+            v => self.quote(depth, &v),
+        }
+    }
+
+    /// Whether `t`, over `scope` and `under` more binders, mentions a value
+    /// no run has.
+    fn ghostly(&self, t: &Tm, under: usize, scope: &[Slot]) -> bool {
+        let mut free = BTreeSet::new();
+        crate::core::free_vars(t, under, &mut free);
+        free.into_iter().any(|i| scope.len().checked_sub(i + 1).is_some_and(|l| matches!(scope[l], Slot::Ghost(_))))
+    }
+
+    /// How values of type `v` are made, over `scope`; or, of values known to
+    /// be of type `have`, checked.
+    fn maker(&mut self, v: &Val, have: Option<&Val>, scope: &[Slot], range: Option<crate::range::Range>, through: &Through) -> Maker {
         let e = self.e;
-        let computed = e.computed(v);
-        for (d, _) in &computed.links {
-            if e.alias_preds.get(d).into_iter().flatten().any(|p| !Elab::forall_free(&p.tm)) {
-                self.unmade(Unmade::Forall(*d), through);
+        if self.holds(v, have, scope) {
+            return Maker { ty: v.clone(), links: Vec::new(), how: How::Holds };
+        }
+        let mut computed = e.computed(v);
+        let had = have.map(|h| e.computed(h));
+        // The refinements it is known to meet: those the type of a field is
+        // declared with, which come before those its parameters bring.
+        if let Some(had) = &had {
+            let known = computed.links.iter().zip(&had.links).take_while(|((a, _), (b, _))| a == b).count();
+            computed.links.drain(..known);
+        }
+        for (d, args) in &computed.links {
+            for p in e.alias_preds.get(d).into_iter().flatten() {
+                let how = if !Elab::forall_free(&p.tm) {
+                    self.unmade(Unmade::Forall(*d), through)
+                } else if self.check && self.ghostly(&self.pred(args, &p.tm, scope.len()), 1, scope) {
+                    self.unmade(Unmade::Ghost, through)
+                } else {
+                    continue;
+                };
+                if self.check {
+                    return Maker { ty: computed.ty, links: Vec::new(), how };
+                }
             }
         }
+        let (had, had_call) = had.map_or((None, None), |h| (Some(h.ty), h.call));
+        if self.holds(&computed.ty, had.as_ref(), scope) {
+            return Maker { ty: computed.ty, links: computed.links, how: How::Holds };
+        }
+        // The arguments of the type it is known to have, where that is the
+        // same type constructor's.
+        let had_args = |t: TyId| match &had {
+            Some(Val::TyCon(u, args)) if *u == t => Some(&args[..]),
+            _ => None,
+        };
         let wk = &e.g.well_known;
         let how = match &computed.ty {
+            Val::TyCon(t, _) if self.check && (Some(*t) == wk.int || Some(*t) == wk.string) => How::Holds,
             Val::TyCon(t, _) if Some(*t) == wk.int => {
                 // The constant bounds its predicates give.
                 let mut r = range.unwrap_or(crate::range::Range::ANY);
@@ -396,20 +667,24 @@ impl Planner<'_> {
             }
             Val::TyCon(t, _) if Some(*t) == wk.string => How::String,
             Val::TyCon(t, args) if (Some(*t) == wk.array || Some(*t) == wk.list) && args.len() == 1 => {
-                let elem = self.maker(&args[0], scope, None, through);
+                let elem = self.maker(&args[0], had_args(*t).map(|a| &a[0]), scope, None, through);
                 How::Seq(Some(*t) == wk.array, args[0].clone(), Box::new(elem))
             }
             Val::TyCon(t, _) if e.g.tys[t.0 as usize].is_abstract => self.unmade(Unmade::Abstract(*t), through),
-            Val::TyCon(t, args) => self.made(Node::Ty(*t), args, scope, through),
+            Val::TyCon(t, args) => self.made(Node::Ty(*t), args, had_args(*t), scope, through),
             Val::Pi(..) => self.unmade(Unmade::Function, through),
             Val::Univ(_) => self.unmade(Unmade::Type, through),
             // Already reported.
             Val::Error => How::Unmade,
             Val::Neutral(h, sp) => match (computed.call, sp.iter().position(|e| matches!(e, Elim::Case(..)))) {
-                (Some((d, args)), _) => self.made(Node::Fn(d), &args, scope, through),
+                (Some((d, args)), _) => self.made(Node::Fn(d), &args, had_call.as_ref().filter(|(c, _)| *c == d).map(|(_, a)| &a[..]), scope, through),
                 (None, Some(k)) => {
                     let on = Val::Neutral(h.clone(), Rc::new(sp[..k].to_vec()));
-                    self.arms(on, &sp[k], &sp[k + 1..], scope, through)
+                    let had = match &had {
+                        Some(Val::Neutral(_, sp)) => sp.iter().position(|e| matches!(e, Elim::Case(..))).map(|k| (&sp[k], &sp[k + 1..])),
+                        _ => None,
+                    };
+                    self.arms(on, (&sp[k], &sp[k + 1..]), had, scope, through)
                 }
                 (None, None) => match h {
                     Head::Var(l) => match (&scope[*l], scope.get(l + 1)) {
@@ -417,15 +692,20 @@ impl Planner<'_> {
                             // A type constructor at all of its arguments.
                             let mut kind = kind.clone();
                             let mut args = Vec::new();
-                            for a in sp.iter() {
+                            let had = match &had {
+                                Some(Val::Neutral(Head::Var(m), sp)) if m == l => Some(sp),
+                                _ => None,
+                            };
+                            for (k, a) in sp.iter().enumerate() {
                                 let (Elim::App(a, _), Val::Pi(_, _, _, dom, c, _)) = (a, force(&e.g, kind)) else { return Maker { how: self.unmade(Unmade::Stuck, through), ty: computed.ty, links: computed.links } };
-                                self.given(a, &dom, true, scope, through, &mut args);
+                                let had = had.and_then(|sp| sp.get(k)).and_then(|e| if let Elim::App(a, _) = e { Some(a) } else { None });
+                                self.given(a, had, &dom, true, scope, through, &mut args);
                                 kind = apply_closure(&e.g, &c, a.clone());
                             }
                             How::Given(l + 1, args)
                         }
                         (Slot::Type(_, Origin::Test(l)), _) => self.unmade(Unmade::Param(*l), through),
-                        (Slot::Type(_, Origin::Param), _) => self.unmade(Unmade::Stuck, through),
+                        (Slot::Type(_, Origin::Param | Origin::Refined), _) => self.unmade(Unmade::Stuck, through),
                         (Slot::Type(_, Origin::Held), _) => self.unmade(Unmade::Type, through),
                         _ => {
                             // A class's type, in a dictionary.
@@ -447,18 +727,27 @@ impl Planner<'_> {
 
     /// The makers of the types a `match` on `on` gives, each then given
     /// `rest`.
-    fn arms(&mut self, on: Val, case: &Elim, rest: &[Elim], scope: &[Slot], through: &Through) -> How {
+    fn arms(&mut self, on: Val, (case, rest): (&Elim, &[Elim]), had: Option<(&Elim, &[Elim])>, scope: &[Slot], through: &Through) -> How {
         let Elim::Case(c, env) = case else { return How::Unmade };
+        if self.check && self.ghostly(&self.quote(scope.len(), &on), 0, scope) {
+            return self.unmade(Unmade::Ghost, through);
+        }
         let g = &self.e.g;
-        let gives = |env: &crate::core::Env, body: &Tm| rest.iter().fold(eval(g, env, body), |v, e| crate::core::elim(g, v, e.clone()));
+        let gives = |rest: &[Elim], env: &crate::core::Env, body: &Tm| rest.iter().fold(eval(g, env, body), |v, e| crate::core::elim(g, v, e.clone()));
+        // The same `match`, in the type its values are known to have.
+        let had = had.and_then(|(case, rest)| match case {
+            Elim::Case(d, env) if d.branches.iter().map(|b| b.0).eq(c.branches.iter().map(|b| b.0)) && d.lits.len() == c.lits.len() => Some((d, env, rest)),
+            _ => None,
+        });
         let ty_args = match self.value_ty(scope, &on).map(|t| force(g, t)) {
             Some(Val::TyCon(_, args)) => Some(args),
             _ => None,
         };
         let mut arms = Vec::new();
-        for (con, n, body) in &c.branches {
+        for (k, (con, n, body)) in c.branches.iter().enumerate() {
             let mut inner = scope.to_vec();
             let mut env = env.clone();
+            let mut had = had.map(|(d, env, rest)| (&d.branches[k].2, env.clone(), rest));
             let mut of: Option<Vec<Val>> = ty_args.as_ref().map(|a| a.to_vec());
             for k in 0..*n {
                 let x = Val::var(inner.len());
@@ -471,56 +760,95 @@ impl Planner<'_> {
                     }
                     None => Val::Error,
                 };
+                if let Some((_, env, _)) = &mut had {
+                    env.push(x.clone());
+                }
                 env.push(x);
-                inner.push(if self.is_kind(inner.len(), &ty) { Slot::Type(ty, Origin::Held) } else { Slot::Value(ty) });
+                let ghost = g.cons[con.0 as usize].fields[k].1 == Mult::Zero;
+                let slot = self.field_slot(inner.len(), ty, ghost);
+                inner.push(slot);
             }
-            let ty = gives(&env, body);
-            arms.push((Arm::Con(*con, *n), self.maker(&ty, &inner, None, through)));
+            let ty = gives(rest, &env, body);
+            let had = had.map(|(body, env, rest)| gives(rest, &env, body));
+            arms.push((Arm::Con(*con, *n), self.maker(&ty, had.as_ref(), &inner, None, through)));
         }
-        for (l, body) in &c.lits {
-            arms.push((Arm::Lit(l.clone()), self.maker(&gives(env, body), scope, None, through)));
+        for (k, (l, body)) in c.lits.iter().enumerate() {
+            let had = had.map(|(d, env, rest)| gives(rest, env, &d.lits[k].1));
+            arms.push((Arm::Lit(l.clone()), self.maker(&gives(rest, env, body), had.as_ref(), scope, None, through)));
         }
         if let Some(body) = &c.default {
-            arms.push((Arm::Default, self.maker(&gives(env, body), scope, None, through)));
+            let had = had.and_then(|(d, env, rest)| d.default.as_ref().map(|b| gives(rest, env, b)));
+            arms.push((Arm::Default, self.maker(&gives(rest, env, body), had.as_ref(), scope, None, through)));
         }
         How::Match(on, arms)
     }
 
-    /// What a parameter of type `ty` is to a maker, whether a value's or a
-    /// type's: with its own maker if values of it are held.
-    fn slots(&self, ty: Val, holds: bool, out: &mut Vec<Slot>) {
-        if !self.is_kind(out.len(), &ty) {
-            out.push(Slot::Value(ty));
-            return;
-        }
-        out.push(Slot::Type(ty, Origin::Param));
-        if holds {
-            out.push(Slot::Maker);
+    /// What a field of type `ty` is to what comes after it.
+    fn field_slot(&self, depth: usize, ty: Val, ghost: bool) -> Slot {
+        match (self.is_kind(depth, &ty), ghost) {
+            (true, _) => Slot::Type(ty, Origin::Held),
+            (_, true) => Slot::Ghost(ty),
+            _ => Slot::Value(ty),
         }
     }
 
-    /// `a`, of type `ty`, as it is given to a maker: for `slots`.
-    fn given(&mut self, a: &Val, ty: &Val, holds: bool, scope: &[Slot], through: &Through, out: &mut Vec<Arg>) {
+    /// What a parameter of type `ty` is to a maker, given `arg`.
+    fn slots(&self, ty: Val, arg: Given, out: &mut Vec<Slot>) {
+        match arg {
+            Given::Value => out.push(Slot::Value(ty)),
+            Given::Ghost => out.push(Slot::Ghost(ty)),
+            Given::Type { refined, maker } => {
+                out.push(Slot::Type(ty, if refined { Origin::Refined } else { Origin::Param }));
+                if maker {
+                    out.push(Slot::Maker);
+                }
+            }
+        }
+    }
+
+    /// `a`, of type `ty`, as it is given to a maker, and as what (for
+    /// `slots`). `held`: whether values of it, a type, are held.
+    #[allow(clippy::too_many_arguments)]
+    fn given(&mut self, a: &Val, had: Option<&Val>, ty: &Val, held: bool, scope: &[Slot], through: &Through, out: &mut Vec<Arg>) -> Given {
         if !self.is_kind(scope.len(), ty) {
+            if self.ghostly(&self.quote(scope.len(), a), 0, scope) {
+                out.push(Arg::Ghost(a.clone()));
+                return Given::Ghost;
+            }
             out.push(Arg::Value(a.clone()));
-            return;
+            return Given::Value;
         }
         out.push(Arg::Type(a.clone()));
-        if !holds {
-            return;
+        // A type is given its check only where there is something to check; a
+        // type constructor always, as there may be in what it is applied to.
+        let refined = self.check && !self.holds(a, had, scope);
+        let maker = if self.check { refined || matches!(force(&self.e.g, ty.clone()), Val::Pi(..)) } else { held };
+        if !maker {
+            return Given::Type { refined, maker };
         }
         // A type constructor's: over its own arguments, the type it gives.
         let g = &self.e.g;
         let mut inner = scope.to_vec();
-        let (mut a, mut kind) = (a.clone(), force(g, ty.clone()));
+        let (mut a, mut had, mut kind) = (a.clone(), had.cloned(), force(g, ty.clone()));
         while let Val::Pi(_, _, icit, dom, c, _) = kind {
             let x = Val::var(inner.len());
-            self.slots((*dom).clone(), true, &mut inner);
+            let arg = if self.is_kind(inner.len(), &dom) { Given::Type { refined: self.check, maker: true } } else { Given::Value };
+            self.slots((*dom).clone(), arg, &mut inner);
             a = crate::core::app(g, force(g, a), x.clone(), icit);
+            had = had.map(|h| crate::core::app(g, force(g, h), x.clone(), icit));
             kind = force(g, apply_closure(g, &c, x));
         }
-        let m = self.maker(&a, &inner, None, through);
+        let m = self.maker(&a, had.as_ref(), &inner, None, through);
         out.push(Arg::Maker(inner.split_off(scope.len()), m));
+        Given::Type { refined, maker }
+    }
+
+    /// Predicate `p` of a refinement at `args`, of the value at level
+    /// `depth`, the innermost.
+    fn pred(&self, args: &[Val], p: &Tm, depth: usize) -> Tm {
+        let mut env = args.to_vec();
+        env.push(Val::var(depth));
+        self.quote(depth + 1, &self.eval(&env, p))
     }
 
     fn is_kind(&self, depth: usize, ty: &Val) -> bool {
@@ -533,7 +861,7 @@ impl Planner<'_> {
         let Val::Neutral(h, sp) = v else { return None };
         let mut ty = match h {
             Head::Var(l) => match &scope[*l] {
-                Slot::Value(ty) => ty.clone(),
+                Slot::Value(ty) | Slot::Ghost(ty) => ty.clone(),
                 _ => return None,
             },
             Head::Def(d) => self.eval(&[], &g.defs[d.0 as usize].ty),
@@ -557,7 +885,7 @@ impl Planner<'_> {
     /// `node` at `args`, over `scope`: which of `made`, and what it is
     /// given. Two types written alike, over things of the same types, are
     /// one.
-    fn made(&mut self, node: Node, args: &[Val], scope: &[Slot], through: &Through) -> How {
+    fn made(&mut self, node: Node, args: &[Val], had: Option<&[Val]>, scope: &[Slot], through: &Through) -> How {
         let e = self.e;
         let depth = scope.len();
         let params: Vec<(Name, Tm)> = match node {
@@ -574,15 +902,18 @@ impl Planner<'_> {
             given.push(self.remade.remakes(node, k) || free.iter().any(|i| given[k - 1 - i]));
         }
         // What the other arguments mention, and what the types of that do.
-        let written: Vec<Tm> = args.iter().zip(&given).map(|(a, g)| if *g { Tm::Error } else { self.quote(depth, &e.plain(a)) }).collect();
+        let write = |args: &[Val]| -> Vec<Tm> { args.iter().zip(&given).map(|(a, g)| if *g { Tm::Error } else { self.quote(depth, &e.plain(a)) }).collect() };
+        let written = write(args);
+        let had_written = had.map(write);
         let mut over: BTreeSet<usize> = BTreeSet::new();
         let mut todo = written.clone();
+        todo.extend(had_written.iter().flatten().cloned());
         while let Some(t) = todo.pop() {
             let mut free = BTreeSet::new();
             crate::core::free_vars(&t, 0, &mut free);
             for l in free.into_iter().map(|i| depth - 1 - i) {
                 if over.insert(l) {
-                    if let Slot::Value(ty) | Slot::Type(ty, _) = &scope[l] {
+                    if let Slot::Value(ty) | Slot::Ghost(ty) | Slot::Type(ty, _) = &scope[l] {
                         todo.push(self.quote(depth, ty));
                     }
                     if matches!(scope.get(l + 1), Some(Slot::Maker)) {
@@ -602,6 +933,7 @@ impl Planner<'_> {
         for (k, l) in over.iter().enumerate() {
             let (slot, arg) = match &scope[*l] {
                 Slot::Value(ty) => (Slot::Value(alone(&self.quote(depth, ty), k)), Arg::Value(Val::var(*l))),
+                Slot::Ghost(ty) => (Slot::Ghost(alone(&self.quote(depth, ty), k)), Arg::Ghost(Val::var(*l))),
                 Slot::Type(ty, from) => (Slot::Type(alone(&self.quote(depth, ty), k), *from), Arg::Type(Val::var(*l))),
                 Slot::Maker => (Slot::Maker, Arg::Value(Val::var(*l))),
             };
@@ -609,34 +941,46 @@ impl Planner<'_> {
             gives.push(arg);
         }
         let mut own: Vec<Val> = Vec::new();
+        let mut had_own: Option<Vec<Val>> = had.map(|_| Vec::new());
         for (k, (_, ty)) in params.iter().enumerate() {
             if !given[k] {
                 own.push(alone(&written[k], over.len()));
+                if let (Some(own), Some(written)) = (&mut had_own, &had_written) {
+                    own.push(alone(&written[k], over.len()));
+                }
                 continue;
             }
             let ty = self.eval(&own, ty);
             own.push(Val::var(inner.len()));
+            if let Some(own) = &mut had_own {
+                own.push(Val::var(inner.len()));
+            }
             let holds = self.remade.holds(node, k);
             // Its kind, over `scope`: of the arguments themselves.
             let kind = self.eval(&args[..k], &params[k].1);
-            self.given(&args[k], &kind, holds, scope, through, &mut gives);
-            self.slots(ty, holds, &mut inner);
+            let arg = self.given(&args[k], had.map(|h| &h[k]), &kind, holds, scope, through, &mut gives);
+            self.slots(ty, arg, &mut inner);
         }
-        let ty = match node {
+        let at = |own: Vec<Val>| match node {
             Node::Ty(t) => Val::TyCon(t, own.into()),
             Node::Fn(d) => e.type_fn_call(d, &own),
             Node::Applied => Val::Error,
         };
+        let ty = at(own);
+        let have = had_own.map(at);
         let shown = |k: usize, s: &Slot| match s {
             Slot::Value(t) => format!("{:?}", self.quote(k, t)),
+            Slot::Ghost(t) => format!("ghost {:?}", self.quote(k, t)),
+            Slot::Type(t, Origin::Refined) => format!("refined {:?}", self.quote(k, t)),
             Slot::Type(t, _) => format!("type {:?}", self.quote(k, t)),
             Slot::Maker => "maker".to_string(),
         };
-        let key = format!("{:?} {:?}", inner.iter().enumerate().map(|(k, s)| shown(k, s)).collect::<Vec<_>>(), self.quote(inner.len(), &ty));
+        let types = [Some(&ty), have.as_ref()].map(|t| t.map(|t| self.quote(inner.len(), t)));
+        let key = format!("{:?} {types:?}", inner.iter().enumerate().map(|(k, s)| shown(k, s)).collect::<Vec<_>>());
         let next = self.plan.made.len();
         let i = *self.plan.index.entry(key).or_insert(next);
         if i == next {
-            self.plan.made.push(MadeType { node, scope: inner, ty, how: Parts::Todo, through: through.clone() });
+            self.plan.made.push(MadeType { node, scope: inner, ty, have, how: Parts::Todo, through: through.clone() });
         }
         How::Made(i, gives)
     }
@@ -645,12 +989,12 @@ impl Planner<'_> {
     fn parts(&mut self, i: usize) -> Parts {
         let e = self.e;
         let m = &self.plan.made[i];
-        let (scope, through) = (m.scope.clone(), m.through.clone());
+        let (scope, through, had) = (m.scope.clone(), m.through.clone(), m.have.clone());
         let t = match (m.node, m.ty.clone()) {
-            (Node::Fn(d), Val::Neutral(_, sp)) => {
-                let args: Vec<Val> = sp.iter().filter_map(|e| if let Elim::App(a, _) = e { Some(a.clone()) } else { None }).collect();
-                let gives = e.type_fn_body(d, &args).unwrap_or(Val::Error);
-                return Parts::Is(self.maker(&gives, &scope, None, &through));
+            (Node::Fn(_), ty) => {
+                let gives = crate::core::unfold_head(&e.g, &ty).unwrap_or(Val::Error);
+                let had = had.and_then(|h| crate::core::unfold_head(&e.g, &h));
+                return Parts::Is(self.maker(&gives, had.as_ref(), &scope, None, &through));
             }
             (Node::Ty(t), Val::TyCon(_, args)) => (t, args),
             _ => return Parts::Ctors(Vec::new()),
@@ -658,27 +1002,45 @@ impl Planner<'_> {
         let (t, args) = t;
         let mut out = Vec::new();
         for c in e.g.tys[t.0 as usize].ctors.clone() {
-            if e.con_teqs.get(&c).is_some_and(|q| !q.is_empty()) {
+            if !self.check && e.con_teqs.get(&c).is_some_and(|q| !q.is_empty()) {
                 self.unmade(Unmade::Equation(c), &through);
                 continue;
             }
             // The fields' types, over the arguments and the fields before.
             let mut scope = scope.clone();
             let mut env = args.to_vec();
+            let mut had_env = match &had {
+                Some(Val::TyCon(_, args)) => Some(args.to_vec()),
+                _ => None,
+            };
             let mut makers = Vec::new();
             for (k, f) in e.g.cons[c.0 as usize].fields.iter().enumerate() {
                 let ty = self.eval(&env, &f.3);
+                let had = had_env.as_ref().map(|env| self.eval(env, &f.3));
+                let x = Val::var(scope.len());
+                env.push(x.clone());
+                if let Some(env) = &mut had_env {
+                    env.push(x);
+                }
                 let mut through = through.clone();
                 through.push((c, k));
-                if f.1 == Mult::Zero {
+                let ghost = f.1 == Mult::Zero;
+                if ghost && self.check {
+                    let how = if self.holds(&ty, had.as_ref(), &scope) { How::Holds } else { self.unmade(Unmade::Ghost, &through) };
+                    makers.push(Maker { ty: ty.clone(), links: Vec::new(), how });
+                    let slot = self.field_slot(scope.len(), ty, true);
+                    scope.push(slot);
+                    continue;
+                }
+                if ghost {
                     // A type a constructor holds, or a value only proofs
                     // see: neither is made.
                     let why = if self.is_kind(scope.len(), &ty) { Unmade::Type } else { Unmade::Ghost };
                     self.unmade(why, &through);
                 }
-                makers.push(self.maker(&ty, &scope, None, &through));
-                env.push(Val::var(scope.len()));
-                scope.push(Slot::Value(ty));
+                makers.push(self.maker(&ty, had.as_ref(), &scope, None, &through));
+                let slot = self.field_slot(scope.len(), ty, false);
+                scope.push(slot);
             }
             out.push((c, makers));
         }

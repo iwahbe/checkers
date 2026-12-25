@@ -17,7 +17,7 @@ fn same h -> r : h~Holds (n~Int, n > 0), r~Holds (n~Int, n >= 1)
     h
 
 fn wider h -> r : h~Holds (n~Int, n > 0), r~Holds Int
-    h                                           # error E0262
+    h                                           # error E0450
 
 fn deeper h -> r : h~Deep (n~Int, n > 0), r~Deep (n~Int, n >= 0)
     h                                           # error E0450

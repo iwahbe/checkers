@@ -6,12 +6,13 @@ error[E0450]: cannot prove that every `(n~Int, n > 0)` is a `(n~Int, n > 1)`
    = note: two types are equal only if every value of each is a value of the other: a `(n~Int, n > 1)` needs `n > 1`
    = note: counterexample: n = 1
 
-error[E0294]: `IsPos` builds a `W (n~Int, n > 0)`, but a `W Int` is expected here
+error[E0450]: cannot prove that every `Int` is a `(n~Int, n > 0)`
   --> type_eq_refinement_wanted.ck:25:5
    |
-25 |     IsPos                                       # error E0294
-   |     ^^^^^
-   = help: `(n~Int, n > 0)` and `Int` are different types: an `Int` needn't satisfy `n > 0`
+25 |     IsPos                                       # error E0450
+   |     ^^^^^ `IsPos` builds a `W (n~Int, n > 0)`, but a `W Int` is expected here
+   = note: two types are equal only if every value of each is a value of the other: a `(n~Int, n > 0)` needs `n > 0`
+   = note: counterexample: n = 0
 
 error[E0450]: cannot prove that every `(n~Int, n >= 0)` is a `(n~Int, n > 0)`
   --> type_eq_refinement_wanted.ck:28:36

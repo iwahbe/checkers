@@ -1,0 +1,17 @@
+error[E0450]: cannot prove that the divisor is not zero
+  --> known_debug_unproved.ck:13:12
+   |
+13 |         if 1 / x.value == 1 then "one" else "other"
+   |            ^^^^^^^^^^^ `/` and `%` need a non-zero right side
+   = note: counterexample: x = Box 0
+   = help: check the divisor first, e.g. `if d != 0 then n / d else …`
+
+error[E0450]: `auto` cannot prove `SHOWS_BOX == 3`
+  --> known_debug_unproved.ck:22:9
+   |
+22 |         auto
+   |         ^^^^ the goal here
+   = note: counterexample: n = 0
+   = help: split into cases with `match`, or add facts with `have`
+
+known_debug_unproved.ck: 2 errors, 0 warnings

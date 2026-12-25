@@ -6,12 +6,14 @@ error[E0262]: type mismatch: expected `Sink Nat`, found `Sink Small`
    = note: `Sink` is marked `-`: a `Sink Small` accepts only `Small` values, but is used where any `Nat` may be given to it
    = help: use a `Sink Nat` here
 
-error[E0262]: type mismatch: expected `Cell Nat`, found `Cell Small`
+error[E0450]: cannot prove that every `Nat` is a `Small`
   --> polarity_variance.ck:31:5
    |
-31 |     c                                           # error E0262: unmarked, so invariant
-   |     ^ this expression has type `Cell Small`
+31 |     c                                           # error E0450: unmarked, so invariant
+   |     ^ `c` holds `Small` values where exactly `Nat` values are expected
    = note: `Cell`'s parameter has no polarity mark, so `Small` and `Nat` must match exactly
+   = note: it needs `n < 10`
+   = note: counterexample: n = 10
    = help: if `Cell` only holds values of its parameter, its module can mark it `+`
 
 polarity_variance.ck: 2 errors, 0 warnings
