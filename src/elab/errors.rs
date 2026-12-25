@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::core::{Mentions, ANY_LEVEL};
+use crate::native::called::{Called, Memo, Reach, Reached};
 
 impl Elab {
     /// Record that the declaration being elaborated, if one is, has an
@@ -123,14 +124,15 @@ impl Elab {
     }
 
     /// Does closed term `t`, or what running it reaches, hold code with a
-    /// type error, reported or not? What the runtime's printer reaches too:
-    /// the program's `Debug` instances, and the types it computes the
-    /// fields' types of (`Globals::runtime_callees`, `Globals::reads_types`).
-    pub(super) fn reaches_errors(&self, t: &Tm) -> bool {
+    /// type error, reported or not? `called`: what the runtime may call in
+    /// that run (`Reach`).
+    pub(super) fn reaches_errors(&self, t: &Tm, called: &Called) -> bool {
         let with_errors = self.decls_with_errors(None, &[]);
         let mut seen = HashSet::new();
         let mut found = Mentions::default();
         self.g.mentions(t, &mut found);
+        found.defs.extend(&called.insts);
+        found.tys.extend(called.fields.iter().map(|(c, _)| self.g.cons[c.0 as usize].ty));
         let mut todo = Vec::new();
         loop {
             if found.error {
@@ -146,17 +148,8 @@ impl Elab {
                 return true;
             }
             found = self.mentioned_by(s, false);
-            if let Sym::Def(d) = s {
-                found.defs.extend(self.g.runtime_callees(d));
-                if self.g.reads_types(d) {
-                    found.tys.extend(crate::native::field_fns(&self.g).iter().map(|(c, ..)| self.g.cons[c.0 as usize].ty));
-                }
-            }
         }
-        // The printer reaches more as modules load.
-        if !seen.iter().any(|s| matches!(s, Sym::Def(d) if self.g.reads_types(*d))) {
-            self.error_free.borrow_mut().extend(seen);
-        }
+        self.error_free.borrow_mut().extend(seen);
         false
     }
 
@@ -242,30 +235,18 @@ impl Elab {
         let owned = |o: Option<DefId>| o.is_some_and(|d| with_errors.contains(&Sym::Def(d)));
         // The printer calls a type's own `Debug` instance, which the type
         // doesn't mention: a lemma showing a value of a type whose instance
-        // is set aside runs it.
-        let insts: HashMap<TyId, DefId> = self.g.well_known.debug_insts.iter().copied().collect();
-        let shown_aside = insts.values().any(|f| aside.contains(&Sym::Def(*f)));
-        let graph: HashMap<Sym, &Mentions> = nodes.iter().map(|(s, m)| (*s, m)).collect();
-        let shows_bad = |m: &Mentions| {
-            let mut todo: Vec<Sym> = syms(m).collect();
-            let mut seen = HashSet::new();
-            let mut prints = false;
-            let mut called = Vec::new();
-            while let Some(s) = todo.pop() {
-                if !seen.insert(s) {
-                    continue;
-                }
-                if aside.contains(&s) {
-                    return true;
-                }
-                todo.extend(graph.get(&s).into_iter().flat_map(|m| syms(m)));
-                match s {
-                    Sym::Def(d) if self.g.reads_types(d) => prints = true,
-                    Sym::Ty(t) => called.extend(insts.get(&t).map(|f| Sym::Def(*f))),
-                    _ => {}
-                }
-                if prints {
-                    todo.append(&mut called);
+        // is set aside runs it. Only one that mentions nothing set aside is
+        // asked about, so no code set aside is looked into.
+        let shown_aside = self.g.well_known.debug_insts.iter().any(|(_, f)| aside.contains(&Sym::Def(*f)));
+        let described = Memo::default();
+        let shows_bad = |c: &ClosedLemma| {
+            let mut reach = Reach::new(&self.g, described.clone());
+            c.pres.iter().chain([&c.tm]).for_each(|t| reach.run(&crate::core::zonk_metas(&self.g, 0, t)));
+            while let Some(x) = reach.next_reached() {
+                match x {
+                    Reached::Def(d) if aside.contains(&Sym::Def(d)) => return true,
+                    Reached::Def(d) => reach.enter(d),
+                    Reached::Field(..) => {}
                 }
             }
             false
@@ -274,7 +255,7 @@ impl Elab {
             .closed_lemmas
             .iter()
             .zip(&lemmas)
-            .map(|(c, m)| !inside(&c.module, c.span) && !aside.contains(&Sym::Def(c.def)) && !bad(m) && !(shown_aside && shows_bad(m)))
+            .map(|(c, m)| !inside(&c.module, c.span) && !aside.contains(&Sym::Def(c.def)) && !bad(m) && !(shown_aside && shows_bad(c)))
             .collect();
         let proved: Vec<bool> = self
             .obligations
@@ -299,7 +280,6 @@ impl Elab {
                     || o.ctx.iter().any(|l| bad(l.ty) || l.def.is_some_and(bad)))
             })
             .collect();
-        drop(graph);
         let mut k = kept.into_iter();
         self.closed_lemmas.retain(|_| k.next().unwrap());
         let mut k = proved.into_iter();

@@ -152,7 +152,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0378` | a test's input whose values a run can't make: an abstract type, a function, a type parameter, a `ghost` input or field, a constructor with a type equation, or a type holding one of these |
 | `E0379` | a test's precondition that can't run (`forall`) |
 | `E0380` | a test that states nothing of its result: no postcondition, and no refinement of its result's type |
-| `E0381` | a refinement in a test's result type that no run can check: inside a function type, inside an abstract type, or with `forall` |
+| `E0381` | a refinement in a test's result type that no run can check: inside a function type or an abstract type, of a `ghost` value, or with `forall`; also where a field of the type puts it there (`Fun Nat`, with a field `f~(Int -> a)`) |
 
 ## Usage: resources and `ghost`
 
