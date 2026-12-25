@@ -22,7 +22,7 @@ fn narrower -> r : r~W (n~Int, n > 1)
     IsPos                                       # error E0450
 
 fn plain -> r : r~W Int
-    IsPos                                       # error E0294
+    IsPos                                       # error E0450
 
 fn call -> r : r~Int
     needs (List (n~Int, n >= 1)) + needs (List (n~Int, n >= 0))     # error E0450: the second

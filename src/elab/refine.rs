@@ -411,7 +411,7 @@ impl Elab {
     /// obligation for any value. Where only the one that must imply has
     /// none, it is gained: the first such place is returned (E0262), except
     /// for a function's parameter, where an unrefined expectation is the
-    /// weakest and gives an obligation too.
+    /// weakest, and where the two must match: an obligation too.
     /// Is `sup` a refinement of `sub`'s alias, through the aliases it is
     /// defined with (`Small = n~Nat, …` refines `Nat`)?
     pub fn refines(&self, lvl: usize, sup: &Val, sub: &Val) -> bool {
@@ -470,8 +470,9 @@ impl Elab {
 
     /// Whether `a` and `b`, two types that unify, are one type (SPEC §9.3):
     /// true with an obligation of `kind` at `span` for each refinement of
-    /// either to imply the other's, false where only one has a refinement,
-    /// as in an invariant position.
+    /// either to imply the other's (no refinement: that every value of the
+    /// type under it satisfies the other's), as in an invariant position;
+    /// false where one is a class's type of its own.
     pub fn refined_both_ways(&mut self, cx: &Cx, a: &Val, b: &Val, span: Span, kind: ObKind) -> bool {
         let mut cx2 = cx.clone();
         let w = Walk { span, value: Text::new(), callee: None, kind: Some(kind), expected: None };
@@ -646,7 +647,12 @@ impl Elab {
                 if !sup_ref {
                     continue;
                 }
-                if sub_ref || role == WeakenRole::Param {
+                // Where the two must match, one with no refinement is asked
+                // for too: every `Int` may be a `(n~Int, n >= 0 or n < 0)`.
+                // Not a class's type whose instance isn't known yet, which
+                // is looked at again once it is.
+                let exactly = pol == Variance::Inv && !self.class_type_pending(sub);
+                if sub_ref || exactly || role == WeakenRole::Param {
                     self.weaken_obligation(cx, sub, sup, role, w, exact.clone());
                 } else {
                     // A class's type is shown as written (`Seq.Elem s`),

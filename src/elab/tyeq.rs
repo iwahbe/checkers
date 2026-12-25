@@ -1339,7 +1339,7 @@ impl Elab {
                 self.wanted.push(w);
                 continue;
             }
-            failed.push((self.wanted_error(&w, r.is_ok()), w.owner));
+            failed.push((self.wanted_error(&w), w.owner));
         }
         self.givens = saved;
         // One unmet equation, one error: where a use inside another asks the
@@ -1360,13 +1360,13 @@ impl Elab {
     /// Whether the sides of the wanted equation `w`, `l` and `r` here, two
     /// types that unify, are one type refinements included (SPEC §9.3): at
     /// each place their refinements imply each other, an obligation each
-    /// way, as in an invariant position. False where only one side has a
-    /// refinement, or one refines the other: those are never one type.
+    /// way, as in an invariant position. False where one is a class's type
+    /// of its own (§9.8): no other type is known to be it.
     fn refined_equal(&mut self, w: &Wanted, l: &Val, r: &Val) -> bool {
         if self.identical(l, r) {
             return true;
         }
-        let why = self.wanted_error(w, false).message;
+        let why = self.wanted_error(w).message;
         let saved = (std::mem::replace(&mut self.cur_fn, w.owner), std::mem::replace(&mut self.in_spec, w.in_spec as usize));
         let equal = self.refined_equal_at(&w.cx, l, r, w.span, why);
         (self.cur_fn, self.in_spec) = saved;
@@ -1416,10 +1416,10 @@ impl Elab {
     }
 
     /// The error for wanted equation `w` that doesn't hold (E0294).
-    fn wanted_error(&mut self, w: &Wanted, only_refinements: bool) -> Diagnostic {
+    fn wanted_error(&mut self, w: &Wanted) -> Diagnostic {
         let saved = self.cur_fn;
         self.cur_fn = w.owner;
-        let mut d = match &w.kind {
+        let d = match &w.kind {
             WantedKind::Call { callee, params } => {
                 let mut parts = Vec::new();
                 for (n, v) in params {
@@ -1491,26 +1491,6 @@ impl Elab {
                 Diagnostic::error("E0294", text!("`{con}` builds {} `{built}`, but {wants}", article(&built)), w.span)
             }
         };
-        if only_refinements {
-            // The same type but for a refinement one side has: name it.
-            let at = |v: &Val| crate::core::class_type_at(&self.g, v).unwrap_or_else(|| v.clone());
-            let (l, r) = (at(&w.lhs), at(&w.rhs));
-            let refined = |v: &Val| self.refined_alias(&self.peel(v));
-            let pair = match (refined(&l), refined(&r)) {
-                (Some(a), None) => Some((a, &l, &r)),
-                (None, Some(a)) => Some((a, &r, &l)),
-                _ => None,
-            };
-            if let Some(((alias, _), narrow, wide)) = pair {
-                let (narrow, wide) = (self.show_at(w, narrow), self.show_at(w, wide));
-                let preds: Vec<Text> = self.alias_preds.get(&alias).map(|ps| ps.iter().map(|p| p.text.clone()).collect()).unwrap_or_default();
-                d = d.with_help(text!(
-                    "`{narrow}` and `{wide}` are different types: {} `{wide}` needn't satisfy `{}`",
-                    article(&wide),
-                    preds.joined(" and ")
-                ));
-            }
-        }
         self.cur_fn = saved;
         d
     }

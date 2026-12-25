@@ -28,4 +28,4 @@ fn sink_bad s -> t : s~Sink Small, t~Sink Nat
     s                                           # error E0262: needs a `Small`
 
 fn cell_bad c -> d : c~Cell Small, d~Cell Nat
-    c                                           # error E0262: unmarked, so invariant
+    c                                           # error E0450: unmarked, so invariant
