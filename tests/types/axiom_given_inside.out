@@ -22,4 +22,12 @@ error[E0450]: cannot prove lemma `of_a_refined_result`
    = note: counterexample: n = 0
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
-axiom_given_inside.ck: 3 errors, 0 warnings
+error[E0450]: cannot prove lemma `to_a_function`
+  --> axiom_given_inside.ck:51:13
+   |
+51 |     ensures (if n > 0 then used n else n) == n and n > 0
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(if n > 0 then used n else n) == n and n > 0`
+   = note: counterexample: n = 0
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+axiom_given_inside.ck: 4 errors, 0 warnings

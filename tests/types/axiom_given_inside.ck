@@ -1,7 +1,7 @@
 module axiom_given_inside
 
 # As `axiom_given_function`, where the values the function takes come from a
-# list, or it comes in a record with one.
+# list, or it comes in a record with one, or is given to another function.
 type Pos = n~Int, n > 0
 
 fn same x -> r : x~Pos, r~Pos
@@ -36,3 +36,16 @@ fn at f x -> y : f~(a -> (r~Int, r > 0)), x~a, y~Int, y > 0
 # Not at `n = 0`.
 lemma of_a_refined_result n : n~Int
     ensures (if n > 0 then at same n else n) == n and n > 0
+
+fn use f x -> r : f~(Pos -> Pos), x~Pos, r~Pos
+    f x
+
+fn through g f x -> y : g~((a -> Pos) -> a -> Pos), f~(a -> Pos), x~a, y~Pos
+    g f x
+
+fn used x -> r : x~Pos, r~Pos
+    through use same x
+
+# Not at `n = 0`.
+lemma to_a_function n : n~Int
+    ensures (if n > 0 then used n else n) == n and n > 0
