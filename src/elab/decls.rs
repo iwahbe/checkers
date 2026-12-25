@@ -2084,6 +2084,8 @@ impl Elab {
             conds.push(Some(p.text));
         }
         let mut fields: Vec<(Name, Mult, Icit, Tm)> = Vec::new();
+        // Where each field's type is written.
+        let mut types_at: Vec<Option<Span>> = Vec::new();
         let mut invs: Vec<FieldInv> = Vec::new();
         // Auto-bound implicit fields (#504), e.g. `m` in `xs~Vec a m`.
         let declared: HashSet<String> = names.iter().map(|n| n.name.clone()).collect();
@@ -2098,6 +2100,7 @@ impl Elab {
             let v = self.eval(&cx, &mv);
             cx.bind(a, v, Mult::Zero);
             fields.push((Rc::from(a.as_str()), Mult::Zero, Icit::Impl, mv));
+            types_at.push(None);
         }
         let is_class = self.class_defs.contains_key(&tid);
         let methods = self.class_defs.get(&tid).map(|c| c.methods()).unwrap_or_default();
@@ -2161,6 +2164,7 @@ impl Elab {
                 invs.push((tm, text, n.span, cx.lvl(), Some((at, alias)), via));
             }
             fields.push((Rc::from(n.name.as_str()), mult, Icit::Expl, ty));
+            types_at.push(Self::typed_constraint(cs, &n.name).map(|(e, _)| e.span));
         }
         // A field's typings after the first: their refinements are
         // invariants too.
@@ -2268,6 +2272,7 @@ impl Elab {
             out.push((n.clone(), *m, *ic, quote(&self.g, np + i, &v)));
         }
         self.g.cons[cid.0 as usize].fields = out;
+        self.field_types_at.insert(cid, types_at);
         // A plain product (§14): its fields its type parameters, and
         // nothing said of them.
         let ti = &self.g.tys[tid.0 as usize];

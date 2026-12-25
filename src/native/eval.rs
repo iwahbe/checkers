@@ -6,6 +6,7 @@
 //! that aren't compiled yet. It runs on a thread of its own; a runtime
 //! error comes back as a message instead of ending the process.
 
+use super::called::Called;
 use super::codegen::Gen;
 use super::lower::{Lowerer, Program};
 use crate::core::{mark, verbatim, wording, ConId, Globals, Lit, Marked, Text, Tm};
@@ -28,8 +29,12 @@ pub struct Evaluator<'g> {
     /// The constructor of each name, but for a name of several
     /// (`runtime_shown`).
     con_named: std::cell::OnceCell<HashMap<Rc<str>, Option<ConId>>>,
-    /// Whether the runtime has the program's `Debug` instances (`shows_values`).
-    shows: bool,
+    /// What the runtime may call of the program's code (`may_call`), and
+    /// what it has been given (`install`).
+    may_call: Called,
+    given: Called,
+    /// The prelude's `size`.
+    size: Option<crate::core::DefId>,
 }
 
 impl<'g> Evaluator<'g> {
@@ -42,7 +47,7 @@ impl<'g> Evaluator<'g> {
         gen.p.keep_lambdas = true;
         let invoke = super::shared_invoke();
         let prog = checkers_rt::prog::make(&super::descriptor(g, &gen.p), invoke);
-        Evaluator { g, gen, prog, lam_codes: Default::default(), con_named: Default::default(), shows: false }
+        Evaluator { g, gen, prog, lam_codes: Default::default(), con_named: Default::default(), may_call: Called::default(), given: Called::default(), size: size_fn(g) }
     }
 
     /// An evaluator for a program's own code as native code compiles it
@@ -57,22 +62,39 @@ impl<'g> Evaluator<'g> {
         let invoke = super::shared_invoke();
         let prog = checkers_rt::prog::make(&super::descriptor(g, &gen.p), invoke);
         gen.p.specs.borrow_mut().frozen = true;
-        Evaluator { g, gen, prog, lam_codes: Default::default(), con_named: Default::default(), shows: false }
+        Evaluator { g, gen, prog, lam_codes: Default::default(), con_named: Default::default(), may_call: Called::all(g), given: Called::default(), size: size_fn(g) }
     }
 
-    /// Give the runtime the program's own `Debug` instances and the
-    /// functions computing fields' types (`lower::show_table`), once: a
-    /// value shown when compiling is shown as when the program runs
-    /// (§9.11, §8.9). Done when code that shows a value is about to run,
-    /// and before this evaluator shows one itself.
-    fn shows_values(&mut self) {
-        if self.shows {
-            return;
+    /// The runtime may call `called` from here on, which whoever runs code
+    /// has found that it may reach (`called::Reach`) and may run (§12).
+    pub fn may_call(&mut self, called: Called) {
+        self.may_call.add(called);
+    }
+
+    /// Give the runtime the functions it may call, those it hasn't yet: a
+    /// value shown when compiling is shown as when the program runs (§9.11,
+    /// §8.9). Done when code that shows a value (`shows`), or shows or
+    /// measures one, is about to run, and before this evaluator shows one
+    /// itself.
+    fn install(&mut self, shows: bool) {
+        let g = self.g;
+        let c = super::ir::Compiler::new(g, None);
+        if shows && self.may_call.insts.iter().any(|d| !self.given.insts.contains(d)) {
+            for (k, (_, d)) in g.shown_by().enumerate() {
+                if self.may_call.insts.contains(d) && self.given.insts.insert(*d) {
+                    if let Ok(f) = self.eval_ir(&c.go_pub(&Tm::Def(*d))) {
+                        self.within(|| checkers_rt::prog::set_instance(k, f));
+                    }
+                }
+            }
         }
-        self.shows = true;
-        if let Some(ir) = super::lower::show_table(self.g) {
-            if let Ok(fs) = self.eval_ir(&ir) {
-                self.within(|| checkers_rt::prog::set_debug(fs));
+        if self.may_call.fields.iter().any(|f| !self.given.fields.contains(f)) {
+            for (i, (con, k, t)) in super::field_fns(g).into_iter().enumerate() {
+                if self.may_call.fields.contains(&(con, k)) && self.given.fields.insert((con, k)) {
+                    if let Ok(f) = self.eval_ir(&c.field_type_fn(con, k, &t)) {
+                        self.within(|| checkers_rt::prog::set_field_type(i, f));
+                    }
+                }
             }
         }
     }
@@ -118,9 +140,11 @@ impl<'g> Evaluator<'g> {
 
     fn run(&mut self, ir: &super::ir::Ir, work: u64) -> Result<W, String> {
         let f = Lowerer::new(self.g, &mut self.gen.p).add_closed_ir(ir);
-        // The printer may run: it calls the program's own instances.
-        if self.g.well_known.debug.is_some_and(|d| self.gen.p.defs.contains_key(&d.0)) {
-            self.shows_values();
+        // The printer or `size` may run: they call the program's own code.
+        let has = |d: Option<crate::core::DefId>| d.is_some_and(|d| self.gen.p.defs.contains_key(&d.0));
+        let shows = has(self.g.well_known.debug);
+        if shows || has(self.size) {
+            self.install(shows);
         }
         super::rc_new(self.g, &mut self.gen.p);
         self.gen.define_new();
@@ -138,7 +162,7 @@ impl<'g> Evaluator<'g> {
     /// `Debug` says: what a false closed lemma shows.
     pub fn show(&mut self, v: W) -> String {
         // A field's type computed from earlier fields is the program's code.
-        self.shows_values();
+        self.install(true);
         self.within(|| checkers_rt::ops::show_derived(v, 0))
     }
 
@@ -148,7 +172,7 @@ impl<'g> Evaluator<'g> {
     pub fn show_as(&mut self, v: W, ty: Option<&Tm>) -> Text {
         match ty {
             Some(ty) => {
-                self.shows_values();
+                self.install(true);
                 self.within(|| self.show_typed(v, ty, 0))
             }
             None => {
@@ -364,6 +388,7 @@ impl<'g> Evaluator<'g> {
         fn rt_ty(d: &crate::core::Desc) -> checkers_rt::desc::Ty {
             match d {
                 crate::core::Desc::Known(tag, args) => checkers_rt::desc::Ty::Con { tag: *tag, args: args.iter().map(rt_ty).collect() },
+                crate::core::Desc::Stuck(layout) => checkers_rt::desc::Ty::Con { tag: checkers_rt::desc::tag(None, *layout), args: Vec::new() },
                 _ => checkers_rt::desc::Ty::Unknown,
             }
         }
@@ -848,6 +873,11 @@ fn char_literal(c: char) -> String {
     format!("c'{body}'")
 }
 
+/// The prelude's `size`.
+fn size_fn(g: &Globals) -> Option<crate::core::DefId> {
+    (0..g.defs.len() as u32).map(crate::core::DefId).find(|d| g.is_size(*d))
+}
+
 /// A field's type `t` (under the type's parameters, then `earlier` fields)
 /// at the parameters `args`, if it mentions no earlier field.
 fn subst_params(g: &Globals, t: &Tm, args: &[Tm], earlier: usize) -> Option<Tm> {
@@ -882,7 +912,9 @@ mod tests {
                 go.wait();
                 let mut out = Vec::new();
                 for l in e.closed_lemmas.iter().filter(|l| l.module == user) {
-                    let v = ev.eval(&crate::core::zonk_metas(&e.g, 0, &l.tm)).unwrap();
+                    let tm = crate::core::zonk_metas(&e.g, 0, &l.tm);
+                    ev.may_call(e.may_run(&l.module, l.span, l.def, &[&tm], &mut Default::default()).unwrap());
+                    let v = ev.eval(&tm).unwrap();
                     if ev.is_false(v) {
                         out.push(format!("{user}: the lemma at {}..{} is false", l.span.start, l.span.end));
                     }

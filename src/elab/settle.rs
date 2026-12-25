@@ -6,6 +6,7 @@
 //! the proofs phase uses those proofs rather than asking again.
 
 use super::*;
+use crate::native::called::{Called, Memo, Reach, Reached};
 
 /// What was proved before the proofs phase (§8.9), which that phase then
 /// takes as proved.
@@ -19,6 +20,9 @@ pub struct Early {
     /// Those being proved now: they don't run yet (a call of one in its own
     /// obligations, whose value would be a fact, isn't known).
     pub proving: HashSet<DefId>,
+    /// Fields whose types' obligations were asked for (`field_proved`), and
+    /// whether they are proved.
+    pub fields: HashMap<(ConId, usize), bool>,
     /// Recursive groups whose guessed measure was proved (#641), each with
     /// how many obligations that took. The other obligations proved say so
     /// themselves (`KeptOb::proved`).
@@ -29,17 +33,19 @@ pub struct Early {
 #[derive(Default)]
 pub struct Runs<'a> {
     by: Option<Owners<'a>>,
-    /// Definitions found proved, with everything they reach.
+    /// Definitions found proved, with everything they reach, where that is
+    /// neither the printer nor `size`: what those call depends on the run.
     ran: HashSet<DefId>,
-    /// Definitions with an obligation not proved.
-    unproved: HashSet<DefId>,
+    /// Whether what was reached is proved itself.
+    proved: HashMap<Reached, bool>,
+    described: Memo,
 }
 
 /// The program's obligations: each definition's, and those of no
 /// definition, by module.
 #[derive(Default)]
 struct Owners<'a> {
-    owned: HashMap<DefId, Vec<&'a KeptOb>>,
+    owned: HashMap<Reached, Vec<&'a KeptOb>>,
     loose: HashMap<String, Vec<&'a KeptOb>>,
 }
 
@@ -225,65 +231,132 @@ impl Elab {
         }
     }
 
-    /// May `t`, part of closed lemma `def`'s statement, of module `module`
-    /// at `span`, run (§13)? Only if the code it runs is proved: the
+    /// May `ts`, closed lemma `def`'s statement, of module `module` at
+    /// `span`, run (§13)? Only if the code it runs is proved: the
     /// lemma's own obligations, and those of every
     /// function and constant it reaches, through their bodies, with their
-    /// termination (a measure, written or guessed), none of them `partial`.
+    /// termination (a measure, written or guessed), none of them `partial`;
+    /// and so for what the runtime calls to show and measure values
+    /// (`Reach`), which is returned for the evaluator to give it.
     /// What isn't proved yet is proved now, a definition's at once, and the
     /// proofs phase takes it as proved; what isn't proved is reported
     /// there. A module proved already with no errors, or remembered so,
     /// needs nothing more.
-    pub fn may_run<'a>(&'a self, module: &str, span: Span, def: DefId, t: &Tm, memo: &mut Runs<'a>) -> bool {
+    pub fn may_run<'a>(&'a self, module: &str, span: Span, def: DefId, ts: &[&Tm], memo: &mut Runs<'a>) -> Option<Called> {
         let by = memo.by.get_or_insert_with(|| self.obligations_by_owner());
         // The lemma's own obligations.
         let inside = |s: Span| span.start <= s.start && s.end <= span.end;
         let loose = by.loose.get(module).into_iter().flatten().copied().filter(|o| inside(o.span));
-        let own: Vec<&KeptOb> = loose.chain(by.owned.get(&def).into_iter().flatten().copied()).collect();
+        let own: Vec<&KeptOb> = loose.chain(by.owned.get(&Reached::Def(def)).into_iter().flatten().copied()).collect();
         if !self.prove_these(module, own, Vec::new()) {
-            return false;
+            return None;
         }
-        let mut todo = Vec::new();
-        crate::core::defs_in(t, &mut todo);
-        let mut seen = HashSet::new();
-        while let Some(d) = todo.pop() {
-            if memo.ran.contains(&d) || !seen.insert(d) {
-                continue;
-            }
-            if memo.unproved.contains(&d) || self.fn_meta.get(&d).is_some_and(|f| f.partial) {
-                return false;
-            }
-            let Some(info) = self.g.defs.get(d.0 as usize) else { return false };
-            let Some(b) = &info.body else { continue };
-            crate::core::defs_in(b, &mut todo);
-            if self.early.borrow().settled.contains(&d) || self.proved_already(&info.module) {
-                continue;
-            }
-            // Its obligations, and its group's guessed measure.
-            let obs: Vec<&KeptOb> = by.owned.get(&d).into_iter().flatten().copied().collect();
-            let gs: Vec<&termination::GuessGroup> = self.guess_groups.iter().filter(|g| g.members.contains(&d)).collect();
-            if !self.prove_these(&info.module, obs, gs) {
-                memo.unproved.insert(d);
-                return false;
-            }
-        }
-        memo.ran.extend(seen);
-        true
+        let mut reach = Reach::new(&self.g, memo.described.clone());
+        ts.iter().for_each(|t| reach.run(t));
+        self.all_proved(reach, memo)
     }
 
-    /// Each obligation by the definition it belongs to: its owner, or the
-    /// declaration it is in (a signature's); the others by module.
+    /// May a value of closed type `ty` be shown as a false closed lemma's
+    /// sides are, in the derived form (§9.11)? As `may_run`.
+    pub fn may_show<'a>(&'a self, ty: &Tm, memo: &mut Runs<'a>) -> Option<Called> {
+        let mut reach = Reach::new(&self.g, memo.described.clone());
+        reach.derive(ty);
+        self.all_proved(reach, memo)
+    }
+
+    /// Is everything `reach` gives proved, and none of it `partial`? What
+    /// the runtime may call, if so.
+    fn all_proved<'a>(&'a self, mut reach: Reach<'a>, memo: &mut Runs<'a>) -> Option<Called> {
+        while let Some(x) = reach.next_reached() {
+            if let Reached::Def(d) = x {
+                if memo.ran.contains(&d) {
+                    reach.pass(d);
+                    continue;
+                }
+            }
+            let known = memo.proved.get(&x).copied();
+            let proved = known.unwrap_or_else(|| self.itself_proved(x, memo.by.get_or_insert_with(|| self.obligations_by_owner())));
+            memo.proved.insert(x, proved);
+            if !proved {
+                return None;
+            }
+            if let Reached::Def(d) = x {
+                reach.enter(d);
+            }
+        }
+        if !reach.calls() {
+            memo.ran.extend(reach.defs());
+        }
+        Some(reach.called())
+    }
+
+    /// Are `x`'s own obligations proved, and its group's guessed measure,
+    /// and is it not `partial`?
+    fn itself_proved(&self, x: Reached, by: &Owners) -> bool {
+        let obs: Vec<&KeptOb> = by.owned.get(&x).into_iter().flatten().copied().collect();
+        match x {
+            Reached::Def(d) => {
+                if self.fn_meta.get(&d).is_some_and(|f| f.partial) {
+                    return false;
+                }
+                let Some(info) = self.g.defs.get(d.0 as usize) else { return false };
+                if info.body.is_none() || self.early.borrow().settled.contains(&d) || self.proved_already(&info.module) {
+                    return true;
+                }
+                let gs: Vec<&termination::GuessGroup> = self.guess_groups.iter().filter(|g| g.members.contains(&d)).collect();
+                self.prove_these(&info.module, obs, gs)
+            }
+            Reached::Field(c, _) => {
+                let module = &self.g.tys[self.g.cons[c.0 as usize].ty.0 as usize].module;
+                self.proved_already(module) || self.prove_these(module, obs, Vec::new())
+            }
+        }
+    }
+
+    /// Are the obligations in the type of constructor `c`'s field `k`
+    /// proved, so that it may be computed (§8.9)? As `def_proved`.
+    pub fn field_proved(&self, c: ConId, k: usize) -> bool {
+        let t = self.g.cons[c.0 as usize].ty;
+        let m = &*self.g.tys[t.0 as usize].module;
+        if !self.on_demand(m) {
+            return self.module_proved(m);
+        }
+        if let Some(p) = self.early.borrow().fields.get(&(c, k)) {
+            return *p;
+        }
+        let here = |o: &&KeptOb| o.module == m && self.field_around(t, o.span) == Some((c, k));
+        let ok = !self.decls_with_errors(Some(m), &[]).contains(&Sym::Ty(t)) && self.prove_these(m, self.obligations.iter().filter(here).collect(), Vec::new());
+        self.early.borrow_mut().fields.insert((c, k), ok);
+        ok
+    }
+
+    /// The field of type `t`'s constructors whose type, as written, holds
+    /// `span`.
+    fn field_around(&self, t: TyId, span: Span) -> Option<(ConId, usize)> {
+        self.g.tys[t.0 as usize].ctors.iter().find_map(|c| {
+            let k = self.field_types_at.get(c)?.iter().position(|s| s.is_some_and(|s| s.start <= span.start && span.end <= s.end))?;
+            Some((*c, k))
+        })
+    }
+
+    /// What the declaration of module `module` that holds `span` declares.
+    fn declared_around(&self, module: &str, span: Span) -> Option<Sym> {
+        self.decl_spans.get(module)?.iter().find(|(s, _)| s.start <= span.start && span.end <= s.end)?.1
+    }
+
+    /// Each obligation by what it belongs to: its owner, or the definition
+    /// whose declaration it is in (a signature's), or the field whose type
+    /// it is in; the others by module.
     fn obligations_by_owner(&self) -> Owners<'_> {
         let mut by = Owners::default();
         for o in &self.obligations {
-            let decl = || {
-                self.decl_spans.get(&o.module)?.iter().find_map(|(s, sym)| match sym {
-                    Some(Sym::Def(d)) if s.start <= o.span.start && o.span.end <= s.end => Some(*d),
-                    _ => None,
-                })
+            let decl = || match self.declared_around(&o.module, o.span)? {
+                Sym::Def(d) => Some(Reached::Def(d)),
+                Sym::Ty(t) => self.field_around(t, o.span).map(|(c, k)| Reached::Field(c, k)),
+                _ => None,
             };
-            match o.owner.or_else(decl) {
-                Some(d) => by.owned.entry(d).or_default().push(o),
+            match o.owner.map(Reached::Def).or_else(decl) {
+                Some(x) => by.owned.entry(x).or_default().push(o),
                 None => by.loose.entry(o.module.clone()).or_default().push(o),
             }
         }

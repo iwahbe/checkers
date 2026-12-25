@@ -1,0 +1,9 @@
+error[E0450]: cannot prove lemma `wrong`
+  --> axiom_type_argument.ck:16:13
+   |
+16 |     ensures (if n > 0 then positive n [] else n) == n and n > 0
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(if n > 0 then positive n [] else n) == n and n > 0`
+   = note: counterexample: n = 0
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+axiom_type_argument.ck: 1 error, 0 warnings
