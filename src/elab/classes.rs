@@ -1842,7 +1842,7 @@ impl Elab {
 
     /// Desugar the module's classes and instances (#615). Returns the new
     /// module and where each of its declarations came from.
-    pub fn desugar_classes(&mut self, m: &ast::Module) -> (ast::Module, Vec<Origin>) {
+    pub fn desugar_classes(&mut self, m: ast::Module) -> (ast::Module, Vec<Origin>) {
         // What another module's instances left is about its declarations.
         self.member_heads.clear();
         self.unmentioned.clear();
@@ -1855,7 +1855,8 @@ impl Elab {
         self.wrong_inst_types.clear();
         let has = m.decls.iter().any(|d| matches!(d.kind, DeclKind::Class { .. } | DeclKind::Instance { .. }));
         if !has {
-            return (m.clone(), vec![Origin::Written; m.decls.len()]);
+            let origins = vec![Origin::Written; m.decls.len()];
+            return (m, origins);
         }
         let mut decls = Vec::new();
         let mut origins = Vec::new();
@@ -1929,7 +1930,7 @@ impl Elab {
                 }
             }
         }
-        (ast::Module { name: m.name.clone(), imports: m.imports.clone(), decls, templates: m.templates }, origins)
+        (ast::Module { decls, ..m }, origins)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1951,20 +1952,9 @@ impl Elab {
         for p in params {
             clause = app(clause, var(&p.name, sp));
         }
-        // Each parameter once.
-        for (k, p) in params.iter().enumerate() {
-            if let Some(first) = params[..k].iter().find(|q| q.name == p.name) {
-                let class = self.mark_written(&self.cur, &name.name, true, &[]);
-                self.err(
-                    Diagnostic::error("E0350", text!("`{}` is defined twice in class `{class}`", local_named(&p.name)), p.span)
-                        .with_secondary(first.span, text!("first defined here")),
-                );
-            }
-        }
         let mut fields = Vec::new();
         let mut type_fields = Vec::new();
         let mut clause_fields = Vec::new();
-        let mut seen: HashMap<String, Span> = HashMap::new();
         // Its types (#133): in the dictionary, a field of its own; in its
         // functions' and lemmas' signatures, `C.Name a`.
         let tnames = type_names(members);
@@ -2013,16 +2003,6 @@ impl Elab {
         }
         for mem in members {
             let (mname, mspan) = (mem.name(), mem.span());
-            if let Some(&first) = seen.get(&mname.name) {
-                let member = self.mark_written(&self.cur, &mname.name, matches!(mem, ClassMember::Type { .. }), &[]);
-                let class = self.mark_written(&self.cur, &name.name, true, &[]);
-                self.err(
-                    Diagnostic::error("E0350", text!("`{member}` is defined twice in class `{class}`"), mname.span)
-                        .with_secondary(first, text!("first defined here")),
-                );
-                continue;
-            }
-            seen.insert(mname.name.clone(), mname.span);
             // A member left out of the class (its error is reported below)
             // is still declared, as a value with an error's type: its uses
             // follow from that error, and report nothing more.
@@ -3093,6 +3073,10 @@ impl Elab {
                 }
             },
         };
+        // One of them given twice (E0350): how many it was to have isn't known.
+        if cparams.iter().enumerate().any(|(k, p)| cparams[..k].contains(p)) {
+            return;
+        }
         // A type for each of the class's parameters (#145).
         if tys.len() != cparams.len() {
             let want = count(cparams.len(), "type");

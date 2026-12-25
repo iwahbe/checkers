@@ -331,9 +331,9 @@ export lemma max_member x s : x~a, s~Set a
 
 # `uncons` gives the smallest element and the set of the others.
 lemma uncons_member w s : Ord a, Hash a, w~a, s~Set a
-    ensures match Seq.uncons s
-        None           -> not (member w s)
-        Some (x, rest) -> member w s == (w == x or member w rest) and (member w rest implies x < w)
+    ensures match s
+        []        -> not (member w s)
+        x :: rest -> member w s == (w == x or member w rest) and (member w rest implies x < w)
     proof
         have treap.pop_get w (tree s)
         have treap.has_get w (tree s)
@@ -347,19 +347,19 @@ export lemma list_from_member x s : x~a, s~Set a
     proof
         decreasing size s
         have uncons_member x s
-        match Seq.uncons s
-            Some (y, rest) ->
+        match s
+            y :: rest ->
                 have list.from s == y :: list.from rest
                 have list_from_member x rest
-            None           -> have list.from s == []
+            []        -> have list.from s == []
 
 # The list of a set's elements is in increasing order.
 export lemma list_from_sorted s : s~Set a
     ensures list.sorted (list.from s)
     proof
         decreasing size s
-        match Seq.uncons s
-            Some (x, rest) ->
+        match s
+            x :: rest ->
                 have list.from s == x :: list.from rest
                 have list_from_sorted rest
                 match list.from rest
@@ -368,7 +368,7 @@ export lemma list_from_sorted s : s~Set a
                         have uncons_member y s
                         have total x y
                     []     -> auto
-            None           -> auto
+            []        -> auto
 
 # Sets with the same members are equal (`==`): a set's form is decided by
 # its elements.
