@@ -41,6 +41,7 @@ pub mod testing;
 mod making;
 mod remade;
 mod test_build;
+mod twice;
 pub mod unused;
 
 use crate::core::*;
@@ -1475,6 +1476,14 @@ pub struct Elab {
     /// The declarations elaborated with an error, one for each error
     /// (`note_error`).
     pub(super) with_errors: Vec<Sym>,
+    /// Where the module being elaborated gives a name it gave already, one
+    /// that may be given once (`twice`).
+    pub(super) given_twice: Vec<Span>,
+    /// Definitions with such a name in them.
+    pub(super) twice_in: HashSet<DefId>,
+    /// Declarations with such a name among their parameters or fields: what
+    /// they take isn't known, so a use of one is an error's.
+    pub(super) takes_twice: HashSet<Sym>,
     /// Definitions and types that hold no code with a type error, nor
     /// reach any (`reaches_errors`).
     pub(super) error_free: std::cell::RefCell<HashSet<Sym>>,
@@ -2074,6 +2083,9 @@ impl Elab {
             diags: Vec::new(),
             declaring: None,
             with_errors: Vec::new(),
+            given_twice: Vec::new(),
+            twice_in: HashSet::new(),
+            takes_twice: HashSet::new(),
             error_free: std::cell::RefCell::new(HashSet::new()),
             decl_spans: HashMap::new(),
             seen: HashSet::new(),

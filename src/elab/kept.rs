@@ -30,6 +30,9 @@ impl Persist for Elab {
             diags,
             declaring,
             with_errors,
+            given_twice,
+            twice_in,
+            takes_twice,
             error_free,
             decl_spans,
             seen,
@@ -249,6 +252,9 @@ impl Persist for Elab {
         diags.put(w);
         declaring.put(w);
         with_errors.put(w);
+        given_twice.put(w);
+        twice_in.put(w);
+        takes_twice.put(w);
         error_free.put(w);
         decl_spans.put(w);
         seen.put(w);
@@ -474,6 +480,9 @@ impl Persist for Elab {
         e.diags = Persist::get(r)?;
         e.declaring = Persist::get(r)?;
         e.with_errors = Persist::get(r)?;
+        e.given_twice = Persist::get(r)?;
+        e.twice_in = Persist::get(r)?;
+        e.takes_twice = Persist::get(r)?;
         e.error_free = Persist::get(r)?;
         e.decl_spans = Persist::get(r)?;
         e.seen = Persist::get(r)?;
