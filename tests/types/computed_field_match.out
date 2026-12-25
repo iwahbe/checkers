@@ -7,7 +7,7 @@ error[E0450]: cannot prove lemma `by_value_false`
                match t
                Full x -> x > 0
                Empty  -> True
-   = note: counterexample: t = Full …
+   = note: counterexample: t = Full 0
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `by_constructor_false`
@@ -18,7 +18,7 @@ error[E0450]: cannot prove lemma `by_constructor_false`
    = note: `match t …` in full:
                match t
                Both x -> x != []
-   = note: counterexample: t = Both …
+   = note: counterexample: t = Both []
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `unknown_false`
@@ -47,7 +47,7 @@ error[E0450]: cannot prove lemma `in_condition_false`
 66 |     ensures value t > 1
    |             ^^^^^^^^^^^ `value t > 1`
    = note: facts in scope: `(value t) > 0`
-   = note: counterexample: t = Full …
+   = note: counterexample: t = Full 1
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove `value r > value t`, the postcondition of `in_body_false`
@@ -79,7 +79,7 @@ error[E0450]: cannot prove lemma `nested_false`
                match o
                Some (Full x) -> x > 0
                _             -> True
-   = note: counterexample: o = Some (Full …)
+   = note: counterexample: o = Some (Full 0)
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `every_false`
@@ -103,7 +103,7 @@ error[E0450]: cannot prove lemma `field_false`
     |
 116 |     ensures r.x == r.n
     |             ^^^^^^^^^^ `r.x == r.n`
-    = note: counterexample: r = Tagged … 1
+    = note: counterexample: r = Tagged 0 1
     = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 computed_field_match.ck: 11 errors, 0 warnings

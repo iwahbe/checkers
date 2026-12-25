@@ -152,4 +152,4 @@ lemma endless t : t~Endless 0
 lemma not_named n _b t : n~Nat, _b~Bool, t~Box _b
     ensures match (n, t)
         (_, Full _) -> n > 0
-        _ -> True
+        _           -> True

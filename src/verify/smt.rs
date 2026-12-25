@@ -6922,7 +6922,8 @@ impl<'a> Builder<'a> {
         let g = &self.e.g;
         crate::core::with_module_open(g, &self.user, || {
             let saved = g.fuel.replace(crate::core::DEFAULT_FUEL);
-            let u = self.e.reduce_type(v);
+            // A `match` at its head too, on what isn't computed yet.
+            let u = self.e.reduce_type(&crate::core::force_cases(g, v.clone()));
             g.fuel.set(saved);
             u
         })
