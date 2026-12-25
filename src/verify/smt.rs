@@ -11164,7 +11164,7 @@ impl<'a> Builder<'a> {
             .collect();
         let computed: HashSet<String> = computed.into_iter().map(str::to_string).collect();
         let lone = |t: String| {
-            let t = unasked_doms(&t, &self.doms).unwrap_or(t);
+            let t = unasked_doms(&t, &self.doms, &doms).unwrap_or(t);
             let t = unguarded_doms(&t, &doms).unwrap_or(t);
             defined_doms(&t, &self.doms, &computed).unwrap_or(t)
         };
@@ -11322,26 +11322,28 @@ fn with_inst_sorts(t: &str, sorts_end: usize, inst: &[(usize, String, Vec<String
 /// `t`, a variant of a query, without the membership predicates among `doms`
 /// (each with its axioms) that none of its guards asks about, nor another
 /// left in: as the whole query leaves them out (`Builder::query`), where a
-/// definition this variant doesn't have was the one to ask. What is left out
-/// is that values are members, so it says less. A bag's stays: a value it
+/// definition this variant doesn't have was the one to ask. `names` has the
+/// predicates a guard may ask about: a type parameter's and a string's too,
+/// of which a type's facts say its parts are (an `Array a`'s elements are
+/// members of `a`). What is left out is that values are members, so it says
+/// less. A bag's stays: a value it
 /// counts has its type's facts only by it.
-fn unasked_doms(t: &str, doms: &BTreeMap<String, Member>) -> Option<String> {
+fn unasked_doms(t: &str, doms: &BTreeMap<String, Member>, names: &[&str]) -> Option<String> {
     if doms.is_empty() {
         return None;
     }
     let axioms: HashSet<String> = doms.values().flat_map(|m| &m.axioms).map(|a| format!("(assert {a})\n")).collect();
     let rest: String = t.split_inclusive('\n').filter(|l| !axioms.contains(*l)).collect();
-    let names: Vec<&str> = doms.keys().map(String::as_str).collect();
-    let free = undecided(&rest, &names).0;
+    let free = undecided(&rest, names).0;
     let mut todo: Vec<&str> = names.iter().copied().filter(|p| !free.contains(p) || p.starts_with("|in-#Bag.")).collect();
     let mut asked: HashSet<&str> = HashSet::new();
     while let Some(p) = todo.pop() {
         if asked.insert(p) {
-            let its = &doms[p].axioms;
+            let its = doms.get(p).map_or(&[][..], |m| &m.axioms);
             todo.extend(doms.iter().filter(|(q, m)| its.iter().any(|a| a.contains(q.as_str())) || m.axioms.iter().any(|a| a.contains(p))).map(|(q, _)| q.as_str()));
         }
     }
-    let unasked: HashSet<String> = names.iter().filter(|p| !asked.contains(*p)).map(|p| p.to_string()).collect();
+    let unasked: HashSet<String> = doms.keys().filter(|p| !asked.contains(p.as_str())).cloned().collect();
     if unasked.is_empty() {
         return None;
     }
@@ -12034,11 +12036,18 @@ mod tests {
     #[test]
     fn a_predicate_no_guard_asks_about_is_left_out_with_its_axioms() {
         let doms = low();
-        let out = unasked_doms(&text(&doms, &[], &[format!("({Q} v)")]), &doms).expect("left out");
+        let names = [P, Q, "|in-#a#0|"];
+        let out = unasked_doms(&text(&doms, &[], &[format!("({Q} v)")]), &doms, &names).expect("left out");
         assert_eq!(out, "(assert true)\n(assert (not (= x y)))\n(check-sat)\n");
         // A guard asks about one, and so about what it says of its parts.
         let guarded = text(&doms, &[], &[format!("({Q} v)"), format!("(=> ({Q} v) d)")]);
-        assert!(unasked_doms(&guarded, &doms).is_none());
+        assert!(unasked_doms(&guarded, &doms, &names).is_none());
+        // A guard about a type parameter asks about the types whose parts
+        // are members of it.
+        let elements = Member { decl: format!("(declare-fun {P} ((Seq a)) Bool)"), axioms: vec![format!("(forall ((|dom.x| (Seq a))) (! (=> ({P} |dom.x|) (|in-#a#0| (seq.nth |dom.x| 0))) :pattern (({P} |dom.x|))))")], is: None };
+        let doms = BTreeMap::from([(P.to_string(), elements)]);
+        let t = text(&doms, &[], &[format!("({P} xs)"), "(=> (|in-#a#0| y) d)".to_string()]);
+        assert!(unasked_doms(&t, &doms, &names).is_none());
     }
 
     #[test]
