@@ -103,7 +103,7 @@ error[E0450]: cannot prove lemma `field_false`
     |
 116 |     ensures r.x == r.n
     |             ^^^^^^^^^^ `r.x == r.n`
-    = note: counterexample: r = Tagged 0 1
+    = note: counterexample: r = Tagged 1 0
     = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 computed_field_match.ck: 11 errors, 0 warnings

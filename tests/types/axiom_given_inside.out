@@ -1,0 +1,33 @@
+error[E0450]: cannot prove lemma `in_list`
+  --> axiom_given_inside.ck:20:13
+   |
+20 |     ensures (if n > 0 then first 1 n else n) == n and n > 0
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(if n > 0 then first 1 n else n) == n and n > 0`
+   = note: counterexample: n = 0
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `in_record`
+  --> axiom_given_inside.ck:31:13
+   |
+31 |     ensures (if n > 0 then run (Call same n) else n) == n and n > 0
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(if n > 0 then run (Call same n) else n) == n and n > 0`
+   = note: Z3 gave up (unknown)
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `of_a_refined_result`
+  --> axiom_given_inside.ck:38:13
+   |
+38 |     ensures (if n > 0 then at same n else n) == n and n > 0
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(if n > 0 then at same n else n) == n and n > 0`
+   = note: counterexample: n = 0
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `to_a_function`
+  --> axiom_given_inside.ck:51:13
+   |
+51 |     ensures (if n > 0 then used n else n) == n and n > 0
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(if n > 0 then used n else n) == n and n > 0`
+   = note: counterexample: n = 0
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+axiom_given_inside.ck: 4 errors, 0 warnings
