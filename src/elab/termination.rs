@@ -894,6 +894,10 @@ impl Elab {
                 continue;
             }
             let members: Vec<DefId> = scc.iter().map(|&i| fns[i]).collect();
+            // What a call passes isn't known where one name is two (E0350).
+            if members.iter().any(|d| self.twice_in.contains(d)) {
+                continue;
+            }
             let metas: Vec<FnMeta> = members.iter().map(|d| self.fn_meta.get(d).cloned().unwrap_or_default()).collect();
             if metas.iter().all(|m| m.partial || m.decreasing) {
                 // `decreasing` measures are proof obligations at each call in the group (§5.3).
