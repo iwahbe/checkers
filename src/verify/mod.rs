@@ -3045,6 +3045,9 @@ fn string_lengths(text: &str, given: &str, strings: &[&str], letters: bool) -> O
         return Some(Vec::new());
     }
     let mut facts = given.to_string();
+    if text.contains(&format!("(declare-fun {} ", smt::CHARS)) {
+        facts += &strings.iter().map(|s| format!("(assert (= ({} {s}) (seq.len {s})))\n", smt::CHARS)).collect::<String>();
+    }
     if text.contains(&format!("(declare-fun {bytes} ")) {
         for s in strings {
             facts += &if letters {

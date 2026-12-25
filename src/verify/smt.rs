@@ -256,6 +256,12 @@ const SIZE_SEL: [&str; 2] = ["size.parts", "size.numbers"];
 const SIZE_FNS: [&str; 2] = ["parts<", "numbers<"];
 /// A string's sort: a name for `(Seq Int)`, which every query defines.
 pub const STR: &str = "|#std.string.String|";
+/// How many characters a string has: `seq.len`, which it is replaced by in
+/// every query (`counted`) but the one without the quantified axioms, asked
+/// for a counterexample, which knows only that it isn't negative. Z3 finds a
+/// model where a recursive function adds up strings' lengths
+/// (`total xs > 3`) only so; the strings are then chosen (`mod::realized`).
+pub const CHARS: &str = "|#chars|";
 /// The UTF-8 bytes of a character, of a string (`Builder::bytes_fun`), and
 /// the string whose bytes are given.
 const ENC: &str = "|#bytes.enc|";
@@ -1458,7 +1464,7 @@ impl Query {
     /// one about a function it has the definition of, it would need
     /// induction, which it doesn't do.
     pub fn without_lemmas(&self, t: &str) -> Option<String> {
-        if self.lemmas.is_empty() {
+        if self.lemmas.is_empty() && self.model_defs.is_empty() {
             return None;
         }
         let mut changed = false;
@@ -7523,7 +7529,11 @@ impl<'a> Builder<'a> {
             Prim::Len => match &ts[0].1 {
                 Sort::Seq(_) => Ok((format!("(seq.len {})", ts[0].0), Sort::Int)),
                 // A string's length is its characters.
-                Sort::Str => Ok((format!("(seq.len {})", ts[0].0), Sort::Int)),
+                Sort::Str => {
+                    let t = format!("({CHARS} {})", ts[0].0);
+                    self.nat_fact(&t);
+                    Ok((t, Sort::Int))
+                }
                 s if is_list(s) => {
                     let s = s.clone();
                     let f = self.list_fun("len", &s, 1, Sort::Int)?;
@@ -7587,7 +7597,7 @@ impl<'a> Builder<'a> {
         Ok(match s {
             Sort::Int => (zero(), format!("(abs {t})")),
             Sort::Size => size_split(t),
-            Sort::Str => (format!("(seq.len {t})"), zero()),
+            Sort::Str => (format!("({CHARS} {t})"), zero()),
             Sort::Seq(e) => {
                 let (ep, en) = self.size_holds(e)?;
                 let len = format!("(seq.len {t})");
@@ -9777,7 +9787,9 @@ impl<'a> Builder<'a> {
         }
         text += &super::options(super::RLIMIT);
         text += "(set-logic ALL)\n";
+        let strings_at = text.len();
         text += &format!("(define-sort {STR} () (Seq Int))\n");
+        let strings_len = text.len() - strings_at;
         for s in sorts {
             text += &s;
             text += "\n";
@@ -9849,7 +9861,13 @@ impl<'a> Builder<'a> {
         let asserts_at = text.len();
         let mut lean_asserts = String::new();
         let mut members = false;
+        // That strings' lengths aren't negative (`CHARS`).
+        let mut counts = String::new();
         for (k, a) in self.asserts.iter().enumerate() {
+            if is_count(a) {
+                counts += &format!("(assert {a})\n");
+                continue;
+            }
             let lean = without_members(a);
             members |= lean.is_some();
             let lean = lean.as_deref().unwrap_or(a);
@@ -9899,7 +9917,15 @@ impl<'a> Builder<'a> {
         } else {
             text[split + axioms.len()..].to_string()
         };
-        let without_axioms = (!axioms.is_empty() || members).then(|| format!("{}{lean_tail}", &text[..split]));
+        let without_axioms = (!axioms.is_empty() || members || text.contains(CHARS)).then(|| {
+            let mut t = format!("{}{lean_tail}", &text[..split]);
+            if t.contains(CHARS) {
+                let goal = t.rfind("(assert (not ").unwrap_or(t.len());
+                t.insert_str(goal, &counts);
+                t.insert_str(sorts_end, &chars_decl());
+            }
+            t
+        });
         let body_at = split + axioms.len() - body_axioms.len();
         let without_bodies = (!body_axioms.is_empty()).then(|| format!("{}{}", &text[..body_at], &text[split + axioms.len()..]));
         let decls: String = opaque_defs.iter().map(|d| format!("{d}\n")).collect();
@@ -9940,9 +9966,12 @@ impl<'a> Builder<'a> {
         let lone = |t: String| unguarded_doms(&t, &doms).unwrap_or(t);
         let (text, no_tables, lean, without_axioms, without_bodies) = (lone(text), no_tables.map(lone), lean.map(lone), without_axioms.map(lone), without_bodies.map(lone));
         let (facts_only, facts_lean, focused, premised) = (facts_only.map(lone), facts_lean.map(lone), focused.map(lone), premised.map(lone));
-        let lemmas: Vec<String> = self.lemmas.iter().filter_map(|k| self.axioms.get(k)).map(|a| format!("(assert {a})\n")).collect();
+        let (text, no_tables, lean, without_bodies) = (counted(text), no_tables.map(counted), lean.map(counted), without_bodies.map(counted));
+        let (facts_only, facts_lean, focused, premised) = (facts_only.map(counted), facts_lean.map(counted), focused.map(counted), premised.map(counted));
+        let lemmas: Vec<String> = self.lemmas.iter().filter_map(|k| self.axioms.get(k)).map(|a| counted(format!("(assert {a})\n"))).collect();
         let mut model_defs: Vec<(String, String)> =
             self.model_defs.iter().filter_map(|(f, d)| Some((format!("{}\n", self.funs.get(f)?), format!("{d}\n")))).collect();
+        model_defs.push((chars_decl(), format!("(define-fun {CHARS} ((s {STR})) Int (seq.len s))\n")));
         let (mut text, mut no_tables, mut lean, mut without_axioms, mut without_bodies) = (text, no_tables, lean, without_axioms, without_bodies);
         let (mut facts_only, mut facts_lean, mut focused, mut premised, mut lemmas) = (facts_only, facts_lean, focused, premised, lemmas);
         // A table every text uses only through its length and elements is
@@ -9974,6 +10003,15 @@ impl<'a> Builder<'a> {
         order(&mut text, false);
         lean.iter_mut().for_each(|t| order(t, true));
         [&mut no_tables, &mut without_axioms, &mut without_bodies, &mut facts_only, &mut facts_lean, &mut focused, &mut premised].into_iter().flatten().for_each(|t| order(t, false));
+        // A query without strings doesn't define them: any declaration moves
+        // Z3's search.
+        let mut sorts_end = sorts_end;
+        if !text[strings_at + strings_len..].contains(STR) && !without_axioms.as_ref().is_some_and(|t| t.contains(CHARS)) {
+            let cut = |t: &mut String| t.replace_range(strings_at..strings_at + strings_len, "");
+            cut(&mut text);
+            [&mut no_tables, &mut lean, &mut without_axioms, &mut without_bodies, &mut facts_only, &mut facts_lean, &mut focused, &mut premised].into_iter().flatten().for_each(cut);
+            sorts_end -= strings_len;
+        }
         // Each text Z3 is given declares the instances it needs.
         let sorted = |t: &mut String| *t = with_inst_sorts(t, sorts_end, &inst_syms);
         sorted(&mut text);
@@ -10414,6 +10452,30 @@ fn pattern_term(t: &str) -> bool {
 
 fn smt_bytes(b: &[u8]) -> String {
     smt_ints(&b.iter().map(|&x| u32::from(x)).collect::<Vec<_>>())
+}
+
+/// `CHARS`, of which nothing is known.
+fn chars_decl() -> String {
+    format!("(declare-fun {CHARS} ({STR}) Int)\n")
+}
+
+/// `t` with strings' lengths said as `seq.len` (`CHARS`).
+fn counted(t: String) -> String {
+    if t.contains(CHARS) { t.replace(CHARS, "seq.len") } else { t }
+}
+
+/// Whether the fact `a` says only that a string's length isn't negative,
+/// which `seq.len` says itself.
+fn is_count(a: &str) -> bool {
+    fn says(x: &Sx) -> bool {
+        let Sx::List(items) = x else { return false };
+        match &items[..] {
+            [Sx::Atom(f), _, then] if f == "=>" => says(then),
+            [Sx::Atom(f), Sx::List(n), Sx::Atom(zero)] => f == ">=" && zero == "0" && matches!(n.first(), Some(Sx::Atom(c)) if c == CHARS),
+            _ => false,
+        }
+    }
+    a.contains(CHARS) && super::parse_sx(a).iter().all(says)
 }
 
 fn smt_ints(b: &[u32]) -> String {
