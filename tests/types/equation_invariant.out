@@ -61,7 +61,7 @@ error[E0359]: `Both` marks `+a`, but its equation `a == b` mentions `a`
    |
 69 | export abstract record Both +a b : a == b       # error E0359
    |                              ^ declared `+` here
-   = note: `a == b` holds only of identical types, so `a` must match exactly
+   = note: `a == b` holds only of equal types, so `a` must match exactly
    = help: remove the mark
 
 equation_invariant.ck: 9 errors, 0 warnings

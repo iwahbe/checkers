@@ -137,9 +137,17 @@ impl Elab {
         if !covered && !compound && !branch && !matches!(t, Tm::Error) {
             self.check_based(cx, expected, inferred.as_ref(), e.span);
         }
-        if !covered && !returned && !compound && !branch && !matches!(t, Tm::Error) {
-            if let Some((d, args)) = self.refined_alias(expected) {
-                let already = inferred.as_ref().is_some_and(|ty| self.same_refinement(cx.lvl(), ty, expected));
+        if !covered && !compound && !branch && !matches!(t, Tm::Error) {
+            // A returned value's postconditions have the refinement its type
+            // is written with, not one a type equation in scope or a class's
+            // type gives it.
+            let promised = |d: DefId| {
+                let pt = self.post_target.as_ref().filter(|_| returned);
+                let of = |p: &Pred| matches!(p.alias, Some((_, a)) if a == d);
+                pt.is_some_and(|pt| pt.posts.iter().any(of) || pt.invariants.iter().any(|i| i.preds.iter().any(|(p, _)| of(p))))
+            };
+            if let Some((d, args)) = self.refined_seen(expected).filter(|(d, _)| !promised(*d)) {
+                let already = inferred.as_ref().is_some_and(|ty| self.same_refinement(cx.lvl(), &self.peel(ty), &self.peel(expected)));
                 if !already {
                     let v = self.eval(cx, &t);
                     self.refined_obligation(cx, d, args, v, e.span);
@@ -458,7 +466,7 @@ impl Elab {
                 // operator's operand) or is checked by the call it is passed
                 // to: it takes on the alias only if the numbers it stands for
                 // are its values, else the alias's base (§7.1).
-                if let (true, Some((alias, args)), Val::Neutral(Head::Meta(m), _)) = (covered, self.refined_alias(expected), self.force(&ty)) {
+                if let (true, Some((alias, args)), Val::Neutral(Head::Meta(m), _)) = (covered, self.refined_seen(expected), self.force(&ty)) {
                     if !self.numbers_satisfy(m, alias, &args) {
                         let base = self.base(expected);
                         let _ = unify(&self.g, cx.lvl(), &ty, &base);
@@ -1973,8 +1981,8 @@ impl Elab {
             }
             // A refinement the value's own type doesn't already give it
             // (#554): as `check` asks of a value checked against it.
-            if let Some((d, dargs)) = self.refined_alias(&a.dom) {
-                let already = self.same_refinement(cx.lvl(), &before, &a.dom);
+            if let Some((d, dargs)) = self.refined_seen(&a.dom) {
+                let already = self.same_refinement(cx.lvl(), &before, &self.peel(&a.dom));
                 let within = self.is_range(&a.dom)
                     && match (self.type_range(&a.dom), self.type_range(&before)) {
                         (Some(j), Some(r)) => j.holds(r),
@@ -4209,7 +4217,7 @@ impl Elab {
         let givens_before = match self.refined_alias(a) {
             Some((d, args)) if anon.is_some() => {
                 let eqs = self.alias_givens(d, &args, &Val::var(l));
-                self.assume_teqs(eqs)
+                self.assume_teqs_in(cx, eqs)
             }
             _ => self.givens.len(),
         };

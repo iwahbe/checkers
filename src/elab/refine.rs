@@ -302,11 +302,29 @@ impl Elab {
     /// Solve metas and unfold plain (unrefined) aliases, keeping refinement
     /// aliases. However many aliases there are: one can't recurse (a cycle
     /// is an error) and a function unfolds only while fuel lasts, so this
-    /// ends, and stopping sooner would lose a refinement behind them.
+    /// ends, and stopping sooner would lose a refinement behind them. A type
+    /// equal to another by the equations in scope (§9.3) is seen as its
+    /// representative, whose refinement its values have.
     pub(super) fn peel(&self, v: &Val) -> Val {
+        self.peel_by(v, true)
+    }
+
+    /// `peel`, without the type equations in scope.
+    pub(super) fn peel_aliases(&self, v: &Val) -> Val {
+        self.peel_by(v, false)
+    }
+
+    fn peel_by(&self, v: &Val, givens: bool) -> Val {
         let mut v = force_meta(&self.g, v.clone());
         loop {
-            if self.refined_alias(&v).is_some() || self.based_class_type(&v) {
+            if self.refined_alias(&v).is_some() {
+                return v;
+            }
+            if let Some(r) = givens.then(|| self.rep_of(&v)).flatten() {
+                v = force_meta(&self.g, r);
+                continue;
+            }
+            if self.based_class_type(&v) {
                 return v;
             }
             match unfold(&self.g, &v) {
@@ -314,6 +332,13 @@ impl Elab {
                 None => return v,
             }
         }
+    }
+
+    /// The refinement alias a value of type `v` satisfies at its top, seen
+    /// through plain aliases, a class's type and the type equations in
+    /// scope (`peel`).
+    pub fn refined_seen(&self, v: &Val) -> Option<(DefId, Vec<Val>)> {
+        self.refined_alias(v).or_else(|| self.refined_alias(&self.peel(v)))
     }
 
     /// A refinement alias's base, with all aliases unfolded at the head.
@@ -337,7 +362,7 @@ impl Elab {
         let ti = &self.g.tys[t.0 as usize];
         (0..ti.params.len())
             .map(|j| {
-                if self.param_equation(t, j).is_some() {
+                if ti.fixed.get(j).copied().unwrap_or(false) {
                     Variance::Inv
                 } else if ti.positive.get(j).copied().unwrap_or(false) {
                     Variance::Co
@@ -443,6 +468,16 @@ impl Elab {
         self.gain(&mut cx2, expected, found, false, &w).is_none()
     }
 
+    /// Whether `a` and `b`, two types that unify, are one type (SPEC §9.3):
+    /// true with an obligation of `kind` at `span` for each refinement of
+    /// either to imply the other's, false where only one has a refinement,
+    /// as in an invariant position.
+    pub fn refined_both_ways(&mut self, cx: &Cx, a: &Val, b: &Val, span: Span, kind: ObKind) -> bool {
+        let mut cx2 = cx.clone();
+        let w = Walk { span, value: Text::new(), callee: None, kind: Some(kind), expected: None };
+        self.gain_from(&mut cx2, a, b, Variance::Inv, false, &w).is_none()
+    }
+
     /// Whether every `found` is an `expected` below their tops (a
     /// refinement at the top is the caller's to compare), as
     /// `refined_implies` compares them: obligations of `kind` at `span`
@@ -529,7 +564,12 @@ impl Elab {
     /// Every part is compared, however deep: an explicit stack, not
     /// recursion, so no depth is ever skipped.
     fn gain(&mut self, cx: &mut Cx, exp: &Val, found: &Val, top: bool, w: &Walk) -> Option<Gained> {
-        let first = Pair { exp: exp.clone(), found: found.clone(), pol: Variance::Co, via: Via::Nothing, in_result: false, top };
+        self.gain_from(cx, exp, found, Variance::Co, top, w)
+    }
+
+    /// `gain`, the whole types in a place of variance `pol`.
+    fn gain_from(&mut self, cx: &mut Cx, exp: &Val, found: &Val, pol: Variance, top: bool, w: &Walk) -> Option<Gained> {
+        let first = Pair { exp: exp.clone(), found: found.clone(), pol, via: Via::Nothing, in_result: false, top };
         let mut work = vec![Step::Compare(first)];
         while let Some(step) = work.pop() {
             match step {
@@ -552,6 +592,10 @@ impl Elab {
     fn gain_at(&mut self, cx: &mut Cx, p: Pair, w: &Walk, work: &mut Vec<Step>) -> Option<Gained> {
         let Pair { exp, found, pol, via, in_result, top } = p;
         let (exp, found) = (&exp, &found);
+        // One type by the equations in scope (§9.3), whatever each says.
+        if self.equal_here(exp, found) {
+            return None;
+        }
         let (e, f) = (self.peel(exp), self.peel(found));
         // A class's type with a base type (#360): no other type's values are
         // known to be its values, so it is never gained, not even from a
@@ -692,18 +736,23 @@ impl Elab {
             let mut env = c.args;
             env.push(Val::var(l));
             let goal = self.inst_pred(&c.pred, env);
-            let kind = w.kind.clone().unwrap_or_else(|| ObKind::Weaken { role, value: w.value.clone(), sub: sub_s.clone(), sup: sup_s.clone(), callee: w.callee.clone(), exact: exact.clone() });
+            let kind = match &w.kind {
+                Some(ObKind::TypeEq { why, .. }) => ObKind::TypeEq { why: why.clone(), sub: sub_s.clone(), sup: sup_s.clone() },
+                Some(kind) => kind.clone(),
+                None => ObKind::Weaken { role, value: w.value.clone(), sub: sub_s.clone(), sup: sup_s.clone(), callee: w.callee.clone(), exact: exact.clone() },
+            };
             self.oblige_noted(cx, w.span, kind, text, goal, notes);
         }
-        // Its type equations, from those of `sub` (SPEC §9.3): equal types
-        // are identical, so wanted as a call's are, never the prover's.
+        // Its type equations, from those of `sub` (SPEC §9.3): wanted as a
+        // call's are.
         if self.alias_teqs.contains_key(&alias) {
             let assumed = match self.refined_alias(sub) {
                 Some((d, a)) => self.alias_givens(d, &a, &Val::var(l)),
                 None => Vec::new(),
             };
             let shown: Vec<Text> = assumed.iter().map(|q| q.2.clone()).collect();
-            let before = self.assume_teqs(assumed);
+            let facts_before = cx.facts.len();
+            let before = self.assume_teqs_in(cx, assumed);
             let value = if w.value.is_empty() { text!("this function") } else { text!("`{}`", w.value) };
             let taken_by = w.callee.clone();
             let mark = self.wanted.len();
@@ -714,6 +763,7 @@ impl Elab {
                 q.kind = super::tyeq::WantedKind::Passed { value: value.clone(), taken_by: taken_by.clone(), param: local_named(&name), assumed: shown.clone() };
             }
             self.givens.truncate(before);
+            cx.facts.truncate(facts_before);
         }
         cx.pop();
     }
@@ -810,9 +860,12 @@ impl Elab {
         if let Some((c, q)) = self.param_equation(t, k) {
             let note = match c {
                 Some(c) => text!("constructor `{}` of `{}` fixes its parameter with `{}`, so `{gf}` and `{ge}` must match exactly", self.named_con(c), ty(t), q.text),
-                None => text!("`{}` needs `{}`, which holds only of identical types, so `{gf}` and `{ge}` must match exactly", ty(t), q.text),
+                None => text!("`{}` needs `{}`, so `{gf}` and `{ge}` must match exactly", ty(t), q.text),
             };
             return (note, None);
+        }
+        if let Some(why) = self.g.tys[t.0 as usize].fixed.get(k).copied().unwrap_or(false).then(|| self.fixed_by(t, k)).flatten() {
+            return (text!("{why}, so `{gf}` and `{ge}` must match exactly"), None);
         }
         if self.g.tys[t.0 as usize].is_abstract {
             let help = self.can_change(&self.g.tys[t.0 as usize].module).then(|| text!("if `{}` only holds values of its parameter, its module can mark it `+`", ty(t)));

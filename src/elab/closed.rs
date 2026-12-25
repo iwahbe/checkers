@@ -103,7 +103,7 @@ impl Elab {
         let mut todo: Vec<(Tm, usize)> = vec![(t.clone(), 0)];
         while let Some((t, depth)) = todo.pop() {
             match &t {
-                Tm::PrimApp(Prim::Forall(_), ..) => return false,
+                Tm::PrimApp(Prim::Forall(_) | Prim::SameValues, ..) => return false,
                 Tm::PrimApp(Prim::Eq | Prim::Ne, args, _) if args.len() == 3 => {
                     if !self.compiled_eq(&args[2], depth) {
                         return false;

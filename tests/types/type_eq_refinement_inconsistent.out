@@ -1,0 +1,14 @@
+warning[W022]: this body never runs: `t == Nat` and `t == Int` contradict each other
+ --> type_eq_refinement_inconsistent.ck:7:5
+  |
+7 |     0
+  |     ^ no call can meet these type equations
+
+warning[W022]: this body never runs: `t == (n~Int, n > lo)` and `t == (n~Int, n > hi)` contradict each other
+  --> type_eq_refinement_inconsistent.ck:10:5
+   |
+10 |     lo + hi
+   |     ^^^^^^^ no call can meet these type equations
+   = note: facts in scope: `lo < hi`
+
+type_eq_refinement_inconsistent.ck: 0 errors, 2 warnings; 1 obligation proved

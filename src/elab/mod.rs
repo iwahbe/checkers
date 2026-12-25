@@ -767,6 +767,10 @@ pub enum ObKind {
     /// of `sub`, the predicates of `sup` hold. `exact`: in an invariant
     /// place, where the two must match, compared both ways.
     Weaken { role: WeakenRole, value: Text, sub: Text, sup: Text, callee: Option<Text>, exact: Option<Box<Exact>> },
+    /// A wanted type equation's two sides have different refinements at a
+    /// place (§9.3): for any value of `sub`, the predicates of `sup` hold.
+    /// `why`: what needs the equation, and its sides here.
+    TypeEq { why: Text, sub: Text, sup: Text },
     /// A `when`'s cowns differ (§8.5): two of them as written. `held`: the
     /// first's binder, where both are written the same. `caller`: the
     /// function, where both are its parameters. `unlike`: their types, as
@@ -856,6 +860,13 @@ pub enum ProbeKind {
     Then,
     /// An `if`'s `else` branch, at its condition.
     Else,
+    /// A `match` arm whose constructor's type equations may contradict the
+    /// value's type by their refinements (§5.2), at its pattern: by those
+    /// and the facts before it alone. What it says is its `ob`'s text.
+    Types,
+    /// A body whose type equations may contradict each other by their
+    /// refinements (§9.3). What it says is its `ob`'s text.
+    Body,
 }
 
 /// A branch to report if its facts contradict each other (W022).
@@ -1427,8 +1438,9 @@ pub struct OnceLift {
 }
 
 /// For each parameter of a definition, whether it is strictly positive,
-/// and whether it occurs only negatively (`def_polarity`).
-pub type ParamPolarity = (Vec<bool>, Vec<bool>);
+/// whether it occurs only negatively, and whether a type it gives fixes it
+/// (`TyInfo::fixed`) (`def_polarity`).
+pub type ParamPolarity = (Vec<bool>, Vec<bool>, Vec<bool>);
 
 pub struct Elab {
     pub g: Globals,
@@ -4228,15 +4240,15 @@ impl Elab {
     }
 
     /// In a specification a callee's precondition, a type's conditions, a
-    /// constructor's invariant, a refined type argument and the obligations
-    /// of operations that can fail (`Nat` subtraction, division, indexing)
-    /// are checked: a spec mustn't speak of a value no program computes
+    /// constructor's invariant, a refined type argument, a type equation's
+    /// refinements and the obligations of operations that can fail (`Nat`
+    /// subtraction, division, indexing) are checked: a spec mustn't speak of a value no program computes
     /// (M17, §7.1). A specification elaborated twice (a
     /// lemma's `ensures`) obliges once; each of several conditions at one
     /// place is its own obligation.
     fn spec_skips(&self, span: Span, kind: &ObKind, text: &Text) -> bool {
         self.in_spec > 0
-            && (!matches!(kind, ObKind::Pre { .. } | ObKind::TypeParams { .. } | ObKind::Invariant { .. } | ObKind::Refined { .. } | ObKind::NatSub | ObKind::Div | ObKind::Index)
+            && (!matches!(kind, ObKind::Pre { .. } | ObKind::TypeParams { .. } | ObKind::Invariant { .. } | ObKind::Refined { .. } | ObKind::TypeEq { .. } | ObKind::NatSub | ObKind::Div | ObKind::Index)
                 || self.obligations.iter().any(|o| o.span == span && o.module == self.cur && o.kind == *kind && o.text == *text))
     }
 
@@ -4456,6 +4468,17 @@ impl Elab {
         // An `if`'s condition, as its warning quotes it.
         let text = if matches!(kind, ProbeKind::Then | ProbeKind::Else) { self.src_marked(cx, span, false) } else { Text::new() };
         let ob = self.obligation(cx, span, ObKind::Have, text, f);
+        self.probes.push(Probe { ob, kind, region, before });
+    }
+
+    /// Ask, in the proofs phase, whether the type equations assumed here can
+    /// hold (`ProbeKind::Types`, `Body`); if not, `says` is the warning.
+    pub fn probe_teqs(&mut self, cx: &Cx, span: Span, kind: ProbeKind, region: Span, before: usize, says: Text) {
+        if !self.probing(span) {
+            return;
+        }
+        let f = self.false_val();
+        let ob = self.obligation(cx, span, ObKind::Have, says, f);
         self.probes.push(Probe { ob, kind, region, before });
     }
 
@@ -5139,7 +5162,7 @@ impl Elab {
     /// where the literal is.
     fn literal_refined(&mut self, d: &Deferred, cx: &Cx, value: &Tm) {
         let saved = std::mem::replace(&mut self.givens, d.givens.clone());
-        if let Some((alias, args)) = self.refined_alias(&d.ty) {
+        if let Some((alias, args)) = self.refined_seen(&d.ty) {
             let owner = std::mem::replace(&mut self.cur_fn, d.owner);
             let v = self.eval(cx, value);
             self.refined_obligation(cx, alias, args, v, d.span);
@@ -5153,7 +5176,7 @@ impl Elab {
         // A use made the result a refinement alias (`let xs = [1 - 1]`, then
         // `xs` as a `List Pos`): every value of its range must be one.
         let saved = std::mem::replace(&mut self.givens, a.givens.clone());
-        if let Some((alias, args)) = self.refined_alias(&a.result) {
+        if let Some((alias, args)) = self.refined_seen(&a.result) {
             let owner = std::mem::replace(&mut self.cur_fn, a.owner);
             let mut cx = a.cx.clone();
             let l = cx.lvl();

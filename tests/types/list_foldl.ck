@@ -29,7 +29,7 @@ lemma foldl_string_reverses
 lemma foldl_array_product
     ensures list.foldl (\acc x -> acc * x) 1 (array.from [2, 3, 7]) == 42
 lemma foldl_bytes_sum
-    ensures list.foldl (\acc b -> acc + b) 0 b"\x01\x02\x03" == 6
+    ensures the Int (list.foldl (\acc b -> acc + b) 0 b"\x01\x02\x03") == 6
 
 # A program's own sequence: the numbers from `from` down to 1.
 export record Countdown

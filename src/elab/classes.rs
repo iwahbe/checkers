@@ -5859,8 +5859,8 @@ impl Elab {
             cx.assume(v);
         }
         // Each of the instance's type equations follows from the class's
-        // (§9.3: a precondition), modulo them: the prover never sees one.
-        self.inst_teqs_implied(sig, &csig, &env, &ienv, rlvl, &class, &member, &declared);
+        // (§9.3: a precondition), modulo them.
+        self.inst_teqs_implied(&cx, sig, &csig, &env, &ienv, rlvl, &class, &member, &declared);
         // Each of the instance's preconditions follows from the class's.
         for p in pres(sig) {
             let goal = self.inst_pred(&p, ienv.clone());
@@ -5917,7 +5917,7 @@ impl Elab {
     /// then the result; `ienv`, the instance's binders as the class's;
     /// `lvl`, their number.
     #[allow(clippy::too_many_arguments)]
-    fn inst_teqs_implied(&mut self, sig: &super::decls::Sig, csig: &super::decls::Sig, env: &[Val], ienv: &[Val], lvl: usize, class: &Text, member: &Text, declared: &(String, Span)) {
+    fn inst_teqs_implied(&mut self, cx: &Cx, sig: &super::decls::Sig, csig: &super::decls::Sig, env: &[Val], ienv: &[Val], lvl: usize, class: &Text, member: &Text, declared: &(String, Span)) {
         if sig.teqs.is_empty() {
             return;
         }
@@ -5936,11 +5936,9 @@ impl Elab {
         }
         for q in &sig.teqs {
             let (l, r) = (iat(self, &q.lhs), iat(self, &q.rhs));
-            if self.exact(lvl + 1, &l, &r) {
-                continue;
-            }
-            let (a, b) = (self.rep_deep_in(&givens, lvl + 1, &l), self.rep_deep_in(&givens, lvl + 1, &r));
-            if self.exact(lvl + 1, &a, &b) {
+            let (a, b) = if unify(&self.g, lvl + 1, &l, &r).is_ok() { (l, r) } else { (self.rep_deep_in(&givens, lvl + 1, &l), self.rep_deep_in(&givens, lvl + 1, &r)) };
+            let why = text!("`{member}` requires `{}`, which class `{class}` doesn't", q.text);
+            if unify(&self.g, lvl + 1, &a, &b).is_ok() && self.equal_given(cx, &givens, &a, &b, q.span, why) {
                 continue;
             }
             self.err(

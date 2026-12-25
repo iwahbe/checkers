@@ -1965,6 +1965,10 @@ fn unreachable(e: &Elab, user: &str) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for g in &never {
         let (span, kind, _, p) = **g;
+        // An arm its types rule out is reported as that.
+        if kind == ProbeKind::Arm && never.iter().any(|h| h.1 == ProbeKind::Types && inside(h.0, span)) {
+            continue;
+        }
         // Inside a branch already reported.
         if never.iter().any(|h| !(h.0 == span && h.1 == kind) && inside(span, h.3.region) && h.3.region != p.region) {
             continue;
@@ -1989,6 +1993,8 @@ fn unreachable(e: &Elab, user: &str) -> Vec<Diagnostic> {
             ProbeKind::Else => Diagnostic::warning("W022", text!("this condition is always true"), span)
                 .with_label(text!("`{src}` can't be false here"))
                 .with_help(text!("remove the `if`, keeping its first branch")),
+            ProbeKind::Types => Diagnostic::warning("W022", src.clone(), span).with_label(text!("this case can't occur")),
+            ProbeKind::Body => Diagnostic::warning("W022", src.clone(), span).with_label(text!("no call can meet these type equations")),
         };
         let mut before = e.kept_obligation(&p.ob);
         before.facts.truncate(p.before);
@@ -2181,6 +2187,11 @@ fn facts_note(e: &Elab, o: &Obligation) -> Option<Text> {
     let mut taken = vec![false; facts.len()];
     // A copy of a fact at another type says what it says (`free_notes`).
     taken[o.free.copies.0..o.free.copies.1].fill(true);
+    // What a type equation says of values: the equation is what the program
+    // says.
+    for (k, t) in facts.iter().enumerate() {
+        taken[k] |= matches!(t, Tm::PrimApp(crate::core::Prim::SameValues, ..));
+    }
     for (k, t) in facts.iter().enumerate() {
         if taken[k] {
             continue;
@@ -2349,6 +2360,12 @@ fn headline(e: &Elab, o: &Obligation) -> (Text, Text, Text) {
             text!("cannot prove that every `{sub}` is a `{sup}`"),
             text!("`{value}` holds `{sub}` values where `{sup}` values are expected"),
             text!("give the values the type `{sup}` where they are built, so that each is checked there"),
+        ),
+        // Two types are equal where each one's values are the other's (§9.3).
+        ObKind::TypeEq { why, sub, sup } => (
+            text!("cannot prove that every `{sub}` is a `{sup}`"),
+            why.clone(),
+            Text::new(),
         ),
         ObKind::Measure { func, measure, .. } => (
             text!("cannot prove that `{func}` terminates: `{measure}` may not get smaller in this call"),
@@ -2584,6 +2601,9 @@ fn failed(e: &Elab, o: &Obligation, model: Option<Text>) -> Diagnostic {
             d = d.with_note(x.note.clone());
         }
         d = d.with_note(text!("it needs `{}`", crate::elab::first_line(&o.text)));
+    }
+    if let ObKind::TypeEq { sup, .. } = &o.kind {
+        d = d.with_note(text!("two types are equal only if every value of each is a value of the other: a `{sup}` needs `{}`", crate::elab::first_line(&o.text)));
     }
     // Where an inherited predicate comes from (`type Mid = n~Small, …`).
     for n in &o.notes {

@@ -1451,7 +1451,7 @@ fn prim_named(s: &str) -> Option<Prim> {
     if s == "Forall" {
         return Some(Forall(crate::core::Bound::default()));
     }
-    [Add, Sub, Mul, Div, Rem, Neg, Eq, Ne, Lt, Le, Gt, Ge, Concat, Len, Index, Par, When].into_iter().find(|p| format!("{p:?}") == s)
+    [Add, Sub, Mul, Div, Rem, Neg, Eq, Ne, Lt, Le, Gt, Ge, Concat, Len, Index, Par, When, SameValues].into_iter().find(|p| format!("{p:?}") == s)
 }
 
 /// How many unfoldings a value of the type checker's own evaluation takes
