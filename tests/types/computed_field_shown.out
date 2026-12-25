@@ -46,7 +46,7 @@ error[E0450]: cannot prove lemma `text`
    = note: `match t …` in full:
                match t
                Of s -> len s < 3
-   = note: counterexample: t = Of "\u{7f}\u{7f}\u{7f}"
+   = note: counterexample: t = Of "\0\0\u{7f}"
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `text_in_record`
@@ -55,7 +55,7 @@ error[E0450]: cannot prove lemma `text_in_record`
 89 |     ensures r.n < 2
    |             ^^^^^^^ `r.n < 2`
    = note: facts in scope: `(len r.x) == r.n`
-   = note: counterexample: r = Tagged "\u{7f}\0" 2
+   = note: counterexample: r = Tagged "\0\u{7f}" 2
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `function`
