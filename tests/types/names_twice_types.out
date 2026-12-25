@@ -1,0 +1,38 @@
+error[E0350]: `f` is defined twice in record `Rec`
+ --> names_twice_types.ck:9:5
+  |
+7 |     f~Int
+  |     - first defined here
+8 |     g~Int
+9 |     f~String
+  |     ^
+
+error[E0350]: `x` is defined twice in constructor `K`
+  --> names_twice_types.ck:25:9
+   |
+25 |     K x x : x~Int, x~String, x > 0
+   |       - first defined here
+   |         ^
+
+error[E0350]: `a` is defined twice in the header of `Param`
+  --> names_twice_types.ck:30:14
+   |
+30 | enum Param a a
+   |            - first defined here
+   |              ^
+
+error[E0350]: `a` is defined twice in the header of `Header`
+  --> names_twice_types.ck:37:17
+   |
+37 | record Header a a : a~Type, a~Int
+   |               - first defined here
+   |                 ^
+
+error[E0350]: `a` is defined twice in the header of `Pair`
+  --> names_twice_types.ck:40:13
+   |
+40 | type Pair a a = p~(a, a)
+   |           - first defined here
+   |             ^
+
+names_twice_types.ck: 5 errors, 0 warnings

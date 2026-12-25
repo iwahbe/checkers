@@ -1,0 +1,64 @@
+error[E0350]: `x` is defined twice in the header of `params`
+ --> names_twice_headers.ck:7:13
+  |
+7 | fn params x x -> r : x~Nat, x~String, x > 0, r~Nat
+  |           - first defined here
+  |             ^
+
+error[E0350]: `x` is defined twice in the header of `untyped`
+  --> names_twice_headers.ck:10:14
+   |
+10 | fn untyped x x -> r : r~Int
+   |            - first defined here
+   |              ^
+
+error[E0350]: `x` is defined twice in the header of `result`
+  --> names_twice_headers.ck:15:16
+   |
+15 | fn result x -> x : x~Int, x > 0
+   |           - first defined here
+   |                ^
+
+error[E0350]: `h` is defined twice in the header of `conditions`
+  --> names_twice_headers.ck:18:41
+   |
+18 | fn conditions x -> r : x~Int, h: x > 0, h: x > 1, r~Int
+   |                               - first defined here
+   |                                         ^
+
+error[E0350]: `x` is defined twice in the header of `condition`
+  --> names_twice_headers.ck:22:30
+   |
+22 | fn condition x -> r : x~Int, x: x > 0, r~Int
+   |              - first defined here
+   |                              ^
+
+error[E0350]: `x` is defined twice in the header of `stated`
+  --> names_twice_headers.ck:26:16
+   |
+26 | lemma stated x x : x~Int
+   |              - first defined here
+   |                ^
+
+error[E0350]: `x` is defined twice in the header of `tested`
+  --> names_twice_headers.ck:29:15
+   |
+29 | test tested x x -> ok : x~Int, ok~Bool, ok
+   |             - first defined here
+   |               ^
+
+error[E0350]: `x` is defined twice in the header of `thrice`
+  --> names_twice_headers.ck:39:13
+   |
+39 | fn thrice x x x -> r : x~Int, r~Int
+   |           - first defined here
+   |             ^
+
+error[E0350]: `x` is defined twice in the header of `thrice`
+  --> names_twice_headers.ck:39:15
+   |
+39 | fn thrice x x x -> r : x~Int, r~Int
+   |           - first defined here
+   |               ^
+
+names_twice_headers.ck: 9 errors, 0 warnings

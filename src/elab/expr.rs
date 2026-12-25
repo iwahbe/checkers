@@ -1085,6 +1085,8 @@ impl Elab {
     pub fn sym_term(&mut self, _cx: &Cx, s: Sym, span: Span) -> (Tm, Val) {
         let empty = crate::core::Env::new();
         match s {
+            // Its header gives a name twice, which E0350 reports.
+            _ if self.takes_twice.contains(&s) => (Tm::Error, Val::Error),
             Sym::Def(d) => {
                 let ty = self.g.defs[d.0 as usize].ty.clone();
                 if matches!(ty, Tm::Error) && self.g.defs[d.0 as usize].body.is_none() {
