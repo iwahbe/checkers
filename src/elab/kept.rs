@@ -231,6 +231,10 @@ impl Persist for Elab {
             after_type_checks,
             wrong_types,
             taken_defaults,
+            type_defaults,
+            taken_checks,
+            left_to_instances,
+            default_dict,
             type_dict_reqs,
             forall_ok,
             cur_hyps,
@@ -462,6 +466,10 @@ impl Persist for Elab {
         after_type_checks.put(w);
         wrong_types.put(w);
         taken_defaults.put(w);
+        type_defaults.put(w);
+        taken_checks.put(w);
+        left_to_instances.put(w);
+        default_dict.put(w);
         type_dict_reqs.put(w);
         forall_ok.put(w);
         cur_hyps.put(w);
@@ -688,6 +696,10 @@ impl Persist for Elab {
         e.after_type_checks = Persist::get(r)?;
         e.wrong_types = Persist::get(r)?;
         e.taken_defaults = Persist::get(r)?;
+        e.type_defaults = Persist::get(r)?;
+        e.taken_checks = Persist::get(r)?;
+        e.left_to_instances = Persist::get(r)?;
+        e.default_dict = Persist::get(r)?;
         e.type_dict_reqs = Persist::get(r)?;
         e.forall_ok = Persist::get(r)?;
         e.cur_hyps = Persist::get(r)?;
@@ -828,6 +840,7 @@ persist_struct!(classes::PendingInst { class, class_name, heads, head_names, var
 persist_enum!(classes::Origin { Written, ClassRecord, ClassMethod, ClassLemma, ClassDefault, InstType, InstDict(a), InstMember(a), ClassLeftOut });
 persist_struct!(classes::InstInfo { class, def, module, span, n_vars, pats, context, members, text });
 persist_enum!(classes::InstPat { Head(a, b), Var(a) });
+persist_struct!(classes::TypeDefault { key, class, name, span, value, bases, preds });
 persist_struct!(classes::InstReq {
     meta,
     class,
@@ -846,6 +859,7 @@ persist_struct!(classes::InstReq {
     of_type,
     instance_sig,
     delayed,
+    taken,
     ghost_of
 });
 

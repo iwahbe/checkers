@@ -136,6 +136,12 @@ impl Elab {
             .default_copies
             .iter()
             .filter_map(|(k, c)| default_of.get(c.key.as_str()).map(|j| (*k, *j)))
+            // What it proves of a default's values is what its class's check
+            // leaves to it.
+            .chain(m.decls.iter().enumerate().filter_map(|(k, d)| {
+                let (key, _) = self.taken_checks.get(&decl_name(d)?.name)?;
+                self.type_defaults.iter().find(|(_, t)| t.key == *key).map(|(j, _)| (k, *j))
+            }))
             .collect();
         // Each instance's members, with its dictionary.
         let dict_of: HashMap<usize, usize> = self.decl_origin.iter().enumerate().filter_map(|(k, o)| if let super::classes::Origin::InstDict(ix) = o { Some((*ix, k)) } else { None }).collect();
@@ -4076,6 +4082,10 @@ impl Elab {
                     self.fn_result = false;
                     self.post_target = None;
                     self.solve_deferred();
+                    if let Some(asked) = self.type_defaults.get(&k).cloned() {
+                        let t = self.eval(&sig.cx, &bt);
+                        self.check_type_default(&mut sig.cx.clone(), &asked, t);
+                    }
                     self.own_tyvars.clear();
                     for (f, name, span, cx, ty) in std::mem::take(&mut self.resources_to_show) {
                         let shown = self.show_resource(&cx, &ty);
@@ -4086,7 +4096,7 @@ impl Elab {
                     let full = crate::core::zonk_metas(&self.g, 0, &Self::lam_of(&sig.binders, bt));
                     // How often each variable is used isn't known where one
                     // name is two; a class's type's check is no code.
-                    let is_type_check = self.type_checks.contains_key(&k);
+                    let is_type_check = self.type_checks.contains_key(&k) || self.type_defaults.contains_key(&k);
                     if !self.twice_in.contains(did) && !is_type_check {
                         crate::usage::check_fn(self, *did, &full);
                     }
@@ -4112,6 +4122,11 @@ impl Elab {
                     self.cur_fn = Some(*did);
                     self.module_fns.push(*did);
                     self.assume_pres(&mut sig);
+                    // A default's value's predicate, proved in the class.
+                    if self.taken_checks.get(&name.name).is_some_and(|c| c.1 != "base" && !self.left_to_instances.contains(c)) {
+                        self.cur_fn = None;
+                        continue;
+                    }
                     // A class's type's base type at an instance (#360).
                     if let Some((bases, x, own)) = self.class_type_bases_at.get(&name.name).cloned() {
                         if !self.class_type_base_holds(&sig.cx, &name.name, &bases, &x, own, ensures.span) || own {

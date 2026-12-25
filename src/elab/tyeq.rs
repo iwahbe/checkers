@@ -882,40 +882,12 @@ impl Elab {
         if let Some(infos) = self.class_teqs.get(&c).cloned() {
             let owner = self.cur_fn;
             let dname = owner.map(|d| self.g.defs[d.0 as usize].name.to_string()).unwrap_or_default();
-            let (header, spans) = self.inst_type_spans.get(&dname).cloned().unwrap_or((span, Vec::new()));
+            let (_, spans) = self.inst_type_spans.get(&dname).cloned().unwrap_or((span, Vec::new()));
             let inst = owner.map(|d| self.named_def(d)).unwrap_or_default();
             let teqs = self.con_teqs.get(&c).cloned().unwrap_or_default();
-            let home = self.g.tys[tid.0 as usize].module.clone();
-            for (q, info) in teqs.iter().zip(&infos) {
-                let (lhs, rhs) = (self.inst_tm(&q.lhs, &env), self.inst_tm(&q.rhs, &env));
-                let mut types = Vec::new();
-                let mut through = Vec::new();
-                for ((name, field, written), side) in info.sides.iter().zip([&lhs, &rhs]) {
-                    if !types.iter().any(|(n, _): &(String, Val)| n == name) {
-                        types.push((name.clone(), env[np + field].clone()));
-                    }
-                    if let Some(w) = written {
-                        let params: Vec<&str> = info.sides.iter().map(|s| s.0.as_str()).collect();
-                        through.push((self.mark_written(&home, w, true, &params), side.clone()));
-                    }
-                }
-                let on = field_named(&info.on);
-                let (at, label) = match spans.iter().find(|(n, _)| *n == info.on) {
-                    Some((_, s)) => (*s, text!("`{on}` is given here")),
-                    None => (header, text!("`{on}` is the class's default here")),
-                };
-                self.wanted.push(Wanted {
-                    lvl: cx.lvl(),
-                    names: cx.names(),
-                    lhs,
-                    rhs,
-                    span: at,
-                    text: q.text.clone(),
-                    kind: WantedKind::Instance { inst: inst.clone(), types, through, label },
-                    owner,
-                    givens: self.givens.clone(),
-                });
-            }
+            // One on a type it takes the default for is the class's to meet.
+            let given = |on: &str| Some((spans.iter().find(|(n, _)| n == on)?.1, text!("`{}` is given here", field_named(on))));
+            self.want_class_teqs(cx, tid, np, &teqs, &infos, &env, inst, &given);
             return;
         }
         let con = self.named_con(c);
@@ -943,6 +915,50 @@ impl Elab {
                 givens: self.givens.clone(),
             });
         }
+    }
+
+    /// Of the equations of the class `tid` on its types, those on a type
+    /// `at` gives a place and a label for, wanted at a dictionary's
+    /// parameters and fields, `env`, of `inst`.
+    #[allow(clippy::too_many_arguments)]
+    fn want_class_teqs(&mut self, cx: &Cx, tid: TyId, np: usize, teqs: &[TyEq], infos: &[ClassTeq], env: &[Val], inst: Text, at: &dyn Fn(&str) -> Option<(Span, Text)>) {
+        let home = self.g.tys[tid.0 as usize].module.clone();
+        for (q, info) in teqs.iter().zip(infos) {
+            let Some((at, label)) = at(&info.on) else { continue };
+            let (lhs, rhs) = (self.inst_tm(&q.lhs, env), self.inst_tm(&q.rhs, env));
+            let mut types = Vec::new();
+            let mut through = Vec::new();
+            for ((name, field, written), side) in info.sides.iter().zip([&lhs, &rhs]) {
+                if !types.iter().any(|(n, _): &(String, Val)| n == name) {
+                    types.push((name.clone(), env[np + field].clone()));
+                }
+                if let Some(w) = written {
+                    let params: Vec<&str> = info.sides.iter().map(|s| s.0.as_str()).collect();
+                    through.push((self.mark_written(&home, w, true, &params), side.clone()));
+                }
+            }
+            self.wanted.push(Wanted {
+                lvl: cx.lvl(),
+                names: cx.names(),
+                lhs,
+                rhs,
+                span: at,
+                text: q.text.clone(),
+                kind: WantedKind::Instance { inst: inst.clone(), types, through, label },
+                owner: self.cur_fn,
+                givens: self.givens.clone(),
+            });
+        }
+    }
+
+    /// The equations of the class `tid` on a type with a default, wanted of
+    /// the default in the class: `env` has it for the type, and what any
+    /// instance gives for the rest.
+    pub(super) fn want_default_teqs(&mut self, cx: &Cx, tid: TyId, c: ConId, params: &[Val], env: &[Val], asked: &super::classes::TypeDefault) {
+        let (Some(teqs), Some(infos)) = (self.con_teqs.get(&c).cloned(), self.class_teqs.get(&c).cloned()) else { return };
+        let inst = self.show_val(cx, &Val::TyCon(tid, params.to_vec().into()));
+        let default = |on: &str| (*on == *asked.name).then(|| (asked.span, text!("the default of `{}`", field_named(on))));
+        self.want_class_teqs(cx, tid, params.len(), &teqs, &infos, env, inst, &default);
     }
 
     /// The type constructor `c` builds where its equations `teqs`, at its
@@ -1117,6 +1133,15 @@ impl Elab {
         [a, b].iter().any(|v| has_meta(&crate::core::zonk_metas(&self.g, lvl, &quote(&self.g, lvl, &force(&self.g, (*v).clone())))))
     }
 
+    /// A class's type `v` as the instance it is read at gives it, or as
+    /// written where that isn't known.
+    fn given_type(&self, v: &Val) -> Val {
+        crate::core::class_type_at(&self.g, v).unwrap_or_else(|| {
+            let known = self.force(v);
+            if self.g.reads_type_field(&known) { v.clone() } else { known }
+        })
+    }
+
     fn show_at(&self, w: &Wanted, v: &Val) -> Text {
         let t = crate::core::zonk_metas(&self.g, w.lvl, &quote(&self.g, w.lvl, v));
         crate::core::show_marked(&self.g, &w.names.scope(), &t)
@@ -1154,6 +1179,9 @@ impl Elab {
                     let head = written.strip_suffix(&*text!(" {}", local_named(n)))?;
                     (!head.contains(' ')).then(|| written.part(..head.len()))
                 };
+                // The types reached, as the instances found since give them.
+                let through: Vec<(&Text, Val)> = through.iter().map(|(written, at)| (written, self.given_type(at))).collect();
+                let through = &through;
                 for (n, v) in types {
                     let mut part = text!("`{}` is `{}`", local_named(n), self.show_at(w, v));
                     for (written, at) in through {
@@ -1169,8 +1197,12 @@ impl Elab {
                         parts.push(text!("`{written}` is `{}`", self.show_at(w, at)));
                     }
                 }
-                Diagnostic::error("E0294", text!("`{inst}` needs `{}`, but here {}", w.text, parts.joined(" and ")), w.span)
-                    .with_label(label.clone())
+                let d = Diagnostic::error("E0294", text!("`{inst}` needs `{}`, but here {}", w.text, parts.joined(" and ")), w.span)
+                    .with_label(label.clone());
+                match w.owner.and_then(|o| self.type_default(o, false)) {
+                    Some(_) => d.with_help(text!("a default is for every type the class allows: give the type in each instance")),
+                    None => d,
+                }
             }
             WantedKind::Passed { value, taken_by, param, assumed } => {
                 let caller = match taken_by {

@@ -531,6 +531,29 @@ fn vars_and_cons_in(e: &Expr) -> Vec<String> {
 /// class's types (#176): found as an implicit argument is.
 pub const FIND_DICT: &str = "$find_dict";
 
+/// As `FIND_DICT`, for a clause on a default the instance takes, which the
+/// class's own check asks (`InstReq::taken`).
+pub const FIND_TAKEN_DICT: &str = "$find_taken_dict";
+
+/// What `Elab::default_decls` adds to a type default's key for the
+/// declaration checking that it meets what the class asks of the type.
+const MEETS: &str = " meets";
+
+/// What a class asks of a type of its own that has a default (§9.8), as
+/// asked of the default, in the class (`Elab::check_type_default`).
+#[derive(Clone)]
+pub struct TypeDefault {
+    /// Its module, class and name (`default_key`).
+    pub key: String,
+    pub class: String,
+    pub name: String,
+    pub span: Span,
+    /// The name of the value the base types and predicates are about.
+    pub value: Option<String>,
+    pub bases: Vec<Expr>,
+    pub preds: Vec<Expr>,
+}
+
 /// The dictionary's field holding the dictionary of a class's type's
 /// `k`th clause (#176).
 fn clause_field_name(name: &str, k: usize) -> String {
@@ -545,6 +568,14 @@ fn assoc_use(class: &str, params: &[String], name: &str, s: Span) -> Expr {
         e = app(e, var(p, s));
     }
     e
+}
+
+/// `e` with the class's types other than `own` as `C.Name a`.
+fn arw_others(e: &Expr, own: &str, tnames: &[String], class: &str, params: &[String]) -> Expr {
+    let other = |n: &str, s: Span| (n != own && tnames.iter().any(|t| t == n)).then(|| assoc_use(class, params, n, s));
+    let none = |_: &str, _: Span| None;
+    let nq = |_: &str, _: &str, _: Span| None;
+    Rewrite { var: &none, con: &other, qualified: &nq, bound: None }.expr(e, &[])
 }
 
 /// The class's types with a default of their own that a function's
@@ -693,6 +724,9 @@ pub struct InstReq {
     /// An instance's dictionary's clause on its class's type (#176), made
     /// when asked for: it may be the instance's own, which is no call.
     pub delayed: bool,
+    /// In an instance's dictionary, for a clause on the class's default for
+    /// a type: found missing in the class, where it is reported.
+    pub taken: bool,
     /// In a proof or a type, or another use never compiled: the definition
     /// whose use asks for it (`f` in `f x`), if any. Such a use builds no
     /// dictionary; it relies on the instance's lemmas only where that
@@ -1863,6 +1897,8 @@ impl Elab {
         self.after_type_checks.clear();
         self.wrong_types.clear();
         self.taken_defaults.clear();
+        self.type_defaults.clear();
+        self.taken_checks.clear();
         let has = m.decls.iter().any(|d| matches!(d.kind, DeclKind::Class { .. } | DeclKind::Instance { .. }));
         if !has {
             let origins = vec![Origin::Written; m.decls.len()];
@@ -2118,7 +2154,44 @@ impl Elab {
                     // Its default, for every type the class allows.
                     if let Some(dflt) = default {
                         self.default_decls.insert(decls.len(), default_key(&self.cur, &name.name, &t.name));
-                        self.type_check(default_fn_name(&name.name, &t.name), dflt, vec![Constraint::Pred(clause.clone())], None, Origin::ClassDefault, decls, origins);
+                        let clause = Constraint::Pred(clause.clone());
+                        self.type_check(default_fn_name(&name.name, &t.name), dflt, vec![clause.clone()], None, Origin::ClassDefault, decls, origins);
+                        // Then what the class asks of it, once the instances
+                        // that takes may need are known.
+                        if tcs.iter().any(|c| !matches!(c, Constraint::Typed { .. })) || !type_bases(&t.name, tcs).is_empty() {
+                            let check = decls.len() - 1;
+                            let key = default_key(&self.cur, &name.name, &t.name);
+                            // Its type is the default, the class's others
+                            // any instance's.
+                            let own = |n: &str, _: Span| (n == t.name).then(|| dflt.clone());
+                            let own = Rewrite { var: &none, con: &own, qualified: &nq, bound: None };
+                            let mut put = |e: &Expr| {
+                                let at = self.synthetic_span(dflt.span);
+                                self.text_override.insert((self.cur.clone(), at.start, at.end), self.src_text(e.span));
+                                let e = respan(e, at);
+                                own.expr(&arw_others(&e, &t.name, &tnames, &cname, &pnames), &[])
+                            };
+                            let (value, preds) = type_preds(tcs);
+                            let asked = TypeDefault {
+                                key: key.clone(),
+                                class: name.name.clone(),
+                                name: t.name.clone(),
+                                span: dflt.span,
+                                value: value.map(|v| v.name.clone()),
+                                bases: type_bases(&t.name, tcs).into_iter().map(&mut put).collect(),
+                                preds: preds.into_iter().map(&mut put).collect(),
+                            };
+                            self.default_decls.insert(decls.len(), format!("{key}{MEETS}"));
+                            self.type_defaults.insert(decls.len(), asked);
+                            // Its obligations are its own check's.
+                            map_expr_spans(dflt, &mut |s| {
+                                self.taken_defaults.insert(s);
+                                s
+                            });
+                            self.type_check(format!("{}{MEETS}", default_fn_name(&name.name, &t.name)), dflt, vec![clause], None, Origin::ClassDefault, decls, origins);
+                            self.type_checks.remove(&(decls.len() - 1));
+                            self.after_type_checks.push((decls.len() - 1, check));
+                        }
                     }
                     self.class_type_constraints(t, tcs, local, &frw, &mut clause_fields);
                     type_fields.push(ast::Field {
@@ -2763,9 +2836,11 @@ impl Elab {
         Some(text.lines().next()?.split(" #").next()?.trim_end())
     }
 
-    /// The class, and its type, whose default `def` checks (`type_check`).
-    pub(super) fn type_default(&self, def: DefId) -> Option<(&ClassDef, &str)> {
+    /// The class, and its type, whose default `def` checks (`type_check`),
+    /// `itself` alone or also what the class asks of it.
+    pub(super) fn type_default(&self, def: DefId, itself: bool) -> Option<(&ClassDef, &str)> {
         let key = self.default_defs.get(&def)?;
+        let key = if itself { key } else { key.strip_suffix(MEETS).unwrap_or(key) };
         self.class_defs.values().find_map(|c| {
             let name = key.strip_prefix(&default_key(&c.module, &c.name, ""))?;
             c.types().iter().any(|t| t == name).then_some((c, name))
@@ -3744,7 +3819,8 @@ impl Elab {
         // this instance gives it, or takes as the default (#176): a lemma,
         // proved by Z3, reported at the instance's `type Name = T` (or its
         // header). A predicate is about the class's functions, which are the
-        // instance's, so a default is checked at each instance too.
+        // instance's, so a default's are checked at each instance too,
+        // those that depend on them (`check_type_default`).
         for cm in &all_members {
             let ClassMember::Type { name: tn, constraints: tcs, .. } = cm else { continue };
             let Some((_, ty)) = types.iter().find(|(n, _)| *n == tn.name) else { continue };
@@ -3767,6 +3843,14 @@ impl Elab {
             for (lname, p) in checks {
                 let p = &p;
                 self.class_type_checks.insert(lname.clone(), (format!("{}.{}", class.name, tn.name), self.src_text(ty.span)));
+                if !given_types.iter().any(|(n, _, _)| *n == tn.name) {
+                    let key = match class_tid {
+                        Some(t) => default_key(&self.class_defs[&t].module, &self.class_defs[&t].name, &tn.name),
+                        None => default_key(&self.cur, key, &tn.name),
+                    };
+                    let part = lname.rsplit_once('#').map(|(_, p)| p.to_string()).unwrap_or_default();
+                    self.taken_checks.insert(lname.clone(), (key, part));
+                }
                 if !bases.is_empty() {
                     self.class_type_bases_at.insert(lname.clone(), (bases.clone(), binder.name.clone(), lname.ends_with("#base")));
                 }
@@ -3818,10 +3902,11 @@ impl Elab {
             body = app(body, as_type(t));
         }
         // Its types' clauses (#176): each dictionary found for the type
-        // given, reported at `type Name = T` (or the header, for a default).
+        // given, reported at `type Name = T`; a default's is asked in the class.
         for (tn, _) in type_clauses(&all_members) {
-            let at = given_types.iter().find(|(n, _, _)| *n == tn).map(|(_, _, s)| *s).unwrap_or(header);
-            let found = var(FIND_DICT, at);
+            let given = given_types.iter().find(|(n, _, _)| *n == tn).map(|(_, _, s)| *s);
+            let at = given.unwrap_or(header);
+            let found = var(if given.is_some() { FIND_DICT } else { FIND_TAKEN_DICT }, at);
             let delayed = Expr { kind: ExprKind::Lambda(vec![ast::Pattern { kind: ast::PatKind::Wild, span: at }], Box::new(found)), span: at };
             body = app(body, delayed);
         }
@@ -4335,6 +4420,122 @@ impl Elab {
         }
     }
 
+    /// Whether `goal`, `part` of what a class asks of its type's values, is
+    /// proved at this check, `lemma`. A default's is proved in the class
+    /// (`lemma` its key), unless it depends on the class's functions: that
+    /// is left to each instance taking the default, which proves only that.
+    fn asked_here(&mut self, cx: &Cx, lemma: &str, part: &str, goal: &Val) -> bool {
+        if let Some((key, _)) = self.taken_checks.get(lemma) {
+            return self.left_to_instances.contains(&(key.clone(), part.to_string()));
+        }
+        let Some(dict) = self.default_dict.filter(|_| lemma.ends_with(MEETS)) else { return true };
+        let goal = zonk_metas(&self.g, cx.lvl(), &quote(&self.g, cx.lvl(), goal));
+        // One about the class's functions doesn't fit the default's values:
+        // those take any instance's type.
+        fn unfit(t: &Tm) -> bool {
+            matches!(t, Tm::Error) || t.any_sub(|x, _| unfit(x))
+        }
+        if unfit(&goal) || has_meta(&goal) || self.reads_function(&goal, cx.lvl(), dict) {
+            self.left_to_instances.insert((lemma.trim_end_matches(MEETS).to_string(), part.to_string()));
+            return false;
+        }
+        true
+    }
+
+    /// Whether `t`, over `lvl` locals, depends on the functions of the
+    /// dictionary at level `dict`, or of one it brings: it has the
+    /// dictionary other than to read a class's type from it.
+    fn reads_function(&self, t: &Tm, lvl: usize, dict: usize) -> bool {
+        match t {
+            Tm::Var(i) => lvl.checked_sub(i + 1) == Some(dict),
+            Tm::Field(_, c, i, _) if self.g.is_type_field(*c, *i) => false,
+            Tm::App(..) if matches!(t.head(), Tm::Def(d) if self.g.assoc_def(*d).is_some_and(|(_, _, n)| t.spine().1.len() == n + 1)) => false,
+            _ => t.any_sub(|x, k| self.reads_function(x, lvl + k, dict)),
+        }
+    }
+
+    /// What the class asks of its type is asked of the default `t`, for
+    /// every type the class allows (§9.8): its clauses, its equations, its
+    /// base types and its predicates.
+    pub(super) fn check_type_default(&mut self, cx: &mut Cx, asked: &TypeDefault, t: Val) {
+        if self.type_in_error(cx.lvl(), &t) {
+            return;
+        }
+        let Some(Sym::Ty(tid)) = self.resolve(&asked.class, true) else { return };
+        let Some(class) = self.class_defs.get(&tid).cloned() else { return };
+        let Some(&con) = self.g.tys[tid.0 as usize].ctors.first() else { return };
+        // The clause on the class's parameters: their types, its dictionary.
+        let clause = cx.locals.iter().enumerate().find_map(|(l, x)| match self.force(&x.ty) {
+            Val::TyCon(c, args) if c == tid => Some((l, args.to_vec())),
+            _ => None,
+        });
+        let Some((dict, params)) = clause else { return };
+        let field = assoc_field_name(&asked.name);
+        let Some(at) = self.g.cons[con.0 as usize].fields.iter().position(|f| *f.0 == *field) else { return };
+        // The class's types, read from its dictionary.
+        let reads: HashMap<usize, DefId> =
+            (0..self.g.defs.len() as u32).map(DefId).filter_map(|d| self.g.assoc_def(d).filter(|(c, _, _)| *c == con).map(|(_, k, _)| (k, d))).collect();
+        // The dictionary of an instance taking this default and nothing else.
+        let mut env = params.clone();
+        for k in 0..self.g.cons[con.0 as usize].fields.len() {
+            let v = if k == at {
+                t.clone()
+            } else if let Some((_, c, _)) = class.clauses.iter().find(|(ty, _, f)| *ty == at && *f == k) {
+                let dom = Val::TyCon(*c, vec![t.clone()].into());
+                let meta = self.fresh_meta(cx);
+                let v = self.eval(cx, &meta);
+                let before = self.inst_reqs.len();
+                self.note_dict(cx, &v, &dom, asked.span);
+                if let Some(r) = self.inst_reqs.get_mut(before) {
+                    r.delayed = true;
+                }
+                // Made when asked for, `() -> D Name`.
+                let made = rename_free(&meta, 0, &|i| i + 1);
+                self.eval(cx, &Tm::Lam(Rc::from("_"), Mult::Many, Icit::Expl, Rc::new(made)))
+            } else if let Some(d) = reads.get(&k) {
+                // As a message shows it, `C.Name a`.
+                let args = params.iter().map(|p| (quote(&self.g, cx.lvl(), p), Icit::Expl)).chain([(cx.var(dict), Icit::Impl)]);
+                let t = args.fold(Tm::Def(*d), |f, (a, i)| Tm::App(Rc::new(f), Rc::new(a), i, Mult::Zero, crate::core::Pos::NONE));
+                self.eval(cx, &t)
+            } else {
+                crate::core::field(&self.g, Val::var(dict), con, k)
+            };
+            env.push(v);
+        }
+        self.want_default_teqs(cx, tid, con, &params, &env, asked);
+        let Some(x) = &asked.value else { return };
+        let lemma = format!("{}{MEETS}", asked.key);
+        let given = self.src_text(asked.span);
+        let full = format!("{}.{}", asked.class, asked.name);
+        self.class_type_checks.insert(lemma.clone(), (full.clone(), given.clone()));
+        self.default_dict = Some(dict);
+        cx.bind(x, t, Mult::Many);
+        if asked.bases.is_empty() || self.class_type_base_holds(cx, &lemma, &asked.bases, x, true, asked.span) {
+            for (k, p) in asked.preds.iter().enumerate() {
+                let stated = self.trial(|e| {
+                    let mut cx = cx.clone();
+                    let n = e.diags.len();
+                    let p = e.elab_pred(&mut cx, p, false);
+                    e.solve_deferred();
+                    (e.inst_reqs.is_empty() && e.waiting.is_empty() && !e.diags[n..].iter().any(|(_, d)| d.is_error())).then_some(p)
+                });
+                let part = k.to_string();
+                let Some(p) = stated else {
+                    self.left_to_instances.insert((asked.key.clone(), part));
+                    continue;
+                };
+                let goal = self.eval(cx, &p.tm);
+                if self.asked_here(cx, &lemma, &part, &goal) {
+                    let cur = self.cur.clone();
+                    let kind = ObKind::ClassType { name: self.class_type_named(&cur, &full).0, given: self.mark_written(&cur, &given, true, &[]) };
+                    let text = self.text_marked(cx, cx.lvl(), &p.text, false, &[]);
+                    self.oblige(cx, asked.span, kind, text, goal, None);
+                }
+            }
+        }
+        self.default_dict = None;
+    }
+
     /// At an instance, whether its type for a class's type with a base type
     /// (#360) is the base, up to refinement (E0201 if not, reported by the
     /// base's own check, `own`); there, each of the base's predicates must
@@ -4361,7 +4562,8 @@ impl Elab {
         // may not be dropped (`List Int`).
         let fits = unify(&self.g, cx.lvl(), &base, &t).is_ok() && (!own || self.refined_mismatch(cx, &base, &t, span).is_none());
         if !fits {
-            if own {
+            // A default's is the class's error, reported there.
+            if own && !self.taken_checks.contains_key(lemma) {
                 let b = self.show_written(cx, &base);
                 self.err(
                     Diagnostic::error("E0201", text!("`{name}` must be `{b}`, or a refinement of it, but `{given}` is not"), span)
@@ -4375,7 +4577,7 @@ impl Elab {
             return true;
         }
         // Each base type's own refinement (`Nat`'s `n >= 0`), at the value.
-        for base in &tys {
+        for (n, base) in tys.iter().enumerate() {
         let peeled = self.peel(base);
         if let Some((alias, args)) = self.refined_alias(&peeled) {
             for c in self.alias_chain(Some(cx), alias, args) {
@@ -4384,7 +4586,10 @@ impl Elab {
                 let mut env = c.args;
                 env.push(Val::var(l));
                 let goal = self.inst_pred(&c.pred, env);
-                self.oblige_noted(cx, span, ObKind::ClassType { name: name.clone(), given: given.clone() }, text, goal, notes);
+                let part = format!("base{n} {}", crate::core::plain(&c.pred.text));
+                if self.asked_here(cx, lemma, &part, &goal) {
+                    self.oblige_noted(cx, span, ObKind::ClassType { name: name.clone(), given: given.clone() }, text, goal, notes);
+                }
             }
         }
         }
@@ -5001,7 +5206,7 @@ impl Elab {
         let (Some(name), Some(owner)) = (&r.assoc, r.owner) else { return false };
         // A class's default for its type, reading one from the class at its
         // own parameters: each instance taking it would read its own.
-        let own = matches!(t, Tm::Var(_)) && self.type_default(owner).is_some_and(|(c, _)| c.tid == r.class);
+        let own = matches!(t, Tm::Var(_)) && self.type_default(owner, true).is_some_and(|(c, _)| c.tid == r.class);
         let target = match t.head() {
             Tm::Def(d) => d,
             _ if own => &owner,
@@ -5235,7 +5440,7 @@ impl Elab {
                     // Inside a class's member that doesn't mention the
                     // class's parameter: that error's (E0368).
                     let unmentioned = why == NoDict::Unknown && self.unmentioned.iter().any(|s| s.start <= r.span.start && r.span.end <= s.end);
-                    if follows || unmentioned {
+                    if follows || unmentioned || r.taken {
                         if let Val::Neutral(Head::Meta(m), _) = force_meta(&self.g, r.meta.clone()) {
                             self.blamed.insert(m);
                         }
@@ -5302,7 +5507,7 @@ impl Elab {
                             (Some(o), Val::Neutral(Head::Var(l), sp)) if sp.is_empty() => self.class_own_var(o, l),
                             _ => None,
                         };
-                        let dflt = r.owner.or(r.instance_sig).and_then(|o| self.type_default(o)).map(|(c, _)| self.default_needs(c, r.lvl, &tys, &clause));
+                        let dflt = r.owner.or(r.instance_sig).and_then(|o| self.type_default(o, false)).map(|(c, _)| self.default_needs(c, r.lvl, &tys, &clause));
                         let help = match (own, r.owner.or(r.instance_sig).and_then(|o| self.instance_header(o))) {
                             (Some((c, f)), _) => text!("add `{clause}` to `{f}`'s signature in class `{}`", self.named_ty(c)),
                             (None, Some(h)) if h.contains(" : ") => text!("add `{clause}` to the instance's context: `{h}, {clause}`"),
@@ -5544,6 +5749,7 @@ impl Elab {
             of_type: None,
             instance_sig: self.instance_sig,
             delayed: false,
+            taken: false,
             ghost_of: None,
         });
     }
@@ -5598,6 +5804,7 @@ impl Elab {
                         of_type: None,
                         instance_sig: self.instance_sig,
                         delayed: true,
+                        taken: false,
                         ghost_of: None,
                     };
                     if let Ok(dict) = self.find_dict(&req, class, std::slice::from_ref(known), &mut Vec::new()) {

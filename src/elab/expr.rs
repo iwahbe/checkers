@@ -165,13 +165,14 @@ impl Elab {
         let exp = self.force(expected);
         // An instance's dictionary's field for a clause on one of its
         // class's types (#176): found as an implicit argument is.
-        if matches!(&e.kind, ExprKind::Var(n) if n == super::classes::FIND_DICT) {
+        if matches!(&e.kind, ExprKind::Var(n) if n == super::classes::FIND_DICT || n == super::classes::FIND_TAKEN_DICT) {
             let mt = self.fresh_meta(cx);
             let mv = self.eval(cx, &mt);
             let before = self.inst_reqs.len();
             self.note_dict(cx, &mv, &exp, e.span);
             if let Some(r) = self.inst_reqs.get_mut(before) {
                 r.delayed = true;
+                r.taken = matches!(&e.kind, ExprKind::Var(n) if n == super::classes::FIND_TAKEN_DICT);
             }
             return mt;
         }

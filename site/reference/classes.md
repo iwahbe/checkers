@@ -273,7 +273,7 @@ The prelude's `Applicative` and `Monad` are declared so (`class Applicative f : 
 
 ## A class's types
 
-A class may let each instance choose a type. `type Name` declares one; inside the class, its members use it by its bare name, anywhere a type may appear, a precondition included. `type Name = T` gives it a default, used by every instance that doesn't give its own. A default may use the class's parameter, which is then each instance's type: with `type Items = List a`, an instance for `Int` that doesn't give `Items` has `List Int`. Generic code doesn't see a default, since an instance may give another type. A class's type takes no parameters of its own (E0124).
+A class may let each instance choose a type. `type Name` declares one; inside the class, its members use it by its bare name, anywhere a type may appear, a precondition included. `type Name = T` gives it a default, used by every instance that doesn't give its own. A default may use the class's parameter, which is then each instance's type: with `type Items = List a`, an instance for `Int` that doesn't give `Items` has `List Int`. A default is checked once, in the class, for every type the class allows, so an error in it is reported there and never at an instance. Generic code doesn't see a default, since an instance may give another type. A class's type takes no parameters of its own (E0124).
 
 ```checkers
 import std.string (debug)
@@ -348,7 +348,7 @@ At run time the type is erased, but an array of it, made in generic code, is lai
 
 ### Constraints on a class's types
 
-After `type Name` (or `type Name = T`) may come constraints on it, as in a signature: class clauses, and predicates on a value of it. Each instance's type is checked against them, and generic code may use them.
+After `type Name` (or `type Name = T`) may come constraints on it, as in a signature: class clauses, and predicates on a value of it. A type an instance gives must meet them, and so must a default, in the class, for every type the class allows. Generic code may use them.
 
 ```checkers
 class Take s
@@ -369,7 +369,7 @@ fn first_smaller xs ys -> r : Take s, xs~s, ys~s, r~Bool
         _                -> False
 ```
 
-A clause is a class of the type itself (`Ord Item`; E0370 otherwise). An instance whose type has no such instance is E0284, at its `type Item = …`.
+A clause is a class of the type itself (`Ord Item`; E0370 otherwise). An instance whose type has no such instance is E0284, at its `type Item = …`. A default without one is E0284 at the default: `type Keys = List s : Ord Keys` needs `Ord s` on the class (`class Sorted s : Ord s`), since `List s` has `Ord` only where `s` does.
 
 A predicate names a value of the type first (`u~Unit`). A class's type is a type of its own, even inside the class, so a predicate reaches its values through the class's functions; a function whose arguments don't tell the instance takes the class's parameter as a `ghost Type`:
 
@@ -386,7 +386,7 @@ fn first_code x -> b : Encoding s, x~s, b~U8
         u :: _ -> code s u
 ```
 
-Z3 proves each predicate for every value of the type each instance gives (or takes as the default), with that instance's functions: with `type Unit = U8` and `code` its value, `code s u < 256` holds; with `type Unit = Nat` it is E0450 at `type Unit = Nat`, with a counterexample.
+Z3 proves each predicate for every value of the type each instance gives, with that instance's functions: with `type Unit = U8` and `code` its value, `code s u < 256` holds; with `type Unit = Nat` it is E0450 at `type Unit = Nat`, with a counterexample. For a default, a predicate that depends on the class's functions is proved at each instance that takes it, with that instance's functions; any other is proved once, in the class.
 
 ## Classes of several types
 

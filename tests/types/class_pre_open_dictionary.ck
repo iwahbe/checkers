@@ -10,3 +10,8 @@ class Count s
     fn count xs -> n : xs~s, n~Nat
     fn cut n xs -> r : n~Nat, xs~s, n <= count xs, r~Part
         if n == 0 then [xs] else cut (n - 1) xs
+
+instance Count (List a) : Count a
+    type Elem = Count.Elem a
+    fn count xs
+        0

@@ -2030,6 +2030,17 @@ pub struct Elab {
     /// The places in the defaults for its class's types an instance takes:
     /// what they need is proved in the class, for every type it allows.
     pub(super) taken_defaults: HashSet<Span>,
+    /// What the class asks of a type's default, by the declaration checking
+    /// it (`classes::TypeDefault`).
+    pub(super) type_defaults: HashMap<usize, classes::TypeDefault>,
+    /// The checks at an instance of the values of a default it takes: the
+    /// default's key and which check.
+    pub(super) taken_checks: HashMap<String, (String, String)>,
+    /// What a class asks of a default's values that depends on the class's
+    /// functions, proved at each instance: the default's key, which check.
+    pub(super) left_to_instances: HashSet<(String, String)>,
+    /// While a default is checked: the level of its class's dictionary.
+    pub(super) default_dict: Option<usize>,
     /// While a signature's implied clauses are looked for (#385): each
     /// dictionary a type's header asks for where the type is written.
     pub type_dict_reqs: Option<Vec<classes::InstReq>>,
@@ -2297,6 +2308,10 @@ impl Elab {
             after_type_checks: Vec::new(),
             wrong_types: HashSet::new(),
             taken_defaults: HashSet::new(),
+            type_defaults: HashMap::new(),
+            taken_checks: HashMap::new(),
+            left_to_instances: HashSet::new(),
+            default_dict: None,
             type_dict_reqs: None,
             forall_ok: 0,
             cur_hyps: Vec::new(),
@@ -4271,7 +4286,7 @@ impl Elab {
     fn spec_skips(&self, span: Span, kind: &ObKind, text: &Text) -> bool {
         // A class's default for its type, at an instance taking it: proved
         // in the class.
-        if self.taken_defaults.contains(&span) && !matches!(self.declaring, Some(Sym::Def(d)) if self.type_default(d).is_some()) {
+        if self.taken_defaults.contains(&span) && !matches!(kind, ObKind::ClassType { .. }) && !matches!(self.declaring, Some(Sym::Def(d)) if self.type_default(d, true).is_some()) {
             return true;
         }
         self.in_spec > 0
