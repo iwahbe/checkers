@@ -151,7 +151,12 @@ impl Elab {
             .enumerate()
             .filter_map(|(k, o)| if let super::classes::Origin::InstMember(ix) = o { dict_of.get(ix).map(|d| (k, *d)) } else { None })
             .collect();
-        let plan = super::order::plan(m, &dicts, &classes, &after, &members, &self.after_type_checks, &|k| self.type_checks.contains_key(&k));
+        let types = super::order::ClassTypes {
+            typed: &self.after_type_checks,
+            asked: self.type_defaults.iter().map(|(k, t)| (*k, t.bases.iter().chain(&t.preds).chain(t.relied.iter().map(|(_, e)| e)).collect())).collect(),
+            checks: self.type_checks.keys().copied().collect(),
+        };
+        let plan = super::order::plan(m, &dicts, &classes, &after, &members, &types);
         for chain in &plan.cycles {
             let name = |k: usize| {
                 let plain = decl_name(&m.decls[k]).map(|n| n.name.clone()).unwrap_or_default();

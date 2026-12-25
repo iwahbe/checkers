@@ -35,31 +35,31 @@ error[E0294]: `Matched s` needs `Seq.Elem Part == Item`, but here `Part` is `Lis
    = help: a default is for every type the class allows: give the type in each instance
 
 error[E0284]: no instance of `Ord` for `Opaque`
-  --> class_type_default_meets.ck:49:1
+  --> class_type_default_meets.ck:50:1
    |
-49 | instance Cleared Opaque
+50 | instance Cleared Opaque
    | ^^^^^^^^^^^^^^^^^^^^^^^ needs `Ord Opaque`
    = help: declare `instance Ord …` for this type, beside the type
 
 error[E0450]: cannot prove that every `Nat` satisfies `value s d < 10`, as `Small.Digit` requires
-  --> class_type_default_meets.ck:53:1
+  --> class_type_default_meets.ck:54:1
    |
-53 | instance Small Int
+54 | instance Small Int
    | ^^^^^^^^^^^^^^^^^^ `Digit` is `Nat` here
    = note: counterexample: d = 10
    = help: give `Digit` a type whose values all satisfy it
 
 error[E0284]: no instance of `Ord` for `Opaque`
-  --> class_type_default_meets.ck:63:5
+  --> class_type_default_meets.ck:64:5
    |
-63 |     type Keys = Opaque
+64 |     type Keys = Opaque
    |     ^^^^^^^^^^^^^^^^^^ needs `Ord Opaque`
    = help: declare `instance Ord …` for this type, beside the type
 
 error[E0450]: cannot prove that every `Nat` satisfies `n > 0`, as `Positive.Count` requires
-  --> class_type_default_meets.ck:68:5
+  --> class_type_default_meets.ck:69:5
    |
-68 |     type Count = Nat
+69 |     type Count = Nat
    |     ^^^^^^^^^^^^^^^^ `Count` is `Nat` here
    = note: counterexample: n = 0
    = help: give `Count` a type whose values all satisfy it

@@ -17,7 +17,7 @@ class Named s
     fn name x -> r : x~s, r~Option Name
 
 class Matched s
-    type Item = Int
+    type Item
     type Part = List Int : Seq Part, Seq.Elem Part == Item
     fn part x -> r : x~s, r~Part
 
@@ -39,6 +39,7 @@ instance Named Int
         None
 
 instance Matched Int
+    type Item = Int
     fn part x
         [x]
 

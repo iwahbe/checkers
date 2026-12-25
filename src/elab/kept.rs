@@ -840,7 +840,7 @@ persist_struct!(classes::PendingInst { class, class_name, heads, head_names, var
 persist_enum!(classes::Origin { Written, ClassRecord, ClassMethod, ClassLemma, ClassDefault, InstType, InstDict(a), InstMember(a), ClassLeftOut });
 persist_struct!(classes::InstInfo { class, def, module, span, n_vars, pats, context, members, text });
 persist_enum!(classes::InstPat { Head(a, b), Var(a) });
-persist_struct!(classes::TypeDefault { key, class, name, span, value, bases, preds });
+persist_struct!(classes::TypeDefault { key, class, name, span, value, bases, preds, relied });
 persist_struct!(classes::InstReq {
     meta,
     class,

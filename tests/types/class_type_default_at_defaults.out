@@ -1,0 +1,24 @@
+error[E0364]: `instance Split String` doesn't give `Part`
+  --> class_type_default_at_defaults.ck:21:1
+   |
+21 | instance Split String
+   | ^^^^^^^^^^^^^^^^^^^^^ `Part` missing
+   = note: the class's `Part` is for its default `Item`, and this instance gives `Item`
+   = help: add `type Part = …` with the type for `String`
+
+error[E0294]: `Wrong s` needs `Seq.Elem Part == Item`, but here `Part` is `List Int`, whose `Seq.Elem` is `Int` and `Item` is `Bool`
+  --> class_type_default_at_defaults.ck:29:17
+   |
+29 |     type Part = List Int : Seq Part, Seq.Elem Part == Item
+   |                 ^^^^^^^^ the default of `Part`
+   = help: a default is for every type the class allows: give the type in each instance
+
+error[E0450]: cannot prove that every `Nat` satisfies `small n`, as `Late.Few` requires
+  --> class_type_default_at_defaults.ck:34:16
+   |
+34 |     type Few = Nat : n~Int, small n
+   |                ^^^ `Few` is `Nat` here
+   = note: counterexample: n = 5
+   = help: give `Few` a type whose values all satisfy it
+
+class_type_default_at_defaults.ck: 3 errors, 0 warnings

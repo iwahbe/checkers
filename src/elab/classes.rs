@@ -552,6 +552,9 @@ pub struct TypeDefault {
     pub value: Option<String>,
     pub bases: Vec<Expr>,
     pub preds: Vec<Expr>,
+    /// The class's other types these name that have defaults, each at its
+    /// default (`relied_types`).
+    pub relied: Vec<(String, Expr)>,
 }
 
 /// The dictionary's field holding the dictionary of a class's type's
@@ -570,14 +573,6 @@ fn assoc_use(class: &str, params: &[String], name: &str, s: Span) -> Expr {
     e
 }
 
-/// `e` with the class's types other than `own` as `C.Name a`.
-fn arw_others(e: &Expr, own: &str, tnames: &[String], class: &str, params: &[String]) -> Expr {
-    let other = |n: &str, s: Span| (n != own && tnames.iter().any(|t| t == n)).then(|| assoc_use(class, params, n, s));
-    let none = |_: &str, _: Span| None;
-    let nq = |_: &str, _: &str, _: Span| None;
-    Rewrite { var: &none, con: &other, qualified: &nq, bound: None }.expr(e, &[])
-}
-
 /// The class's types with a default of their own that a function's
 /// signature names (§9.8): its default is checked at those defaults, and
 /// only an instance taking them takes it.
@@ -594,6 +589,25 @@ fn relied_defaults(members: &[ClassMember], constraints: &[Constraint]) -> Vec<(
         .iter()
         .filter_map(|m| match m {
             ClassMember::Type { name, default: Some(d), .. } if named.contains(&name.name) => Some((name.name.clone(), d.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The class's other types with a default of their own that what it asks of
+/// its type `own` names (§9.8): `own`'s default is checked at those
+/// defaults, and only an instance taking them takes it.
+fn relied_types(members: &[ClassMember], own: &str, constraints: &[Constraint]) -> Vec<(String, Expr)> {
+    let named: Vec<String> = constraints
+        .iter()
+        .flat_map(|c| match c {
+            Constraint::Typed { ty: e, .. } | Constraint::Pred(e) | Constraint::Named(_, e) => vars_and_cons_in(e),
+        })
+        .collect();
+    members
+        .iter()
+        .filter_map(|m| match m {
+            ClassMember::Type { name, default: Some(d), .. } if name.name != own && named.contains(&name.name) => Some((name.name.clone(), d.clone())),
             _ => None,
         })
         .collect()
@@ -2161,15 +2175,21 @@ impl Elab {
                         if tcs.iter().any(|c| !matches!(c, Constraint::Typed { .. })) || !type_bases(&t.name, tcs).is_empty() {
                             let check = decls.len() - 1;
                             let key = default_key(&self.cur, &name.name, &t.name);
-                            // Its type is the default, the class's others
-                            // any instance's.
-                            let own = |n: &str, _: Span| (n == t.name).then(|| dflt.clone());
+                            // Its type is the default, as are the class's
+                            // others with one; the rest are any instance's.
+                            let relied = relied_types(members, &t.name, tcs);
+                            let own = |n: &str, s: Span| {
+                                if n == t.name {
+                                    return Some(dflt.clone());
+                                }
+                                let at = relied.iter().find(|(r, _)| r == n).map(|(_, d)| respan(d, s));
+                                at.or_else(|| tnames.iter().any(|t| t == n).then(|| assoc_use(&cname, &pnames, n, s)))
+                            };
                             let own = Rewrite { var: &none, con: &own, qualified: &nq, bound: None };
                             let mut put = |e: &Expr| {
                                 let at = self.synthetic_span(dflt.span);
                                 self.text_override.insert((self.cur.clone(), at.start, at.end), self.src_text(e.span));
-                                let e = respan(e, at);
-                                own.expr(&arw_others(&e, &t.name, &tnames, &cname, &pnames), &[])
+                                own.expr(&respan(e, at), &[])
                             };
                             let (value, preds) = type_preds(tcs);
                             let asked = TypeDefault {
@@ -2180,6 +2200,7 @@ impl Elab {
                                 value: value.map(|v| v.name.clone()),
                                 bases: type_bases(&t.name, tcs).into_iter().map(&mut put).collect(),
                                 preds: preds.into_iter().map(&mut put).collect(),
+                                relied: relied.iter().map(|(n, d)| (n.clone(), put(d))).collect(),
                             };
                             self.default_decls.insert(decls.len(), format!("{key}{MEETS}"));
                             self.type_defaults.insert(decls.len(), asked);
@@ -3386,8 +3407,9 @@ impl Elab {
         let mut types: Vec<(String, Expr)> = Vec::new();
         // Those given here, with where: their predicates are checked (#176).
         let mut given_types: Vec<(String, Expr, Span)> = Vec::new();
+        let gives = |t: &str| members.iter().any(|m| matches!(m, InstMember::Type { name, .. } if name.name == t));
         for cm in &all_members {
-            let ClassMember::Type { name: tn, default, .. } = cm else { continue };
+            let ClassMember::Type { name: tn, default, constraints: tcs, .. } = cm else { continue };
             let given = members.iter().find_map(|m| match m {
                 InstMember::Type { name, ty, span } if name.name == tn.name => Some((ty.clone(), *span)),
                 _ => None,
@@ -3398,6 +3420,22 @@ impl Elab {
             let given = given.map(|(t, _)| t);
             let t = match (given, default) {
                 (Some(t), _) => t,
+                // Its default is for the class's other defaults it relies on.
+                (None, Some(_)) if relied_types(&all_members, &tn.name, tcs).iter().any(|(r, _)| gives(r)) => {
+                    let relied: Vec<String> = relied_types(&all_members, &tn.name, tcs).into_iter().map(|(r, _)| r).filter(|r| gives(r)).collect();
+                    let tname = self.mark_written(&self.cur.clone(), &tn.name, true, &[]);
+                    let of = self.mark_written(&self.cur.clone(), &tys_text, true, &[]);
+                    let diag = Diagnostic::error("E0364", text!("`instance {}` doesn't give `{tname}`", self.mark_written(&self.cur.clone(), &text, true, &[])), d.span)
+                        .with_label(text!("`{tname}` missing"))
+                        .with_note(self.relied_note(&tname, &relied))
+                        .with_help(text!("add `type {tname} = …` with the type for `{of}`"));
+                    self.err(diag);
+                    bad = true;
+                    // What names it follows from that error (§12).
+                    let at = self.synthetic_span(header);
+                    self.wrong_types.insert(at);
+                    con(&tn.name, at)
+                }
                 (None, Some(dflt)) => {
                     let module = foreign.clone().unwrap_or_else(|| self.cur.clone());
                     // Its conditions are proved in the class, for every type.
@@ -3446,7 +3484,10 @@ impl Elab {
                             .with_help(text!("add `type {} = …` with the type for `{}`", self.mark_written(&self.cur.clone(), &tn.name, true, &[]), self.mark_written(&self.cur.clone(), &tys_text, true, &[]))),
                     );
                     bad = true;
-                    continue;
+                    // What names it follows from that error (§12).
+                    let at = self.synthetic_span(header);
+                    self.wrong_types.insert(at);
+                    con(&tn.name, at)
                 }
             };
             types.push((tn.name.clone(), t));
@@ -3495,7 +3536,6 @@ impl Elab {
                     // does here is reported at the instance's header.
                     // A default checked at the defaults of the class's types
                     // it names, at an instance giving one of them: not taken.
-                    let gives = |t: &str| members.iter().any(|m| matches!(m, InstMember::Type { name, .. } if name.name == t));
                     let relied: Vec<String> = relied_defaults(&all_members, constraints).into_iter().map(|(t, _)| t).filter(|t| gives(t)).collect();
                     let copy = given.is_none() && default.is_some() && relied.is_empty();
                     let given = given.or_else(|| {
@@ -3563,9 +3603,7 @@ impl Elab {
                             .with_label(text!("`{fname}` missing"))
                             .with_help(text!("add `fn {fname} {}` and its body", params.iter().map(|p| local_named(&p.name)).collect::<Vec<_>>().joined(" ")));
                         if default.is_some() && !relied.is_empty() {
-                            let ts = relied.iter().map(|t| text!("`{}`", self.mark_written(&self.cur, t, true, &[]))).collect::<Vec<_>>().joined(" and ");
-                            let (them, gives) = if relied.len() == 1 { (text!("its default"), text!("gives")) } else { (text!("their defaults"), text!("gives")) };
-                            diag = diag.with_note(text!("the class's `{fname}` is for {them} {ts}, and this instance {gives} {ts}"));
+                            diag = diag.with_note(self.relied_note(&fname, &relied));
                         }
                         self.err(diag);
                         bad = true;
@@ -4475,10 +4513,27 @@ impl Elab {
         // The class's types, read from its dictionary.
         let reads: HashMap<usize, DefId> =
             (0..self.g.defs.len() as u32).map(DefId).filter_map(|d| self.g.assoc_def(d).filter(|(c, _, _)| *c == con).map(|(_, k, _)| (k, d))).collect();
-        // The dictionary of an instance taking this default and nothing else.
+        // The defaults it is checked at. One with an error is reported by
+        // its own check, and what follows from it isn't.
+        let mut at_defaults = HashMap::new();
+        for (name, e) in &asked.relied {
+            let known = self.trial(|e2| {
+                let n = e2.diags.len();
+                let t = e2.check(&mut cx.clone(), e, &Val::Univ(0), false);
+                e2.solve_deferred();
+                let t = zonk_metas(&e2.g, cx.lvl(), &t);
+                (!has_meta(&t) && !e2.diags[n..].iter().any(|(_, d)| d.is_error())).then_some(t)
+            });
+            let Some(t) = known else { return };
+            at_defaults.insert(assoc_field_name(name), self.eval(cx, &t));
+        }
+        // The dictionary of an instance taking these defaults and no others.
         let mut env = params.clone();
         for k in 0..self.g.cons[con.0 as usize].fields.len() {
+            let name = &self.g.cons[con.0 as usize].fields[k].0;
             let v = if k == at {
+                t.clone()
+            } else if let Some(t) = at_defaults.get(&**name) {
                 t.clone()
             } else if let Some((_, c, _)) = class.clauses.iter().find(|(ty, _, f)| *ty == at && *f == k) {
                 let dom = Val::TyCon(*c, vec![t.clone()].into());
@@ -5597,6 +5652,14 @@ impl Elab {
             }
         }
         t.map_sub(|x, n| self.reduce_assoc(lvl + n, x))
+    }
+
+    /// Why an instance giving the class's types `relied` can't take the
+    /// class's default for `member`, which is checked at their defaults.
+    fn relied_note(&self, member: &Text, relied: &[String]) -> Text {
+        let ts = relied.iter().map(|t| text!("`{}`", self.mark_written(&self.cur, t, true, &[]))).collect::<Vec<_>>().joined(" and ");
+        let them = if relied.len() == 1 { text!("its default") } else { text!("their defaults") };
+        text!("the class's `{member}` is for {them} {ts}, and this instance gives {ts}")
     }
 
     /// The comparisons still waiting for a dictionary, once nothing else
