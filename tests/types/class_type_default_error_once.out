@@ -1,12 +1,12 @@
 error[E0202]: expected a type, found a value of type `(a~Type) -> Type`
- --> class_type_default_error_once/tagged.ck:4:16
+ --> tests/types/class_type_default_error_once/tagged.ck:4:16
   |
 4 |     type Tag = List
   |                ^^^^
   = help: after `~` write a type, such as `Nat` or `List String`
 
 error[E0450]: cannot prove `n > 0`, required to write the type `Few 0`
-  --> class_type_default_error_once/tagged.ck:11:18
+  --> tests/types/class_type_default_error_once/tagged.ck:11:18
    |
 11 |     type Count = Few 0
    |                  ^^^^^ `Few` requires `n > 0`
