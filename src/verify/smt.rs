@@ -465,6 +465,16 @@ impl fmt::Debug for Ent {
     }
 }
 
+/// A type, and the scope it is over: what each of its levels stands for. A
+/// value is met in other scopes than the one its type is known in (a
+/// parameter of a callee whose condition is translated), where those levels
+/// are other values.
+#[derive(Clone)]
+struct Typed {
+    env: Rc<Vec<Ent>>,
+    ty: Val,
+}
+
 /// A use of a function at a sort instance.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 struct Inst {
@@ -500,9 +510,9 @@ struct PostUse {
     /// precondition holds.
     parts: Vec<String>,
     /// Where the call is reached (`Builder::path`): the conditions of the
-    /// arms around it. A callee's `forall` precondition is proved at the
-    /// call but can't be a guard, so its postcondition holds where the call
-    /// is reached.
+    /// arms around it. Its postcondition holds there: elsewhere its
+    /// arguments needn't be of their types (`Some`'s field, of a `None`),
+    /// nor a `forall` precondition, which can't be a guard, hold.
     path: Vec<String>,
     /// Where the callee has a `forall` precondition and a body the solver
     /// sees: what the calls in its body give where this call is reached,
@@ -1857,9 +1867,8 @@ pub struct Builder<'a> {
     /// Terms whose type's facts were asserted (once each).
     fact_seen: HashSet<String>,
     /// The types of the values the query's `match`es name (`case`) and
-    /// its `let`s bind, by their terms: over the obligation's locals and
-    /// the binders around them, each a level (`type_of`).
-    term_tys: HashMap<String, Val>,
+    /// its `let`s bind, by their terms (`type_of`).
+    term_tys: HashMap<String, Typed>,
     /// Each sequence in the query built of others (`++`, a slice, one
     /// element), by its term: what it is built of (`index_parts`).
     parts: HashMap<String, SeqPart>,
@@ -1922,7 +1931,8 @@ pub struct Builder<'a> {
     array_vars: Vec<String>,
     /// Values the program names, by their datatype: none is a type's
     /// stand-in base constructor (`base_sym`).
-    real_values: Vec<(String, Sort)>,
+    /// Each with the conditions it is reached under (`path`).
+    real_values: Vec<(String, Sort, Vec<String>)>,
     /// Datatypes given a stand-in base constructor, so Z3 accepts them.
     based: BTreeSet<Head>,
     /// The sorts of parametric datatypes and tuples whose recognizers are
@@ -3507,7 +3517,9 @@ impl<'a> Builder<'a> {
         // A program local's facts hold everywhere, wherever it is first met
         // (a reflected body, a quantified axiom's guard).
         let saved = std::mem::replace(&mut self.in_def, false);
+        let saved_path = std::mem::take(&mut self.path);
         let r = self.apart(|b| b.declare_local(lvl));
+        self.path = saved_path;
         self.in_def = saved;
         r
     }
@@ -3603,7 +3615,7 @@ impl<'a> Builder<'a> {
                     self.string_fact(&name);
                 }
                 if let Sort::Data(..) = &s {
-                    self.real_values.push((name.clone(), s.clone()));
+                    self.real_values.push((name.clone(), s.clone(), Vec::new()));
                 }
                 if !l.name.starts_with('$') && !l.name.starts_with('_') {
                     self.shown.push((name.clone(), self.shown_name(lvl), s.clone()));
@@ -3650,12 +3662,7 @@ impl<'a> Builder<'a> {
         let l = src.get(lvl).expect("a local in scope");
         let def = l.def.as_ref().expect("a held local is defined");
         let tm = self.quote_ctx(lvl, def);
-        // The value as it is, not under the conditions of the place it is
-        // first used at.
-        let saved_path = std::mem::take(&mut self.path);
-        let r = self.term_ctx(lvl, &tm);
-        self.path = saved_path;
-        match r {
+        match self.term_ctx(lvl, &tm) {
             Ok((v, vs)) => {
                 let name = sym(&format!("{}#{lvl}", l.name));
                 self.consts.push(format!("(define-fun {name} () {} {v})", vs.render(self.e)));
@@ -3747,11 +3754,7 @@ impl<'a> Builder<'a> {
             return;
         }
         let post = if posts.len() == 1 { posts[0].clone() } else { format!("(and {})", posts.join(" ")) };
-        self.asserts.push(match pres.len() {
-            0 => post,
-            1 => format!("(=> {} {post})", pres[0]),
-            _ => format!("(=> (and {}) {post})", pres.join(" ")),
-        });
+        self.reached_facts(vec![implies(&pres, post)]);
     }
 
     /// A local function of a refined type (#580) is so at every argument, not
@@ -4256,8 +4259,19 @@ impl<'a> Builder<'a> {
         let ctors = self.e.g.tys[id.0 as usize].ctors.clone();
         let mut out = Vec::new();
         for &c in &ctors {
-            let fields: Option<Vec<String>> = None;
-            let Some(mut facts) = self.con_terms(env, &args, x, fields, id, sargs, c, inside.as_deref_mut()) else { continue };
+            // Its fields are there where the value is built by it. The query
+            // looks into the value only if something is said of them.
+            let of = Sort::Data(id, sargs.to_vec());
+            let looked = self.inst_sorts.contains(&of);
+            let at: Vec<String> = if ctors.len() == 1 { Vec::new() } else { vec![format!("({} {x})", self.tester_at(c, sargs))] };
+            if !looked {
+                self.inst_sorts.remove(&of);
+            }
+            let said = self.asserts.len() + self.posts.len();
+            let mut facts = self.reached_under(&at, |b| b.con_terms(env, &args, x, None, id, sargs, c, inside.as_deref_mut())).unwrap_or_default();
+            if !at.is_empty() && !(facts.is_empty() && said == self.asserts.len() + self.posts.len()) {
+                self.inst_sorts.insert(of);
+            }
             if facts.is_empty() {
                 continue;
             }
@@ -5548,9 +5562,42 @@ impl<'a> Builder<'a> {
     }
 
     fn nat_fact(&mut self, t: &str) {
-        if !self.in_def && self.fact_seen.insert(t.to_string()) {
-            self.asserts.push(format!("(>= {t} 0)"));
+        if !self.in_def && self.first_met(t) {
+            self.reached_facts(vec![format!("(>= {t} 0)")]);
         }
+    }
+
+    /// Give the query `facts`, what is known of a value because the program
+    /// has it: they hold where it is reached (`path`). In another arm there
+    /// is no such value, and what Z3 has for it (`Some`'s field, of a
+    /// `None`) is of no type.
+    fn reached_facts(&mut self, facts: Vec<String>) {
+        for t in facts {
+            self.asserts.push(implies(&self.path, t));
+        }
+    }
+
+    /// `f`, translating what is reached only where `conds` hold.
+    fn reached_under<R>(&mut self, conds: &[String], f: impl FnOnce(&mut Self) -> R) -> R {
+        let n = self.path.len();
+        self.path.extend_from_slice(conds);
+        let r = f(self);
+        self.path.truncate(n);
+        r
+    }
+
+    /// Whether `what` is met for the first time where it is reached
+    /// (`path`): its facts aren't given there yet, nor everywhere.
+    fn first_met(&mut self, what: &str) -> bool {
+        !self.fact_seen.contains(what) && self.fact_seen.insert(self.at_path(what))
+    }
+
+    /// `what`, told apart by the conditions it is reached under.
+    fn at_path(&self, what: &str) -> String {
+        if self.path.is_empty() {
+            return what.to_string();
+        }
+        format!("{what} if {}", self.path.join(" "))
     }
 
     fn term(&mut self, env: &[Ent], t: &Tm) -> Tx<(String, Sort)> {
@@ -5651,7 +5698,7 @@ impl<'a> Builder<'a> {
                 // A field has what its declared type says (`value_terms`), at
                 // the sorts of the type's parameters: a local of the record's
                 // type has more, with its type's arguments.
-                if !self.in_def && self.fact_seen.insert(t.clone()) {
+                if !self.in_def && self.first_met(&t) {
                     let rec = self.e.g.cons[c.0 as usize].ty;
                     let mut fenv = self.sort_env(rec, sargs);
                     let senv = fenv.clone();
@@ -5666,9 +5713,9 @@ impl<'a> Builder<'a> {
                     }
                     let fty = self.e.g.cons[c.0 as usize].fields[*i].3.clone();
                     let facts = self.value_terms(&fenv, &fty, &t, &s);
-                    self.asserts.extend(facts);
+                    self.reached_facts(facts);
                     if let Sort::Data(..) = &s {
-                        self.real_values.push((t.clone(), s.clone()));
+                        self.real_values.push((t.clone(), s.clone(), self.path.clone()));
                     }
                 }
                 Ok((t, s))
@@ -5695,7 +5742,7 @@ impl<'a> Builder<'a> {
                     let (vt, vs) = self.term(env, v)?;
                     if !self.in_def {
                         let vars = (0..env.len()).map(Val::var).collect::<crate::core::Env>();
-                        self.term_tys.entry(vt.clone()).or_insert_with(|| eval(&self.e.g, &vars, ty));
+                        self.term_tys.entry(vt.clone()).or_insert_with(|| Typed { env: Rc::new(env.to_vec()), ty: eval(&self.e.g, &vars, ty) });
                     }
                     env2.push(Ent::Term(vt, vs));
                 }
@@ -5959,7 +6006,8 @@ impl<'a> Builder<'a> {
         if k != sorts.len() {
             return Ok(None);
         }
-        let (bt, bs) = self.term(&inner, &t)?;
+        // Its body is about values of its variables' types.
+        let (bt, bs) = self.reached_under(&guards, |b| b.term(&inner, &t))?;
         Ok((bs == Sort::Bool).then_some((bt, guards)))
     }
 
@@ -6000,12 +6048,14 @@ impl<'a> Builder<'a> {
         }
         if has_forall(t) {
             if let Some((conn, a, b)) = self.connective(t) {
-                let b = self.goal_at_fresh(lvl, b, false, sets, facts)?;
-                return Ok(match conn {
-                    Conn::And => format!("(and {} {b})", self.goal_at_fresh(lvl, a, false, sets, facts)?),
-                    Conn::Or => format!("(or {} {b})", self.goal_at_fresh(lvl, a, false, sets, facts)?),
-                    Conn::Implies => format!("(=> {} {b})", self.bool_ctx(lvl, a)?),
-                });
+                // Where the goal is false, `a` said of fresh values is false
+                // when `a` is, so it is where `b` is reached.
+                let a = match conn {
+                    Conn::And | Conn::Or => self.goal_at_fresh(lvl, a, false, sets, facts)?,
+                    Conn::Implies => self.bool_ctx(lvl, a)?,
+                };
+                let b = self.reached_under(&[conn.then(&a)], |x| x.goal_at_fresh(lvl, b, false, sets, facts))?;
+                return Ok(conn.said(&a, &b));
             }
         }
         self.bool_ctx(lvl, t)
@@ -6038,13 +6088,14 @@ impl<'a> Builder<'a> {
             return self.bool_ctx(lvl, t).ok();
         }
         let (conn, a, b) = self.connective(t)?;
-        let b = self.fact_at_fresh(lvl, b, sets)?;
-        Some(match conn {
-            Conn::And => format!("(and {} {b})", self.fact_at_fresh(lvl, a, sets)?),
-            Conn::Or => format!("(or {} {b})", self.fact_at_fresh(lvl, a, sets)?),
-            Conn::Implies if !has_forall(a) => format!("(=> {} {b})", self.bool_ctx(lvl, a).ok()?),
-            Conn::Implies => return None,
-        })
+        // The fact holds, so `a` is false where what is said of it is.
+        let a = match conn {
+            Conn::And | Conn::Or => self.fact_at_fresh(lvl, a, sets)?,
+            Conn::Implies if has_forall(a) => return None,
+            Conn::Implies => self.bool_ctx(lvl, a).ok()?,
+        };
+        let b = self.reached_under(&[conn.then(&a)], |x| x.fact_at_fresh(lvl, b, sets))?;
+        Some(conn.said(&a, &b))
     }
 
     /// A `forall` premise at the values `forall_body_at` gave it: its body
@@ -6173,7 +6224,7 @@ impl<'a> Builder<'a> {
             sort = *r;
         }
         // A local function of a refined type: its postconditions (#580).
-        if !self.in_def && !matches!(sort, Sort::Fun(..)) && self.fun_tys.contains_key(ft) && self.post_seen.insert(app.clone()) {
+        if !self.in_def && !matches!(sort, Sort::Fun(..)) && self.fun_tys.contains_key(ft) && self.first_met(&app) {
             let ft = ft.to_string();
             self.fun_post_facts(args, &ats, &ft, &app, &sort);
         }
@@ -7233,11 +7284,10 @@ impl<'a> Builder<'a> {
                     let has_pre = spec.is_some_and(|s| s.preds.iter().any(|p| !p.is_post));
                     let nat = has_pre && self.is_nat_tm(&t);
                     let has_post = spec.is_some_and(|s| s.preds.iter().any(|p| p.is_post));
-                    let key = self.post_key(d, &app);
-                    if (has_post || nat) && !self.post_gathered(&key) {
+                    if (has_post || nat) && !self.post_gathered(&app) {
                         post_env.push(Ent::Term(app.clone(), rs.clone()));
                         let path = self.path.clone();
-                        self.gather_post(&key, PostUse { def: d, env: post_env, nat, parts: Vec::new(), path, reached: None, tys: closed_tys.clone(), free: Vec::new(), extra: Vec::new() });
+                        self.gather_post(&app, PostUse { def: d, env: post_env, nat, parts: Vec::new(), path, reached: None, tys: closed_tys.clone(), free: Vec::new(), extra: Vec::new() });
                     }
                 }
                 return Ok((app, rs));
@@ -7264,12 +7314,11 @@ impl<'a> Builder<'a> {
                     let has_post = self.e.specs.get(&d).is_some_and(|s| s.preds.iter().any(|p| p.is_post));
                     // What the result's type says of it: a class's type's
                     // predicates (#176), of the result or of its parts.
-                    let key = self.post_key(d, &app);
-                    let parts = if self.post_gathered(&key) { Vec::new() } else { self.part_terms(&post_env, &t, &app, &rs) };
-                    if (has_post || !parts.is_empty()) && !self.post_gathered(&key) {
+                    let parts = if self.post_gathered(&app) { Vec::new() } else { self.part_terms(&post_env, &t, &app, &rs) };
+                    if (has_post || !parts.is_empty()) && !self.post_gathered(&app) {
                         post_env.push(Ent::Term(app.clone(), rs.clone()));
                         let path = self.path.clone();
-                        self.gather_post(&key, PostUse { def: d, env: post_env, nat: false, parts, path, reached: None, tys: closed_tys.clone(), free: Vec::new(), extra: Vec::new() });
+                        self.gather_post(&app, PostUse { def: d, env: post_env, nat: false, parts, path, reached: None, tys: closed_tys.clone(), free: Vec::new(), extra: Vec::new() });
                     }
                 }
                 return Ok((app, rs));
@@ -7313,8 +7362,7 @@ impl<'a> Builder<'a> {
             }
             let nat = nat && (has_pre || in_body);
             let mut parts = Vec::new();
-            let key = self.post_key(d, &app);
-            if !self.post_gathered(&key) {
+            if !self.post_gathered(&app) {
                 // The result's type at these arguments: a type argument
                 // may be refined too (`Pair Bool (s~Nat, s > 3)` for `Pair a b`).
                 let at = if computed { None } else { self.result_type_at(env.len(), &info_ty, args) };
@@ -7339,10 +7387,10 @@ impl<'a> Builder<'a> {
                 let at = if vals.is_empty() { f.clone() } else { format!("({f} {})", vals.join(" ")) };
                 (f, at)
             });
-            if (has_post || nat || reached.is_some() || !parts.is_empty()) && !self.post_gathered(&key) {
+            if (has_post || nat || reached.is_some() || !parts.is_empty()) && !self.post_gathered(&app) {
                 post_env.push(Ent::Term(app.clone(), rs.clone()));
                 let path = self.path.clone();
-                self.gather_post(&key, PostUse { def: d, env: post_env, nat, parts, path, reached, tys: closed_tys.clone(), free: Vec::new(), extra: Vec::new() });
+                self.gather_post(&app, PostUse { def: d, env: post_env, nat, parts, path, reached, tys: closed_tys.clone(), free: Vec::new(), extra: Vec::new() });
             }
         }
         Ok((app, rs))
@@ -7484,14 +7532,14 @@ impl<'a> Builder<'a> {
                 let t = format!("(seq.nth {} {})", ts[0].0, ts[1].0);
                 // An element has its type's refinement (#624): a `U8` of
                 // `Bytes` is `>= 0` and `< 256`.
-                if !self.in_def && self.fact_seen.insert(t.clone()) {
+                if !self.in_def && self.first_met(&t) {
                     self.index_parts(&ts[0].0, &ts[1].0);
                     if let Some(ety) = args.get(2) {
                         let facts = self.value_terms(env, ety, &t, &elem);
-                        self.asserts.extend(facts);
+                        self.reached_facts(facts);
                     }
                     if let Sort::Data(..) = &elem {
-                        self.real_values.push((t.clone(), elem.clone()));
+                        self.real_values.push((t.clone(), elem.clone(), self.path.clone()));
                     }
                 }
                 Ok((t, elem))
@@ -7656,7 +7704,9 @@ impl<'a> Builder<'a> {
     /// The number of characters in a string's bytes: those that don't
     /// continue a character (`0x80`–`0xBF`). Z3 is given what it is for no
     /// bytes, for one, and for bytes after bytes, which is enough for
-    /// literals and `++`, and doesn't unfold down a sequence. Those facts
+    /// literals and `++`, and doesn't unfold down a sequence; and its
+    /// bounds: no more than the bytes, and in UTF-8, whose characters take
+    /// up to four bytes, no fewer than a quarter of them. Those facts
     /// are lemmas (`lemmas`): the query for a model defines it by
     /// recursion on the bytes instead, which Z3 evaluates on a model's
     /// string. With the facts, Z3 would check a candidate model against
@@ -7671,11 +7721,19 @@ impl<'a> Builder<'a> {
                 format!("(define-fun-rec {f} ((s (Seq Int))) Int (ite (= (seq.len s) 0) 0 (+ (ite {cont} 0 1) ({f} (seq.extract s 1 (- (seq.len s) 1))))))"),
             );
             self.nat_axiom(&f, &["(Seq Int)".to_string()], true);
-            let facts = [
+            let mut facts = vec![
                 ("empty", format!("(= ({f} (as seq.empty (Seq Int))) 0)")),
                 ("unit", format!("(forall ((b Int)) (! (= ({f} (seq.unit b)) (ite (and (<= 128 b) (< b 192)) 0 1)) :pattern (({f} (seq.unit b)))))")),
                 ("concat", format!("(forall ((x (Seq Int)) (y (Seq Int))) (! (= ({f} (seq.++ x y)) (+ ({f} x) ({f} y))) :pattern (({f} (seq.++ x y)))))")),
+                ("most", format!("(forall ((a0 (Seq Int))) (! (<= ({f} a0) (seq.len a0)) :pattern (({f} a0))))")),
             ];
+            // `a0` is the axiom's own: nothing is asserted of it on the way.
+            let saved = std::mem::replace(&mut self.in_def, true);
+            let utf8 = self.valid_utf8("a0");
+            self.in_def = saved;
+            if let Some(utf8) = utf8 {
+                facts.push(("least", format!("(forall ((a0 (Seq Int))) (! (=> {utf8} (<= (seq.len a0) (* 4 ({f} a0)))) :pattern (({f} a0))))")));
+            }
             for (k, a) in facts {
                 let key = format!("{f}.{k}");
                 self.axioms.insert(key.clone(), a);
@@ -7901,10 +7959,11 @@ impl<'a> Builder<'a> {
                 let senv = self.sort_env(*id, sargs);
                 // The type's arguments, where the query knows the type of
                 // the value matched: its fields' types are at them.
-                let params = match (!self.in_def).then(|| self.type_of(env, s)).flatten().map(|t| force(&self.e.g, t)) {
-                    Some(Val::TyCon(i, args)) if i == *id => Some(args),
+                let of = (!self.in_def).then(|| self.type_of(env, s)).flatten();
+                let of = of.and_then(|t| match force(&self.e.g, t.ty) {
+                    Val::TyCon(i, args) if i == *id => Some((t.env, args)),
                     _ => None,
-                };
+                });
                 for (con, n, body) in &c.branches {
                     if matches!(body, Tm::Error) {
                         continue;
@@ -7916,14 +7975,16 @@ impl<'a> Builder<'a> {
                     let cond = format!("({} {x})", self.tester_at(*con, sargs));
                     let mut used = BTreeSet::new();
                     crate::core::free_vars(body, 0, &mut used);
-                    let mut vals: Vec<Val> = params.iter().flat_map(|a| a.iter().cloned()).collect();
+                    // What its fields' types are over: its type's scope, and
+                    // the fields before each.
+                    let mut at = of.as_ref().map(|(tenv, args)| (tenv.to_vec(), args.iter().cloned().collect::<Vec<Val>>()));
                     let mut env2 = env.to_vec();
                     for k in 0..*n {
                         match fs.iter().find(|(i, _)| *i == k) {
                             Some((_, fsort)) => {
                                 let sel = format!("({} {x})", self.sel_at(*con, k, sargs));
-                                if params.is_some() {
-                                    self.pattern_facts(&env2, &vals, *con, k, &sel, fsort, &cond, used.contains(&(n - 1 - k)));
+                                if let Some((tenv, vals)) = &at {
+                                    self.pattern_facts(tenv, vals, *con, k, &sel, fsort, &cond, used.contains(&(n - 1 - k)));
                                 }
                                 env2.push(Ent::Term(sel, fsort.clone()));
                             }
@@ -7932,7 +7993,10 @@ impl<'a> Builder<'a> {
                                 env2.push(Ent::Ty(s, None));
                             }
                         }
-                        vals.push(Val::var(env.len() + k));
+                        if let (Some((tenv, vals)), Some(e)) = (&mut at, env2.last()) {
+                            vals.push(Val::var(tenv.len()));
+                            tenv.push(e.clone());
+                        }
                     }
                     let (bt, bs) = self.arm(&env2, &arms, Some(&cond), body)?;
                     arms.push((Some(cond), bt, bs));
@@ -7986,56 +8050,68 @@ impl<'a> Builder<'a> {
     }
 
     /// A value a `match` names, field `k` of constructor `c` (its term
-    /// `sel`, of sort `fs`), over `env`: its type is the field's at `vals`,
-    /// the matched value's type's arguments and the fields before it. It
+    /// `sel`, of sort `fs`): its type is the field's at `vals`, the matched
+    /// value's type's arguments and the fields before it, over `env`. It
     /// has what that type says (§7.3), however deep it is in a value the
     /// query has, where `cond` (its constructor) holds and the arm uses it.
     #[allow(clippy::too_many_arguments)]
     fn pattern_facts(&mut self, env: &[Ent], vals: &[Val], c: ConId, k: usize, sel: &str, fs: &Sort, cond: &str, used: bool) {
         let g = &self.e.g;
         let fty = eval(g, &crate::core::Env::from(vals.to_vec()), &g.cons[c.0 as usize].fields[k].3);
-        self.term_tys.entry(sel.to_string()).or_insert_with(|| fty.clone());
-        if !used || !self.fact_seen.insert(format!("pattern {sel}")) {
+        self.term_tys.entry(sel.to_string()).or_insert_with(|| Typed { env: Rc::new(env.to_vec()), ty: fty.clone() });
+        if !used || !self.first_met(&format!("pattern {sel}")) {
             return;
         }
         let ty = quote(g, env.len(), &fty);
-        for t in self.apart(|b| b.value_terms(env, &ty, sel, fs)) {
-            self.asserts.push(format!("(=> {cond} {t})"));
-        }
-        if let Sort::Data(..) = fs {
-            self.real_values.push((sel.to_string(), fs.clone()));
-        }
+        self.reached_under(&[cond.to_string()], |b| {
+            let facts = b.apart(|b| b.value_terms(env, &ty, sel, fs));
+            b.reached_facts(facts);
+            if let Sort::Data(..) = fs {
+                b.real_values.push((sel.to_string(), fs.clone(), b.path.clone()));
+            }
+        });
     }
 
-    /// The type of the value `t` (over `env`), where the query has it: a
-    /// local's, a value a `match` names or a `let` binds (`term_tys`), a
-    /// field's at its record's type, a function's result at its arguments.
-    /// Its levels are `env`'s positions.
-    fn type_of(&mut self, env: &[Ent], t: &Tm) -> Option<Val> {
+    /// The type of the value `t` (over `env`), where the query has it, with
+    /// the scope it is over: a local's, a value a `match` names or a `let`
+    /// binds (`term_tys`), a field's at its record's type, a function's
+    /// result at its arguments.
+    fn type_of(&mut self, env: &[Ent], t: &Tm) -> Option<Typed> {
+        // Two scopes, `env` second, and its variables there.
+        let both = |first: &Rc<Vec<Ent>>| {
+            let all: Vec<Ent> = first.iter().chain(env).cloned().collect();
+            let vars = (first.len()..all.len()).map(Val::var).collect::<crate::core::Env>();
+            (Rc::new(all), vars)
+        };
         let g = &self.e.g;
-        let vars = || (0..env.len()).map(Val::var).collect::<crate::core::Env>();
         match t {
-            Tm::Var(i) => {
-                let at = env.len().checked_sub(1 + i)?;
-                match &env[at] {
-                    Ent::Opaque(m) if m.strip_prefix('@').and_then(|l| l.parse().ok()) == Some(at) => self.ctx_src.get(at).map(|l| l.ty.clone()),
-                    Ent::Term(x, _) => self.term_tys.get(x).cloned(),
-                    _ => None,
+            Tm::Var(i) => match &env[env.len().checked_sub(1 + i)?] {
+                Ent::Opaque(m) => {
+                    let l: usize = m.strip_prefix('@')?.parse().ok()?;
+                    let ty = self.ctx_src.get(l)?.ty.clone();
+                    Some(Typed { env: Rc::new((0..self.ctx_src.len()).map(|k| Ent::Opaque(format!("@{k}"))).collect()), ty })
                 }
-            }
-            Tm::Def(d) => Some(eval(g, &crate::core::Env::new(), &g.defs[d.0 as usize].ty)),
-            Tm::App(f, a, ..) => match force(g, self.type_of(env, f)?) {
-                Val::Pi(_, _, _, _, c, _) => Some(crate::core::apply_closure(g, &c, eval(g, &vars(), a))),
+                Ent::Term(x, _) => self.term_tys.get(x).cloned(),
                 _ => None,
             },
+            Tm::Def(d) => Some(Typed { env: Rc::default(), ty: eval(g, &crate::core::Env::new(), &g.defs[d.0 as usize].ty) }),
+            Tm::App(f, a, ..) => {
+                let f = self.type_of(env, f)?;
+                let Val::Pi(_, _, _, _, c, _) = force(&self.e.g, f.ty) else { return None };
+                let (env, vars) = both(&f.env);
+                Some(Typed { env, ty: crate::core::apply_closure(&self.e.g, &c, eval(&self.e.g, &vars, a)) })
+            }
             Tm::Field(x, c, i, p) => {
-                let Val::TyCon(id, args) = force(g, self.type_of(env, x)?) else { return None };
+                let of = self.type_of(env, x)?;
+                let g = &self.e.g;
+                let Val::TyCon(id, args) = force(g, of.ty) else { return None };
                 if id != g.cons[c.0 as usize].ty {
                     return None;
                 }
                 let mut vals: Vec<Val> = args.iter().cloned().collect();
-                vals.extend((0..*i).map(|j| eval(g, &vars(), &Tm::Field(x.clone(), *c, j, *p))));
-                Some(eval(g, &crate::core::Env::from(vals), &g.cons[c.0 as usize].fields[*i].3))
+                let (env, vars) = if *i == 0 { (of.env, crate::core::Env::new()) } else { both(&of.env) };
+                vals.extend((0..*i).map(|j| eval(g, &vars, &Tm::Field(x.clone(), *c, j, *p))));
+                Some(Typed { env, ty: eval(g, &crate::core::Env::from(vals), &g.cons[c.0 as usize].fields[*i].3) })
             }
             _ => None,
         }
@@ -9194,44 +9270,37 @@ impl<'a> Builder<'a> {
         self.e.specs.get(&d).is_some_and(|s| s.preds.iter().any(|p| !p.is_post && has_forall(&p.tm)))
     }
 
-    /// What a call's postcondition is gathered by: the call, and where it
-    /// is reached if that is the postcondition's guard (`forall_pre`).
-    fn post_key(&self, d: DefId, app: &str) -> String {
-        if self.path.is_empty() || !self.forall_pre(d) {
-            return app.to_string();
-        }
-        format!("{app} if {}", self.path.join(" "))
-    }
-
     /// The guard of a gathered postcondition: the callee's preconditions,
-    /// or where the call is reached if one of them is a `forall`. `None`
-    /// where a precondition can't be translated.
+    /// and where the call is reached. `None` where a precondition can't be
+    /// translated.
     fn post_guard(&mut self, p: &PostUse) -> Option<Vec<String>> {
         let spec = self.e.specs.get(&p.def).cloned().unwrap_or_default();
         let mut pres = Vec::new();
         for pred in spec.preds.iter().filter(|x| !x.is_post && !has_forall(&x.tm)) {
             pres.push(self.said(p, &pred.tm).ok()?);
         }
-        if self.forall_pre(p.def) {
-            pres.extend(p.path.iter().cloned());
-        }
+        pres.extend(p.path.iter().cloned());
+        dedup(&mut pres);
         Some(pres)
     }
 
-    /// The postcondition of the call `app` is gathered already.
+    /// The postcondition of the call `app` is gathered already, where it is
+    /// reached (`path`) or everywhere.
     fn post_gathered(&self, app: &str) -> bool {
-        match (&self.lam_posts, &self.body_posts) {
-            (Some((_, seen)), _) if self.in_def && self.lam_depth == 1 => seen.contains(app),
-            (_, Some((_, seen))) if self.in_def => seen.contains(app),
-            _ => self.post_seen.contains(app),
-        }
+        let seen = match (&self.lam_posts, &self.body_posts) {
+            (Some((_, seen)), _) if self.in_def && self.lam_depth == 1 => seen,
+            (_, Some((_, seen))) if self.in_def => seen,
+            _ => &self.post_seen,
+        };
+        seen.contains(app) || seen.contains(&self.at_path(app))
     }
 
     /// Gather the postcondition of the call `app`.
     fn gather_post(&mut self, app: &str, p: PostUse) {
+        let app = self.at_path(app);
         if self.in_def && self.lam_depth == 1 {
             if let Some((posts, seen)) = &mut self.lam_posts {
-                if seen.insert(app.to_string()) {
+                if seen.insert(app) {
                     posts.push(p);
                 }
                 return;
@@ -9239,12 +9308,12 @@ impl<'a> Builder<'a> {
         }
         match &mut self.body_posts {
             Some((posts, seen)) if self.in_def => {
-                if seen.insert(app.to_string()) {
+                if seen.insert(app) {
                     posts.push(p);
                 }
             }
             _ => {
-                if self.post_seen.insert(app.to_string()) {
+                if self.post_seen.insert(app) {
                     self.posts.push(p);
                 }
             }
@@ -9399,10 +9468,16 @@ impl<'a> Builder<'a> {
                 // `forall` precondition is proved at the call (#632), and Z3
                 // can't use it in a guard without instantiating it, so where
                 // the call is reached instead.
-                let Some(pres) = self.post_guard(&p) else { continue };
-                for t in self.post_goals(&p) {
-                    self.asserts.push(implies(&pres, t));
+                // A call or a value read in its condition is reached there
+                // too, and one in what it says of its result where that is
+                // said.
+                self.path.clone_from(&p.path);
+                if let Some(pres) = self.post_guard(&p) {
+                    self.path = pres;
+                    let goals = self.post_goals(&p);
+                    self.reached_facts(goals);
                 }
+                self.path.clear();
             }
         }
     }
@@ -9510,9 +9585,9 @@ impl<'a> Builder<'a> {
         let reflected = defs.len() != opaque_defs.len() || defs.iter().zip(&opaque_defs).any(|(a, b)| a != b);
         // Definitions may mention new datatypes; postconditions inside them are not assumed.
         let sorts = self.sort_decls()?;
-        for (x, s) in std::mem::take(&mut self.real_values) {
+        for (x, s, path) in std::mem::take(&mut self.real_values) {
             let Some(h) = self.head_of(&s).filter(|h| self.based.contains(h)) else { continue };
-            self.asserts.push(format!("(not ({} {x}))", is_sym(&h.base(self.e))));
+            self.asserts.push(implies(&path, format!("(not ({} {x}))", is_sym(&h.base(self.e)))));
         }
         // Membership predicates no guard uses (nor another's definition,
         // nor one whose facts give a guard's: an array's give its
@@ -10222,6 +10297,25 @@ enum Conn {
     And,
     Or,
     Implies,
+}
+
+impl Conn {
+    /// Where the second operand is reached, the first being `a`.
+    fn then(self, a: &str) -> String {
+        match self {
+            Conn::And | Conn::Implies => a.to_string(),
+            Conn::Or => format!("(not {a})"),
+        }
+    }
+
+    fn said(self, a: &str, b: &str) -> String {
+        let op = match self {
+            Conn::And => "and",
+            Conn::Or => "or",
+            Conn::Implies => "=>",
+        };
+        format!("({op} {a} {b})")
+    }
 }
 
 fn has_forall(t: &Tm) -> bool {

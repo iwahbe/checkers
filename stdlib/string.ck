@@ -180,13 +180,13 @@ export lemma from_chars_from s : s~String
     ensures from_chars (list.from s) == s
     proof
         decreasing size s
-        match uncons s
-            Some (c, rest) ->
+        match s
+            c :: rest ->
                 have list.from s == c :: list.from rest
                 have from_chars_from rest
                 have from_chars_cons c (list.from rest)
                 have from_char_uncons s c rest
-            None           ->
+            []        ->
                 have list.from s == []
                 have from_chars_nil
 

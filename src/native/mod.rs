@@ -849,6 +849,7 @@ mod tests {
                 n
             }
             spec::Body::Folded { code, .. } => lower::lams(code).0,
+            spec::Body::Lambda => unreachable!("no code names a lambda's copy"),
         }
     }
 
