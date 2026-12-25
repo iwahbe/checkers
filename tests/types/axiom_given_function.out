@@ -1,0 +1,17 @@
+error[E0450]: cannot prove lemma `called`
+  --> axiom_given_function.ck:15:13
+   |
+15 |     ensures (if n > 0 then at same n else n) == n and n > 0
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(if n > 0 then at same n else n) == n and n > 0`
+   = note: counterexample: n = 0
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `by_its_type`
+  --> axiom_given_function.ck:22:13
+   |
+22 |     ensures (if n > 0 then at_positive same n else n) == n and n > 0
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(if n > 0 then at_positive same n else n) == n and n > 0`
+   = note: counterexample: n = 0
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+axiom_given_function.ck: 2 errors, 0 warnings

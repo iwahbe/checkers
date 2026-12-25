@@ -157,7 +157,43 @@ fn checking_a_standard_library_file() {
     // A file elsewhere that says it is a standard-library module is not.
     std::fs::write(prog.join("fake.ck"), "module std.fake\n\nexport fn f n -> m : n~Int, m~Int\n    __builtin\n").unwrap();
     let out = ckc(&std_dir, &prog, &["check", "fake.ck"]);
-    assert!(text(&out.stderr).contains("E0356"), "{}", text(&out.stderr));
+    let err = text(&out.stderr);
+    assert!(err.contains("error[E0223]: `std.fake` is a name of the standard library's"), "{err}");
+    assert!(err.contains("= help: give the module another name, such as `fake`"), "{err}");
+    assert!(err.contains("E0356"), "{err}");
+    // Nor is another copy's, but that copy can be used.
+    let copy = prog.join("copy");
+    std::fs::create_dir_all(&copy).unwrap();
+    copy_std(&std_dir, &copy);
+    let out = ckc(&std_dir, &prog, &["check", "copy/hash.ck"]);
+    let err = text(&out.stderr);
+    assert!(err.contains("error[E0223]: `std.hash` is a name of the standard library's"), "{err}");
+    assert!(err.contains("= help: to check another copy of the standard library, set `CHECKERS_STD` to its directory"), "{err}");
+    assert!(err.ends_with("copy/hash.ck: 1 error, 0 warnings\n"), "{err}");
+    let out = ckc(&copy, &prog, &["check", "copy/hash.ck"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+}
+
+/// A file with the name of a standard-library module gives one result,
+/// whichever way its classes are hashed, and so does one whose own name
+/// has that form.
+#[test]
+fn a_file_named_as_a_standard_library_module() {
+    let (std_dir, prog) = scratch("named");
+    let body = "import std.core (Functor, Result, Ok)\n\nexport class Applicative f : Functor f\n    fn pure x -> r : x~a, r~f a\n\ninstance Applicative (Result e)\n    fn pure x\n        Ok x\n";
+    std::fs::write(prog.join("p.ck"), format!("module std.monad\n\n{body}")).unwrap();
+    std::fs::write(prog.join("std.monad.ck"), body).unwrap();
+    // With the cache, so only the first run proves the standard library.
+    let check = |file: &str| Command::new(env!("CARGO_BIN_EXE_ckc")).args(["check", file]).current_dir(&prog).env("CHECKERS_STD", &std_dir).output().expect("run ckc");
+    let results = |file: &str| -> std::collections::BTreeSet<String> { (0..6).map(|_| text(&check(file).stderr)).collect() };
+    let named = results("p.ck");
+    assert_eq!(named.len(), 1, "{named:#?}");
+    let err = named.first().unwrap();
+    assert!(err.contains("E0223") && err.ends_with("p.ck: 1 error, 0 warnings\n"), "{err}");
+    let headerless = results("std.monad.ck");
+    assert_eq!(headerless.len(), 1, "{headerless:#?}");
+    let err = headerless.first().unwrap();
+    assert!(err.contains("E0101") && err.ends_with("std.monad.ck: 1 error, 0 warnings\n"), "{err}");
 }
 
 /// Its proofs and closed lemmas run once (#629).

@@ -167,13 +167,13 @@ impl Elab {
             h = f;
         }
         match &h.kind {
-            ExprKind::Con(n) => match self.resolve(n, false) {
+            // `C.Name`: a class's type.
+            ExprKind::Field(q, name) if self.class_named(q, None).is_some_and(|t| self.class_defs[&t].types().contains(&name.name)) => true,
+            ExprKind::Con(_) | ExprKind::Field(..) => match self.named(h, None, false) {
                 Some(Sym::Ty(_)) => true,
                 Some(Sym::Def(d)) => is_type_former(&self.g.defs[d.0 as usize].ty),
                 _ => false,
             },
-            // `C.Name`: a class's type.
-            ExprKind::Field(q, name) => self.class_named(q, None).is_some_and(|t| self.class_defs[&t].types().contains(&name.name)),
             ExprKind::Var(n) => cs.iter().any(|c| match c {
                 Constraint::Typed { name, ty, .. } => name.name == *n && super::decls::is_kind(ty),
                 _ => false,
