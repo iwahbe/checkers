@@ -1,0 +1,99 @@
+error[E0350]: `x` is defined twice in this pattern
+  --> names_twice_patterns.ck:16:13
+   |
+16 |         (x, x) if x > 0 -> x
+   |          - first defined here
+   |             ^
+
+error[E0350]: `a` is defined twice in this pattern
+  --> names_twice_patterns.ck:21:22
+   |
+21 |         Rec { a, b = a } -> a
+   |               - first defined here
+   |                      ^
+
+error[E0350]: `x` is defined twice in this pattern
+  --> names_twice_patterns.ck:24:13
+   |
+24 |     let (x, x) = p
+   |          - first defined here
+   |             ^
+
+error[E0350]: `x` is defined twice in this pattern
+  --> names_twice_patterns.ck:29:13
+   |
+29 |         (x, x) <- p
+   |          - first defined here
+   |             ^
+
+error[E0350]: `x` is defined twice in this lambda
+  --> names_twice_patterns.ck:33:9
+   |
+33 |     (\x x -> x + 1) "a" n
+   |       - first defined here
+   |         ^
+
+error[E0350]: `x` is defined twice in this `when`
+  --> names_twice_patterns.ck:36:17
+   |
+36 |     when x = a, x = b using s
+   |          - first defined here
+   |                 ^
+
+error[E0350]: `x` is defined twice in this `forall`
+  --> names_twice_patterns.ck:39:43
+   |
+39 | fn by_forall n -> r : n~Int, h: (forall x x : x~Int, x~String, x == n), r~Int
+   |                                         - first defined here
+   |                                           ^
+
+error[E0350]: `x` is defined twice in this function type
+  --> names_twice_patterns.ck:42:33
+   |
+42 | fn by_type f -> r : f~(x~Int -> x~Int, x > 1), r~Int
+   |                        - first defined here
+   |                                 ^
+
+error[E0350]: `x` is defined twice in this pattern
+  --> names_twice_patterns.ck:47:13
+   |
+47 |     let (x, x) = p
+   |          - first defined here
+   |             ^
+
+error[E0350]: `x` is defined twice in this pattern
+  --> names_twice_patterns.ck:52:18
+   |
+52 |         (_ :: x, x) -> recursion (x, x)
+   |               - first defined here
+   |                  ^
+
+error[E0350]: field `a` is given twice in this pattern
+  --> names_twice_patterns.ck:58:22
+   |
+58 |         Rec { a = x, a = y } -> x + y
+   |               - first given here
+   |                      ^
+
+error[E0350]: field `a` is given twice in this pattern
+  --> names_twice_patterns.ck:62:18
+   |
+62 |         Rec { a, a } -> a
+   |               - first given here
+   |                  ^
+
+error[E0350]: `x` is defined twice in this pattern
+  --> names_twice_patterns.ck:67:22
+   |
+67 |         (x, 1) | (x, x) -> x
+   |                   - first defined here
+   |                      ^
+
+warning[W021]: this arm never matches
+  --> names_twice_patterns.ck:68:9
+   |
+68 |         _               -> 0
+   |         ^ the arms above already match every value it would
+   = help: remove it
+
+names_twice_patterns.ck: 13 errors, 1 warning
