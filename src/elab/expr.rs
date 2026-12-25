@@ -135,15 +135,12 @@ impl Elab {
         // nothing.
         let branch = self.join_of(expected).is_some();
         if !covered && !compound && !branch && !matches!(t, Tm::Error) {
-            self.check_based(cx, expected, inferred.as_ref(), e.span);
-        }
-        if !covered && !returned && !compound && !branch && !matches!(t, Tm::Error) {
-            if let Some((d, args)) = self.refined_alias(expected) {
-                let already = inferred.as_ref().is_some_and(|ty| self.same_refinement(cx.lvl(), ty, expected));
-                if !already {
-                    let v = self.eval(cx, &t);
-                    self.refined_obligation(cx, d, args, v, e.span);
-                }
+            // The postconditions have the refinement of a result's type
+            // written as an alias (`r~Small`), not one it computes to.
+            if returned && self.refined_alias(expected).is_some() {
+                self.check_based(cx, expected, inferred.as_ref(), e.span);
+            } else {
+                self.check_top(cx, expected, inferred.as_ref(), inferred.as_ref(), &t, e.span);
             }
         }
         if returned && !matches!(t, Tm::Error) {
@@ -1549,6 +1546,20 @@ impl Elab {
                     self.join_args(cx, &joined, std::mem::take(&mut joins), &teqs);
                 }
             }
+            // A class's type at a type a later argument decides (`x~Seq.Elem
+            // s` before `xs~s`): that argument is checked first, so this one
+            // is checked against the type it has (§9.8).
+            // Not before a lambda: its body can wait for its parameters' types.
+            if !self.inst_reqs.is_empty() && !ready.contains_key(&k) && !matches!(a.kind, ExprKind::Lambda(..)) {
+                (t, ty) = self.insert(cx, t, ty);
+                if let Val::Pi(_, _, Icit::Expl, dom, _, _) = self.force(&ty) {
+                    if self.still_waits(cx.lvl(), &dom, None) {
+                        self.decide_first(cx, &ty, k, (&args, callee_def, head_name_span), &joined, &mut joins, &mut ready);
+                        self.join_args(cx, &joined, std::mem::take(&mut joins), &teqs);
+                        self.still_waits(cx.lvl(), &dom, None);
+                    }
+                }
+            }
             let mut expected = None;
             let mut own_later = None;
             if let Some(l) = late.iter().find(|l| l.binder == super::expl_binder(n_implicit, &inner, k)) {
@@ -1782,6 +1793,54 @@ impl Elab {
         self.eval(cx, &q)
     }
 
+    /// Check the arguments after `k`, of a call whose type is `ty` from its
+    /// argument `k` on, that can tell the types argument `k`'s waits for,
+    /// into `ready`: those of a known type that isn't a function's, and
+    /// doesn't depend on the arguments before it. One that decides a type
+    /// parameter with others (`joined`) goes into `joins`, as in its turn.
+    #[allow(clippy::too_many_arguments)]
+    fn decide_first(
+        &mut self,
+        cx: &mut Cx,
+        ty: &Val,
+        k: usize,
+        (args, callee, name_span): (&[&Expr], Option<DefId>, Span),
+        joined: &[MetaId],
+        joins: &mut Vec<JoinArg>,
+        ready: &mut HashMap<usize, (Tm, Val)>,
+    ) {
+        let l = cx.lvl();
+        let mut r = ty.clone();
+        for (j, a) in args.iter().enumerate().skip(k) {
+            let Val::Pi(_, m, Icit::Expl, dom, c, _) = self.force(&r) else { return };
+            r = apply_closure(&self.g, &c, Val::var(l + j - k));
+            if j == k || ready.contains_key(&j) || matches!(a.kind, ExprKind::Lambda(..)) {
+                continue;
+            }
+            let q = quote(&self.g, l + j - k, &dom);
+            let in_place = has_pi(&q)
+                || mentions_level_from(&q, l + j - k, l, 0)
+                || callee.is_some_and(|d| self.some_instance_owns(d, j))
+                || !self.head_checks_aliases && self.is_direct_alias(&dom)
+                || self.refinement_waits(&dom, l);
+            if in_place {
+                continue;
+            }
+            let (own, metas) = self.own_unknowns(cx, &dom, joined);
+            self.name_span = name_span;
+            self.alias_covered = self.head_checks_aliases && self.is_direct_alias(&own);
+            let erased = m == Mult::Zero;
+            self.in_erased += erased as usize;
+            let at = self.check(cx, a, &own, false);
+            self.in_erased -= erased as usize;
+            if !metas.is_empty() {
+                joins.push(JoinArg { span: a.span, dom: (*dom).clone(), own, tm: at.clone(), metas });
+            }
+            let av = self.eval(cx, &at);
+            ready.insert(j, (at, av));
+        }
+    }
+
     /// The type parameters of this call (unknowns made since `start`) that
     /// two or more of its arguments decide, or one and a type equation of
     /// the call's (`teqs`, §9.3): those whose parameters' types mention
@@ -1815,7 +1874,7 @@ impl Elab {
         let mut in_fn: Vec<MetaId> = Vec::new();
         for (q, open) in doms {
             let mut ms = Vec::new();
-            metas_in(q, &mut ms);
+            self.decided_by(q, &mut ms);
             ms.retain(|m| {
                 m.0 as usize >= start
                     && self.g.meta(*m).is_none()
@@ -1833,6 +1892,22 @@ impl Elab {
             }
         }
         count.into_iter().filter(|(m, n)| (*n >= 2 || once.contains(m)) && !in_fn.contains(m)).map(|(m, _)| m).collect()
+    }
+
+    /// The unknowns a value of type `t` can decide: those `t` mentions
+    /// outside a class's type, which doesn't tell which type it is of
+    /// (`Seq.Elem ?s`, §9.8).
+    pub(super) fn decided_by(&self, t: &Tm, out: &mut Vec<MetaId>) {
+        match t {
+            Tm::Meta(m) if !out.contains(m) => out.push(*m),
+            _ if matches!(t.head(), Tm::Def(d) if self.g.assoc_def(*d).is_some()) => {}
+            _ => {
+                t.any_sub(|s, _| {
+                    self.decided_by(s, out);
+                    false
+                });
+            }
+        }
     }
 
     /// The parts of a literal (a list's elements, a tuple's items, `x ::
@@ -1968,24 +2043,14 @@ impl Elab {
                 self.report_gained(cx, &a.dom, &a.own, &g, a.span, "this expression");
                 continue;
             }
-            // A class's type with a base type (#360): only its own values.
-            if crate::core::class_type_base(&self.g, &a.dom).is_some() {
-                self.check_based(cx, &a.dom, Some(&a.own), a.span);
-                continue;
-            }
-            // A refinement the value's own type doesn't already give it
-            // (#554): as `check` asks of a value checked against it.
-            if let Some((d, dargs)) = self.refined_alias(&a.dom) {
-                let already = self.same_refinement(cx.lvl(), &before, &a.dom);
-                let within = self.is_range(&a.dom)
-                    && match (self.type_range(&a.dom), self.type_range(&before)) {
-                        (Some(j), Some(r)) => j.holds(r),
-                        _ => false,
-                    };
-                if !already && !within {
-                    let v = self.eval(cx, &a.tm);
-                    self.refined_obligation(cx, d, dargs, v, a.span);
-                }
+            // A range its own is within already.
+            let within = self.is_range(&a.dom)
+                && match (self.type_range(&a.dom), self.type_range(&before)) {
+                    (Some(j), Some(r)) => j.holds(r),
+                    _ => false,
+                };
+            if !within {
+                self.check_top(cx, &a.dom, Some(&a.own), Some(&before), &a.tm, a.span);
             }
         }
     }
@@ -2918,7 +2983,12 @@ impl Elab {
         }
         let q = quote(&self.g, cx.lvl() + n, &r);
         if !mentions_level_from(&q, cx.lvl() + n, cx.lvl(), 0) {
+            // What it can tell now: the result is compared with the type
+            // expected once the arguments are checked, which then waits for
+            // a dictionary if it must.
+            let waiting = self.g.postponed.borrow().len();
             let _ = unify(&self.g, cx.lvl(), want, &r);
+            self.g.postponed.borrow_mut().truncate(waiting);
         }
         (t, ty)
     }

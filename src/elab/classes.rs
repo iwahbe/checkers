@@ -4778,11 +4778,13 @@ impl Elab {
             self.dict_insts.push((use_, meta));
         }
         // Through a refinement alias, where the instance names the type
-        // constructor (`Make Nat` is `Make Int`'s): checked once the
-        // module's bodies are (#226).
+        // constructor (`Make Nat` is `Make Int`'s), or a type that computes
+        // to one (`Make (Seq.Elem (List Nat))`): checked once the module's
+        // bodies are (#226).
         if let (false, Some(cx)) = (req.in_spec, &req.cx) {
             for (k, (p, a)) in inst.pats.iter().zip(&asked).enumerate() {
-                if matches!(p, InstPat::Head(..)) && self.refined_alias(a).is_some() {
+                let alias = self.computed_at(cx, a);
+                if matches!(p, InstPat::Head(..)) && self.refined_alias(&alias).is_some() {
                     let meta = match (outer.len(), force_meta(&self.g, req.meta.clone())) {
                         // The request itself, not one in an instance's context.
                         (1, Val::Neutral(Head::Meta(m), _)) => Some(m),
@@ -4794,7 +4796,7 @@ impl Elab {
                         span: req.span,
                         owner: req.owner,
                         class,
-                        tys: asked.clone(),
+                        tys: asked.iter().enumerate().map(|(i, t)| if i == k { alias.clone() } else { t.clone() }).collect(),
                         pos: k,
                         dict: t.clone(),
                         members: inst.members.clone(),
@@ -5244,6 +5246,10 @@ impl Elab {
         // Still waiting: a dictionary never elaborated (its instance has
         // errors, reported there).
         self.waiting_late.clear();
+        // A type never known was reported where it was compared (E0201), or
+        // as a class's instance not found (E0285).
+        debug_assert!(self.late_refinements.is_empty() || self.reported_error(), "a type never known is an error");
+        self.late_refinements.clear();
     }
 
     /// `t` with each class's type at a known instance replaced by the
@@ -5309,16 +5315,6 @@ impl Elab {
                         self.waiting.push((l, a, b, span, names, directed));
                     }
                 }
-                // Expected and found: which way a value may go between a
-                // class's type with a base type and others (#360), now
-                // that its dictionary is known.
-                Ok(()) if directed.is_some() && (self.based_inside(&a, l) || self.based_inside(&b, l)) => {
-                    let cx = Cx::of_names(&names);
-                    match self.refined_mismatch(&cx, &a, &b, span) {
-                        Some(g) => self.report_gained(&cx, &a, &b, &g, span, "this expression"),
-                        None => self.check_based(&cx, &a, Some(&b), span),
-                    }
-                }
                 Ok(()) => {}
                 // A dictionary whose body isn't elaborated yet (an instance's
                 // own, in its members' signatures): compared again at the
@@ -5338,6 +5334,8 @@ impl Elab {
                 }
             }
         }
+        // The refinements in types that are known now (§7.5).
+        self.retry_refinements();
     }
 
     /// A class's dictionary is built only by its instances (#615).

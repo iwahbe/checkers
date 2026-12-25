@@ -1107,7 +1107,7 @@ impl Elab {
 
     /// A class's type read from an instance's dictionary whose definition
     /// isn't elaborated yet.
-    fn dict_unsettled(&self, v: &Val) -> bool {
+    pub(super) fn dict_unsettled(&self, v: &Val) -> bool {
         let v = self.force(v);
         let Val::Neutral(Head::Def(d), _) = &v else { return false };
         self.dict_defs.contains(d) && self.g.defs[d.0 as usize].body.is_none() && self.g.reads_type_field(&v)
