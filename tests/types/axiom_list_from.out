@@ -1,0 +1,9 @@
+error[E0450]: cannot prove lemma `wrong`
+  --> axiom_list_from.ck:10:13
+   |
+10 |     ensures if valid_utf8 b then len (from (String b)) >= 0 else b != b"\x80"
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `if valid_utf8 b then len (from (String b)) >= 0 else b != b"\x80"`
+   = note: `valid_utf8` is built into `std.string`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+axiom_list_from.ck: 1 error, 0 warnings

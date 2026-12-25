@@ -1838,7 +1838,7 @@ impl Elab {
 
     /// Desugar the module's classes and instances (#615). Returns the new
     /// module and where each of its declarations came from.
-    pub fn desugar_classes(&mut self, m: &ast::Module) -> (ast::Module, Vec<Origin>) {
+    pub fn desugar_classes(&mut self, m: ast::Module) -> (ast::Module, Vec<Origin>) {
         // What another module's instances left is about its declarations.
         self.member_heads.clear();
         self.unmentioned.clear();
@@ -1848,7 +1848,8 @@ impl Elab {
         self.default_copies.clear();
         let has = m.decls.iter().any(|d| matches!(d.kind, DeclKind::Class { .. } | DeclKind::Instance { .. }));
         if !has {
-            return (m.clone(), vec![Origin::Written; m.decls.len()]);
+            let origins = vec![Origin::Written; m.decls.len()];
+            return (m, origins);
         }
         let mut decls = Vec::new();
         let mut origins = Vec::new();
@@ -1922,7 +1923,7 @@ impl Elab {
                 }
             }
         }
-        (ast::Module { name: m.name.clone(), imports: m.imports.clone(), decls, templates: m.templates }, origins)
+        (ast::Module { decls, ..m }, origins)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1944,20 +1945,9 @@ impl Elab {
         for p in params {
             clause = app(clause, var(&p.name, sp));
         }
-        // Each parameter once.
-        for (k, p) in params.iter().enumerate() {
-            if let Some(first) = params[..k].iter().find(|q| q.name == p.name) {
-                let class = self.mark_written(&self.cur, &name.name, true, &[]);
-                self.err(
-                    Diagnostic::error("E0350", text!("`{}` is defined twice in class `{class}`", local_named(&p.name)), p.span)
-                        .with_secondary(first.span, text!("first defined here")),
-                );
-            }
-        }
         let mut fields = Vec::new();
         let mut type_fields = Vec::new();
         let mut clause_fields = Vec::new();
-        let mut seen: HashMap<String, Span> = HashMap::new();
         // Its types (#133): in the dictionary, a field of its own; in its
         // functions' and lemmas' signatures, `C.Name a`.
         let tnames = type_names(members);
@@ -2006,16 +1996,6 @@ impl Elab {
         }
         for mem in members {
             let (mname, mspan) = (mem.name(), mem.span());
-            if let Some(&first) = seen.get(&mname.name) {
-                let member = self.mark_written(&self.cur, &mname.name, matches!(mem, ClassMember::Type { .. }), &[]);
-                let class = self.mark_written(&self.cur, &name.name, true, &[]);
-                self.err(
-                    Diagnostic::error("E0350", text!("`{member}` is defined twice in class `{class}`"), mname.span)
-                        .with_secondary(first, text!("first defined here")),
-                );
-                continue;
-            }
-            seen.insert(mname.name.clone(), mname.span);
             // A member left out of the class (its error is reported below)
             // is still declared, as a value with an error's type: its uses
             // follow from that error, and report nothing more.
@@ -3086,6 +3066,10 @@ impl Elab {
                 }
             },
         };
+        // One of them given twice (E0350): how many it was to have isn't known.
+        if cparams.iter().enumerate().any(|(k, p)| cparams[..k].contains(p)) {
+            return;
+        }
         // A type for each of the class's parameters (#145).
         if tys.len() != cparams.len() {
             let want = count(cparams.len(), "type");
@@ -4584,20 +4568,30 @@ impl Elab {
             // A type constructor not applied to its last argument (`List`
             // for `Functor`, M25): `\y -> T … y`.
             Val::Lam(_, _, _, c) => {
-                let y = Val::var(lvl + 1000);
-                match self.force(&apply_closure(&self.g, &c, y)) {
+                // The argument, the next local: `ty` mentions only those
+                // before it, and the shape must too.
+                let is_last = |a: &Val| matches!(a, Val::Neutral(Head::Var(v), sp) if *v == lvl && sp.is_empty());
+                match self.force(&apply_closure(&self.g, &c, Val::var(lvl))) {
                     // The parameter it takes last (§9.8: its header's
                     // dictionaries come right after what their clauses
                     // mention), without the dictionaries.
                     Val::TyCon(t, args)
                         if self.g.ty_order(t).last().is_some_and(|s| {
                             !self.g.is_ty_dict(t, *s)
-                                && args.get(*s).is_some_and(|a| matches!(a, Val::Neutral(Head::Var(v), sp) if *v == lvl + 1000 && sp.is_empty()))
+                                && args.get(*s).is_some_and(is_last)
                         }) =>
                     {
                         let s = *self.g.ty_order(t).last().unwrap();
-                        let kept = args.iter().enumerate().filter(|(k, _)| *k != s && !self.g.is_ty_dict(t, *k)).map(|(_, a)| a.clone()).collect();
-                        Shape::Known(t, kept)
+                        let kept: Vec<Val> = args.iter().enumerate().filter(|(k, _)| *k != s && !self.g.is_ty_dict(t, *k)).map(|(_, a)| a.clone()).collect();
+                        // One that varies with the last (`\y -> T y y`): no
+                        // `T a`. One that may, by what an unknown turns out
+                        // to be (`\y -> T (?m y) y`): not known yet.
+                        let varies = kept.iter().map(|a| depends_on_last(&zonk_metas(&self.g, lvl + 1, &quote(&self.g, lvl + 1, a)), 0)).max();
+                        match varies {
+                            Some(Depends::Yes) => Shape::Other,
+                            Some(Depends::Maybe) => Shape::Unknown,
+                            Some(Depends::No) | None => Shape::Known(t, kept),
+                        }
                     }
                     // `\y -> ?m y`: not known yet (an unknown pruned of a
                     // `match` arm's locals).
@@ -6775,6 +6769,37 @@ fn mentions_from(t: &Tm, n: usize) -> bool {
         }
     }
     go(t, 0, n)
+}
+
+/// Whether a term depends on a local.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Depends {
+    No,
+    /// As its unknowns turn out.
+    Maybe,
+    Yes,
+}
+
+/// Whether `t` depends on the last local, which is `Var(i)` in it. Where a
+/// call or a `match` still waits for an unknown, what it mentions may go
+/// once that is known.
+fn depends_on_last(t: &Tm, i: usize) -> Depends {
+    let mut out = if matches!(t, Tm::Var(j) if *j == i) { Depends::Yes } else { Depends::No };
+    t.any_sub(|x, n| {
+        out = out.max(depends_on_last(x, i + n));
+        out == Depends::Yes
+    });
+    let waits = match t.head() {
+        Tm::Meta(_) => true,
+        Tm::Def(_) | Tm::Case(..) | Tm::PrimApp(..) | Tm::Field(..) => has_unknown(t),
+        _ => false,
+    };
+    if waits { out.min(Depends::Maybe) } else { out }
+}
+
+/// Whether `t`, its solved unknowns put in, has any unknown.
+fn has_unknown(t: &Tm) -> bool {
+    matches!(t, Tm::Meta(_)) || t.any_sub(|x, _| has_unknown(x))
 }
 
 /// The first level of the placeholders standing for an instance function's

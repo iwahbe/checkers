@@ -96,7 +96,7 @@ error[E0450]: `auto` cannot prove `debug b == "[]"`
 65 |         auto
    |         ^^^^ the goal here
    = note: facts in scope: `b == (array.concat [])`
-   = note: counterexample: b = b"["
+   = note: counterexample: b = b"\x03"
    = help: split into cases with `match`, or add facts with `have`
 
 free_type_run.ck: 12 errors, 0 warnings

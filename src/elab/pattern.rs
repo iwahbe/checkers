@@ -264,7 +264,7 @@ impl Elab {
     /// Not for a `let`'s or a lambda's pattern, nor where the sequence's
     /// type isn't known yet (there `[]` and `::` would be a list's).
     fn lint_uncons_match(&mut self, cx: &Cx, scrut: &Expr, st: &Tm, sty: &Val, arms: &[(Pattern, Option<&Expr>, ArmBody<'_>)]) {
-        if self.match_binding || self.stdlib_mode || self.package_of(&self.cur) != "." || scrut.span.start >= SYNTHETIC {
+        if self.match_binding || !self.own_code() || scrut.span.start >= SYNTHETIC {
             return;
         }
         let ExprKind::App(_, arg) = &scrut.kind else { return };
@@ -319,13 +319,12 @@ impl Elab {
     }
 
     /// A pattern on `Seq.uncons`'s result written as a sequence pattern, if
-    /// it can be: `None` is `[]`, `Some (p, q)` is `p :: q`.
+    /// it can be: `None` is `[]`, `Some (p, q)` is `p :: q`. They are
+    /// `Option`'s, whatever those names mean here (§5.2).
     fn seq_pattern_text(&self, p: &Pattern) -> Option<Text> {
         let wk = &self.g.well_known;
-        let con = |n: &ast::Ident| match self.resolve(&n.name, false) {
-            Some(Sym::Con(c)) => Some(c),
-            _ => None,
-        };
+        let option = wk.none.map(|c| self.g.cons[c.0 as usize].ty);
+        let con = |n: &ast::Ident| self.pattern_con(&n.name, option);
         match &p.kind {
             PatKind::Wild => Some(text!("_")),
             PatKind::Con(n, args) if args.is_empty() && con(n).is_some() && con(n) == wk.none => Some(text!("[]")),
@@ -1266,6 +1265,12 @@ impl Elab {
                 let mut sub_pats: Vec<(usize, Pattern)> = match (args, &p.kind) {
                     (Some(args), _) => {
                         if args.len() != explicit.len() {
+                            // Two fields of one name (E0350): how many it
+                            // was to have isn't known.
+                            if self.takes_twice.contains(&Sym::Con(c)) {
+                                self.pm.bad = true;
+                                continue;
+                            }
                             let cname = self.named_con(c);
                             self.pat_err(Diagnostic::error(
                                 "E0242",

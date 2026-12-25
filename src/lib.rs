@@ -292,7 +292,8 @@ pub fn complete_json(name: &str, text: &str, dir: &std::path::Path, line: usize,
         }
     }
     let parsed = at.and_then(|at| syntax::parse_at_cursor(text, at));
-    if let Some((module, Some(place), replaced)) = parsed {
+    if let Some((mut module, Some(place), replaced)) = parsed {
+        let _ = elab::stdlib::not_std(std::path::Path::new(name), &mut module);
         let stem = std::path::Path::new(name).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         let e = elab::check_module_at(&stem, &file, &module, Some(dir), Some(replaced.start));
         let user = module.name.as_ref().map(|q| q.dotted()).unwrap_or(stem);
@@ -677,6 +678,7 @@ fn prove(c: &mut Checked, e: &mut elab::Elab, user: &str) {
 fn elaborate(name: &str, text: &str, dir: &std::path::Path) -> (Checked, Option<(elab::Elab, String)>) {
     let mut c = parse_only(name, text);
     // Every declaration the parser recovered is checked (#599).
+    c.diags.extend(elab::stdlib::not_std(std::path::Path::new(name), &mut c.module));
     let stem = std::path::Path::new(name).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let mut e = elab::check_module(&stem, &c.file, &c.module, Some(dir));
     let user = c.module.name.as_ref().map(|q| q.dotted()).unwrap_or(stem);
@@ -758,7 +760,8 @@ fn emit_sample_index(file: &SourceFile, s: &literate::Sample, dir: &std::path::P
 /// Completion in a doc comment (#642 f): in a code block, as in code; after
 /// `[` in its text, the names a link can name. `false` if `at` is in none.
 fn complete_in_doc(name: &str, file: &SourceFile, dir: &std::path::Path, main: &std::path::Path, at: usize, out: &mut dyn FnMut(String)) -> bool {
-    let (module, _) = syntax::parse_module(&file.text);
+    let (mut module, _) = syntax::parse_module(&file.text);
+    let _ = elab::stdlib::not_std(std::path::Path::new(name), &mut module);
     let to = json::string(&main.to_string_lossy());
     let root = module.name.as_ref().map(|q| elab::program_root(dir, &q.dotted())).unwrap_or_else(|| dir.to_path_buf());
     let dir = root.as_path();
