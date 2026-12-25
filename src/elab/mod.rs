@@ -5512,7 +5512,10 @@ pub fn check_module(name_hint: &str, file: &SourceFile, m: &ast::Module, dir: Op
 /// `check_module`; completing at byte `at` (#626), only the body there is
 /// checked, and other modules' signatures.
 pub fn check_module_at(name_hint: &str, file: &SourceFile, m: &ast::Module, dir: Option<&std::path::Path>, at: Option<u32>) -> Elab {
-    let name = m.name.as_ref().map(|q| q.dotted()).unwrap_or_else(|| name_hint.to_string());
+    let name = m.name.as_ref().map(|q| q.dotted()).unwrap_or_else(|| {
+        // A file's name isn't a module's path: `std.x.ck` isn't `std.x`.
+        name_hint.rsplit('.').next().unwrap_or(name_hint).to_string()
+    });
     let base = dir.map(|d| program_root(d, &name));
     // A standard-library file, checked by itself, is the standard library
     // (#629); it may be one of the core modules loaded next, so it is
