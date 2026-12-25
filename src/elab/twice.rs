@@ -359,7 +359,7 @@ impl Elab {
             | ExprKind::Auto
             | ExprKind::Admit
             | ExprKind::Error => {}
-            ExprKind::Neg(a) | ExprKind::Own(a) | ExprKind::InstType(_, a) | ExprKind::SectionL(_, a) | ExprKind::SectionR(_, a) | ExprKind::Field(a, _) => self.once_expr(a),
+            ExprKind::Neg(a) | ExprKind::Own(a) | ExprKind::SectionL(_, a) | ExprKind::SectionR(_, a) | ExprKind::Field(a, _) => self.once_expr(a),
             ExprKind::App(a, b) | ExprKind::Binary(_, a, b) | ExprKind::Arrow(a, b) | ExprKind::Index(a, b) => {
                 self.once_expr(a);
                 self.once_expr(b);

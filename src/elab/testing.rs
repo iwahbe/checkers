@@ -357,7 +357,7 @@ impl Elab {
                 self.refinement_written(&r.dom, d, inner).or_else(|| r.arrow.as_ref().and_then(|(_, c)| self.refinement_written(c, d, true)))
             }
             ExprKind::Arrow(a, b) => self.refinement_written(a, d, true).or_else(|| self.refinement_written(b, d, true)),
-            ExprKind::Own(a) | ExprKind::InstType(_, a) => self.refinement_written(a, d, inside),
+            ExprKind::Own(a) => self.refinement_written(a, d, inside),
             ExprKind::Tuple(xs) => xs.iter().find_map(|x| self.refinement_written(x, d, inside)),
             ExprKind::App(..) => {
                 // The head, and whether a run can look into it.

@@ -10,33 +10,31 @@ impl Elab {
     /// error: also one not filed again (the same error at the same place, in
     /// code several declarations are given, such as an instance's type).
     pub(super) fn note_error(&mut self) {
-        self.errors += 1;
         self.with_errors.extend(self.declaring);
         // What was found free of errors may mention it.
         self.error_free.get_mut().clear();
         self.runnable_defs.get_mut().clear();
     }
 
-    /// The type an instance gives its class's type (`ExprKind::InstType`),
-    /// the module's `n`th: an error in it is reported at its first use
-    /// elaborated, and the uses after are silent, their type what the
-    /// error left (§12 *Errors that follow from an error*).
-    pub(super) fn inst_type(&mut self, cx: &mut Cx, n: u32, t: &crate::syntax::ast::Expr) -> (Tm, Val) {
-        let (errors, diags) = (self.errors, self.diags.len());
-        let reported = self.wrong_inst_types.iter().any(|(k, _)| *k == n);
-        let ty = self.elab_type(cx, t);
-        if reported {
-            self.diags.truncate(diags);
-        } else if self.errors > errors {
-            self.wrong_inst_types.push((n, self.diags.len()));
+    /// Is `e` a type given for a class's type, or a class's default for one,
+    /// whose own check found an error (`Elab::type_checks`)? What names it
+    /// has an error's type, and errors set aside with it.
+    pub(super) fn wrong_class_type(&mut self, e: &crate::syntax::ast::Expr) -> bool {
+        let wrong = !self.wrong_types.is_empty() && self.wrong_types.contains(&e.span);
+        if wrong {
+            self.note_error();
         }
-        (ty, Val::Univ(0))
+        wrong
     }
 
-    /// Diagnostics after the first `len` were dropped: an instance's type
-    /// whose error was among them is still to be reported.
-    pub(super) fn unreport_inst_types(&mut self, len: usize) {
-        self.wrong_inst_types.retain(|(_, diags)| *diags <= len);
+    /// The check of a class's type is done, `failed` if it found an error:
+    /// each use of the type is then an error's.
+    pub(super) fn class_type_checked(&mut self, k: usize, failed: bool) {
+        let Some(at) = self.type_checks.get(&k).copied() else { return };
+        if failed {
+            self.wrong_types.extend(self.type_uses.remove(&at).into_iter().flatten().chain([at]));
+            self.failed_defaults.extend(self.default_decls.get(&k).cloned());
+        }
     }
 
     /// The declarations with errors, those of `module` or of every module:

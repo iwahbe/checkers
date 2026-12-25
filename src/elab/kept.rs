@@ -225,10 +225,11 @@ impl Persist for Elab {
             inst_member_of,
             instances,
             inst_reqs,
-            errors,
-            inst_types,
-            default_types,
-            wrong_inst_types,
+            type_checks,
+            type_uses,
+            after_type_checks,
+            wrong_types,
+            taken_defaults,
             type_dict_reqs,
             forall_ok,
             cur_hyps,
@@ -454,10 +455,11 @@ impl Persist for Elab {
         inst_member_of.put(w);
         instances.put(w);
         inst_reqs.put(w);
-        errors.put(w);
-        inst_types.put(w);
-        default_types.put(w);
-        wrong_inst_types.put(w);
+        type_checks.put(w);
+        type_uses.put(w);
+        after_type_checks.put(w);
+        wrong_types.put(w);
+        taken_defaults.put(w);
         type_dict_reqs.put(w);
         forall_ok.put(w);
         cur_hyps.put(w);
@@ -678,10 +680,11 @@ impl Persist for Elab {
         e.inst_member_of = Persist::get(r)?;
         e.instances = Persist::get(r)?;
         e.inst_reqs = Persist::get(r)?;
-        e.errors = Persist::get(r)?;
-        e.inst_types = Persist::get(r)?;
-        e.default_types = Persist::get(r)?;
-        e.wrong_inst_types = Persist::get(r)?;
+        e.type_checks = Persist::get(r)?;
+        e.type_uses = Persist::get(r)?;
+        e.after_type_checks = Persist::get(r)?;
+        e.wrong_types = Persist::get(r)?;
+        e.taken_defaults = Persist::get(r)?;
         e.type_dict_reqs = Persist::get(r)?;
         e.forall_ok = Persist::get(r)?;
         e.cur_hyps = Persist::get(r)?;
@@ -819,7 +822,7 @@ persist_struct!(classes::DefaultCopy { key, inst, class, module, at, header, nam
 persist_struct!(classes::AliasDict { meta, cx, span, owner, class, tys, pos, dict, members });
 persist_struct!(classes::SigInst { class, heads });
 persist_struct!(classes::PendingInst { class, class_name, heads, head_names, vars, context, span, text, members });
-persist_enum!(classes::Origin { Written, ClassRecord, ClassMethod, ClassLemma, ClassDefault, InstDict(a), InstMember(a), ClassLeftOut });
+persist_enum!(classes::Origin { Written, ClassRecord, ClassMethod, ClassLemma, ClassDefault, InstType, InstDict(a), InstMember(a), ClassLeftOut });
 persist_struct!(classes::InstInfo { class, def, module, span, n_vars, pats, context, members, text });
 persist_enum!(classes::InstPat { Head(a, b), Var(a) });
 persist_struct!(classes::InstReq {

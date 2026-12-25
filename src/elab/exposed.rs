@@ -153,7 +153,7 @@ impl Elab {
                 self.check_exposed_expr(b);
             }
             ExprKind::Tuple(v) | ExprKind::List(v) => v.iter().for_each(|x| self.check_exposed_expr(x)),
-            ExprKind::Neg(x) | ExprKind::Own(x) | ExprKind::InstType(_, x) => self.check_exposed_expr(x),
+            ExprKind::Neg(x) | ExprKind::Own(x) => self.check_exposed_expr(x),
             ExprKind::Refine(r) => {
                 for t in r.types() {
                     self.check_exposed_expr(t);

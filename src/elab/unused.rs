@@ -232,7 +232,7 @@ impl Elab {
         }
         let node_of = |e: &Entry| -> Owner {
             match (&e.origin, e.sym) {
-                (Origin::InstDict(_) | Origin::InstMember(_), _) => Owner::Root,
+                (Origin::InstDict(_) | Origin::InstMember(_) | Origin::InstType, _) => Owner::Root,
                 (Origin::ClassMethod | Origin::ClassLemma | Origin::ClassDefault | Origin::ClassLeftOut, Some(Sym::Def(d))) => match member_of.get(&d) {
                     Some(t) => Owner::Node(Target::Ty(*t)),
                     None => Owner::Root,

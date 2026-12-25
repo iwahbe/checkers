@@ -144,7 +144,7 @@ impl Elab {
             .enumerate()
             .filter_map(|(k, o)| if let super::classes::Origin::InstMember(ix) = o { dict_of.get(ix).map(|d| (k, *d)) } else { None })
             .collect();
-        let plan = super::order::plan(m, &dicts, &classes, &after, &members);
+        let plan = super::order::plan(m, &dicts, &classes, &after, &members, &self.after_type_checks, &|k| self.type_checks.contains_key(&k));
         for chain in &plan.cycles {
             let name = |k: usize| {
                 let plain = decl_name(&m.decls[k]).map(|n| n.name.clone()).unwrap_or_default();
@@ -197,7 +197,10 @@ impl Elab {
                 },
                 super::order::Node::Body(k) => {
                     let one: HashMap<usize, Sig> = sigs.remove(&k).map(|s| (k, s)).into_iter().collect();
+                    let (errors, diags) = (self.with_errors.len(), self.diags.len());
                     self.phase_bodies(m, &mask, one, false);
+                    let failed = self.with_errors.len() > errors || self.diags[diags..].iter().any(|(_, d)| d.is_error());
+                    self.class_type_checked(k, failed);
                     // A type function, proved, computes types to completion.
                     if let Some(Sym::Def(d)) = ids[k] {
                         self.settle_type_fn(d);
@@ -1589,6 +1592,9 @@ impl Elab {
     /// type constructor too (`Option`, a parameter `f~ghost (Type ->
     /// Type)`): a side of a type equation (#209). With its kind.
     pub fn elab_type_former(&mut self, cx: &mut Cx, e: &Expr, former: bool) -> (Tm, Val) {
+        if self.wrong_class_type(e) {
+            return (Tm::Error, Val::Error);
+        }
         // A tuple after `~` is a tuple type: each component is a type.
         if let ExprKind::Tuple(items) = &e.kind {
             let parts = items.iter().map(|it| self.elab_type(cx, it)).collect();
@@ -2221,7 +2227,7 @@ impl Elab {
                 self.collect_free(cx, b, declared, out);
             }
             ExprKind::Tuple(v) | ExprKind::List(v) => v.iter().for_each(|x| self.collect_free(cx, x, declared, out)),
-            ExprKind::Neg(x) | ExprKind::Own(x) | ExprKind::InstType(_, x) => self.collect_free(cx, x, declared, out),
+            ExprKind::Neg(x) | ExprKind::Own(x) => self.collect_free(cx, x, declared, out),
             // A refinement binds its own names; its predicates name no types.
             ExprKind::Refine(r) => {
                 let mut inner = declared.clone();
@@ -3754,7 +3760,7 @@ impl Elab {
             let Some(Sym::Def(did)) = id else { continue };
             self.g.fuel.set(DEFAULT_FUEL);
             self.sig_inst = self.sig_inst_of(k);
-            self.instance_sig = matches!(self.decl_origin.get(k), Some(super::classes::Origin::InstMember(_) | super::classes::Origin::InstDict(_))).then_some(*did);
+            self.instance_sig = matches!(self.decl_origin.get(k), Some(super::classes::Origin::InstMember(_) | super::classes::Origin::InstType | super::classes::Origin::InstDict(_))).then_some(*did);
             self.inst_fn_sig = matches!(self.decl_origin.get(k), Some(super::classes::Origin::InstMember(_)));
             // An instance's function whose signature doesn't have the
             // class's shape (#225): the class's type.
@@ -4051,8 +4057,8 @@ impl Elab {
                     // Dictionaries found after the body was checked (#615).
                     let full = crate::core::zonk_metas(&self.g, 0, &Self::lam_of(&sig.binders, bt));
                     // How often each variable is used isn't known where one
-                    // name is two.
-                    if !self.twice_in.contains(did) {
+                    // name is two; a class's type's check is no code.
+                    if !self.twice_in.contains(did) && !self.type_checks.contains_key(&k) {
                         crate::usage::check_fn(self, *did, &full);
                     }
                     self.g.defs[did.0 as usize].body = Some(full);
@@ -4188,7 +4194,7 @@ impl Elab {
             }
             self.g.fuel.set(DEFAULT_FUEL);
             self.sig_inst = self.sig_inst_of(k);
-            self.instance_sig = matches!(self.decl_origin.get(k), Some(super::classes::Origin::InstMember(_) | super::classes::Origin::InstDict(_))).then_some(*did);
+            self.instance_sig = matches!(self.decl_origin.get(k), Some(super::classes::Origin::InstMember(_) | super::classes::Origin::InstType | super::classes::Origin::InstDict(_))).then_some(*did);
             self.inst_fn_sig = matches!(self.decl_origin.get(k), Some(super::classes::Origin::InstMember(_)));
             let mut cx = sig.cx.clone();
             // Its type equations hold in its statement, as in its proof (#209).
@@ -4420,7 +4426,6 @@ fn strip_refinements(e: &Expr) -> Expr {
             arrow: r.arrow.as_ref().map(|(n, t)| (n.clone(), strip_refinements(t))),
             preds: Vec::new(),
         })),
-        ExprKind::InstType(n, t) => ExprKind::InstType(*n, go(t)),
         ExprKind::App(a, b) => ExprKind::App(go(a), go(b)),
         ExprKind::Arrow(a, b) => ExprKind::Arrow(go(a), go(b)),
         ExprKind::Tuple(xs) => ExprKind::Tuple(xs.iter().map(strip_refinements).collect()),
@@ -4451,7 +4456,6 @@ pub(crate) fn mentions_free(e: &Expr, name: &str) -> bool {
             }
             !bound.iter().any(|b| b == name) && r.preds.iter().any(|p| mentions(p, name))
         }
-        ExprKind::InstType(_, t) => mentions_free(t, name),
         ExprKind::App(a, b) | ExprKind::Arrow(a, b) => mentions_free(a, name) || mentions_free(b, name),
         ExprKind::Tuple(v) | ExprKind::List(v) | ExprKind::Par(v) => v.iter().any(|x| mentions_free(x, name)),
         _ => mentions(e, name),

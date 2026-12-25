@@ -68,7 +68,9 @@ pub struct Plan {
 /// so that `C.f` needs `f` as `f` does. `after`: bodies checked after
 /// others' (a default's copy at an instance after the default, #338).
 /// `members`: each instance's functions and lemmas, with its dictionary.
-pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(String, Vec<String>)], after: &[(usize, usize)], members: &[(usize, usize)]) -> Plan {
+/// `typed`: declarations with a type given for a class's type, each with the
+/// declaration checking that type (`is_type_check`), which comes first.
+pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(String, Vec<String>)], after: &[(usize, usize)], members: &[(usize, usize)], typed: &[(usize, usize)], is_type_check: &dyn Fn(usize) -> bool) -> Plan {
     // Module-level names → declaration index (constructors → their type).
     let mut names: HashMap<&str, usize> = HashMap::new();
     for (k, d) in m.decls.iter().enumerate() {
@@ -204,13 +206,17 @@ pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(Strin
     for &(k, d) in members {
         edges.entry(Node::Head(k)).or_default().insert(Node::Types(d));
     }
+    for &(k, j) in typed {
+        let from = if dicts.iter().any(|(d, _)| *d == k) { Node::Types(k) } else { Node::Head(k) };
+        edges.entry(from).or_default().insert(Node::Body(j));
+    }
     // A function or lemma may use an instance (#615), except a builtin,
     // whose body is in the runtime: the prelude's `valid_utf8`, which
     // `String`'s field uses, comes before `String`'s own instances (#170).
     // A dictionary's own needs are its body's.
     let builtin = |k: usize| matches!(&m.decls[k].kind, DeclKind::Fn { body, .. } if super::decls::is_builtin(body));
     let is_dict: HashSet<usize> = dicts.iter().map(|(d, _)| *d).collect();
-    let uses_dicts = |k: usize| has_body(k) && !is_dict.contains(&k) && !builtin(k);
+    let uses_dicts = |k: usize| has_body(k) && !is_dict.contains(&k) && !is_type_check(k) && !builtin(k);
     // An instance of another module's class is found by its types: only
     // what has a value of one of them can need it, so only what reaches
     // one of the module's types it is at (`instance Ord Digit`: `Digit`).
@@ -765,7 +771,7 @@ impl Refs {
                 go(self, a);
                 go(self, b);
             }
-            ExprKind::Neg(a) | ExprKind::Own(a) | ExprKind::InstType(_, a) | ExprKind::SectionL(_, a) | ExprKind::SectionR(_, a) => go(self, a),
+            ExprKind::Neg(a) | ExprKind::Own(a) | ExprKind::SectionL(_, a) | ExprKind::SectionR(_, a) => go(self, a),
             ExprKind::Refine(r) => {
                 for x in r.binders() {
                     self.1.push(x);

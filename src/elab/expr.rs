@@ -98,6 +98,9 @@ impl Elab {
     }
 
     pub fn check(&mut self, cx: &mut Cx, e: &Expr, expected: &Val, tail: bool) -> Tm {
+        if self.wrong_class_type(e) {
+            return Tm::Error;
+        }
         // `f x $ y` is `f x y`, checked as the application is.
         if let ExprKind::Binary(Op::Dollar, l, r) = &e.kind {
             let app = mk(ExprKind::App(l.clone(), r.clone()), e.span);
@@ -555,6 +558,9 @@ impl Elab {
     }
 
     pub fn infer(&mut self, cx: &mut Cx, e: &Expr) -> (Tm, Val) {
+        if self.wrong_class_type(e) {
+            return (Tm::Error, Val::Error);
+        }
         if let ExprKind::Var(n) = &e.kind {
             if let Some(r) = self.default_ref(n) {
                 return self.infer(cx, &r);
@@ -695,7 +701,6 @@ impl Elab {
             ExprKind::App(..) => self.elab_app(cx, e),
             ExprKind::Binary(op, l, r) => self.elab_binary(cx, *op, l, r, e.span),
             ExprKind::Refine(r) => (self.elab_refine(cx, r), Val::Univ(0)),
-            ExprKind::InstType(n, x) => self.inst_type(cx, *n, x),
             // `own (a -> b)`: a function used exactly once (§8.4).
             ExprKind::Own(x) => {
                 let t = self.elab_type(cx, x);
@@ -4843,7 +4848,7 @@ fn any_forall(e: &Expr) -> Option<Span> {
                 go(a, found);
                 go(b, found);
             }
-            ExprKind::Neg(a) | ExprKind::Own(a) | ExprKind::InstType(_, a) | ExprKind::Field(a, _) | ExprKind::Lambda(_, a) => go(a, found),
+            ExprKind::Neg(a) | ExprKind::Own(a) | ExprKind::Field(a, _) | ExprKind::Lambda(_, a) => go(a, found),
             ExprKind::If(a, b, c) => {
                 go(a, found);
                 go(b, found);

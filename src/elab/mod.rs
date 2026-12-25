@@ -2014,17 +2014,20 @@ pub struct Elab {
     pub instances: HashMap<(TyId, classes::HeadKey), Vec<classes::InstInfo>>,
     /// Dictionaries to find once types are known.
     pub inst_reqs: Vec<classes::InstReq>,
-    /// How many errors were met, reported or not.
-    pub(super) errors: usize,
-    /// How many types the module's instances give their classes' types: the
-    /// next `ExprKind::InstType`'s number.
-    pub(super) inst_types: u32,
-    /// The number of each class's type's default, by the class and the type,
-    /// where every instance taking it takes the same type.
-    pub(super) default_types: HashMap<String, u32>,
-    /// Those with an error that is reported, each with how many diagnostics
-    /// there were once it was.
-    pub(super) wrong_inst_types: Vec<(u32, usize)>,
+    /// The module's declarations checking a class's type, one an instance
+    /// gives or a class's default, where it is written (§9.8), its place.
+    pub(super) type_checks: HashMap<usize, Span>,
+    /// By its place, the other places a default is put at: each instance's
+    /// taking it, with the instance's types in it.
+    pub(super) type_uses: HashMap<Span, Vec<Span>>,
+    /// Declarations that come after such a check: the first after the second.
+    pub(super) after_type_checks: Vec<(usize, usize)>,
+    /// The places of those with an error, reported by their check: what is
+    /// there is an error's type (§12).
+    pub(super) wrong_types: HashSet<Span>,
+    /// The places in the defaults for its class's types an instance takes:
+    /// what they need is proved in the class, for every type it allows.
+    pub(super) taken_defaults: HashSet<Span>,
     /// While a signature's implied clauses are looked for (#385): each
     /// dictionary a type's header asks for where the type is written.
     pub type_dict_reqs: Option<Vec<classes::InstReq>>,
@@ -2286,10 +2289,11 @@ impl Elab {
             inst_member_of: HashMap::new(),
             instances: HashMap::new(),
             inst_reqs: Vec::new(),
-            errors: 0,
-            inst_types: 0,
-            default_types: HashMap::new(),
-            wrong_inst_types: Vec::new(),
+            type_checks: HashMap::new(),
+            type_uses: HashMap::new(),
+            after_type_checks: Vec::new(),
+            wrong_types: HashSet::new(),
+            taken_defaults: HashSet::new(),
             type_dict_reqs: None,
             forall_ok: 0,
             cur_hyps: Vec::new(),
@@ -2346,7 +2350,6 @@ impl Elab {
             let (start, end) = if d.code == "E0204" { (0, 0) } else { (d.span.start, d.span.end) };
             self.seen.remove(&(m, start, end, d.message));
         }
-        self.unreport_inst_types(len);
     }
 
     pub fn err(&mut self, d: Diagnostic) {
@@ -2472,7 +2475,6 @@ impl Elab {
         let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, class_call_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed, with_errors] = m.lens;
         self.index.truncate(index);
         self.diags.truncate(diags);
-        self.unreport_inst_types(diags);
         self.with_errors.truncate(with_errors);
         self.deferred.truncate(deferred);
         self.arith_results.truncate(arith);
@@ -4264,6 +4266,11 @@ impl Elab {
     /// lemma's `ensures`) obliges once; each of several conditions at one
     /// place is its own obligation.
     fn spec_skips(&self, span: Span, kind: &ObKind, text: &Text) -> bool {
+        // A class's default for its type, at an instance taking it: proved
+        // in the class.
+        if self.taken_defaults.contains(&span) && !matches!(self.declaring, Some(Sym::Def(d)) if self.type_default(d).is_some()) {
+            return true;
+        }
         self.in_spec > 0
             && (!matches!(kind, ObKind::Pre { .. } | ObKind::TypeParams { .. } | ObKind::Invariant { .. } | ObKind::Refined { .. } | ObKind::NatSub | ObKind::Div | ObKind::Index)
                 || self.obligations.iter().any(|o| o.span == span && o.module == self.cur && o.kind == *kind && o.text == *text))
