@@ -6,7 +6,7 @@ error[E0450]: cannot prove lemma `read_false`
    = note: `match h …` in full:
                match h
                Hold f -> f 1 == 0
-   = note: counterexample: h = Hold …
+   = note: counterexample: h = Hold (\x -> 2)
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0451]: cannot prove lemma `differ_false`
