@@ -1,0 +1,97 @@
+error[E0450]: cannot prove that `n` is a `Small` (`n < 3`)
+  --> class_type_refined_late.ck:14:11
+   |
+14 |     Class n                                     # error E0450
+   |           ^ this must be a `Small`
+   = note: counterexample: n = 3
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
+
+error[E0450]: cannot prove that `5` is a `Small` (`5 < 3`)
+  --> class_type_refined_late.ck:23:25
+   |
+23 |     ensures read (Class 5) == 5                 # error E0450
+   |                         ^ this must be a `Small`
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
+
+error[E0450]: cannot prove that `n` is a `Small` (`n < 3`)
+  --> class_type_refined_late.ck:30:14
+   |
+30 |     [No, Yes n]                                 # error E0450
+   |              ^ this must be a `Small`
+   = note: counterexample: n = 3
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
+
+error[E0450]: cannot prove that `n` is a `Small` (`n < 3`)
+  --> class_type_refined_late.ck:36:11
+   |
+36 |     param n xs                                  # error E0450
+   |           ^ this must be a `Small`
+   = note: counterexample: n = 3
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
+
+error[E0450]: cannot prove that `n` is a `Small` (`n < 3`)
+  --> class_type_refined_late.ck:42:15
+   |
+42 |     param [0, n] xs                             # error E0450
+   |               ^ this must be a `Small`
+   = note: counterexample: n = 3
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
+
+error[E0450]: cannot prove that `n` is a `Small` (`n < 3`)
+  --> class_type_refined_late.ck:45:5
+   |
+45 |     n                                           # error E0450
+   |     ^ this must be a `Small`
+   = note: counterexample: n = 3
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
+
+error[E0450]: cannot prove that `n` is a `Small` (`n < 3`)
+  --> class_type_refined_late.ck:51:13
+   |
+51 |     inside [n] ys                               # error E0450
+   |             ^ this must be a `Small`
+   = note: counterexample: n = 3
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
+
+error[E0262]: type mismatch: expected `List Small`, found `List Int`
+  --> class_type_refined_late.ck:54:12
+   |
+54 |     inside xs ys                                # error E0262
+   |            ^^ this expression has type `List Int`, so its `Int` values aren't known to be `Small`
+   = note: a refinement inside a type is never gained from an existing value: that would need a proof about every element
+   = help: give the value the type `List Small` where it is built, so that each part is checked there
+
+error[E0450]: cannot prove that `negative` can be called here
+  --> class_type_refined_late.ck:69:28
+   |
+69 |     takes below xs + takes negative xs          # error E0450
+   |                            ^^^^^^^^ `takes` may call this with any `Small`
+   = note: it needs `x < 0`
+   = note: counterexample: x = 0
+   = help: pass a function that accepts every `Small`
+
+error[E0262]: type mismatch: expected `Int -> Small`, found `Int -> Int`
+  --> class_type_refined_late.ck:72:11
+   |
+72 |     gives f xs                                  # error E0262
+   |           ^ this expression has type `Int -> Int`, so its `Int` values aren't known to be `Small`
+   = note: a refinement inside a type is never gained from an existing value: that would need a proof about every element
+   = help: give the value the type `Int -> Small` where it is built, so that each part is checked there
+
+error[E0450]: cannot prove that `n` is a `Small` (`n < 3`)
+  --> class_type_refined_late.ck:78:16
+   |
+78 |     have about n xs                             # error E0450
+   |                ^ this must be a `Small`
+   = note: counterexample: n = 3
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
+
+error[E0450]: cannot prove that `n` is a `Small` (`n < 3`)
+  --> class_type_refined_late.ck:91:24
+   |
+91 |     Hold.put (Hold.put n)                       # error E0450
+   |                        ^ this must be a `Small`
+   = note: counterexample: n = 3
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
+
+class_type_refined_late.ck: 12 errors, 0 warnings
