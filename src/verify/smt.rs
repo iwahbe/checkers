@@ -9865,7 +9865,7 @@ impl<'a> Builder<'a> {
             }
         }
         let l = local?;
-        let def = self.ctx_src.get(l)?.def.clone()?;
+        let def = self.ctx_src.get(l)?.def?;
         let env: Vec<Ent> = (0..l).map(|k| Ent::Opaque(format!("@{k}"))).collect();
         let (vals, tm) = self.at_model(&Typed { env: Rc::new(env), ty: def.clone() }, m, fixed);
         Some(eval(&self.e.g, &crate::core::Env::from(vals), &tm))
