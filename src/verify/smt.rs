@@ -1487,6 +1487,9 @@ pub struct Query {
     /// solver (`with_elements`): a model's elements may not be values of
     /// their type.
     pub elements: bool,
+    /// The arrays, as terms, whose elements' facts are given quantified
+    /// (`with_elements`): locals, and what calls and parts of values are.
+    pub element_arrays: BTreeSet<String>,
     /// Where every text's datatypes end, and the instances of parametric
     /// datatypes and tuples it may use: each instance's number, sort and
     /// symbols (`with_inst_sorts`).
@@ -2021,8 +2024,10 @@ pub struct Builder<'a> {
     elements: bool,
     /// Some array's elements had such a fact, left out.
     elements_left: bool,
-    /// Arrays (locals, by SMT name) given a length, whose elements' facts
-    /// are then given at each index, without a quantifier (`with_lengths`).
+    /// The arrays, as terms, whose elements' facts are given quantified.
+    element_arrays: BTreeSet<String>,
+    /// Arrays (terms) given a length, whose elements' facts are then given
+    /// at each index, without a quantifier (`with_lengths`).
     lengths: HashMap<String, usize>,
     /// Name each fact of the obligation, `|fact.k|` for its `k`th, and ask
     /// for the unsat core: which of them contradict each other.
@@ -2151,6 +2156,7 @@ impl<'a> Builder<'a> {
             foralls: false,
             elements: false,
             elements_left: false,
+            element_arrays: BTreeSet::new(),
             lengths: HashMap::new(),
             shown_tys: HashMap::new(),
             opening: None,
@@ -4416,6 +4422,11 @@ impl<'a> Builder<'a> {
                     let ts = self.type_terms(env, ety, &at, es, inside, true);
                     if !ts.is_empty() {
                         if self.elements {
+                            // One of an array of arrays, at an index that
+                            // is the outer fact's, isn't a term of its own.
+                            if !x.contains("|@k") {
+                                self.element_arrays.insert(x.to_string());
+                            }
                             let body = if ts.len() == 1 { ts[0].clone() } else { format!("(and {})", ts.join(" ")) };
                             out.push(format!("(forall (({k} Int)) (! (=> (and (<= 0 {k}) (< {k} (seq.len {x}))) {body}) :pattern ({at})))"));
                         } else {
@@ -10576,6 +10587,7 @@ impl<'a> Builder<'a> {
             ill_typed,
             foralls,
             elements: self.elements_left,
+            element_arrays: self.element_arrays,
         };
         let shown = Shown { vars: self.shown, strings: self.string_vars, arrays: self.array_vars, cons: self.con_sorts, opened: self.opened, opens: self.opens };
         Ok((query, shown))

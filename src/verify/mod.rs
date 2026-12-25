@@ -2723,7 +2723,8 @@ fn returned(o: &Obligation) -> Option<(String, crate::source::Span)> {
 /// the `forall` facts in scope (#632), and each array's elements' refinement
 /// at every index (#692). The same query with them given to Z3, quantified,
 /// first with the model's values fixed. Then, for elements, each array of
-/// the model as long as it is there, its elements' facts given at each index
+/// the query (a local, or what a call or a part of a value is) as long as
+/// the model has it, its elements' facts given at each index
 /// without a quantifier, and without the postconditions of calls in bodies,
 /// which Z3 searches slowly: a model of that, unless with its values fixed
 /// it breaks them (as where Z3 gives up on the full query, §7.2). Then the
@@ -2770,7 +2771,7 @@ fn check_model<'a>(o: &Obligation, asked: &smt::Query, weak: bool, new: &dyn Fn(
         Answer::Unsat => !asked.elements,
         Answer::Unknown(_) => false,
     };
-    let lengths: HashMap<String, usize> = model_values(model).filter_map(|(k, v)| Some((k, seq_items(&unlet(&v, &[]))?.len()))).collect();
+    let lengths = array_lengths(o, &q.element_arrays, new, &asked_text, model);
     if asked.elements && !lengths.is_empty() {
         if let Ok(shaped) = builder().with_lengths(lengths).query(o) {
             let full = with_limit(&asked_text(&shaped), QUICK_RLIMIT);
@@ -2919,6 +2920,29 @@ fn filled(model: &str, by: &smt::Shown) -> String {
 
 /// The head of a computed field's value in a model (`filled`).
 const FIELD: &str = "field";
+
+/// How long each of `arrays`, terms of `o`'s query, is in `model`: in a
+/// model of that query with `model`'s values fixed. Left out: one Z3 gives
+/// no value of, as one that isn't a term where it is asked (it has the
+/// variable of a `forall`).
+fn array_lengths<'a>(o: &Obligation, arrays: &std::collections::BTreeSet<String>, new: &dyn Fn() -> smt::Builder<'a>, asked_text: &dyn Fn(&smt::Query) -> String, model: &str) -> HashMap<String, usize> {
+    let Ok(q) = new().query(o) else { return HashMap::new() };
+    let text = pinned(&with_limit(&asked_text(&q), QUICK_RLIMIT), model);
+    let Some(at) = text.rfind("(check-sat)") else { return HashMap::new() };
+    let lengths = |xs: &[&String]| -> Option<HashMap<String, usize>> {
+        let terms: String = xs.iter().map(|x| format!(" {x}")).collect();
+        let Answer::Sat(m) = ask(&format!("{}(check-sat)\n(get-value ({}))\n", &text[..at], terms.trim_start())) else { return None };
+        let Some(Sx::List(pairs)) = parse_sx(&m).into_iter().next() else { return None };
+        let long = |p: &Sx| match p {
+            Sx::List(kv) => Some(seq_items(&unlet(kv.get(1)?, &[]))?.len()),
+            _ => None,
+        };
+        Some(xs.iter().zip(&pairs).filter_map(|(x, p)| Some((x.to_string(), long(p)?))).collect())
+    };
+    let all: Vec<&String> = arrays.iter().collect();
+    // A term Z3 doesn't know refuses the whole query: then each by itself.
+    lengths(&all).unwrap_or_else(|| all.iter().filter_map(|x| lengths(&[*x])).flatten().collect())
+}
 
 /// The text of `q` whose models are counterexamples: the full query's
 /// (without its lemmas, which a model of the definitions satisfies, and
