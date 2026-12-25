@@ -79,7 +79,8 @@ impl Elab {
         self.pending_insts.clear();
         self.desc_uses.clear();
         self.desc_reported.clear();
-        let (desugared, origins) = self.desugar_classes(m);
+        let once = self.names_once(m);
+        let (desugared, origins) = self.desugar_classes(once);
         self.decl_origin = origins;
         let m = &desugared;
         let ids = self.register(m);
@@ -1255,6 +1256,7 @@ impl Elab {
                 }
                 DeclKind::Class { .. } | DeclKind::Instance { .. } => None,
             };
+            self.note_twice(d, id);
             ids.push(id);
         }
         // The built-in length, which the `Seq` instances of the built-in
@@ -4048,7 +4050,11 @@ impl Elab {
                     self.report_unsolved_sig(*did, &sig, d.span);
                     // Dictionaries found after the body was checked (#615).
                     let full = crate::core::zonk_metas(&self.g, 0, &Self::lam_of(&sig.binders, bt));
-                    crate::usage::check_fn(self, *did, &full);
+                    // How often each variable is used isn't known where one
+                    // name is two.
+                    if !self.twice_in.contains(did) {
+                        crate::usage::check_fn(self, *did, &full);
+                    }
                     self.g.defs[did.0 as usize].body = Some(full);
                     self.cur_fn = None;
                     // A class's default (#338): what its check in the class
