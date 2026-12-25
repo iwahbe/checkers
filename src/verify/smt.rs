@@ -7771,17 +7771,13 @@ impl<'a> Builder<'a> {
         t
     }
 
-    /// The UTF-8 bytes of the string `x`: a literal's, written out; those
-    /// of `a ++ b`, `a`'s and then `b`'s; otherwise a function of it Z3 is
-    /// given facts about (`bytes_fun`), with those that hold of every string
-    /// said of this one, for the queries that leave out quantified ones.
+    /// The UTF-8 bytes of the string `x`: a literal's, written out; otherwise
+    /// a function of it Z3 is given facts about (`bytes_fun`), with those
+    /// that hold of every string said of this one, for the queries that
+    /// leave out quantified ones. Those of `a ++ b` are `a`'s and then `b`'s.
     fn bytes_of(&mut self, x: &str) -> String {
         if let Some(b) = self.literals.get(x) {
             return smt_bytes(&b.clone());
-        }
-        if let Some(SeqPart::Concat(a, b)) = self.parts.get(x).cloned() {
-            let (a, b) = (self.bytes_of(&a), self.bytes_of(&b));
-            return self.seq_concat(&a, &b);
         }
         self.bytes_fun();
         let t = format!("({BYTES} {x})");
@@ -7791,6 +7787,17 @@ impl<'a> Builder<'a> {
             if let Some(v) = self.valid_utf8(&t) {
                 self.asserts.push(v);
             }
+        }
+        // Written out, but with the function applied to `a ++ b` said to be
+        // that too: a string equal to it, however it is written, then has
+        // the same bytes.
+        if let Some(SeqPart::Concat(a, b)) = self.parts.get(x).cloned() {
+            let (a, b) = (self.bytes_of(&a), self.bytes_of(&b));
+            let whole = self.seq_concat(&a, &b);
+            if !self.in_def && self.fact_seen.insert(format!("whole {x}")) {
+                self.asserts.push(format!("(= {t} {whole})"));
+            }
+            return whole;
         }
         t
     }
