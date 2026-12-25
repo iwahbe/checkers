@@ -94,6 +94,29 @@ pub fn is_std_file(name: &str, path: &std::path::Path) -> bool {
     same(&own) == same(path)
 }
 
+/// The file `m` was read from, at `path`, isn't the standard library's, but
+/// `m` names itself one of its modules: E0223, and `m` loses the name (its
+/// file's is taken), since that module is another one (§6 rule 5).
+pub fn not_std(path: &std::path::Path, m: &mut Module) -> Option<Diagnostic> {
+    let named = m.name.take_if(|q| q.dotted().starts_with("std.") && !is_std_file(&q.dotted(), path))?;
+    let name = named.dotted();
+    let shown = crate::core::module_named(&name);
+    let d = Diagnostic::error("E0223", text!("`{shown}` is a name of the standard library's, and this file isn't one of its modules"), named.span)
+        .with_label(text!("modules named `std.…` are the standard library's"));
+    // A file of another copy of the standard library.
+    let up = name.split('.').count() - 1;
+    let copy = path.ancestors().nth(up).is_some_and(|d| crate::overlay::is_file(&d.join("prelude.ck")));
+    Some(if copy {
+        // It is written as part of that library (`__builtin`, the types of
+        // literals): what is wrong with it here follows from this.
+        m.imports.clear();
+        m.decls.clear();
+        d.with_help(text!("to check another copy of the standard library, set `CHECKERS_STD` to its directory"))
+    } else {
+        d.with_help(text!("give the module another name, such as `{}`", crate::core::module_named(name.trim_start_matches("std."))))
+    })
+}
+
 /// The standard-library modules exporting the value `name`: a function,
 /// constant or lemma declared `export`, or a function of an exported
 /// class. Read from the sources, for an unknown name's help.

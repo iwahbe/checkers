@@ -4568,20 +4568,30 @@ impl Elab {
             // A type constructor not applied to its last argument (`List`
             // for `Functor`, M25): `\y -> T … y`.
             Val::Lam(_, _, _, c) => {
-                let y = Val::var(lvl + 1000);
-                match self.force(&apply_closure(&self.g, &c, y)) {
+                // The argument, the next local: `ty` mentions only those
+                // before it, and the shape must too.
+                let is_last = |a: &Val| matches!(a, Val::Neutral(Head::Var(v), sp) if *v == lvl && sp.is_empty());
+                match self.force(&apply_closure(&self.g, &c, Val::var(lvl))) {
                     // The parameter it takes last (§9.8: its header's
                     // dictionaries come right after what their clauses
                     // mention), without the dictionaries.
                     Val::TyCon(t, args)
                         if self.g.ty_order(t).last().is_some_and(|s| {
                             !self.g.is_ty_dict(t, *s)
-                                && args.get(*s).is_some_and(|a| matches!(a, Val::Neutral(Head::Var(v), sp) if *v == lvl + 1000 && sp.is_empty()))
+                                && args.get(*s).is_some_and(is_last)
                         }) =>
                     {
                         let s = *self.g.ty_order(t).last().unwrap();
-                        let kept = args.iter().enumerate().filter(|(k, _)| *k != s && !self.g.is_ty_dict(t, *k)).map(|(_, a)| a.clone()).collect();
-                        Shape::Known(t, kept)
+                        let kept: Vec<Val> = args.iter().enumerate().filter(|(k, _)| *k != s && !self.g.is_ty_dict(t, *k)).map(|(_, a)| a.clone()).collect();
+                        // One that varies with the last (`\y -> T y y`): no
+                        // `T a`. One that may, by what an unknown turns out
+                        // to be (`\y -> T (?m y) y`): not known yet.
+                        let varies = kept.iter().map(|a| depends_on_last(&zonk_metas(&self.g, lvl + 1, &quote(&self.g, lvl + 1, a)), 0)).max();
+                        match varies {
+                            Some(Depends::Yes) => Shape::Other,
+                            Some(Depends::Maybe) => Shape::Unknown,
+                            Some(Depends::No) | None => Shape::Known(t, kept),
+                        }
                     }
                     // `\y -> ?m y`: not known yet (an unknown pruned of a
                     // `match` arm's locals).
@@ -6759,6 +6769,37 @@ fn mentions_from(t: &Tm, n: usize) -> bool {
         }
     }
     go(t, 0, n)
+}
+
+/// Whether a term depends on a local.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Depends {
+    No,
+    /// As its unknowns turn out.
+    Maybe,
+    Yes,
+}
+
+/// Whether `t` depends on the last local, which is `Var(i)` in it. Where a
+/// call or a `match` still waits for an unknown, what it mentions may go
+/// once that is known.
+fn depends_on_last(t: &Tm, i: usize) -> Depends {
+    let mut out = if matches!(t, Tm::Var(j) if *j == i) { Depends::Yes } else { Depends::No };
+    t.any_sub(|x, n| {
+        out = out.max(depends_on_last(x, i + n));
+        out == Depends::Yes
+    });
+    let waits = match t.head() {
+        Tm::Meta(_) => true,
+        Tm::Def(_) | Tm::Case(..) | Tm::PrimApp(..) | Tm::Field(..) => has_unknown(t),
+        _ => false,
+    };
+    if waits { out.min(Depends::Maybe) } else { out }
+}
+
+/// Whether `t`, its solved unknowns put in, has any unknown.
+fn has_unknown(t: &Tm) -> bool {
+    matches!(t, Tm::Meta(_)) || t.any_sub(|x, _| has_unknown(x))
 }
 
 /// The first level of the placeholders standing for an instance function's
