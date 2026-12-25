@@ -1,15 +1,15 @@
 error[E0450]: cannot prove lemma `number`
-  --> computed_field_shown.ck:66:13
+  --> computed_field_shown.ck:65:13
    |
-66 |     ensures value t > 0
+65 |     ensures value t > 0
    |             ^^^^^^^^^^^ `value t > 0`
    = note: counterexample: t = Full 0
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `nested`
-  --> computed_field_shown.ck:69:13
+  --> computed_field_shown.ck:68:13
    |
-69 |     ensures match o
+68 |     ensures match o
    |             ^^^^^^^ `match o …`
    = note: `match o …` in full:
                match o
@@ -19,9 +19,9 @@ error[E0450]: cannot prove lemma `nested`
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `in_list`
-  --> computed_field_shown.ck:74:13
+  --> computed_field_shown.ck:73:13
    |
-74 |     ensures match ts
+73 |     ensures match ts
    |             ^^^^^^^^ `match ts …`
    = note: `match ts …` in full:
                match ts
@@ -31,17 +31,17 @@ error[E0450]: cannot prove lemma `in_list`
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `record_field`
-  --> computed_field_shown.ck:79:13
+  --> computed_field_shown.ck:78:13
    |
-79 |     ensures r.x > r.n
+78 |     ensures r.x > r.n
    |             ^^^^^^^^^ `r.x > r.n`
    = note: counterexample: r = Tagged 0 7719
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `text`
-  --> computed_field_shown.ck:82:13
+  --> computed_field_shown.ck:81:13
    |
-82 |     ensures match t
+81 |     ensures match t
    |             ^^^^^^^ `match t …`
    = note: `match t …` in full:
                match t
@@ -50,18 +50,18 @@ error[E0450]: cannot prove lemma `text`
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `text_in_record`
-  --> computed_field_shown.ck:86:13
+  --> computed_field_shown.ck:85:13
    |
-86 |     ensures r.n < 2
+85 |     ensures r.n < 2
    |             ^^^^^^^ `r.n < 2`
    = note: facts in scope: `(len r.x) == r.n`
    = note: counterexample: r = Tagged "\u{7f}\0" 2
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `function`
-  --> computed_field_shown.ck:89:13
+  --> computed_field_shown.ck:88:13
    |
-89 |     ensures match t
+88 |     ensures match t
    |             ^^^^^^^ `match t …`
    = note: `match t …` in full:
                match t
@@ -70,9 +70,9 @@ error[E0450]: cannot prove lemma `function`
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `numbers`
-  --> computed_field_shown.ck:93:13
+  --> computed_field_shown.ck:92:13
    |
-93 |     ensures match t
+92 |     ensures match t
    |             ^^^^^^^ `match t …`
    = note: `match t …` in full:
                match t
@@ -81,9 +81,9 @@ error[E0450]: cannot prove lemma `numbers`
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `refined`
-  --> computed_field_shown.ck:97:13
+  --> computed_field_shown.ck:96:13
    |
-97 |     ensures match t
+96 |     ensures match t
    |             ^^^^^^^ `match t …`
    = note: `match t …` in full:
                match t
@@ -92,34 +92,34 @@ error[E0450]: cannot prove lemma `refined`
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `bag_field`
-   --> computed_field_shown.ck:101:13
+   --> computed_field_shown.ck:100:13
     |
-101 |     ensures a == b
+100 |     ensures a == b
     |             ^^^^^^ `a == b`
     = note: counterexample: a = Of <Bag {}>, b = Of <Bag {2}>
     = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `unknown`
-   --> computed_field_shown.ck:105:13
+   --> computed_field_shown.ck:104:13
     |
-105 |     ensures not (is_full b t)
+104 |     ensures not (is_full b t)
     |             ^^^^^^^^^^^^^^^^^ `not (is_full b t)`
     = note: counterexample: b = False, t = Full ()
     = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `unknown_true`
-   --> computed_field_shown.ck:108:13
+   --> computed_field_shown.ck:107:13
     |
-108 |     ensures not (is_full b t)
+107 |     ensures not (is_full b t)
     |             ^^^^^^^^^^^^^^^^^ `not (is_full b t)`
     = note: facts in scope: `b`
     = note: counterexample: b = True, t = Full 0
     = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `unknown_case`
-   --> computed_field_shown.ck:111:13
+   --> computed_field_shown.ck:110:13
     |
-111 |     ensures match t
+110 |     ensures match t
     |             ^^^^^^^ `match t …`
     = note: `match t …` in full:
                 match t
@@ -129,33 +129,33 @@ error[E0450]: cannot prove lemma `unknown_case`
     = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `earlier_field`
-   --> computed_field_shown.ck:115:13
+   --> computed_field_shown.ck:114:13
     |
-115 |     ensures a.n < 1
+114 |     ensures a.n < 1
     |             ^^^^^^^ `a.n < 1`
     = note: counterexample: a = Any 1 "\u{2}"
     = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `by_forall`
-   --> computed_field_shown.ck:118:13
+   --> computed_field_shown.ck:117:13
     |
-118 |     ensures forall t : t~Box True, value t > 0
+117 |     ensures forall t : t~Box True, value t > 0
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `forall t : t~Box True, value t > 0`
     = note: counterexample: t = Full 0
     = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `by_forall_type`
-   --> computed_field_shown.ck:121:13
+   --> computed_field_shown.ck:120:13
     |
-121 |     ensures forall b t : b~Bool, t~Box b, not (is_full b t)
+120 |     ensures forall b t : b~Bool, t~Box b, not (is_full b t)
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `forall b t : b~Bool, t~Box b, not (is_full b t)`
     = note: counterexample: b = False, t = Full ()
     = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `recursive`
-   --> computed_field_shown.ck:124:13
+   --> computed_field_shown.ck:123:13
     |
-124 |     ensures match t
+123 |     ensures match t
     |             ^^^^^^^ `match t …`
     = note: `match t …` in full:
                 match t
@@ -165,9 +165,9 @@ error[E0450]: cannot prove lemma `recursive`
     = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `recursive_deep`
-   --> computed_field_shown.ck:129:13
+   --> computed_field_shown.ck:128:13
     |
-129 |     ensures match t
+128 |     ensures match t
     |             ^^^^^^^ `match t …`
     = note: `match t …` in full:
                 match t
@@ -176,38 +176,27 @@ error[E0450]: cannot prove lemma `recursive_deep`
     = note: counterexample: t = Next (Next (Next (Last 0)))
     = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
-error[E0450]: cannot prove lemma `hidden`
-   --> computed_field_shown.ck:134:13
-    |
-134 |     ensures match t
-    |             ^^^^^^^ `match t …`
-    = note: `match t …` in full:
-                match t
-                Hide _ _ -> False
-                Shown _  -> True
-    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
-
 error[E0450]: cannot prove lemma `by_function`
-   --> computed_field_shown.ck:139:13
+   --> computed_field_shown.ck:133:13
     |
-139 |     ensures not (is_full (f 1) t)
+133 |     ensures not (is_full (f 1) t)
     |             ^^^^^^^^^^^^^^^^^^^^^ `not (is_full (f 1) t)`
     = note: facts in scope: `f 1`
     = note: counterexample: f = \x -> True, t = Full 0
     = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `by_bytes`
-   --> computed_field_shown.ck:142:13
+   --> computed_field_shown.ck:136:13
     |
-142 |     ensures not (is_full (len bs > 0) t)
+136 |     ensures not (is_full (len bs > 0) t)
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `not (is_full (len bs > 0) t)`
     = note: counterexample: bs = b"", t = Full ()
     = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `no_value`
-   --> computed_field_shown.ck:145:13
+   --> computed_field_shown.ck:139:13
     |
-145 |     ensures match t
+139 |     ensures match t
     |             ^^^^^^^ `match t …`
     = note: `match t …` in full:
                 match t
@@ -218,17 +207,17 @@ error[E0450]: cannot prove lemma `no_value`
     = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `endless`
-   --> computed_field_shown.ck:150:13
+   --> computed_field_shown.ck:144:13
     |
-150 |     ensures t != t
+144 |     ensures t != t
     |             ^^^^^^ `t != t`
     = note: no counterexample: the one Z3 found has a field whose type is computed, and it found no value of that type for it
     = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `not_named`
-   --> computed_field_shown.ck:153:13
+   --> computed_field_shown.ck:148:13
     |
-153 |     ensures match (n, t)
+148 |     ensures match (n, t)
     |             ^^^^^^^^^^^^ `match (n, t) …`
     = note: `match (n, t) …` in full:
                 match (n, t)
@@ -237,4 +226,24 @@ error[E0450]: cannot prove lemma `not_named`
     = note: counterexample: n = 0, t = Full …
     = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
-computed_field_shown.ck: 24 errors, 0 warnings
+error[E0450]: cannot prove lemma `not_given`
+   --> computed_field_shown.ck:153:13
+    |
+153 |     ensures match (n, t)
+    |             ^^^^^^^^^^^^ `match (n, t) …`
+    = note: `match (n, t) …` in full:
+                match (n, t)
+                (_, Both _) -> n > 0
+                _           -> True
+    = note: counterexample: n = 0, t = Both …
+    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `sealed`
+   --> computed_field_shown.ck:158:13
+    |
+158 |     ensures not (is_full (len xs == 0) t)
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `not (is_full (len xs == 0) t)`
+    = note: counterexample: xs = std.collection.array.from [4], t = Full …
+    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+computed_field_shown.ck: 25 errors, 0 warnings

@@ -47,10 +47,9 @@ enum Perhaps b : b~Bool
 enum Endless n : n~Nat
     More x : x~(if n < 1000000 then Endless (n + 1) else Unit)
 
-# A field of a type the value doesn't say.
-enum Hidden
-    Hide t x : t~ghost Type, x~t
-    Shown n  : n~Nat
+enum Twice f a : f~(Type -> Type), a~Type
+    Both x : x~f (f a)
+    Neither
 
 fn is_full b t -> r : b~Bool, t~Box b, r~Bool
     match t
@@ -130,11 +129,6 @@ lemma recursive_deep t : t~Nest True
         Next (Next (Next _)) -> False
         _                    -> True
 
-lemma hidden t : t~Hidden
-    ensures match t
-        Hide _ _ -> False
-        Shown _  -> True
-
 lemma by_function f t : f~(Nat -> Bool), t~Box (f 1), f 1
     ensures not (is_full (f 1) t)
 
@@ -149,7 +143,16 @@ lemma no_value b t : b~Bool, t~Perhaps b, not b
 lemma endless t : t~Endless 0
     ensures t != t
 
+# What the type is computed from isn't given.
 lemma not_named n _b t : n~Nat, _b~Bool, t~Box _b
     ensures match (n, t)
         (_, Full _) -> n > 0
         _           -> True
+
+lemma not_given n t : n~Nat, t~Twice f a
+    ensures match (n, t)
+        (_, Both _) -> n > 0
+        _           -> True
+
+lemma sealed xs t : xs~Array Nat, t~Box (len xs == 0)
+    ensures not (is_full (len xs == 0) t)
