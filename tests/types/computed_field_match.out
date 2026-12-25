@@ -1,0 +1,109 @@
+error[E0450]: cannot prove lemma `by_value_false`
+  --> computed_field_match.ck:35:13
+   |
+35 |     ensures match t
+   |             ^^^^^^^ `match t …`
+   = note: `match t …` in full:
+               match t
+               Full x -> x > 0
+               Empty  -> True
+   = note: counterexample: t = Full 0
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `by_constructor_false`
+  --> computed_field_match.ck:44:13
+   |
+44 |     ensures match t
+   |             ^^^^^^^ `match t …`
+   = note: `match t …` in full:
+               match t
+               Both x -> x != []
+   = note: counterexample: t = Both []
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `unknown_false`
+  --> computed_field_match.ck:54:13
+   |
+54 |     ensures is_full b t
+   |             ^^^^^^^^^^^ `is_full b t`
+   = note: counterexample: b = False, t = Empty
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0451]: cannot prove lemma `unknown_field`
+  --> computed_field_match.ck:57:13
+   |
+57 |     ensures match t
+   |             ^^^^^^^ `match t …`
+   = note: `match t …` in full:
+               match t
+               Full x -> x == x
+               Empty  -> True
+   = note: this obligation is outside what the prover handles: it involves a type computed from a value the prover can't see
+   = help: state the fact you need as a lemma and bring it in with `have`
+
+error[E0450]: cannot prove lemma `in_condition_false`
+  --> computed_field_match.ck:66:13
+   |
+66 |     ensures value t > 1
+   |             ^^^^^^^^^^^ `value t > 1`
+   = note: facts in scope: `(value t) > 0`
+   = note: counterexample: t = Full 1
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove `value r > value t`, the postcondition of `in_body_false`
+  --> computed_field_match.ck:73:51
+   |
+73 | fn in_body_false t -> r : t~Box True, r~Box True, value r > value t
+   |                                                   ^^^^^^^^^^^^^^^^^ promised here
+...
+76 |         Empty  -> Empty
+   |                   ----- the value returned
+   = note: facts in scope: `t == Empty`, `(value Empty) == 0`
+   = note: counterexample: t = Empty
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+error[E0450]: cannot prove `have value t > 0`
+  --> computed_field_match.ck:84:10
+   |
+84 |     have value t > 0
+   |          ^^^^^^^^^^^ asserted here
+   = note: counterexample: t = Empty
+   = help: prove it with a lemma, or add the facts it needs first
+
+error[E0450]: cannot prove lemma `nested_false`
+  --> computed_field_match.ck:94:13
+   |
+94 |     ensures match o
+   |             ^^^^^^^ `match o …`
+   = note: `match o …` in full:
+               match o
+               Some (Full x) -> x > 0
+               _             -> True
+   = note: counterexample: o = Some (Full 0)
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `every_false`
+   --> computed_field_match.ck:102:13
+    |
+102 |     ensures forall t : t~Box True, value t > 0
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `forall t : t~Box True, value t > 0`
+    = note: counterexample: t = Empty
+    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `written_false`
+   --> computed_field_match.ck:109:13
+    |
+109 |     ensures value (Full a) == value (Full b)
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `value (Full a) == value (Full b)`
+    = note: counterexample: a = 0, b = 1
+    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `field_false`
+   --> computed_field_match.ck:116:13
+    |
+116 |     ensures r.x == r.n
+    |             ^^^^^^^^^^ `r.x == r.n`
+    = note: counterexample: r = Tagged 0 1
+    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+computed_field_match.ck: 11 errors, 0 warnings

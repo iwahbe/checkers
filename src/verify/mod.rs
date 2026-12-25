@@ -1110,17 +1110,7 @@ fn verify(e: &Elab, user: &str) -> Verified {
             (Ok(q), Some(Answer::Sat(model))) => {
                 // The query again, with its texts, which an answered one let
                 // go of, and with how its model is shown.
-                let (shown, broken) = match smt::Builder::new(e, user).sharing(&defs).with_body_posts().query_shown(o) {
-                    Ok((q, by)) => {
-                        // A model of a query without the `forall` facts may
-                        // break them, and one without every array's elements
-                        // refined may hold elements no program can build
-                        // (#692): shown only once checked against them.
-                        let (shown, broken) = checked_model(e, user, o, &q, &by, weak[k], &defs, model);
-                        (shown.map(|m| render_model(e, &m, &q.text.get(), &by, &private_cons(e, user))), broken)
-                    }
-                    Err(_) => (None, None),
-                };
+                let (shown, broken) = counterexample(e, user, o, weak[k], &defs, model);
                 let any = shown.is_some();
                 let mut d = failed(e, o, shown);
                 if let Some(n) = broken {
@@ -2746,7 +2736,7 @@ fn returned(o: &Obligation) -> Option<(String, crate::source::Span)> {
 /// axioms, Z3 would give up again. Any other in the full query for a model
 /// (`Query::without_lemmas`), whose answers are the full query's. With a
 /// counterexample, the query it is a model of.
-fn check_model(e: &Elab, user: &str, o: &Obligation, asked: &smt::Query, weak: bool, defs: &smt::Defs, model: &str) -> Result<(String, String), Text> {
+fn check_model<'a>(o: &Obligation, asked: &smt::Query, weak: bool, new: &dyn Fn() -> smt::Builder<'a>, model: &str) -> Result<(String, String), Text> {
     let why = |broken: bool| {
         if asked.foralls {
             text!(
@@ -2758,7 +2748,7 @@ fn check_model(e: &Elab, user: &str, o: &Obligation, asked: &smt::Query, weak: b
         }
     };
     let builder = || {
-        let b = smt::Builder::new(e, user).sharing(defs).with_body_posts();
+        let b = new();
         if asked.foralls {
             b.with_foralls()
         } else {
@@ -2781,7 +2771,7 @@ fn check_model(e: &Elab, user: &str, o: &Obligation, asked: &smt::Query, weak: b
         Answer::Unsat => !asked.elements,
         Answer::Unknown(_) => false,
     };
-    let lengths = array_lengths(e, user, o, &q.element_arrays, defs, &asked_text, model);
+    let lengths = array_lengths(o, &q.element_arrays, new, &asked_text, model);
     if asked.elements && !lengths.is_empty() {
         if let Ok(shaped) = builder().with_lengths(lengths).query(o) {
             let full = with_limit(&asked_text(&shaped), QUICK_RLIMIT);
@@ -2807,12 +2797,136 @@ fn check_model(e: &Elab, user: &str, o: &Obligation, asked: &smt::Query, weak: b
     }
 }
 
+/// The counterexample `model` gives to `o`, shown; or none, with why, where
+/// it is known.
+fn counterexample(e: &Elab, user: &str, o: &Obligation, weak: bool, defs: &smt::Defs, mut model: String) -> (Option<Text>, Option<Text>) {
+    let mut apart: Vec<String> = Vec::new();
+    // Each shape has half the work left: one whose fields go on without end
+    // leaves some for the next.
+    let mut left = RLIMIT;
+    loop {
+        let new = || smt::Builder::new(e, user).sharing(defs).with_body_posts().apart_from(&apart);
+        let Ok((q, by)) = new().query_shown(o) else { return (None, None) };
+        if !apart.is_empty() {
+            match ask_within(&model_text(&q, weak), &mut left) {
+                Answer::Sat(m) => model = m,
+                _ => break,
+            }
+        }
+        // A model of a query without the `forall` facts may break them, and
+        // one without every array's elements refined may hold elements no
+        // program can build (#692): shown only once checked against them.
+        let (m, broken) = checked_model(e, o, &q, &by, weak, &new, model.clone());
+        let Some(m) = m else { return (None, broken) };
+        if !by.opens {
+            return (Some(render_model(e, &m, &q.text.get(), &by, &private_cons(e, user))), broken);
+        }
+        let mut half = left / 2;
+        left -= half;
+        let shown = with_fields(e, user, o, weak, &new, (m, q, by), &mut half);
+        left += half;
+        match shown {
+            Ok(t) => return (Some(t), None),
+            Err(Some(shape)) => apart.push(shape),
+            Err(None) => break,
+        }
+    }
+    (None, Some(text!("no counterexample found: the ones Z3 gave have a field whose type is computed, and it found no value of that type for it, so this may be true though Z3 can't prove it")))
+}
+
+/// Z3's answer to `text` with the quick limit, or what is `left` of the
+/// work a search may do, less the work it took.
+fn ask_within(text: &str, left: &mut u64) -> Answer {
+    if *left == 0 {
+        return Answer::Unknown("unknown".into());
+    }
+    let limit = QUICK_RLIMIT.min(*left);
+    let out = ask_out(&(with_limit(text, limit) + "(get-info :rlimit)\n"));
+    let (out, used) = out.rsplit_once("(:rlimit ").unwrap_or((&out, ""));
+    let used = used.trim_end().trim_end_matches(')').parse().unwrap_or(limit);
+    *left = left.saturating_sub(used);
+    answer(out.to_string())
+}
+
+/// The counterexample `m`, a model of its query, shown with the values of its
+/// computed fields; or, where none are found, its shape (`Opened::shape`).
+///
+/// A field whose type is computed is of a sort of its own to Z3 (§7.3), so
+/// its value in the model says nothing. Z3 is asked again with the model's
+/// constructors, each such field a variable at the type it has there
+/// (`Builder::opening`): the values it gives are shown. Those may hold such
+/// fields in turn, asked about next: first for values that hold none, so
+/// that this ends wherever the facts let it. A type may have no value but
+/// ones holding another without end (`Next x : x~T (n + 1)`), so none at all:
+/// the search ends when the work it may do (`left`) is done.
+#[allow(clippy::too_many_arguments)]
+fn with_fields<'a>(e: &Elab, user: &str, o: &Obligation, mut weak: bool, new: &dyn Fn() -> smt::Builder<'a>, m: (String, smt::Query, smt::Shown), left: &mut u64) -> Result<Text, Option<String>> {
+    let (mut m, mut q, mut by) = m;
+    let mut shape = None;
+    loop {
+        let mut found = None;
+        for plain in [true, false] {
+            let new = || new().opening(&m, plain);
+            let Ok((q2, by2)) = new().query_shown(o) else { break };
+            if by2.opened.new == 0 {
+                return Ok(render_model(e, &filled(&m, &by), &q.text.get(), &by, &private_cons(e, user)));
+            }
+            shape.get_or_insert_with(|| format!("(and true {})", by2.opened.shape.join(" ")));
+            // Without the quantified axioms where Z3 gives up on them, as
+            // for the first model.
+            let mut without = weak;
+            let mut answer = ask_within(&model_text(&q2, weak), left);
+            if matches!(answer, Answer::Unknown(_)) && !weak && q2.without_axioms.is_some() {
+                without = true;
+                answer = ask_within(&model_text(&q2, true), left);
+            }
+            if let Answer::Sat(m) = answer {
+                if let (Some(m), _) = checked_model(e, o, &q2, &by2, without, &new, m) {
+                    found = Some((m, q2, by2, without));
+                    break;
+                }
+            }
+        }
+        let Some(f) = found else { return Err(shape) };
+        (m, q, by, weak) = f;
+    }
+}
+
+/// `model` with each computed field (`Opened`) its value: `(field name
+/// value)`, whose sort is the one `name` has.
+fn filled(model: &str, by: &smt::Shown) -> String {
+    fn fill(x: &Sx, by: &smt::Opened, values: &std::collections::HashMap<String, Sx>) -> Sx {
+        match x {
+            Sx::List(l) => Sx::List(l.iter().map(|x| fill(x, by, values)).collect()),
+            Sx::Atom(a) => match by.fields.get(a) {
+                Some((v, _)) => Sx::List(vec![Sx::Atom(FIELD.into()), x.clone(), value(v, by, values)]),
+                None => values.get(a).cloned().unwrap_or_else(|| x.clone()),
+            },
+        }
+    }
+    fn value(v: &str, by: &smt::Opened, values: &std::collections::HashMap<String, Sx>) -> Sx {
+        match by.values.iter().find(|(n, _)| n == v).and_then(|(_, t)| parse_sx(t).into_iter().next()) {
+            Some(t) => fill(&t, by, values),
+            None => values.get(v).cloned().unwrap_or(Sx::Atom(String::new())),
+        }
+    }
+    if by.opened.fields.is_empty() {
+        return model.to_string();
+    }
+    let values = model_values(model).map(|(k, v)| (k, unlet(&v, &[]))).collect();
+    let pairs = by.vars.iter().map(|(n, _, _)| Sx::List(vec![Sx::Atom(n.clone()), value(n, &by.opened, &values)])).collect();
+    print_sx(&Sx::List(pairs))
+}
+
+/// The head of a computed field's value in a model (`filled`).
+const FIELD: &str = "field";
+
 /// How long each of `arrays`, terms of `o`'s query, is in `model`: in a
 /// model of that query with `model`'s values fixed. Left out: one Z3 gives
 /// no value of, as one that isn't a term where it is asked (it has the
 /// variable of a `forall`).
-fn array_lengths(e: &Elab, user: &str, o: &Obligation, arrays: &std::collections::BTreeSet<String>, defs: &smt::Defs, asked_text: &dyn Fn(&smt::Query) -> String, model: &str) -> HashMap<String, usize> {
-    let Ok(q) = smt::Builder::new(e, user).sharing(defs).with_body_posts().query(o) else { return HashMap::new() };
+fn array_lengths<'a>(o: &Obligation, arrays: &std::collections::BTreeSet<String>, new: &dyn Fn() -> smt::Builder<'a>, asked_text: &dyn Fn(&smt::Query) -> String, model: &str) -> HashMap<String, usize> {
+    let Ok(q) = new().query(o) else { return HashMap::new() };
     let text = pinned(&with_limit(&asked_text(&q), QUICK_RLIMIT), model);
     let Some(at) = text.rfind("(check-sat)") else { return HashMap::new() };
     let lengths = |xs: &[&String]| -> Option<HashMap<String, usize>> {
@@ -2845,8 +2959,7 @@ fn model_text(q: &smt::Query, weak: bool) -> String {
 /// checked against the facts `q` left out (`check_model`), and its strings
 /// made UTF-8, of which Z3 is told little: only what a program can
 /// build is shown.
-#[allow(clippy::too_many_arguments)]
-fn checked_model(e: &Elab, user: &str, o: &Obligation, q: &smt::Query, by: &smt::Shown, weak: bool, defs: &smt::Defs, mut model: String) -> (Option<String>, Option<Text>) {
+fn checked_model<'a>(e: &Elab, o: &Obligation, q: &smt::Query, by: &smt::Shown, weak: bool, new: &dyn Fn() -> smt::Builder<'a>, mut model: String) -> (Option<String>, Option<Text>) {
     let built = |m: &str| shape_of(by, m, true).0.iter().all(Stood::is_built);
     let realize = |m: &str| realized(e, q, by, &model_text(q, weak), m);
     let none = |m: &str| {
@@ -2864,7 +2977,7 @@ fn checked_model(e: &Elab, user: &str, o: &Obligation, q: &smt::Query, by: &smt:
     }
     let mut asked = None;
     if q.foralls || q.elements {
-        match check_model(e, user, o, q, weak, defs, &model) {
+        match check_model(o, q, weak, new, &model) {
             Ok((m, text)) => {
                 // Another than the one checked, against those definitions.
                 asked = Some((text, weak && !same_values(&m, &model)));
@@ -2935,7 +3048,8 @@ fn shape_of(by: &smt::Shown, model: &str, values: bool) -> (Vec<Stood>, String) 
     let mut s = Shape { cons: &by.cons, values, consts: Vec::new() };
     let mut pins = String::new();
     for (k, v) in model_values(model) {
-        let Some((_, _, sort)) = by.vars.iter().find(|(n, _, _)| *n == k) else { continue };
+        let var = by.vars.iter().map(|(n, _, s)| (n, s)).chain(by.opened.fields.values().map(|(n, s)| (n, s))).find(|(n, _)| **n == k);
+        let Some((_, sort)) = var else { continue };
         if let Some(v) = s.of(&unlet(&v, &[]), sort) {
             pins += &format!("(assert (= {k} {}))\n", print_sx(&v));
         }
@@ -2988,17 +3102,11 @@ impl Shape<'_> {
             Sort::Bag(k) => self.table(x, k, &Sort::Int),
             Sort::Fun(p, r) => self.table(x, p, r),
             Sort::Data(_, sargs) => {
-                let (head, args) = match x {
-                    Sx::List(l) if !matches!(l.first(), Some(Sx::Atom(a)) if a == "as") => (l.first()?, &l[1..]),
-                    _ => (x, &[][..]),
+                let head = match x {
+                    Sx::List(l) if !matches!(l.first(), Some(Sx::Atom(a)) if a == "as") => l.first()?,
+                    _ => x,
                 };
-                let con = match head {
-                    Sx::Atom(c) => c,
-                    Sx::List(l) => match l.get(1)? {
-                        Sx::Atom(c) => c,
-                        _ => return None,
-                    },
-                };
+                let (con, args) = con_parts(x)?;
                 if args.is_empty() {
                     return (!con.contains("!val!")).then(|| x.clone());
                 }
@@ -3034,6 +3142,22 @@ impl Shape<'_> {
             name
         });
         Sx::Atom(name)
+    }
+}
+
+/// The constructor a model's value is built with, `C` or `(as C sort)`, and
+/// its fields.
+fn con_parts(x: &Sx) -> Option<(&str, &[Sx])> {
+    let (head, args) = match x {
+        Sx::List(l) if !matches!(l.first(), Some(Sx::Atom(a)) if a == "as") => (l.first()?, &l[1..]),
+        _ => (x, &[][..]),
+    };
+    match head {
+        Sx::Atom(c) => Some((c, args)),
+        Sx::List(l) => match l.get(1)? {
+            Sx::Atom(c) => Some((c, args)),
+            _ => None,
+        },
     }
 }
 
@@ -3274,6 +3398,7 @@ struct Shown<'a> {
     g: &'a crate::core::Globals,
     hide: &'a HashSet<String>,
     cons: &'a smt::ConSorts,
+    opened: &'a smt::Opened,
     from: Option<crate::core::DefId>,
     /// `not`, which a negation Z3 writes is shown with.
     not: Option<crate::core::DefId>,
@@ -3437,6 +3562,17 @@ fn is_base(con: &str) -> bool {
 /// that says nothing (of an abstract type), or one not understood.
 fn model_value(x: &Sx, s: Option<&Sort>, m: &Shown) -> Option<Tm> {
     use crate::core::Shown as S;
+    // A computed field, at the sort its type has there (`filled`).
+    if let Sx::List(l) = x {
+        if let [Sx::Atom(h), Sx::Atom(f), v] = &l[..] {
+            if let (true, Some((_, s))) = (h == FIELD, m.opened.fields.get(f)) {
+                return match (s, seq_bytes(v)) {
+                    (Sort::Seq(e), Some(b)) if **e == Sort::Int => Some(Tm::Lit(Lit::Bytes(Rc::from(b)))),
+                    _ => model_value(v, Some(s), m),
+                };
+            }
+        }
+    }
     match s {
         // A function giving only a stand-in (from an empty type) is no
         // function a program has.
@@ -3684,7 +3820,22 @@ fn model_body(x: &Sx, r: Option<&Sort>, p: &Sort, depth: usize, m: &Shown) -> Op
     }
 }
 
-/// An integer in a model.
+/// An integer in a model, `-3` as `(- 3)`.
+fn integer(x: &Sx) -> Option<Tm> {
+    match x {
+        Sx::Atom(a) => number(a),
+        Sx::List(l) => match (&l[..], l.get(1)) {
+            ([Sx::Atom(h), _], Some(n)) if h == "-" => match integer(n)? {
+                Tm::Lit(Lit::Num(n)) => Some(Tm::Lit(Lit::Num(-n))),
+                Tm::Lit(Lit::Big(n)) => Some(Tm::Lit(Lit::Big(Rc::new(-(*n).clone())))),
+                _ => None,
+            },
+            _ => None,
+        },
+    }
+}
+
+/// An integer in a model, without a sign.
 fn number(a: &str) -> Option<Tm> {
     match a.parse::<i128>() {
         Ok(n) => Some(Tm::Lit(Lit::Num(n))),
@@ -3720,6 +3871,8 @@ fn model_con(con: &str, args: &[Sx], s: Option<&Sort>, m: &Shown) -> Option<Tm> 
             Some(v) => v,
             // A nested type's value further in than the query looks: Z3
             // chose nothing about it (§7.3).
+            // Of a type its declaration doesn't say.
+            None if smt::is_held(&f) => Tm::Shown(S::Elided),
             None if matches!((x, &f), (Sx::Atom(a), Sort::Data(t, _)) if a.contains("!val!") && grow::growth(m.e).nested(m.e, *t)) => Tm::Shown(S::Elided),
             None => return None,
         };
@@ -3840,7 +3993,7 @@ fn render_model(e: &Elab, text: &str, query: &str, by: &smt::Shown, hide: &HashS
     let decls = query.lines().filter(|l| l.starts_with("(declare-sort ") || l.starts_with("(declare-datatypes ")).map(|l| format!("{l}\n")).collect();
     let bag_def = |n: &str| e.g.defs.iter().position(|d| &*d.module == "std.collection.bag" && &*d.name == n).map(|i| crate::core::DefId(i as u32));
     let bag_of = bag_def("empty").zip(bag_def("add"));
-    let m = Shown { e, g: &e.g, hide, cons: &by.cons, from, not, decls, bag_of, ev: Default::default() };
+    let m = Shown { e, g: &e.g, hide, cons: &by.cons, opened: &by.opened, from, not, decls, bag_of, ev: Default::default() };
     let sx = parse_sx(text);
     let Some(Sx::List(pairs)) = sx.first() else { return Text::new() };
     let mut found: Vec<(usize, Text)> = Vec::new();
@@ -3931,7 +4084,7 @@ mod tests {
             let shown = [("|#xs#0|", "xs"), ("|#ys#1|", "ys"), ("|#t#2|", "t")].map(|(k, n)| (k.to_string(), super::local_named(n)));
             let shown: Vec<_> = shown.into_iter().zip(sorts).map(|((k, n), s)| (k, n, s)).collect();
             let hide: HashSet<String> = ["std.time.Instant".to_string()].into();
-            let by = super::smt::Shown { vars: shown, strings: Vec::new(), arrays: Vec::new(), cons: Default::default() };
+            let by = super::smt::Shown { vars: shown, strings: Vec::new(), arrays: Vec::new(), cons: Default::default(), opened: Default::default(), opens: false };
             let (_, e) = crate::elaborate("main.ck", "module main\n", &std::env::temp_dir());
             let (e, _) = e.unwrap();
             assert_eq!(super::render_model(&e, model, "", &by, &hide).plain(), "xs = …, ys = …");
