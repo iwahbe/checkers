@@ -5759,7 +5759,7 @@ impl<'a> Builder<'a> {
                 let args: Vec<Tm> = args.clone();
                 self.con_app(env, *c, &args)
             }
-            Tm::PrimApp(Prim::Forall(_), args, _) if args.len() == 1 => self.forall(env, &args[0]),
+            Tm::PrimApp(Prim::Forall(_) | Prim::SameValues, args, _) if args.len() == 1 => self.forall(env, &args[0]),
             Tm::PrimApp(p, args, _) => self.prim(env, p, args),
             Tm::Case(s, c) => self.case(env, s, c),
             Tm::Lam(..) => out("a lambda"),
@@ -6156,7 +6156,8 @@ impl<'a> Builder<'a> {
 
     /// `forall x y : …` (#632): proved (so Z3 refutes its negation with
     /// fresh values, without quantifier instantiation), and assumed only to
-    /// check a counterexample (#77). Its variables range over their types:
+    /// check a counterexample (#77), or as what a type equation says
+    /// (`Prim::SameValues`). Its variables range over their types:
     /// a `Nat` is non-negative and a refinement's predicates hold (#112).
     fn forall(&mut self, env: &[Ent], pi: &Tm) -> Tx<(String, Sort)> {
         let d = self.binder_mark();
@@ -7554,7 +7555,7 @@ impl<'a> Builder<'a> {
                 Some(home) => text!("a private function built into `{}`", module_named(&home)),
                 None => text!("the builtin `{}`", verbatim(n)),
             })),
-            Prim::Forall(_) => out("a `forall`"),
+            Prim::Forall(_) | Prim::SameValues => out("a `forall`"),
         }
     }
 

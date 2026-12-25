@@ -1123,6 +1123,7 @@ impl Elab {
             is_abstract,
             positive: params.iter().map(|p| p.polarity == Some(ast::Polarity::Pos)).collect(),
             negative: params.iter().map(|p| p.polarity == Some(ast::Polarity::Neg)).collect(),
+            fixed: vec![false; params.len()],
             dicts: 0,
             order: Vec::new(),
             plain: false,
@@ -1998,9 +1999,9 @@ impl Elab {
         let env = cx.env.clone();
         let eqs = self.ty_teqs.get(&tid).cloned().unwrap_or_default().iter().map(|q| (eval(&self.g, &env, &q.lhs), eval(&self.g, &env, &q.rhs), q.text.clone())).collect();
         self.givens.clear();
-        self.assume_teqs(eqs);
+        self.assume_teqs_in(&mut cx, eqs);
         // Each fact assumed, as written, to ask whether they can all hold.
-        let mut conds = Vec::new();
+        let mut conds = vec![None; cx.facts.len()];
         // The type's conditions on its parameters hold in its fields (#136).
         for p in self.ty_conds.get(&tid).cloned().unwrap_or_default() {
             let v = self.fact(&cx, &p.tm);
@@ -2392,7 +2393,7 @@ impl Elab {
                             ),
                             None => (
                                 text!("`{name}` marks `{mark}{x}`, but its equation `{}` mentions `{x}`", q.text),
-                                text!("`{}` holds only of identical types, so `{x}` must match exactly", q.text),
+                                text!("`{}` holds only of equal types, so `{x}` must match exactly", q.text),
                             ),
                         };
                         self.err(
@@ -2413,6 +2414,18 @@ impl Elab {
                                 ast::Polarity::Pos => self.var_positive(t, idx, true),
                                 ast::Polarity::Neg => self.var_negative(t, idx, true),
                             };
+                            if ok && self.var_fixed(t, idx) {
+                                let mark = if pol == ast::Polarity::Pos { text!("+") } else { text!("-") };
+                                let x = local_named(&p.name.name);
+                                let why = self.fixed_by(*tid, j).unwrap_or_default();
+                                self.err(
+                                    Diagnostic::error("E0359", text!("`{name}` marks `{mark}{x}`, but a value of field `{}` says which type `{x}` is", field_named(fname)), p.name.span)
+                                        .with_label(text!("declared `{mark}` here"))
+                                        .with_note(text!("{why}, so `{x}` must match exactly"))
+                                        .with_help(text!("remove the mark")),
+                                );
+                                break 'ctors;
+                            }
                             if !ok {
                                 let (mark, wrong) = if pol == ast::Polarity::Pos { (text!("+"), text!("to the left of an `->`")) } else { (text!("-"), text!("in a positive position")) };
                                 self.err(
@@ -2455,15 +2468,17 @@ impl Elab {
             if !self.g.tys[t.0 as usize].ctors.is_empty() {
                 let np = self.g.arity_ty(*t);
                 self.g.tys[t.0 as usize].positive = vec![true; np];
+                self.g.tys[t.0 as usize].fixed = (0..np).map(|p| self.param_equation(*t, p).is_some()).collect();
             }
         }
         let mut changed = true;
         while changed {
             changed = false;
             for t in tys {
-                let before = self.g.tys[t.0 as usize].positive.clone();
+                let now = |el: &Self| (el.g.tys[t.0 as usize].positive.clone(), el.g.tys[t.0 as usize].fixed.clone());
+                let before = now(self);
                 self.compute_polarity(*t);
-                if self.g.tys[t.0 as usize].positive != before {
+                if now(self) != before {
                     changed = true;
                 }
             }
@@ -2479,6 +2494,7 @@ impl Elab {
                 return; // abstract/builtin: declared polarity
             }
             let mut pos = vec![true; np];
+            let mut fixed = self.g.tys[tid.0 as usize].fixed.clone();
             for c in &ctors {
                 let fields = self.fields_with_eqs(*c);
                 let n = fields.len();
@@ -2489,18 +2505,20 @@ impl Elab {
                         if !self.var_positive(t, idx, true) {
                             *slot = false;
                         }
+                        fixed[p] |= self.var_fixed(t, idx);
                     }
                 }
             }
             self.g.tys[tid.0 as usize].positive = pos;
+            self.g.tys[tid.0 as usize].fixed = fixed;
         }
     }
 
     /// A type equation of `tid` that mentions parameter `p`: one of its
     /// header's (with `None`), else the first of a constructor's. Such a
-    /// parameter is invariant (SPEC §7.5): equal types are identical
-    /// (§9.3), and a constructor's equation fixes the parameter for its
-    /// values.
+    /// parameter is invariant (SPEC §7.5): equal types have the same values
+    /// at every place (§9.3), and a constructor's equation fixes the
+    /// parameter for its values.
     pub fn param_equation(&self, tid: TyId, p: usize) -> Option<(Option<ConId>, super::tyeq::TyEq)> {
         let np = self.g.arity_ty(tid);
         let mentions = |q: &super::tyeq::TyEq, idx: usize| occurs_var(&q.lhs, idx) || occurs_var(&q.rhs, idx);
@@ -2514,6 +2532,54 @@ impl Elab {
             let idx = np + self.g.cons[c.0 as usize].fields.len() - 1 - p;
             teqs.iter().find(|q| mentions(q, idx)).map(|q| (Some(*c), q.clone()))
         })
+    }
+
+    /// Why parameter `p` of `tid` is fixed (`TyInfo::fixed`), as a clause
+    /// that ends a sentence about it: the equation that mentions it, of the
+    /// type or of one a field holds it in.
+    pub fn fixed_by(&self, tid: TyId, p: usize) -> Option<Text> {
+        let mut seen = vec![(tid, p)];
+        let mut at = (tid, p);
+        // The fields that hold it on the way to the equation.
+        let mut held = Vec::new();
+        loop {
+            let (t, p) = at;
+            if let Some((c, q)) = self.param_equation(t, p) {
+                let by = match c {
+                    Some(c) => text!("constructor `{}` of `{}` fixes its parameter with `{}`", self.named_con(c), self.named_ty(t), q.text),
+                    None => text!("`{}` needs `{}`", self.named_ty(t), q.text),
+                };
+                held.push(by);
+                return Some(held.joined(", and "));
+            }
+            let np = self.g.arity_ty(t);
+            let (f, next) = self.g.tys[t.0 as usize].ctors.iter().find_map(|c| {
+                let names = &self.g.cons[c.0 as usize].fields;
+                let n = names.len();
+                self.fields_with_eqs(*c).iter().zip(names.iter()).find_map(|(ft, f)| Some((f.0.clone(), self.fixing(ft, np + n - 1 - p, &seen)?)))
+            })?;
+            held.push(text!("field `{}` of `{}` holds it in {} `{}`", field_named(&f), self.named_ty(t), super::tyeq::article(&self.named_ty(next.0)), self.named_ty(next.0)));
+            seen.push(next);
+            at = next;
+        }
+    }
+
+    /// The type, and its fixed parameter, that `t` holds variable `idx` in
+    /// (`var_fixed`), other than those `seen`.
+    fn fixing(&self, t: &Tm, idx: usize, seen: &[(TyId, usize)]) -> Option<(TyId, usize)> {
+        if let Tm::TyConApp(t2, args) = t {
+            let fixed = &self.g.tys[t2.0 as usize].fixed;
+            let here = args.iter().enumerate().find(|(k, a)| fixed.get(*k).copied().unwrap_or(false) && occurs_var(a, idx) && !seen.contains(&(*t2, *k)));
+            if let Some((k, _)) = here {
+                return Some((*t2, k));
+            }
+        }
+        let mut found = None;
+        t.any_sub(|x, k| {
+            found = self.fixing(x, idx + k, seen);
+            found.is_some()
+        });
+        found
     }
 
     /// The types of constructor `c`'s fields as its `match` arms see them
@@ -2594,8 +2660,9 @@ impl Elab {
 
     /// The polarity of the parameters of `d`, a definition a type holds
     /// as a call left stuck by `unfold_types`: for each parameter, whether
-    /// it is strictly positive, and whether it occurs only negatively, in
-    /// what `d` gives (SPEC §5.2). Worked out as a type's parameters are,
+    /// it is strictly positive, whether it occurs only negatively, and
+    /// whether it is fixed (`var_fixed`), in what `d` gives (SPEC §5.2).
+    /// Worked out as a type's parameters are,
     /// a fixpoint starting from both, over `d` and the recursive functions
     /// giving types that its body reaches, each call to one of them taken
     /// at the polarity found so far. Anything else promises nothing: a
@@ -2619,7 +2686,7 @@ impl Elab {
         };
         if !open(d) {
             let n = arity(d);
-            return (vec![false; n], vec![false; n]);
+            return (vec![false; n], vec![false; n], vec![false; n]);
         }
         // `d` and the recursive functions giving types that it reaches
         // through functions giving types: only those are unfolded, so only
@@ -2659,7 +2726,7 @@ impl Elab {
             })
             .collect();
         for ((n, _), e) in bodies.iter().zip(&group) {
-            self.def_polarity.borrow_mut().insert(*e, (vec![true; *n], vec![true; *n]));
+            self.def_polarity.borrow_mut().insert(*e, (vec![true; *n], vec![true; *n], vec![false; *n]));
         }
         let mut changed = true;
         while changed {
@@ -2667,7 +2734,8 @@ impl Elab {
             for ((n, body), e) in bodies.iter().zip(&group) {
                 let pos: Vec<bool> = (0..*n).map(|p| self.var_positive(body, n - 1 - p, true)).collect();
                 let neg: Vec<bool> = (0..*n).map(|p| self.var_negative(body, n - 1 - p, true)).collect();
-                let now = (pos, neg);
+                let fixed: Vec<bool> = (0..*n).map(|p| self.var_fixed(body, n - 1 - p)).collect();
+                let now = (pos, neg, fixed);
                 if self.def_polarity.borrow().get(e) != Some(&now) {
                     changed = true;
                     self.def_polarity.borrow_mut().insert(*e, now);
@@ -2681,7 +2749,7 @@ impl Elab {
     /// with whether `d` holds it strictly positively and whether only
     /// negatively (`def_polarity`).
     fn def_args<'t>(&self, d: DefId, t: &'t Tm) -> Vec<(&'t Tm, bool, bool)> {
-        let (pos, neg) = self.def_polarity(d);
+        let (pos, neg, _) = self.def_polarity(d);
         let (_, args) = t.spine();
         args.into_iter()
             .enumerate()
@@ -2922,6 +2990,30 @@ impl Elab {
         }
     }
 
+    /// Does `t` hold variable `idx` in a parameter that a value fixes
+    /// (`TyInfo::fixed`), at any depth? A position `var_positive` and
+    /// `var_negative` both refuse is invariant already.
+    fn var_fixed(&self, t: &Tm, idx: usize) -> bool {
+        let held = |a: &Tm, fixed: bool| if fixed { occurs_var(a, idx) } else { self.var_fixed(a, idx) };
+        match t {
+            Tm::Pi(_, _, _, a, b, _) => self.var_fixed(a, idx) || self.var_fixed(b, idx + 1),
+            Tm::TyConApp(t2, args) => {
+                let fixed = &self.g.tys[t2.0 as usize].fixed;
+                args.iter().enumerate().any(|(k, a)| held(a, fixed.get(k).copied().unwrap_or(false)))
+            }
+            Tm::App(..) => {
+                let (h, args) = t.spine();
+                let fixed = match h {
+                    Tm::Def(d) => self.def_polarity(*d).2,
+                    _ => Vec::new(),
+                };
+                args.iter().enumerate().any(|(k, a)| held(a, fixed.get(k).copied().unwrap_or(false)))
+            }
+            Tm::Case(_, c) => case_arms(c).any(|(n, b)| self.var_fixed(b, idx + n)),
+            _ => false,
+        }
+    }
+
     /// Does variable `idx` occur in `t` only negatively (#511 `-`)? `pos` is
     /// the polarity of the current position.
     fn var_negative(&self, t: &Tm, idx: usize, pos: bool) -> bool {
@@ -3098,7 +3190,7 @@ impl Elab {
                         Some(Sym::Ty(t)) => self.g.tys[t.0 as usize].positive.clone(),
                         Some(Sym::Def(d)) => {
                             // The explicit parameters', as the text gives them.
-                            let (pos, _) = self.def_polarity(d);
+                            let (pos, _, _) = self.def_polarity(d);
                             let mut ty = &self.g.defs[d.0 as usize].ty;
                             let mut out = Vec::new();
                             let mut k = 0;
@@ -3635,13 +3727,19 @@ impl Elab {
             (eval(&self.g, &e, &q.lhs), eval(&self.g, &e, &q.rhs), q.text.clone())
         }).collect();
         eqs.extend(ty_givens.iter().cloned());
-        self.assume_teqs(eqs);
+        // Its preconditions are known there too.
+        for p in preds.iter().filter(|p| !p.is_post) {
+            let v = self.stated(|| eval(&self.g, &crate::core::push(&env, Val::var(nb)), &p.tm));
+            cx.assume(v);
+        }
+        self.assume_teqs_in(&mut cx, eqs);
         let rv = self.eval(&cx, &result_ty);
         for (tid, args, q) in self.ty_teqs_in(nb, &rv) {
             let at = result.map_or(Span::default(), |r| Self::typed_constraint(cs, &r.name).map_or(r.span, |(e, _)| e.span));
             self.want_type_teq(&cx, tid, &args, &q, at);
         }
         self.givens = saved_givens;
+        cx.facts.truncate(facts_before);
         Sig { cx, binders, result: result_ty, n_implicit, preds, result_name: rname, hyps, late, inner, teqs, ty_teqs }
     }
 
@@ -3960,7 +4058,7 @@ impl Elab {
             let mut cx = sig.cx.clone();
             let mut env = cx.env.to_vec();
             env.push(Val::var(cx.lvl()));
-            e.assume_sig_teqs(sig, &crate::core::Env::from(env));
+            e.assume_sig_teqs(sig, &mut cx, &crate::core::Env::from(env));
             let types: Vec<Tm> = given.iter().map(|t| e.check(&mut cx, t, &Val::Univ(0), false)).collect();
             e.solve_deferred();
             let types: Vec<Tm> = types.into_iter().map(|t| crate::core::zonk_metas(&e.g, 0, &Self::lam_of(&sig.binders, t))).collect();
@@ -4022,8 +4120,13 @@ impl Elab {
                     self.assume_pres(&mut sig);
                     // Type equations that can't all hold (#209): the body never runs.
                     if let Some((a, b)) = self.contradiction() {
-                        let why = if a == b { text!("`{a}` can't hold") } else { text!("`{a}` and `{b}` contradict each other") };
-                        self.err(Diagnostic::warning("W022", text!("this body never runs: {why}"), body.span).with_label(text!("no call can meet these type equations")));
+                        self.err(Diagnostic::warning("W022", super::tyeq::never_runs(&a, &b), body.span).with_label(text!("no call can meet these type equations")));
+                    } else {
+                        // By their refinements: the prover's to say.
+                        for f in self.teq_facts(sig.cx.lvl()) {
+                            let says = super::tyeq::never_runs(&f.texts.0, &f.texts.1);
+                            self.probe_teqs(&sig.cx, body.span, ProbeKind::Body, body.span, sig.cx.facts.len(), says);
+                        }
                     }
                     let posts: Vec<Pred> = sig.preds.iter().filter(|p| p.is_post).cloned().collect();
                     let fname = self.named_def(*did);
@@ -4195,7 +4298,7 @@ impl Elab {
             let saved_givens = std::mem::take(&mut self.givens);
             let mut env = cx.env.to_vec();
             env.push(Val::var(cx.lvl()));
-            self.assume_sig_teqs(sig, &crate::core::Env::from(env));
+            self.assume_sig_teqs(sig, &mut cx, &crate::core::Env::from(env));
             // The hypotheses are known while the conclusion is elaborated (M17).
             // They were elaborated with a (lemma-less) result in scope.
             let mut with_result = cx.clone();
@@ -4286,7 +4389,9 @@ impl Elab {
         self.cur_hyps.clear();
         // Its type equations hold in the body (#209).
         self.givens.clear();
-        self.assume_sig_teqs(sig, &env);
+        let mut cx = sig.cx.clone();
+        self.assume_sig_teqs(sig, &mut cx, &env);
+        sig.cx = cx;
         for (k, p) in sig.preds.iter().enumerate().filter(|(_, p)| !p.is_post) {
             let v = self.stated(|| eval(&self.g, &env, &p.tm));
             if let Some((n, _)) = sig.hyps.iter().find(|(_, i)| *i == k) {
@@ -4297,15 +4402,16 @@ impl Elab {
     }
 
     /// A signature's type equations, its own and its types' headers', as
-    /// givens, with the dictionaries its own equations make the same (#209).
-    fn assume_sig_teqs(&mut self, sig: &Sig, env: &crate::core::Env) {
+    /// givens, and what they say of values facts in `cx`, with the
+    /// dictionaries its own equations make the same (#209).
+    fn assume_sig_teqs(&mut self, sig: &Sig, cx: &mut Cx, env: &crate::core::Env) {
         let mut eqs: Vec<(Val, Val, Text)> = sig.teqs.iter().map(|q| (eval(&self.g, env, &q.lhs), eval(&self.g, env, &q.rhs), q.text.clone())).collect();
         let written = eqs.clone();
         for t in &sig.ty_teqs {
             let at = crate::core::Env::from(t.args.iter().map(|a| eval(&self.g, env, a)).collect::<Vec<_>>());
             eqs.push((eval(&self.g, &at, &t.q.lhs), eval(&self.g, &at, &t.q.rhs), t.q.text.clone()));
         }
-        self.assume_teqs(eqs);
+        self.assume_teqs_in(cx, eqs);
         let dicts = self.clause_dict_teqs(&sig.cx, &written);
         self.assume_dict_teqs(dicts);
     }

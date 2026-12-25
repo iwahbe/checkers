@@ -1,19 +1,25 @@
-error[E0294]: `Packed` needs `Seq.Elem s == U8`, but here `s` is `String`, whose `Seq.Elem` is `Char`
+error[E0450]: cannot prove that every `Char` is a `U8`
   --> type_eq_in_type_wanted.ck:10:19
    |
 10 | fn chars -> r : r~Packed String
-   |                   ^^^^^^^^^^^^^
+   |                   ^^^^^^^^^^^^^ `Packed` needs `Seq.Elem s == U8`, but here `s` is `String`, whose `Seq.Elem` is `Char`
+   = note: two types are equal only if every value of each is a value of the other: a `U8` needs `n < 256`
+   = note: counterexample: n = 983296
 
-error[E0294]: `Packed` needs `Seq.Elem s == U8`, but here `s` is `String`, whose `Seq.Elem` is `Char`
+error[E0450]: cannot prove that every `Char` is a `U8`
   --> type_eq_in_type_wanted.ck:11:5
    |
 11 |     Packed "ab"
-   |     ^^^^^^^^^^^
+   |     ^^^^^^^^^^^ `Packed` needs `Seq.Elem s == U8`, but here `s` is `String`, whose `Seq.Elem` is `Char`
+   = note: two types are equal only if every value of each is a value of the other: a `U8` needs `n < 256`
+   = note: counterexample: n = 983296
 
-error[E0294]: `Packed` needs `Seq.Elem s == U8`, but here `s` is `String`, whose `Seq.Elem` is `Char`
+error[E0450]: cannot prove that every `Char` is a `U8`
   --> type_eq_in_type_wanted.ck:14:5
    |
 14 |     (Packed x).bytes
-   |     ^^^^^^^^^^
+   |     ^^^^^^^^^^ `Packed` needs `Seq.Elem s == U8`, but here `s` is `String`, whose `Seq.Elem` is `Char`
+   = note: two types are equal only if every value of each is a value of the other: a `U8` needs `n < 256`
+   = note: counterexample: n = 983296
 
 type_eq_in_type_wanted.ck: 3 errors, 0 warnings

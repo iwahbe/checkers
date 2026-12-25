@@ -159,6 +159,10 @@ pub enum Prim {
     /// variables whose body is the `Bool` (premises implying the
     /// conclusion). Only in specifications; never evaluated or compiled.
     Forall(Bound),
+    /// What a type equation says of values (SPEC §9.3, `Elab::teq_facts`):
+    /// a `forall`, of the same shape, only ever a fact, given to the prover
+    /// as it is; never written, evaluated or compiled.
+    SameValues,
 }
 
 /// Where a `forall`'s variables are bound in the source: the module, and
@@ -491,6 +495,10 @@ pub struct TyInfo {
     /// Per parameter of an abstract type: marked `-`, so it occurs only
     /// negatively (#511).
     pub negative: Vec<bool>,
+    /// Per parameter: a value says which type it is, as a type equation
+    /// mentions it, of this type or of one its fields hold it in. Such a
+    /// parameter is invariant, wherever it occurs.
+    pub fixed: Vec<bool>,
     /// How many of `params`, the last ones, are the dictionaries of its
     /// header's class clauses (#385): implicit arguments, found where the
     /// type is written, never shown, and erased.
@@ -4027,7 +4035,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
                         Prim::Len => "len".into(),
                         Prim::Index => "index".into(),
                         Prim::Neg => "negate".into(),
-                        Prim::Forall(_) => "forall".into(),
+                        Prim::Forall(_) | Prim::SameValues => "forall".into(),
                         other => format!("{other:?}").to_lowercase(),
                     };
                     let s = format!(
@@ -4403,7 +4411,7 @@ mod kept {
     persist_newtype!(Pos(a));
     persist_newtype!(Bound(a));
     persist_enum!(Lit { Num(a), Big(a), Str(a), Bytes(a) });
-    persist_enum!(Prim { Add, Sub, Mul, Div, Rem, Neg, Eq, Ne, Lt, Le, Gt, Ge, Concat, Len, Index, Par, When, Builtin(a), Forall(a) });
+    persist_enum!(Prim { Add, Sub, Mul, Div, Rem, Neg, Eq, Ne, Lt, Le, Gt, Ge, Concat, Len, Index, Par, When, Builtin(a), Forall(a), SameValues });
     persist_enum!(Tm {
         Var(a),
         Def(a),
@@ -4433,7 +4441,7 @@ mod kept {
     persist_enum!(Elim { App(a, b), Field(a, b), Case(a, b) });
     persist_enum!(Val { Neutral(a, b), Lam(a, b, c, d), Pi(a, b, c, d, e, f), Univ(a), TyCon(a, b), Con(a, b), Lit(a), Known(a), Error });
     persist_struct!(DefInfo { name, module, ty, body, opaque, sealed, free, measure });
-    persist_struct!(TyInfo { name, module, params, ctors, is_record, is_abstract, positive, negative, dicts, order, plain });
+    persist_struct!(TyInfo { name, module, params, ctors, is_record, is_abstract, positive, negative, fixed, dicts, order, plain });
     persist_struct!(ConInfo { name, ty, tag, fields });
     persist_enum!(MetaEntry { Unsolved, Solved(a), Released });
     persist_struct!(MetaOrigin { name, owner, at, spine, is_type, arity });

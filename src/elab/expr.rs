@@ -135,9 +135,14 @@ impl Elab {
         // nothing.
         let branch = self.join_of(expected).is_some();
         if !covered && !compound && !branch && !matches!(t, Tm::Error) {
-            // The postconditions have the refinement of a result's type
-            // written as an alias (`r~Small`), not one it computes to.
-            if returned && self.refined_alias(expected).is_some() {
+            // A returned value's postconditions have the refinement its type
+            // is written with (`r~Small`), not one it computes to, a type
+            // equation in scope gives it or a class's type does.
+            let promised = |d: DefId| {
+                let of = |p: &Pred| matches!(p.alias, Some((_, a)) if a == d);
+                self.post_target.as_ref().is_some_and(|pt| pt.posts.iter().any(of) || pt.invariants.iter().any(|i| i.preds.iter().any(|(p, _)| of(p))))
+            };
+            if returned && self.refined_alias(expected).is_some_and(|(d, _)| promised(d)) {
                 self.check_based(cx, expected, inferred.as_ref(), e.span);
             } else {
                 self.check_top(cx, expected, inferred.as_ref(), inferred.as_ref(), &t, e.span);
@@ -455,7 +460,7 @@ impl Elab {
                 // operator's operand) or is checked by the call it is passed
                 // to: it takes on the alias only if the numbers it stands for
                 // are its values, else the alias's base (§7.1).
-                if let (true, Some((alias, args)), Val::Neutral(Head::Meta(m), _)) = (covered, self.refined_alias(expected), self.force(&ty)) {
+                if let (true, Some((alias, args)), Val::Neutral(Head::Meta(m), _)) = (covered, self.refinement_at(cx, expected), self.force(&ty)) {
                     if !self.numbers_satisfy(m, alias, &args) {
                         let base = self.base(expected);
                         let _ = unify(&self.g, cx.lvl(), &ty, &base);
@@ -4281,7 +4286,7 @@ impl Elab {
         let givens_before = match self.refined_alias(a) {
             Some((d, args)) if anon.is_some() => {
                 let eqs = self.alias_givens(d, &args, &Val::var(l));
-                self.assume_teqs(eqs)
+                self.assume_teqs_in(cx, eqs)
             }
             _ => self.givens.len(),
         };

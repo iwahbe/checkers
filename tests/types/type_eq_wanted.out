@@ -1,8 +1,10 @@
-error[E0294]: `first_byte` needs `Seq.Elem s == U8`, but here `s` is `String`, whose `Seq.Elem` is `Char`
+error[E0450]: cannot prove that every `Char` is a `U8`
   --> type_eq_wanted.ck:21:5
    |
 21 |     first_byte s
-   |     ^^^^^^^^^^^^
+   |     ^^^^^^^^^^^^ `first_byte` needs `Seq.Elem s == U8`, but here `s` is `String`, whose `Seq.Elem` is `Char`
+   = note: two types are equal only if every value of each is a value of the other: a `U8` needs `n < 256`
+   = note: counterexample: n = 983296
 
 error[E0294]: `first_byte` needs `Seq.Elem s == U8`, but here `s` is `List Int`, whose `Seq.Elem` is `Int`
   --> type_eq_wanted.ck:24:5

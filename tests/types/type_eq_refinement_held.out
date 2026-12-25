@@ -1,0 +1,35 @@
+error[E0262]: type mismatch: expected `Holds Int`, found `Holds (n~Int, n > 0)`
+  --> type_eq_refinement_held.ck:20:5
+   |
+20 |     h                                           # error E0262
+   |     ^ this expression has type `Holds (n~Int, n > 0)`
+   = note: field `w` of `Holds` holds it in a `W`, and constructor `IsPos` of `W` fixes its parameter with `t == (n~Int, n > 0)`, so `(n~Int, n > 0)` and `Int` must match exactly
+
+error[E0450]: cannot prove that every `(n~Int, n >= 0)` is a `(n~Int, n > 0)`
+  --> type_eq_refinement_held.ck:23:5
+   |
+23 |     h                                           # error E0450
+   |     ^ `h` holds `(n~Int, n > 0)` values where exactly `(n~Int, n >= 0)` values are expected
+   = note: field `hs` of `Deep` holds it in a `Holds`, and field `w` of `Holds` holds it in a `W`, and constructor `IsPos` of `W` fixes its parameter with `t == (n~Int, n > 0)`, so `(n~Int, n > 0)` and `(n~Int, n >= 0)` must match exactly
+   = note: it needs `n > 0`
+   = note: counterexample: n = 0
+
+error[E0450]: cannot prove that every `(n~Int, n > 0)` is a `(n~Int, n > 1)`
+  --> type_eq_refinement_held.ck:29:5
+   |
+29 |     e                                           # error E0450
+   |     ^ `e` holds `(n~Int, n > 0)` values where exactly `(n~Int, n > 1)` values are expected
+   = note: nothing says how `f` uses its argument, so `(n~Int, n > 0)` and `(n~Int, n > 1)` must match exactly
+   = note: it needs `n > 1`
+   = note: counterexample: n = 1
+   = help: give the value the type `f (n~Int, n > 1)` where it is built
+
+error[E0359]: `Marked` marks `+t`, but a value of field `w` says which type `t` is
+  --> type_eq_refinement_held.ck:31:32
+   |
+31 | export abstract record Marked +t : t~Type       # error E0359
+   |                                ^ declared `+` here
+   = note: field `w` of `Marked` holds it in a `W`, and constructor `IsPos` of `W` fixes its parameter with `t == (n~Int, n > 0)`, so `t` must match exactly
+   = help: remove the mark
+
+type_eq_refinement_held.ck: 4 errors, 0 warnings
