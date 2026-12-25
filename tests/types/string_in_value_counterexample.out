@@ -13,7 +13,7 @@ error[E0450]: cannot prove lemma `in_record`
 36 |     ensures False
    |             ^^^^^ `False`
    = note: facts in scope: `(len xs) == 1`, `(named xs) == 5`
-   = note: counterexample: xs = [Named "" 5]
+   = note: counterexample: xs = [Named "ajbzh" 0]
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `in_tuple`
