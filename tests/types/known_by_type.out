@@ -3,7 +3,6 @@ error[E0450]: `auto` cannot prove `measure (debug (array_of t)) == 2`
    |
 19 |         auto
    |         ^^^^ the goal here
-   = note: no counterexample: the one Z3 found holds array elements that are not values of their type, and it found none that are
    = help: split into cases with `match`, or add facts with `have`
 
 error[E0450]: `auto` cannot prove `measure (debug (unfixed ())) == 2`
