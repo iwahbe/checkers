@@ -4502,7 +4502,8 @@ impl Elab {
             };
             env.push(v);
         }
-        self.want_default_teqs(cx, tid, con, &params, &env, asked);
+        let args: Vec<Rc<Tm>> = env.iter().map(|v| Rc::new(quote(&self.g, cx.lvl(), v))).collect();
+        self.want_con_teqs(cx, con, &args, asked.span);
         let Some(x) = &asked.value else { return };
         let lemma = format!("{}{MEETS}", asked.key);
         let given = self.src_text(asked.span);
