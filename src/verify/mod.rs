@@ -2823,7 +2823,7 @@ fn counterexample(e: &Elab, user: &str, o: &Obligation, weak: bool, defs: &smt::
             Err(None) => break,
         }
     }
-    (None, Some(text!("no counterexample: the one Z3 found has a field whose type is computed, and it found no value of that type for it")))
+    (None, Some(text!("no counterexample found: the ones Z3 gave have a field whose type is computed, and it found no value of that type for it, so this may be true though Z3 can't prove it")))
 }
 
 /// How many shapes of a counterexample are tried, where Z3 finds no values

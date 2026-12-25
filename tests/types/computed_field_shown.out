@@ -211,7 +211,7 @@ error[E0450]: cannot prove lemma `endless`
     |
 144 |     ensures t != t
     |             ^^^^^^ `t != t`
-    = note: no counterexample: the one Z3 found has a field whose type is computed, and it found no value of that type for it
+    = note: no counterexample found: the ones Z3 gave have a field whose type is computed, and it found no value of that type for it, so this may be true though Z3 can't prove it
     = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `not_named`
