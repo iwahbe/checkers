@@ -1022,7 +1022,12 @@ fn undecided<'a>(e: &'a Elab, user: &str) -> Vec<&'a crate::elab::KeptOb> {
     let mut runs = crate::elab::settle::Runs::default();
     let zonk = |t: &Tm| crate::core::zonk_metas(&e.g, 0, t);
     lemmas
-        .filter(|l| l.pres.iter().chain([&l.tm]).all(|t| e.may_run(user, l.span, l.def, &zonk(t), &mut runs)) && matches!(e.run_closed(l, &mut ev), crate::elab::Ran::Open))
+        .filter(|l| {
+            let statement: Vec<Tm> = l.pres.iter().chain([&l.tm]).map(zonk).collect();
+            let Some(called) = e.may_run(user, l.span, l.def, &statement.iter().collect::<Vec<_>>(), &mut runs) else { return false };
+            ev.may_call(called);
+            matches!(e.run_closed(l, &mut ev), crate::elab::Ran::Open)
+        })
         .filter_map(|l| l.open.as_ref())
         .collect()
 }
