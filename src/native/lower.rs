@@ -290,8 +290,8 @@ impl Static {
 
     /// How large the value at `id` is (`spec::magnitude`): an integer's
     /// distance from zero, bytes' length, and any other value's nodes, as a
-    /// tree (a part shared counts each time), the same however the value
-    /// is laid out.
+    /// tree (a part shared counts each time), and an array's or tuple's
+    /// length, the same however the value is laid out.
     pub fn magnitude(&self, id: u32) -> num_bigint::BigInt {
         use num_traits::Signed;
         // Parts before the nodes holding them (`Static` adds them so), so
@@ -307,7 +307,13 @@ impl Static {
                 if parts.iter().any(|p| *p > x) {
                     return num_bigint::BigInt::from(self.nodes.len());
                 }
-                parts.iter().fold(num_bigint::BigInt::from(1), |a, p| a + &sizes[*p as usize])
+                // One of zeros is as large as it is long.
+                let own = match self.node(x) {
+                    SNode::Array { elems, .. } => 1 + elems.len(),
+                    SNode::Obj { kind, fields, .. } if *kind == checkers_rt::word::K_TUPLE => 1 + fields.len(),
+                    _ => 1,
+                };
+                parts.iter().fold(num_bigint::BigInt::from(own), |a, p| a + &sizes[*p as usize])
             };
             sizes.push(n);
         }
@@ -745,6 +751,9 @@ pub struct Program {
     /// with the values it captured put in (`SNode::Lam`): by its static
     /// data's name.
     pub lam_fns: HashMap<crate::known::Name, u32>,
+    /// The function of each lambda's code known when compiling that reads
+    /// the values it captured when it runs (`Lowerer::lam_general`).
+    pub lam_generals: HashMap<Arc<LamCode>, u32>,
     /// The function of each closed lambda (`lambda`): by its code, as
     /// `LamCode` writes it, and the definition whose code it is.
     pub closed_fns: HashMap<(u32, String), u32>,
@@ -755,9 +764,10 @@ pub struct Program {
 /// through any number of others, is lowered once each, with no recursion.
 pub enum Wanted {
     Def(u32),
-    /// A closed lambda: its function, code, and the definition whose code
-    /// it is.
-    Lambda { func: u32, ir: Arc<Ir>, owner: u32 },
+    /// A lambda: its function; its code, under one lambda for each of the
+    /// `captured` values it reads from its closure (0: a closed lambda); the
+    /// definition whose code it is, and the code it is in (`Lowerer::here`).
+    Lambda { func: u32, ir: Arc<Ir>, captured: usize, owner: u32, here: u32 },
 }
 
 /// Where a lambda's function came from (`Program::lambdas`): its code, and
@@ -783,6 +793,9 @@ pub struct Lowerer<'a, 'g: 'a> {
     // Per function being lowered:
     next: u32,
     owner: u32,
+    /// The definition or copy (`spec`) whose code it is: what the copies
+    /// made in it are made in.
+    here: u32,
 }
 
 /// The most parameters a native function takes: the runtime calls compiled
@@ -851,6 +864,7 @@ impl Program {
             shown: None,
             failed: Vec::new(),
             lam_fns: HashMap::new(),
+            lam_generals: HashMap::new(),
             closed_fns: HashMap::new(),
         }
     }
@@ -907,7 +921,7 @@ pub fn lower(g: &Globals, main: DefId) -> Program {
 
 impl<'a, 'g> Lowerer<'a, 'g> {
     pub fn new(g: &'g Globals, p: &'a mut Program) -> Self {
-        Lowerer { g, p, folder: None, measures: None, next: 0, owner: 0 }
+        Lowerer { g, p, folder: None, measures: None, next: 0, owner: 0, here: NO_OWNER }
     }
 
     /// Lower `roots` and every definition they reach that isn't lowered yet.
@@ -944,8 +958,18 @@ impl<'a, 'g> Lowerer<'a, 'g> {
             // the function it copies.
             let copy = self.p.specs.borrow().copy(d).map(|c| (c.owner, c.body.clone()));
             let (owner, body) = match copy {
+                Some((_, crate::native::spec::Body::Lambda)) => unreachable!("no code names a lambda's copy"),
                 // One made where a call is folded: erased code already.
                 Some((_, crate::native::spec::Body::Folded { code, .. })) => {
+                    // Run when compiling, it is the call it replaces: the
+                    // code of the function it copies, as written, so that
+                    // its lambdas capture the values put in rather than hold
+                    // them in their code (`Specs::lambda`).
+                    let code = if self.p.specs.borrow().frozen {
+                        Arc::new(crate::native::spec::unfolded(&Ir::Global(DefId(d)), &self.p.specs.borrow()))
+                    } else {
+                        code
+                    };
                     let mut gs = Vec::new();
                     globals_in(&code, &mut gs);
                     todo.extend(gs.iter().map(|x| x.0));
@@ -1060,22 +1084,35 @@ impl<'a, 'g> Lowerer<'a, 'g> {
     fn lower_wanted(&mut self) {
         while let Some(w) = self.p.wanted.pop() {
             match w {
+                // A folded call's copy run when compiling (`erase_now`): not
+                // inlined, and a lambda of its own, past the parameters a
+                // function takes, isn't one a value can name.
+                Wanted::Def(d) if self.p.specs.borrow().frozen && matches!(self.p.specs.borrow().copy(d), Some(c) if matches!(c.body, crate::native::spec::Body::Folded { .. })) => {
+                    let ir = self.p.code[&d].clone();
+                    let keep = std::mem::replace(&mut self.p.keep_lambdas, false);
+                    crate::phase::time("closure conversion", || self.lower_one(d, &ir));
+                    self.p.keep_lambdas = keep;
+                }
                 Wanted::Def(d) => {
                     let ir = self.inline_def(d);
                     crate::phase::time("closure conversion", || self.lower_one(d, &ir));
                 }
-                Wanted::Lambda { func, ir, owner } => crate::phase::time("closure conversion", || self.lower_lambda(func, &ir, owner)),
+                Wanted::Lambda { func, ir, captured, owner, here } => {
+                    (self.owner, self.here) = (owner, here);
+                    crate::phase::time("closure conversion", || self.lower_lambda(func, &ir, captured))
+                }
             }
         }
     }
 
-    /// Closure-convert the closed lambda `ir`'s body into its function.
-    fn lower_lambda(&mut self, func: u32, ir: &Ir, owner: u32) {
-        self.owner = owner;
+    /// Closure-convert the body of lambda `ir`, under `captured` lambdas for
+    /// the values its closure holds, into its function.
+    fn lower_lambda(&mut self, func: u32, ir: &Ir, captured: usize) {
         self.next = 0;
-        let (n, body) = lams(ir);
+        let (n, body) = lams(under_lams(ir, captured));
+        let mut ctx: Vec<V> = (0..captured).map(|_| self.fresh()).collect();
         let params: Vec<V> = (0..n).map(|_| self.fresh()).collect();
-        let mut ctx = params.clone();
+        ctx.extend(&params);
         let body = self.expr(body, &mut ctx, true);
         let f = &mut self.p.funcs[func as usize];
         f.params = params;
@@ -1091,6 +1128,7 @@ impl<'a, 'g> Lowerer<'a, 'g> {
             _ => return,
         };
         self.owner = self.p.specs.borrow().owner(d).map_or(NO_OWNER, |o| o.0);
+        self.here = d;
         self.next = 0;
         let body = under_lams(ir, n);
         let params: Vec<V> = (0..n).map(|_| self.fresh()).collect();
@@ -1135,10 +1173,13 @@ impl<'a, 'g> Lowerer<'a, 'g> {
         self.add_defs(&roots);
         let func = self.p.funcs.len() as u32;
         self.p.funcs.push(Func { name: "check".into(), owner: NO_OWNER, kind: FnKind::Caf, params: Vec::new(), body: E::Erased, nvars: 0, rets: 1, bounds: HashMap::new() });
-        self.owner = NO_OWNER;
+        (self.owner, self.here) = (NO_OWNER, NO_OWNER);
         self.next = 0;
         let mut ctx = Vec::new();
-        let ir = self.inline(ir, None);
+        // A folded operation runs as it is: a value it passes, put into the
+        // code of a lambda by inlining, would give each value a lambda of
+        // its own (`Specs::lambda`).
+        let ir = if self.p.specs.borrow().frozen { shift(ir, 0) } else { self.inline(ir, None) };
         let body = self.expr(&ir, &mut ctx, true);
         let f = &mut self.p.funcs[func as usize];
         f.body = body;
@@ -1659,7 +1700,7 @@ impl Lowerer<'_, '_> {
             bounds: HashMap::new(),
         });
         self.p.closed_fns.insert(key, func);
-        self.p.wanted.push(Wanted::Lambda { func, ir, owner: self.owner });
+        self.p.wanted.push(Wanted::Lambda { func, ir, captured: 0, owner: self.owner, here: self.here });
         func
     }
 
@@ -1742,71 +1783,149 @@ impl Lowerer<'_, '_> {
     }
 
     /// Static data with the lambdas' code it holds (`SNode::Lam`) made
-    /// functions (`SNode::Code`): a lambda's code given exactly the values
+    /// functions (`SNode::Code`). A lambda's code given exactly the values
     /// it captured is a function with them put in, which takes no
-    /// environment, so its closure is static data too.
+    /// environment, so its closure is static data too; or where they aren't
+    /// put in (`lam_fn`), a closure holding them, as the program would build
+    /// it, laid out as static data (a `K_CLO` object: the function's code,
+    /// then the values).
     fn lambdas_of(&mut self, v: &Arc<Static>, id: u32) -> (Arc<Static>, u32) {
+        use checkers_rt::word::{K_CLO, K_PAP};
         let nodes = v.reachable(id);
         if !nodes.iter().any(|x| matches!(v.node(*x), SNode::Lam(_))) {
             return (v.clone(), id);
         }
-        let mut out = Static::default();
-        let mut at: crate::known::FxMap<u32, u32> = Default::default();
-        // A lambda's code alone, only where something holds it so.
-        let get = |me: &mut Self, out: &mut Static, at: &mut crate::known::FxMap<u32, u32>, x: u32| -> u32 {
-            if let Some(y) = at.get(&x) {
-                return *y;
+        // Holders before what they hold: the functions of the lambdas the
+        // value still holds once made so, those captured by a lambda they
+        // are put into left out.
+        let mut fns: crate::known::FxMap<u32, SNode> = Default::default();
+        let mut general: crate::known::FxMap<u32, u32> = Default::default();
+        let mut held: std::collections::HashSet<u32> = [id].into();
+        for &x in nodes.iter().rev() {
+            if !held.contains(&x) {
+                continue;
             }
-            let SNode::Lam(code) = v.node(x) else { unreachable!("a node made before its holders") };
-            let f = me.lam_fn(Static::name(v, x), code, &[]);
-            let y = out.add(SNode::Code(f));
-            at.insert(x, y);
-            y
-        };
-        for &x in &nodes {
-            let n = match v.node(x) {
-                SNode::Lam(_) => continue,
-                SNode::Obj { kind, fields, .. } if *kind == checkers_rt::word::K_PAP => match v.node(fields[0]) {
+            match v.node(x) {
+                SNode::Lam(code) => {
+                    let f = self.lam_fn(Static::name(v, x), code, &[]).expect("no values to put in");
+                    fns.insert(x, SNode::Code(f));
+                }
+                SNode::Obj { kind, fields, .. } if *kind == K_PAP => match v.node(fields[0]) {
                     SNode::Lam(code) if code.captured > 0 && fields.len() - 1 == code.captured => {
                         let caps: Vec<Arc<Ir>> = fields[1..].iter().map(|c| Arc::new(Static::ir(v, *c))).collect();
-                        SNode::Code(self.lam_fn(Static::name(v, x), code, &caps))
+                        match self.lam_fn(Static::name(v, x), code, &caps) {
+                            Some(f) => {
+                                fns.insert(x, SNode::Code(f));
+                            }
+                            None => {
+                                general.insert(x, self.lam_general(code));
+                                held.extend(&fields[1..]);
+                            }
+                        }
                     }
-                    _ => SNode::Obj { kind: *kind, tag: 0, fields: fields.iter().map(|f| get(self, &mut out, &mut at, *f)).collect() },
+                    _ => held.extend(fields),
                 },
-                SNode::Obj { kind, tag, fields } => SNode::Obj { kind: *kind, tag: *tag, fields: fields.iter().map(|f| get(self, &mut out, &mut at, *f)).collect() },
-                SNode::Array { layout, elems } => SNode::Array { layout: *layout, elems: elems.iter().map(|f| get(self, &mut out, &mut at, *f)).collect() },
-                n => n.clone(),
+                n => held.extend(n.parts()),
+            }
+        }
+        let mut out = Static::default();
+        let mut at: crate::known::FxMap<u32, u32> = Default::default();
+        for &x in nodes.iter().filter(|x| held.contains(x)) {
+            let n = match (fns.remove(&x), v.node(x)) {
+                (Some(n), _) => n,
+                (None, SNode::Obj { fields, .. }) if general.contains_key(&x) => {
+                    let f = out.add(SNode::Code(general[&x]));
+                    SNode::Obj { kind: K_CLO, tag: 0, fields: std::iter::once(f).chain(fields[1..].iter().map(|f| at[f])).collect() }
+                }
+                (None, SNode::Obj { kind, tag, fields }) => SNode::Obj { kind: *kind, tag: *tag, fields: fields.iter().map(|f| at[f]).collect() },
+                (None, SNode::Array { layout, elems }) => SNode::Array { layout: *layout, elems: elems.iter().map(|f| at[f]).collect() },
+                (None, n) => n.clone(),
             };
             let y = out.add(n);
             at.insert(x, y);
         }
-        let root = get(self, &mut out, &mut at, id);
-        (Arc::new(out), root)
+        (Arc::new(out), at[&id])
     }
 
     /// The function of a lambda's code known when compiling, with the
     /// values it captured (`caps`, closed code) put in: closed, so its
     /// closure is static. One per program for each such value (`key`, its
-    /// static data's name).
-    fn lam_fn(&mut self, key: crate::known::Name, code: &LamCode, caps: &[Arc<Ir>]) -> u32 {
+    /// static data's name). `None` where the values aren't put in: in code
+    /// that isn't folded, whose values are read back (`eval::lam_code`), so
+    /// that a lambda keeps the code it is written with; and where that code
+    /// is being compiled inside itself with values that grew
+    /// (`Specs::lambda`).
+    fn lam_fn(&mut self, key: crate::known::Name, code: &Arc<LamCode>, caps: &[Arc<Ir>]) -> Option<u32> {
         if let Some(f) = self.p.lam_fns.get(&key) {
+            return Some(*f);
+        }
+        let o = self.lam_owner(code);
+        // The code as written is where a chain begins, as a definition's is.
+        let mut here = o;
+        if !caps.is_empty() {
+            if !self.p.fold {
+                return None;
+            }
+            here = self.p.specs.borrow_mut().lambda(self.here, code, caps, (o != NO_OWNER).then_some(DefId(o)))?;
+        }
+        let ir = self.lam_ir(&crate::native::ir::apply_closed(&code.ir, caps), o, here);
+        let saved = (std::mem::replace(&mut self.owner, o), std::mem::replace(&mut self.here, here));
+        let f = self.closed_lambda(&ir);
+        (self.owner, self.here) = saved;
+        self.p.lam_fns.insert(key, f);
+        Some(f)
+    }
+
+    /// The function of a lambda's code known when compiling that reads the
+    /// values it captured from its closure when it runs: one per program
+    /// for the code, whatever the values.
+    fn lam_general(&mut self, code: &Arc<LamCode>) -> u32 {
+        if let Some(f) = self.p.lam_generals.get(code) {
             return *f;
         }
-        let ir = crate::native::ir::apply_closed(&code.ir, caps);
-        let o = match &ir {
+        let o = self.lam_owner(code);
+        let ir = Arc::new(self.lam_ir(&code.ir, o, o));
+        let m = code.captured;
+        let func = self.p.funcs.len() as u32;
+        if self.p.keep_lambdas {
+            let under = under_lams(&ir, m);
+            let Ir::Lam(o, b) = under else { unreachable!("a lambda") };
+            self.p.lambdas.insert(func, LamSource { ir: Arc::new(Ir::Lam(*o, b.clone())), captured: (0..m).rev().collect() });
+        }
+        self.p.funcs.push(Func {
+            name: format!("lambda{func}"),
+            owner: o,
+            kind: FnKind::Lambda { captured: (0..m as u32).collect() },
+            params: Vec::new(),
+            body: E::Erased,
+            nvars: 0,
+            rets: 1,
+            bounds: HashMap::new(),
+        });
+        self.p.lam_generals.insert(code.clone(), func);
+        self.p.wanted.push(Wanted::Lambda { func, ir, captured: m, owner: o, here: o });
+        func
+    }
+
+    /// The definition whose code a lambda's is.
+    fn lam_owner(&self, code: &LamCode) -> u32 {
+        match &*code.ir {
             Ir::Lam(o, _) => o.map_or(NO_OWNER, |d| d.0),
             _ => self.owner,
-        };
-        // Inlined and folded as its definition's code is, so that it is the
-        // function of the same lambda written in a function's code.
-        let ir = self.inliner(|i| i.program(&ir, (o != NO_OWNER).then_some(DefId(o))));
-        let ir = if o == NO_OWNER { Arc::new(ir) } else { self.fold(o, Arc::new(ir)) };
-        let ir = self.float_in(&ir);
-        let saved = std::mem::replace(&mut self.owner, o);
-        let f = self.closed_lambda(&ir);
-        self.owner = saved;
-        self.p.lam_fns.insert(key, f);
-        f
+        }
+    }
+
+    /// A lambda's code known when compiling, `owner`'s, inlined and folded
+    /// (as code `here`) as its definition's code is, so that it is the
+    /// function of the same lambda written in a function's code. In code
+    /// whose values are read back it is as it is, so that it reads back so.
+    fn lam_ir(&mut self, ir: &Ir, owner: u32, here: u32) -> Ir {
+        if self.p.keep_lambdas {
+            return shift(ir, 0);
+        }
+        let ir = Arc::new(self.inliner(|i| i.program(ir, (owner != NO_OWNER).then_some(DefId(owner)))));
+        let ir = if owner == NO_OWNER { ir } else { self.fold(here, ir) };
+        self.float_in(&ir)
     }
 
     /// A `par` component: a closure taking `()`.

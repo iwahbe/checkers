@@ -1,0 +1,5 @@
+$ checkers run --release tests/run/instance_grows.ck a b c
+-- stdout
+10 -28
+-- stderr
+-- exit 0

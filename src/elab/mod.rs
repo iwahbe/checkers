@@ -2844,8 +2844,8 @@ impl Elab {
     /// The variable a type computed from a value can't be computed for
     /// (§8.9): in `t` (under `depth` binders of its own), what computing it
     /// waits for (a `match`'s scrutinee, a primitive's or a function's
-    /// argument) that is a local of `cx` holding a value (not a type), or
-    /// a field read from one: that subject, over
+    /// argument) that is a local of `cx` holding a value (not a type, nor a
+    /// clause's dictionary), or a field read from one: that subject, over
     /// `cx`, and the local's level.
     pub(crate) fn type_on_variable(&self, cx: &Cx, t: &Tm, depth: usize) -> Option<(Tm, usize)> {
         // What computing `t` waits for: a `match`'s scrutinee, a
@@ -2879,8 +2879,14 @@ impl Elab {
             Tm::Field(x, ..) => return self.variable_subject(cx, x, depth).map(|(_, l)| (crate::core::rename_free(a, 0, &|v| v - depth), l)),
             _ => return None,
         };
-        let is_type = matches!(self.force(&cx.locals[level].ty), Val::Univ(_) | Val::Pi(..));
-        (!is_type).then(|| (Tm::Var(cx.lvl() - 1 - level), level))
+        let holds_value = match self.force(&cx.locals[level].ty) {
+            Val::Univ(_) | Val::Pi(..) => false,
+            // A clause's dictionary (`Seq s`): nothing the program names or
+            // passes.
+            Val::TyCon(t, _) => !self.class_defs.contains_key(&t),
+            _ => true,
+        };
+        holds_value.then(|| (Tm::Var(cx.lvl() - 1 - level), level))
     }
 
     /// The type of `t`, a local of `cx` or a field read from one, as far as

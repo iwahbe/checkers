@@ -468,6 +468,7 @@ impl<'g> Evaluator<'g> {
                 specs.copy(d.0).map(|c| match &c.body {
                     super::spec::Body::Term(t) => super::ir::Compiler::new(self.g, c.owner).go_pub(t),
                     super::spec::Body::Folded { .. } => unreachable!("put back above"),
+                    super::spec::Body::Lambda => unreachable!("no code names a lambda's copy"),
                 })
             });
             if !first_order_free(&ir) {
