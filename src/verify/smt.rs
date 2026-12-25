@@ -11989,7 +11989,8 @@ fn push_app(h: &Tm, args: &[(Tm, Mult)]) -> Tm {
 
 #[cfg(test)]
 mod tests {
-    use super::unguarded_doms;
+    use super::{defined_doms, unasked_doms, unguarded_doms, Member};
+    use std::collections::{BTreeMap, HashSet};
 
     const P: &str = "|in-#Array.0123456789abcdef|";
 
@@ -12005,8 +12006,54 @@ mod tests {
     fn positive_ground_facts_are_left_out() {
         let t = query(&[&format!("({P} xs)"), &format!("(=> c (and ({P} ys) d))")]);
         let out = unguarded_doms(&t, &[P]).expect("left out");
-        assert!(!out.contains(P), "{out}");
-        assert!(out.contains("(assert true)") && out.contains("(=> c (and true d))"), "{out}");
+        assert_eq!(out, "(assert (=> c (and true d)))\n(assert (not (= x y)))\n(check-sat)\n");
+    }
+
+    const Q: &str = "|in-#Low.0123456789abcdef|";
+
+    /// `Low`, a record whose field is positive, and whose other field is an
+    /// array: two predicates, the first defined by the second.
+    fn low() -> BTreeMap<String, Member> {
+        let decl = |p: &str, s: &str| format!("(declare-fun {p} ({s}) Bool)");
+        let low = Member {
+            decl: decl(Q, "Low"),
+            axioms: vec![format!("(forall ((|dom.x| Low)) (! (=> ({Q} |dom.x|) (and (> (n |dom.x|) 0) ({P} (xs |dom.x|)))) :pattern (({Q} |dom.x|))))")],
+            is: Some(format!("(define-fun {Q} ((|dom.x| Low)) Bool (and (> (n |dom.x|) 0) ({P} (xs |dom.x|))))")),
+        };
+        let array = Member { decl: decl(P, "(Seq Int)"), axioms: vec![format!("(forall ((|dom.x| (Seq Int))) (! (=> ({P} |dom.x|) (>= (seq.nth |dom.x| 0) 0)) :pattern (({P} |dom.x|))))")], is: None };
+        BTreeMap::from([(Q.to_string(), low), (P.to_string(), array)])
+    }
+
+    fn text(doms: &BTreeMap<String, Member>, without: &[&str], facts: &[String]) -> String {
+        let kept = || doms.iter().filter(|(p, _)| !without.contains(&p.as_str())).map(|(_, m)| m);
+        let mut t: String = kept().map(|m| format!("{}\n", m.decl)).collect();
+        t += &kept().flat_map(|m| &m.axioms).chain(facts).map(|f| format!("(assert {f})\n")).collect::<String>();
+        t + "(assert (not (= x y)))\n(check-sat)\n"
+    }
+
+    #[test]
+    fn a_predicate_no_guard_asks_about_is_left_out_with_its_axioms() {
+        let doms = low();
+        let out = unasked_doms(&text(&doms, &[], &[format!("({Q} v)")]), &doms).expect("left out");
+        assert_eq!(out, "(assert true)\n(assert (not (= x y)))\n(check-sat)\n");
+        // A guard asks about one, and so about what it says of its parts.
+        let guarded = text(&doms, &[], &[format!("({Q} v)"), format!("(=> ({Q} v) d)")]);
+        assert!(unasked_doms(&guarded, &doms).is_none());
+    }
+
+    #[test]
+    fn a_predicate_that_is_all_it_says_is_defined() {
+        let doms = low();
+        let guard = format!("(=> ({Q} v) d)");
+        let out = defined_doms(&text(&doms, &[], std::slice::from_ref(&guard)), &doms, &HashSet::new()).expect("defined");
+        let (low, array) = (&doms[Q], &doms[P]);
+        assert_eq!(out, format!("{}\n{}\n(assert {})\n(assert {guard})\n(assert (not (= x y)))\n(check-sat)\n", array.decl, low.is.as_deref().unwrap(), array.axioms[0]));
+        // Not where a predicate it mentions is left out: with that called
+        // true, the guard would hold of more.
+        assert!(defined_doms(&text(&doms, &[P], std::slice::from_ref(&guard)), &doms, &HashSet::new()).is_none());
+        // Nor where another fact is used by it.
+        let used = format!("(forall ((v Low)) (! (=> ({Q} v) d) :pattern (({Q} v))))");
+        assert!(defined_doms(&text(&doms, &[], &[used]), &doms, &HashSet::new()).is_none());
     }
 
     #[test]
