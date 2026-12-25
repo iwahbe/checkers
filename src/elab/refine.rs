@@ -149,8 +149,14 @@ impl Elab {
             Some(_) => v.clone(),
             None => {
                 let p = self.peel(v);
-                // A type constructor's or a function's: computed already.
-                if self.refined_alias(&p).is_some() || matches!(p, Val::TyCon(..) | Val::Pi(..)) {
+                // A type constructor's, a function's or a type parameter:
+                // computed already.
+                let done = match &p {
+                    Val::TyCon(..) | Val::Pi(..) => true,
+                    Val::Neutral(Head::Var(_), sp) => sp.is_empty(),
+                    _ => self.refined_alias(&p).is_some(),
+                };
+                if done {
                     return p;
                 }
                 self.known_type(cx, v).map_or(p, |k| self.peel(&k))

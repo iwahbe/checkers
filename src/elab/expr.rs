@@ -460,8 +460,8 @@ impl Elab {
                 // operator's operand) or is checked by the call it is passed
                 // to: it takes on the alias only if the numbers it stands for
                 // are its values, else the alias's base (§7.1).
-                if let (true, Some((alias, args)), Val::Neutral(Head::Meta(m), _)) = (covered, self.refinement_at(cx, expected), self.force(&ty)) {
-                    if !self.numbers_satisfy(m, alias, &args) {
+                if let (true, Val::Neutral(Head::Meta(m), _)) = (covered, self.force(&ty)) {
+                    if self.refinement_at(cx, expected).is_some_and(|(alias, args)| !self.numbers_satisfy(m, alias, &args)) {
                         let base = self.base(expected);
                         let _ = unify(&self.g, cx.lvl(), &ty, &base);
                     }
