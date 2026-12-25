@@ -31,9 +31,9 @@ export class Seq s
             _ :: rest -> 1 + Seq.len rest
     # `len` counts what `uncons` takes off.
     lemma len_uncons xs : xs~s
-        ensures Seq.len xs == match uncons xs
-            None           -> 0
-            Some (_, rest) -> 1 + Seq.len rest
+        ensures Seq.len xs == match xs
+            []        -> 0
+            _ :: rest -> 1 + Seq.len rest
     # Whether `xs` has at least `n` elements, walking at most `n` of them.
     fn at_least n xs -> r : n~Nat, xs~s, r~Bool, r == (Seq.len xs >= n)
         have len_uncons xs
@@ -67,9 +67,9 @@ export class Seq s
             y :: rest -> y == x or contains rest x
     # `contains` looks among what `uncons` takes off.
     lemma contains_uncons xs x : Eq Elem, xs~s, x~Elem
-        ensures contains xs x == match uncons xs
-            None           -> False
-            Some (y, rest) -> y == x or contains rest x
+        ensures contains xs x == match xs
+            []        -> False
+            y :: rest -> y == x or contains rest x
     # How many elements equal `x`: at most all of them. By default, counted
     # from the first, as `uncons` takes them off.
     transparent fn count xs x -> n : Eq Elem, xs~s, x~Elem, n~Nat, n <= Seq.len xs
@@ -79,9 +79,9 @@ export class Seq s
             y :: rest -> (if y == x then 1 else 0) + count rest x
     # `count` counts among what `uncons` takes off.
     lemma count_uncons xs x : Eq Elem, xs~s, x~Elem
-        ensures count xs x == match uncons xs
-            None           -> 0
-            Some (y, rest) -> (if y == x then 1 else 0) + count rest x
+        ensures count xs x == match xs
+            []        -> 0
+            y :: rest -> (if y == x then 1 else 0) + count rest x
 
 # The first `count` elements of `from`, sharing its storage: the pieces
 # `split` cuts from a sequence whose instance cuts none of its own type.
@@ -98,9 +98,9 @@ instance Seq (View s) : Seq s
         if v.count == 0
             None
         else
-            match Seq.uncons v.from
-                None           -> None
-                Some (x, rest) -> Some (x, View rest (v.count - 1))
+            match v.from
+                []        -> None
+                x :: rest -> Some (x, View rest (v.count - 1))
     # The smaller of its count and its sequence's length.
     transparent fn len v
         let n = Seq.len v.from

@@ -147,6 +147,18 @@ pub enum Placed {
     Data(DataId, u32),
 }
 
+/// Append a word of static data to an object being laid out in `out`: a
+/// pointer to an object is added to `relocs`.
+fn put_word(p: Placed, out: &mut Vec<u8>, relocs: &mut Vec<(usize, DataId, u32)>) {
+    match p {
+        Placed::Word(word) => out.extend_from_slice(&word.to_le_bytes()),
+        Placed::Data(d, o) => {
+            relocs.push((out.len(), d, o));
+            out.extend_from_slice(&0u64.to_le_bytes());
+        }
+    }
+}
+
 struct St {
     /// Each variable's value. Lowered code defines every variable once, before
     /// its uses and at a point that dominates them (the one loop, a call to
@@ -772,6 +784,8 @@ impl<'p, M: Module> Gen<'p, M> {
         let mut out: Vec<u8> = Vec::new();
         // Each word that points to an object: where, to which.
         let mut relocs: Vec<(usize, DataId, u32)> = Vec::new();
+        // Each word that is a closure's code's address: where, whose.
+        let mut code: Vec<(usize, FuncId)> = Vec::new();
         let mut at: HashMap<u32, Placed> = HashMap::new();
         for x in v.reachable(id) {
             let h = Static::name(v, x);
@@ -790,8 +804,24 @@ impl<'p, M: Module> Gen<'p, M> {
                     let f = self.p.con_wraps[c];
                     Placed::Data(self.closure(f), 0)
                 }
+                // Its code's address, which only a closure capturing values
+                // holds (below); alone, its global closure.
+                SNode::Code(f) if matches!(&self.p.funcs[*f as usize].kind, FnKind::Lambda { captured } if !captured.is_empty()) => continue,
                 SNode::Code(f) => Placed::Data(self.closure(*f), 0),
                 SNode::Lam(_) => unreachable!("a lambda's code made a function when lowered"),
+                // A closure capturing values, as `MkClo` builds one.
+                SNode::Obj { kind, fields, .. } if *kind == w::K_CLO => {
+                    let SNode::Code(f) = v.node(fields[0]) else { unreachable!("a closure's code") };
+                    let f = self.p.entries.get(f).copied().unwrap_or(*f) as usize;
+                    let off = out.len();
+                    out.extend_from_slice(&w::STATIC_RC.to_le_bytes());
+                    let captured = &fields[1..];
+                    out.extend_from_slice(&w::info(w::K_CLO, captured.len() as u64, arity_of(&self.p.funcs[f]) as u64).to_le_bytes());
+                    code.push((out.len(), self.funcs[f]));
+                    out.extend_from_slice(&0u64.to_le_bytes());
+                    captured.iter().for_each(|c| put_word(at[c], &mut out, &mut relocs));
+                    Placed::Data(data, off as u32)
+                }
                 SNode::Obj { kind, tag, fields } => {
                     let off = out.len();
                     out.extend_from_slice(&w::STATIC_RC.to_le_bytes());
@@ -799,15 +829,7 @@ impl<'p, M: Module> Gen<'p, M> {
                     // its function.
                     let n = if *kind == w::K_PAP { fields.len() - 1 } else { fields.len() };
                     out.extend_from_slice(&w::info(*kind, n as u64, *tag).to_le_bytes());
-                    for (k, f) in fields.iter().enumerate() {
-                        match at[f] {
-                            Placed::Word(word) => out.extend_from_slice(&word.to_le_bytes()),
-                            Placed::Data(d, o) => {
-                                relocs.push((off + w::HDR + 8 * k, d, o));
-                                out.extend_from_slice(&0u64.to_le_bytes());
-                            }
-                        }
-                    }
+                    fields.iter().for_each(|f| put_word(at[f], &mut out, &mut relocs));
                     Placed::Data(data, off as u32)
                 }
                 SNode::Array { layout, elems } => Placed::Data(data, self.lay_out_array(v, *layout, elems, &at, &mut out, &mut relocs) as u32),
@@ -824,6 +846,10 @@ impl<'p, M: Module> Gen<'p, M> {
         for (slot, d, o) in relocs {
             let gv = *gvs.entry(d).or_insert_with(|| self.m.declare_data_in_data(d, &mut dd));
             dd.write_data_addr(slot as u32, gv, o as i64);
+        }
+        for (slot, f) in code {
+            let f = self.m.declare_func_in_data(f, &mut dd);
+            dd.write_function_addr(slot as u32, f);
         }
         self.m.define_data(data, &dd).expect("define static data");
         at[&id]
@@ -850,13 +876,7 @@ impl<'p, M: Module> Gen<'p, M> {
                 }
             };
             match l {
-                Layout::Words => match at[e] {
-                    Placed::Word(word) => out.extend_from_slice(&word.to_le_bytes()),
-                    Placed::Data(d, o) => {
-                        relocs.push((out.len(), d, o));
-                        out.extend_from_slice(&0u64.to_le_bytes());
-                    }
-                },
+                Layout::Words => put_word(at[e], out, relocs),
                 _ => out.extend_from_slice(&n().to_le_bytes()[..l.width()]),
             }
         }
