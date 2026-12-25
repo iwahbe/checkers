@@ -68,6 +68,12 @@ pub fn is_held(s: &Sort) -> bool {
     matches!(s, Sort::Unin(n, _) if n == HELD)
 }
 
+/// A model's value as a term, where a query can name all it is made of.
+fn written(x: &super::Sx) -> Option<String> {
+    let t = super::print_sx(x);
+    (!t.contains('!')).then_some(t)
+}
+
 /// What a sequence in a query is built of (`index_parts`).
 #[derive(Clone)]
 enum SeqPart {
@@ -1285,6 +1291,52 @@ pub struct Shown {
     /// Shown variables that are arrays of anything but `U8` (#624).
     pub arrays: Vec<String>,
     pub cons: ConSorts,
+    /// The values of computed fields read back (`Builder::open`).
+    pub opened: Opened,
+    /// Whether there can be any.
+    pub opens: bool,
+}
+
+/// A counterexample's computed fields (`HELD`) read back, each at the type
+/// it has there.
+#[derive(Default)]
+pub struct Opened {
+    /// Each field's name in `values`: the variable that is its value, with
+    /// its sort.
+    pub fields: BTreeMap<String, (String, Sort)>,
+    /// The value of each variable holding such a field, a shown one or a
+    /// field's own, written with those names and those in `parts`.
+    pub values: Vec<(String, String)>,
+    /// The other parts of those values.
+    parts: Vec<String>,
+    /// Each field that is a function or a bag, or holds one: what makes two
+    /// of a sort one value.
+    wholes: Vec<(String, (String, Sort))>,
+    /// How many fields the model opened had no value for yet.
+    pub new: usize,
+    /// What makes a model one of the same shape: the constructors and
+    /// lengths around the fields, and the values their types are computed
+    /// from. Said of the shown variables alone.
+    pub shape: Vec<String>,
+}
+
+/// A model whose computed fields are to be read back (`Builder::opening`).
+struct Opening {
+    values: HashMap<String, super::Sx>,
+    /// Whether what is read hold no such field in turn, wherever its type
+    /// has a value without.
+    plain: bool,
+}
+
+/// Where in a model `Builder::open_in` is: the names of what it makes begin
+/// with `at`, and `n` were made. Where `fixed`, a type is computed from the
+/// value, so it is the model's. `path` is the part of a shown variable it
+/// is, where a term says that.
+struct Place<'a> {
+    at: &'a str,
+    n: usize,
+    fixed: bool,
+    path: Option<String>,
 }
 
 /// The lines of a module's open queries (`Text`), each distinct line kept
@@ -1938,6 +1990,14 @@ pub struct Builder<'a> {
     /// Classes' types whose base types' sorts are being worked out (#360).
     in_base: Vec<(ConId, usize)>,
     pub shown: Vec<(String, crate::core::Text, Sort)>,
+    /// The type of each of `shown`, over the scope it is written in.
+    shown_tys: HashMap<String, Typed>,
+    opening: Option<Opening>,
+    /// Shapes (`Opened::shape`) no counterexample has.
+    apart_from: Vec<String>,
+    /// Whether a shown variable may hold a computed field.
+    opens: bool,
+    opened: Opened,
     /// Each constructor and its fields' sorts (`query_shown`).
     con_sorts: ConSorts,
     string_vars: Vec<String>,
@@ -2092,6 +2152,11 @@ impl<'a> Builder<'a> {
             elements: false,
             elements_left: false,
             lengths: HashMap::new(),
+            shown_tys: HashMap::new(),
+            opening: None,
+            apart_from: Vec::new(),
+            opens: false,
+            opened: Opened::default(),
             named: false,
             members: HashSet::new(),
             dom_memo: HashMap::new(),
@@ -2166,6 +2231,19 @@ impl<'a> Builder<'a> {
     pub fn with_lengths(mut self, lengths: HashMap<String, usize>) -> Builder<'a> {
         self.elements = true;
         self.lengths = lengths;
+        self
+    }
+
+    /// Read back the computed fields in `model`'s values (`open`).
+    pub fn opening(mut self, model: &str, plain: bool) -> Builder<'a> {
+        let values = super::model_values(model).map(|(k, v)| (k, super::unlet(&v, &[]))).collect();
+        self.opening = Some(Opening { values, plain });
+        self
+    }
+
+    /// Only for models of none of `shapes` (`Opened::shape`).
+    pub fn apart_from(mut self, shapes: &[String]) -> Builder<'a> {
+        self.apart_from = shapes.to_vec();
         self
     }
 
@@ -3703,6 +3781,7 @@ impl<'a> Builder<'a> {
                 self.fun_axiom(&name, at);
                 if !l.name.starts_with('$') && !l.name.starts_with('_') {
                     self.shown.push((name.clone(), self.shown_name(lvl), s.clone()));
+                    self.shown_tys.insert(name.clone(), Typed { env: Rc::new(env.clone()), ty: l.ty.clone() });
                 }
                 Ent::Term(name.clone(), s)
             }
@@ -3730,6 +3809,7 @@ impl<'a> Builder<'a> {
                 }
                 if !l.name.starts_with('$') && !l.name.starts_with('_') {
                     self.shown.push((name.clone(), self.shown_name(lvl), s.clone()));
+                    self.shown_tys.insert(name.clone(), Typed { env: Rc::new(env.clone()), ty: l.ty.clone() });
                     if s == Sort::Str {
                         self.string_vars.push(name.clone());
                     }
@@ -4182,14 +4262,15 @@ impl<'a> Builder<'a> {
             return out;
         }
         // A class's type at a known instance is the instance's, refinements
-        // and all (#190).
+        // and all (#190), and so is the type a function computes.
         let ty = match ty.head() {
-            Tm::Def(_) => {
+            Tm::Def(d) if !self.e.alias_preds.contains_key(d) => {
                 let n = env.len();
                 let vars = (0..n).map(Val::var).collect::<crate::core::Env>();
-                match crate::core::class_type_at(&self.e.g, &eval(&self.e.g, &vars, &ty)) {
+                let v = eval(&self.e.g, &vars, &ty);
+                match crate::core::class_type_at(&self.e.g, &v) {
                     Some(v) => quote(&self.e.g, n, &v),
-                    None => ty,
+                    None => quote(&self.e.g, n, &self.reduced(&v)),
                 }
             }
             _ => ty,
@@ -6185,8 +6266,11 @@ impl<'a> Builder<'a> {
                 return Ok(None);
             }
             guards.extend(self.domain_terms(&inner, &a, &names[k], &s));
+            let vars = (0..inner.len()).map(Val::var).collect::<crate::core::Env>();
+            if names[k].starts_with("|forall.") {
+                self.shown_tys.insert(names[k].clone(), Typed { env: Rc::new(inner.clone()), ty: eval(&self.e.g, &vars, &a) });
+            }
             if self.has_held(&s) {
-                let vars = (0..inner.len()).map(Val::var).collect::<crate::core::Env>();
                 tys.push((names[k].clone(), Typed { env: Rc::new(inner.clone()), ty: eval(&self.e.g, &vars, &a) }));
             }
             inner.push(Ent::Term(names[k].clone(), s));
@@ -6828,6 +6912,17 @@ impl<'a> Builder<'a> {
         crate::core::with_module_open(g, &self.user, || {
             let saved = g.fuel.replace(crate::core::DEFAULT_FUEL);
             let u = crate::core::force(g, v);
+            g.fuel.set(saved);
+            u
+        })
+    }
+
+    /// `force_type`, stopping at an alias, whose name carries facts.
+    fn reduced(&self, v: &Val) -> Val {
+        let g = &self.e.g;
+        crate::core::with_module_open(g, &self.user, || {
+            let saved = g.fuel.replace(crate::core::DEFAULT_FUEL);
+            let u = self.e.reduce_type(v);
             g.fuel.set(saved);
             u
         })
@@ -9700,6 +9795,418 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// Say that the variables of a counterexample are values of the shape
+    /// they have in model `m`, with each computed field in them (`HELD`) a
+    /// variable of the type it has there, that type's facts said of it. That
+    /// type may be computed from another variable, so it is the one its
+    /// value in `m` makes.
+    fn open(&mut self, m: &Opening) {
+        let vars: Vec<(String, Sort)> = self.shown.iter().map(|(n, _, s)| (n.clone(), s.clone())).collect();
+        let mut fixed: HashSet<String> = HashSet::new();
+        let mut at: HashMap<String, (Vec<Ent>, Vec<Val>, Val)> = HashMap::new();
+        for (x, s) in &vars {
+            if let (true, Some(ty)) = (self.may_hold(s), self.shown_tys.get(x).cloned()) {
+                let (vals, tm) = self.at_model(&ty, m, &mut fixed);
+                let v = eval(&self.e.g, &crate::core::Env::from(vals.clone()), &tm);
+                at.insert(x.clone(), (ty.env.to_vec(), vals, v));
+            }
+        }
+        for (x, s) in &vars {
+            let Some(sx) = m.values.get(x) else { continue };
+            if let Some((env, _, ty)) = at.get(x) {
+                let name = x.trim_matches('|').to_string();
+                let mut p = Place { at: &name, n: 0, fixed: fixed.contains(x), path: Some(x.clone()) };
+                if let Some((t, shown)) = self.open_in(m, env, ty, s, sx, &mut p) {
+                    self.asserts.push(format!("(= {x} {t})"));
+                    self.opened.values.push((x.clone(), shown));
+                }
+            } else if fixed.contains(x) {
+                let is = written(sx).map(|v| format!("(= {x} {v})"));
+                self.opened.shape.extend(is.clone());
+                self.asserts.extend(is);
+            }
+        }
+    }
+
+    /// `ty`, and the values in `m` of the scope it is over where it
+    /// mentions them, whose names `fixed` gets.
+    fn at_model(&mut self, ty: &Typed, m: &Opening, fixed: &mut HashSet<String>) -> (Vec<Val>, Tm) {
+        let n = ty.env.len();
+        let tm = self.quote_ctx(n, &ty.ty);
+        let mut vals: Vec<Val> = (0..n).map(Val::var).collect();
+        let mut free = BTreeSet::new();
+        crate::core::free_vars(&tm, 0, &mut free);
+        for i in free.into_iter().filter(|i| *i < n) {
+            if let Some(v) = self.level_at(&ty.env, n - 1 - i, m, fixed) {
+                vals[n - 1 - i] = v;
+            }
+        }
+        (vals, tm)
+    }
+
+    /// The value in `m` of level `k` of scope `env`: a variable's, or what a
+    /// `let`'s is of theirs.
+    fn level_at(&mut self, env: &[Ent], k: usize, m: &Opening, fixed: &mut HashSet<String>) -> Option<Val> {
+        let local = match &env[k] {
+            Ent::Opaque(at) => Some(at.strip_prefix('@')?.parse::<usize>().ok()?),
+            _ => None,
+        };
+        let ent = match local {
+            Some(l) => self.ctx.get(l)?.clone(),
+            None => Some(env[k].clone()),
+        };
+        if let Some(Ent::Term(t, s)) = &ent {
+            if let (Some(sx), Some(ty)) = (m.values.get(t), self.shown_tys.get(t).cloned()) {
+                fixed.insert(t.clone());
+                let (vals, tm) = self.at_model(&ty, m, fixed);
+                let ty = eval(&self.e.g, &crate::core::Env::from(vals), &tm);
+                return self.model_val(sx, &ty, s);
+            }
+        }
+        let l = local?;
+        let def = self.ctx_src.get(l)?.def.clone()?;
+        let env: Vec<Ent> = (0..l).map(|k| Ent::Opaque(format!("@{k}"))).collect();
+        let (vals, tm) = self.at_model(&Typed { env: Rc::new(env), ty: def.clone() }, m, fixed);
+        Some(eval(&self.e.g, &crate::core::Env::from(vals), &tm))
+    }
+
+    /// The model's value `x`, of type `ty` and sort `s`, as the type checker
+    /// has it; `None` where it holds what Z3 gives no value for.
+    fn model_val(&mut self, x: &super::Sx, ty: &Val, s: &Sort) -> Option<Val> {
+        match s {
+            Sort::Int => match super::integer(x)? {
+                Tm::Lit(l) => Some(Val::Lit(l)),
+                _ => None,
+            },
+            Sort::Bool => match x {
+                super::Sx::Atom(a) => Some(self.e.g.bool_val(a == "true")),
+                _ => None,
+            },
+            Sort::Str => Some(Val::Lit(Lit::Str(Rc::from(String::from_utf8(super::seq_bytes(x)?).ok()?)))),
+            // Bytes: the type checker has no value for another array.
+            Sort::Seq(_) => {
+                let Val::TyCon(id, params) = self.shape_val(ty) else { return None };
+                let u8 = |e: &Val| matches!((e, self.e.u8_ty()), (Val::Neutral(crate::core::Head::Def(a), _), Val::Neutral(crate::core::Head::Def(b), _)) if *a == b);
+                (Some(id) == self.e.g.well_known.array && params.first().is_some_and(u8)).then_some(())?;
+                Some(Val::Lit(Lit::Bytes(Rc::from(super::seq_bytes(x)?))))
+            }
+            Sort::Data(id, sargs) => {
+                let (c, args) = self.model_con_of(x, *id, sargs)?;
+                let env = self.sort_env(*id, sargs);
+                let sorts = self.con_fields(c, &env).ok()?;
+                let Val::TyCon(_, params) = self.shape_val(ty) else { return None };
+                let mut all = params.to_vec();
+                let mut args = args.iter();
+                for (k, f) in self.e.g.cons[c.0 as usize].fields.clone().iter().enumerate() {
+                    let (_, fs) = sorts.iter().find(|(j, _)| *j == k)?;
+                    let fty = eval(&self.e.g, &crate::core::Env::from(all.clone()), &f.3);
+                    all.push(self.model_val(args.next()?, &fty, fs)?);
+                }
+                Some(Val::Con(c, all.into()))
+            }
+            // The table it is: `\x -> if x == k then v else …`.
+            Sort::Fun(k, r) => {
+                use crate::core::{CaseTm, Icit, Mult, Prim};
+                let Val::Pi(_, _, _, a, b, _) = self.shape_val(ty) else { return None };
+                let (yes, no) = (self.e.g.well_known.true_con?, self.e.g.well_known.false_con?);
+                let (default, entries) = super::array_table(x)?;
+                let result = b;
+                let of = |b: &mut Self, x: &super::Sx, key: Val| {
+                    let ty = crate::core::apply_closure(&b.e.g, &result, key);
+                    Some(quote(&b.e.g, 0, &b.model_val(x, &ty, r)?))
+                };
+                let mut body = of(self, default, Val::var(0))?;
+                for (key, v) in entries.into_iter().rev() {
+                    let key = self.model_val(key, &a, k)?;
+                    let v = of(self, v, key.clone())?;
+                    let test = Tm::PrimApp(Prim::Eq, vec![Tm::Var(0), quote(&self.e.g, 0, &key)], crate::core::Pos::NONE);
+                    let arms = CaseTm { branches: vec![(no, 0, body), (yes, 0, v)], lits: Vec::new(), default: None, moot: Vec::new(), arms: Vec::new(), names: Default::default() };
+                    body = Tm::Case(Rc::new(test), Rc::new(arms));
+                }
+                let lam = Tm::Lam(crate::core::Name::from("x"), Mult::Many, Icit::Expl, Rc::new(body));
+                Some(eval(&self.e.g, &crate::core::Env::default(), &lam))
+            }
+            _ => None,
+        }
+    }
+
+    /// The type constructor `ty` is, through its aliases and refinements.
+    fn shape_val(&self, ty: &Val) -> Val {
+        self.force_type(self.e.unrefined_head(&self.force_type(ty.clone())))
+    }
+
+    /// The constructor of type `id` a model's value is built with, and its
+    /// fields.
+    fn model_con_of<'x>(&mut self, x: &'x super::Sx, id: TyId, sargs: &[Sort]) -> Option<(ConId, &'x [super::Sx])> {
+        let (name, args) = super::con_parts(x)?;
+        let c = self.e.g.tys[id.0 as usize].ctors.clone().into_iter().find(|c| self.con_at(*c, sargs).trim_matches('|') == name.trim_matches('|'))?;
+        Some((c, args))
+    }
+
+    /// Whether a value of sort `s` may hold a computed field (`HELD`).
+    fn may_hold(&mut self, s: &Sort) -> bool {
+        fn within(s: &Sort, ids: &mut Vec<TyId>) -> bool {
+            match s {
+                Sort::Unin(..) => is_held(s),
+                Sort::Seq(x) | Sort::Bag(x) => within(x, ids),
+                Sort::Fun(p, r) => within(p, ids) || within(r, ids),
+                Sort::Data(id, xs) => {
+                    ids.push(*id);
+                    xs.iter().any(|x| within(x, ids))
+                }
+                Sort::Int | Sort::Bool | Sort::Str | Sort::Size => false,
+            }
+        }
+        let mut ids = Vec::new();
+        if within(s, &mut ids) {
+            return true;
+        }
+        let mut seen = HashSet::new();
+        while let Some(id) = ids.pop() {
+            if !seen.insert(id) || self.opaque(id) {
+                continue;
+            }
+            let env = self.decl_env(id);
+            for c in self.e.g.tys[id.0 as usize].ctors.clone() {
+                let Ok(fs) = self.decl_fields(c, &env) else { continue };
+                if fs.iter().any(|(_, s)| within(s, &mut ids)) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// A variable of its own for a part of a value, of sort `s`.
+    fn part(&mut self, p: &mut Place, s: &Sort) -> String {
+        let name = sym(&format!("part {}.{}", p.at, p.n));
+        p.n += 1;
+        self.consts.push(format!("(declare-const {name} {})", s.render(self.e)));
+        name
+    }
+
+    /// The model's value `x`, of type `ty` over scope `env` and sort `s`, in
+    /// shape: a term for it, and the same written with the names of its
+    /// parts, to be shown. `None` for a value not understood.
+    fn open_in(&mut self, m: &Opening, env: &[Ent], ty: &Val, s: &Sort, x: &super::Sx, p: &mut Place) -> Option<(String, String)> {
+        if is_held(s) {
+            return Some(self.open_field(m, env, ty, p));
+        }
+        if !self.may_hold(s) {
+            let c = self.part(p, s);
+            if let (true, Some(v)) = (p.fixed, written(x)) {
+                self.asserts.push(format!("(= {c} {v})"));
+                self.opened.shape.extend(p.path.as_ref().map(|t| format!("(= {t} {v})")));
+            }
+            self.opened.parts.push(c.clone());
+            return Some((c.clone(), c));
+        }
+        match s {
+            Sort::Data(id, sargs) => {
+                let (c, args) = self.model_con_of(x, *id, sargs)?;
+                let senv = self.sort_env(*id, sargs);
+                let sorts = self.con_fields(c, &senv).ok()?;
+                let head = format!("(as {} {})", self.con_at(c, sargs), s.render(self.e));
+                let path = p.path.clone();
+                if let Some(t) = &path {
+                    let is = self.tester_at(c, sargs);
+                    self.opened.shape.push(format!("({is} {t})"));
+                }
+                let Val::TyCon(_, params) = self.shape_val(ty) else { return None };
+                let fields = self.e.g.cons[c.0 as usize].fields.clone();
+                let mut all = params.to_vec();
+                let mut ext = env.to_vec();
+                let mut args = args.iter();
+                let (mut ts, mut shown) = (Vec::new(), Vec::new());
+                for (k, f) in fields.iter().enumerate() {
+                    // Its value, where a later field's type is computed from it.
+                    let mut val = Val::var(ext.len());
+                    let mut ent = Ent::Opaque(VALUE_TYPE.into());
+                    if let Some((_, fs)) = sorts.iter().find(|(j, _)| *j == k) {
+                        let a = args.next()?;
+                        let fty = eval(&self.e.g, &crate::core::Env::from(all.clone()), &f.3);
+                        let read = fields[k + 1..].iter().enumerate().any(|(j, g)| occurs(&g.3, j));
+                        let was = p.fixed;
+                        p.fixed |= read;
+                        p.path = path.as_ref().map(|t| format!("({} {t})", self.sel_at(c, k, sargs)));
+                        let r = self.open_in(m, &ext, &fty, fs, a, p);
+                        p.fixed = was;
+                        let (t, sh) = r?;
+                        if read {
+                            val = self.model_val(a, &fty, fs).unwrap_or(val);
+                        }
+                        if !is_held(fs) {
+                            ent = Ent::Term(t.clone(), fs.clone());
+                        }
+                        ts.push(t);
+                        shown.push(sh);
+                    }
+                    all.push(val);
+                    ext.push(ent);
+                }
+                let build = |ts: &[String]| if ts.is_empty() { head.clone() } else { format!("({head} {})", ts.join(" ")) };
+                // What its type says of it, however deep it is.
+                let c = self.part(p, s);
+                self.asserts.push(format!("(= {c} {})", build(&ts)));
+                let tm = quote(&self.e.g, env.len(), ty);
+                let facts = self.apart(|b| b.value_terms(env, &tm, &c, s));
+                self.asserts.extend(facts);
+                Some((c, build(&shown)))
+            }
+            Sort::Seq(es) => {
+                let shape = quote(&self.e.g, env.len(), &self.shape_val(ty));
+                let elem = self.array_elem(&shape)?;
+                let vars = (0..env.len()).map(Val::var).collect::<crate::core::Env>();
+                let elem = eval(&self.e.g, &vars, &elem);
+                let mut units: Vec<(String, String)> = Vec::new();
+                let items = super::seq_items(x)?;
+                let path = p.path.clone();
+                self.opened.shape.extend(path.as_ref().map(|t| format!("(= (seq.len {t}) {})", items.len())));
+                for (k, i) in items.into_iter().enumerate() {
+                    p.path = path.as_ref().map(|t| format!("(seq.nth {t} {k})"));
+                    let (t, sh) = self.open_in(m, env, &elem, es, &i, p)?;
+                    units.push((format!("(seq.unit {t})"), format!("(seq.unit {sh})")));
+                }
+                let all = |us: Vec<&String>| match us.len() {
+                    0 => format!("(as seq.empty {})", s.render(self.e)),
+                    1 => us[0].clone(),
+                    _ => format!("(seq.++ {})", us.into_iter().cloned().collect::<Vec<_>>().join(" ")),
+                };
+                Some((all(units.iter().map(|u| &u.0).collect()), all(units.iter().map(|u| &u.1).collect())))
+            }
+            Sort::Bag(k) => {
+                let shape = quote(&self.e.g, env.len(), &self.shape_val(ty));
+                let elem = self.bag_elem(&shape)?;
+                let vars = (0..env.len()).map(Val::var).collect::<crate::core::Env>();
+                let elem = eval(&self.e.g, &vars, &elem);
+                self.open_table(m, env, (&elem, k), (&elem, &Sort::Int), s, x, p)
+            }
+            Sort::Fun(k, r) => {
+                let Val::Pi(_, _, _, a, b, _) = self.shape_val(ty) else { return None };
+                let result = crate::core::apply_closure(&self.e.g, &b, Val::var(env.len()));
+                let mut ext = env.to_vec();
+                ext.push(Ent::Opaque(VALUE_TYPE.into()));
+                self.open_table(m, &ext, (&a, k), (&result, r), s, x, p)
+            }
+            _ => None,
+        }
+    }
+
+    /// `open_in` for an array Z3 gives as a table, from keys of a type and
+    /// sort to values of another.
+    #[allow(clippy::too_many_arguments)]
+    fn open_table(&mut self, m: &Opening, env: &[Ent], k: (&Val, &Sort), v: (&Val, &Sort), s: &Sort, x: &super::Sx, p: &mut Place) -> Option<(String, String)> {
+        let (default, entries) = super::array_table(x)?;
+        p.path = None;
+        let (d, dsh) = self.open_in(m, env, v.0, v.1, default, p)?;
+        let head = format!("(as const {})", s.render(self.e));
+        let (mut t, mut shown) = (format!("({head} {d})"), format!("({head} {dsh})"));
+        for (key, value) in entries {
+            let (kt, ksh) = self.open_in(m, env, k.0, k.1, key, p)?;
+            let (vt, vsh) = self.open_in(m, env, v.0, v.1, value, p)?;
+            t = format!("(store {t} {kt} {vt})");
+            shown = format!("(store {shown} {ksh} {vsh})");
+        }
+        Some((t, shown))
+    }
+
+    /// A computed field of type `ty` over scope `env`: a variable for what
+    /// is written there, and one for what is read, at the sort its type has,
+    /// with that type's facts. Where its type has no sort, the first alone.
+    fn open_field(&mut self, m: &Opening, env: &[Ent], ty: &Val, p: &mut Place) -> (String, String) {
+        let at = format!("{}.{}", p.at, p.n);
+        let h = self.part(p, &held_sort());
+        let tm = quote(&self.e.g, env.len(), &self.reduced(ty));
+        let s = self.sort_of(env, &tm);
+        if matches!(s, Err(_) | Ok(Sort::Unin(..))) {
+            // An enum without constructors has no value.
+            let none = |i: &crate::core::TyInfo| i.ctors.is_empty() && !i.is_abstract;
+            if matches!(self.shape_val(ty), Val::TyCon(id, _) if none(&self.e.g.tys[id.0 as usize])) {
+                self.opened.new += 1;
+                self.asserts.push("false".into());
+            }
+        }
+        let Ok(s) = s else { return (h.clone(), h) };
+        let v = sym(&format!("field {at}"));
+        self.consts.push(format!("(declare-const {v} {})", s.render(self.e)));
+        let (read, write) = self.held(&s);
+        self.asserts.push(format!("(= ({read} {h}) {v})"));
+        // One value is written one way. Of functions and bags no query
+        // writes one (`hold`), so it is said of those shown alone, each as it
+        // is in its domain (`restrict`): Z3 finds no model with a function
+        // of their arrays.
+        if self.holds_fun(&s) || self.holds_bag(&s) {
+            let whole = self.restrict(env, &tm, &v, &s).unwrap_or_else(|_| v.clone());
+            for (h2, (whole2, s2)) in &self.opened.wholes {
+                if *s2 == s {
+                    self.asserts.push(format!("(=> (= {whole} {whole2}) (= {h} {h2}))"));
+                }
+            }
+            self.opened.wholes.push((h.clone(), (whole, s.clone())));
+        } else {
+            self.asserts.push(format!("(= ({write} {v}) {h})"));
+        }
+        let facts = self.apart(|b| b.value_terms(env, &tm, &v, &s));
+        self.asserts.extend(facts);
+        if s == Sort::Str {
+            self.string_fact(&v);
+        }
+        self.opened.fields.insert(h.clone(), (v.clone(), s.clone()));
+        match m.values.get(&v) {
+            Some(x) if self.may_hold(&s) => {
+                let mut inner = Place { at: &at, n: 0, fixed: p.fixed, path: None };
+                if let Some((t, shown)) = self.open_in(m, env, ty, &s, x, &mut inner) {
+                    self.asserts.push(format!("(= {v} {t})"));
+                    self.opened.values.push((v, shown));
+                }
+            }
+            Some(x) if p.fixed => self.asserts.extend(written(x).map(|x| format!("(= {v} {x})"))),
+            Some(_) => {}
+            None => {
+                self.opened.new += 1;
+                if m.plain {
+                    let t = self.plain(&v, &s, &mut Vec::new());
+                    self.asserts.extend(t);
+                }
+            }
+        }
+        (h.clone(), h)
+    }
+
+    /// That `x`, of sort `s`, holds no computed field: none where that says
+    /// nothing. A value of a type inside one of the same type (`seen`) isn't
+    /// needed for the smallest value without one.
+    fn plain(&mut self, x: &str, s: &Sort, seen: &mut Vec<Sort>) -> Option<String> {
+        if is_held(s) || seen.contains(s) {
+            return Some("false".into());
+        }
+        if !self.may_hold(s) {
+            return None;
+        }
+        match s {
+            Sort::Seq(_) => Some(format!("(= (seq.len {x}) 0)")),
+            Sort::Data(id, sargs) => {
+                seen.push(s.clone());
+                let env = self.sort_env(*id, sargs);
+                let mut cases = Vec::new();
+                for c in self.e.g.tys[id.0 as usize].ctors.clone() {
+                    let Ok(fs) = self.con_fields(c, &env) else { continue };
+                    let mut all = vec![format!("({} {x})", self.tester_at(c, sargs))];
+                    for (k, fs) in fs {
+                        let sel = format!("({} {x})", self.sel_at(c, k, sargs));
+                        all.extend(self.plain(&sel, &fs, seen));
+                    }
+                    if !all.contains(&"false".to_string()) {
+                        cases.push(format!("(and true {})", all.join(" ")));
+                    }
+                }
+                seen.pop();
+                Some(if cases.is_empty() { "false".into() } else { format!("(or false {})", cases.join(" ")) })
+            }
+            _ => None,
+        }
+    }
+
     /// The full query for an obligation: facts, and the negated goal.
     pub fn query(self, ob: &Obligation) -> Tx<Query> {
         Ok(self.query_shown(ob)?.0)
@@ -9795,6 +10302,13 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
+        }
+        for s in std::mem::take(&mut self.apart_from) {
+            self.asserts.push(format!("(not {s})"));
+        }
+        self.opens = self.shown.clone().iter().any(|(_, _, s)| self.may_hold(s));
+        if let Some(m) = self.opening.take() {
+            self.open(&m);
         }
         self.assume_posts();
         let (defs, opaque_defs, focus) = self.define_instances();
@@ -9928,7 +10442,7 @@ impl<'a> Builder<'a> {
             text += "(get-unsat-core)\n";
         }
         if !self.shown.is_empty() {
-            text += &format!("(get-value ({}))\n", self.shown.iter().map(|s| s.0.clone()).collect::<Vec<_>>().join(" "));
+            text += &format!("(get-value ({}))\n", self.shown.iter().map(|s| &s.0).chain(self.opened.fields.values().map(|f| &f.0)).chain(&self.opened.parts).cloned().collect::<Vec<_>>().join(" "));
         }
         // The instances of parametric datatypes (tuples too) the query may
         // use, for `with_inst_sorts`.
@@ -10052,7 +10566,7 @@ impl<'a> Builder<'a> {
             foralls,
             elements: self.elements_left,
         };
-        let shown = Shown { vars: self.shown, strings: self.string_vars, arrays: self.array_vars, cons: self.con_sorts };
+        let shown = Shown { vars: self.shown, strings: self.string_vars, arrays: self.array_vars, cons: self.con_sorts, opened: self.opened, opens: self.opens };
         Ok((query, shown))
     }
 }
