@@ -253,6 +253,9 @@ const SIZE_SEL: [&str; 2] = ["size.parts", "size.numbers"];
 /// begin (declared after the others, which their definitions may use), and
 /// how those definitions do.
 const SIZE_FNS: [&str; 2] = ["parts<", "numbers<"];
+/// The function giving how many characters a string's bytes are
+/// (`Builder::chars_fun`).
+pub const CHARS: &str = "|#chars|";
 const SUM: &str = "sum.";
 const SUM_BODY: &str = " (ite (= (seq.len s) 0) 0 ";
 /// `<` and `<=` of sizes, over their parts and numbers: what a query is
@@ -1405,6 +1408,9 @@ pub struct Query {
     /// solver (`with_elements`): a model's elements may not be values of
     /// their type.
     pub elements: bool,
+    /// The arrays, as terms, whose elements' facts are given quantified
+    /// (`with_elements`): locals, and what calls and parts of values are.
+    pub element_arrays: BTreeSet<String>,
     /// (SMT name, display name, sort) of the locals, for a counterexample;
     /// a local's display name is marked (`core::show_marked`).
     pub shown: Vec<(String, crate::core::Text, Sort)>,
@@ -1952,8 +1958,10 @@ pub struct Builder<'a> {
     elements: bool,
     /// Some array's elements had such a fact, left out.
     elements_left: bool,
-    /// Arrays (locals, by SMT name) given a length, whose elements' facts
-    /// are then given at each index, without a quantifier (`with_lengths`).
+    /// The arrays, as terms, whose elements' facts are given quantified.
+    element_arrays: BTreeSet<String>,
+    /// Arrays (terms) given a length, whose elements' facts are then given
+    /// at each index, without a quantifier (`with_lengths`).
     lengths: HashMap<String, usize>,
     /// Name each fact of the obligation, `|fact.k|` for its `k`th, and ask
     /// for the unsat core: which of them contradict each other.
@@ -2082,6 +2090,7 @@ impl<'a> Builder<'a> {
             foralls: false,
             elements: false,
             elements_left: false,
+            element_arrays: BTreeSet::new(),
             lengths: HashMap::new(),
             named: false,
             members: HashSet::new(),
@@ -4228,6 +4237,11 @@ impl<'a> Builder<'a> {
                     let ts = self.type_terms(env, ety, &at, es, inside, true);
                     if !ts.is_empty() {
                         if self.elements {
+                            // One of an array of arrays, at an index that
+                            // is the outer fact's, isn't a term of its own.
+                            if !x.contains("|@k") {
+                                self.element_arrays.insert(x.to_string());
+                            }
                             let body = if ts.len() == 1 { ts[0].clone() } else { format!("(and {})", ts.join(" ")) };
                             out.push(format!("(forall (({k} Int)) (! (=> (and (<= 0 {k}) (< {k} (seq.len {x}))) {body}) :pattern ({at})))"));
                         } else {
@@ -7708,13 +7722,15 @@ impl<'a> Builder<'a> {
     /// The number of characters in a string's bytes: those that don't
     /// continue a character (`0x80`–`0xBF`). Z3 is given what it is for no
     /// bytes, for one, and for bytes after bytes, which is enough for
-    /// literals and `++`, and doesn't unfold down a sequence. Those facts
+    /// literals and `++`, and doesn't unfold down a sequence; and its
+    /// bounds: no more than the bytes, and in UTF-8, whose characters take
+    /// up to four bytes, no fewer than a quarter of them. Those facts
     /// are lemmas (`lemmas`): the query for a model defines it by
     /// recursion on the bytes instead, which Z3 evaluates on a model's
     /// string. With the facts, Z3 would check a candidate model against
     /// them byte by byte, never done.
     fn chars_fun(&mut self) -> String {
-        let f = sym("chars");
+        let f = CHARS.to_string();
         if !self.funs.contains_key(&f) {
             self.funs.insert(f.clone(), format!("(declare-fun {f} ((Seq Int)) Int)"));
             let cont = "(and (<= 128 (seq.nth s 0)) (< (seq.nth s 0) 192))";
@@ -7723,11 +7739,19 @@ impl<'a> Builder<'a> {
                 format!("(define-fun-rec {f} ((s (Seq Int))) Int (ite (= (seq.len s) 0) 0 (+ (ite {cont} 0 1) ({f} (seq.extract s 1 (- (seq.len s) 1))))))"),
             );
             self.nat_axiom(&f, &["(Seq Int)".to_string()], true);
-            let facts = [
+            let mut facts = vec![
                 ("empty", format!("(= ({f} (as seq.empty (Seq Int))) 0)")),
                 ("unit", format!("(forall ((b Int)) (! (= ({f} (seq.unit b)) (ite (and (<= 128 b) (< b 192)) 0 1)) :pattern (({f} (seq.unit b)))))")),
                 ("concat", format!("(forall ((x (Seq Int)) (y (Seq Int))) (! (= ({f} (seq.++ x y)) (+ ({f} x) ({f} y))) :pattern (({f} (seq.++ x y)))))")),
+                ("most", format!("(forall ((a0 (Seq Int))) (! (<= ({f} a0) (seq.len a0)) :pattern (({f} a0))))")),
             ];
+            // `a0` is the axiom's own: nothing is asserted of it on the way.
+            let saved = std::mem::replace(&mut self.in_def, true);
+            let utf8 = self.valid_utf8("a0");
+            self.in_def = saved;
+            if let Some(utf8) = utf8 {
+                facts.push(("least", format!("(forall ((a0 (Seq Int))) (! (=> {utf8} (<= (seq.len a0) (* 4 ({f} a0)))) :pattern (({f} a0))))")));
+            }
             for (k, a) in facts {
                 let key = format!("{f}.{k}");
                 self.axioms.insert(key.clone(), a);
@@ -9822,6 +9846,7 @@ impl<'a> Builder<'a> {
             ill_typed,
             foralls,
             elements: self.elements_left,
+            element_arrays: self.element_arrays,
             shown: self.shown,
             con_sorts: self.con_sorts,
             string_vars: self.string_vars,
