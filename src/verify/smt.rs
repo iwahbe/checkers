@@ -261,6 +261,9 @@ pub const STR: &str = "|#std.string.String|";
 const ENC: &str = "|#bytes.enc|";
 pub const BYTES: &str = "|#bytes|";
 const TEXT: &str = "|#bytes.text|";
+/// How the keys of the axioms about `std.string`'s builtins end
+/// (`Builder::string_builtin`).
+const STRING_AXIOM: &str = ".chars";
 const SUM: &str = "sum.";
 const SUM_BODY: &str = " (ite (= (seq.len s) 0) 0 ";
 /// `<` and `<=` of sizes, over their parts and numbers: what a query is
@@ -7745,7 +7748,7 @@ impl<'a> Builder<'a> {
             }
             _ => return,
         };
-        let key = format!("{name}.chars");
+        let key = format!("{name}{STRING_AXIOM}");
         self.axioms.insert(key.clone(), axiom);
         self.lemmas.insert(key);
         if let Some(m) = model {
@@ -9889,8 +9892,12 @@ impl<'a> Builder<'a> {
         let without_bodies = (!body_axioms.is_empty()).then(|| format!("{}{}", &text[..body_at], &text[split + axioms.len()..]));
         let decls: String = opaque_defs.iter().map(|d| format!("{d}\n")).collect();
         let facts_only = reflected.then(|| format!("{}{decls}{}{}", &text[..defs_at], &text[defs_end..body_at], &text[split + axioms.len()..]));
-        let facts_lean = reflected.then(|| format!("{}{decls}{}{lean_tail}", &text[..defs_at], &text[defs_end..split]));
-        let with_defs = |d: String| format!("{}{d}{}{lean_tail}", &text[..defs_at], &text[defs_end..split]);
+        // What strings' bytes are stays in every weaker query that proves:
+        // without it, `(s ++ t).bytes` says nothing of `s` and `t`.
+        let strings: String =
+            self.axioms.iter().filter(|(k, _)| k.starts_with(BYTES) || k.ends_with(STRING_AXIOM)).map(|(_, a)| format!("(assert {a})\n")).collect();
+        let facts_lean = reflected.then(|| format!("{}{decls}{}{strings}{lean_tail}", &text[..defs_at], &text[defs_end..split]));
+        let with_defs = |d: String| format!("{}{d}{}{strings}{lean_tail}", &text[..defs_at], &text[defs_end..split]);
         // A `let`'s name mentions what its value does.
         let focused = focus.mentioned_in(&self.with_let_values(&goal), false).map(with_defs);
         let premised = focus.mentioned_in(&self.with_let_values(&facts.join("\n")), true).map(with_defs);
