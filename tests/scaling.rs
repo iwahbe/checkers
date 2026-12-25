@@ -594,21 +594,23 @@ fn obligations_share_the_locals_in_scope() {
 
 /// The peak heap of `ckc check` on a module of `n` functions, each with a
 /// postcondition about `lift`, which adds `weight`, a function over an enum
-/// of 300 constructors, to a call of `pos`, whose postcondition is the
-/// fact needed; and the mean size of the module's queries. Z3 gives up on
-/// each goal's first query, with the small work limit (all of `weight`
-/// unfolded, and `pos`'s body), so each query waits for the steps after,
-/// and the weaker ones prove it.
+/// of 300 constructors of `fields` fields, to a call of `pos`, whose
+/// postcondition is the fact needed; and the mean size of the module's
+/// queries. Z3 gives up on each goal's first query, with the small work
+/// limit (all of `weight` unfolded, and `pos`'s body), so each query waits
+/// for the steps after, and the weaker ones prove it.
 #[cfg(target_os = "linux")]
-fn open_obligations_usage(dir: &Path, n: usize) -> (u64, f64) {
-    let name = format!("open{n}");
+fn open_obligations_usage(dir: &Path, n: usize, fields: usize) -> (u64, f64) {
+    let name = format!("open{n}_{fields}");
     let mut s = format!("module {name}\n\nenum Shape\n");
+    let list = |f: &dyn Fn(usize) -> String, sep: &str| (0..fields).map(f).collect::<Vec<_>>().join(sep);
+    let (vars, types) = (list(&|k| format!("a{k}"), " "), list(&|k| format!("a{k}~Nat"), ", "));
     for c in 0..300 {
-        s += &format!("    S{c} a b : a~Nat, b~Nat\n");
+        s += &format!("    S{c} {vars} : {types}\n");
     }
     s += "\nfn weight x -> r : x~Shape, r~Nat\n    match x\n";
     for c in 0..300 {
-        s += &format!("        S{c} a b -> a + b + {c}\n");
+        s += &format!("        S{c} {} -> a0 + a1 + {c}\n", list(&|k| if k < 2 { format!("a{k}") } else { "_".into() }, " "));
     }
     s += "\nfn pos x -> r : x~Nat, r~Nat, 1 <= r\n    x * x + 1\n";
     s += "\nfn lift x -> r : x~Shape, r~Nat\n    weight x + pos (weight x)\n";
@@ -624,20 +626,48 @@ fn open_obligations_usage(dir: &Path, n: usize) -> (u64, f64) {
 /// distinct lines): 50 to 200 such obligations added 6.9 times the mean
 /// query each to the peak heap. Now a waiting query keeps its texts as runs
 /// of numbers of lines in one table, as the queries waiting repeat most of
-/// their lines: 0.60 times the mean query, most of it what would show a
-/// counterexample. Each obligation added may add at most the mean query.
+/// their lines: 0.60 times the mean query, and less since it keeps nothing
+/// only a counterexample needs (below). Each obligation added may add at
+/// most the mean query.
 #[cfg(target_os = "linux")]
 #[test]
 fn an_open_obligation_keeps_its_query_as_lines() {
     let dir = std::env::temp_dir().join(format!("checkers-scaling-{}-open", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let (small, large) = (50, 200);
-    let (heap_small, _) = open_obligations_usage(&dir, small);
-    let (heap_large, query) = open_obligations_usage(&dir, large);
+    let (heap_small, _) = open_obligations_usage(&dir, small, 2);
+    let (heap_large, query) = open_obligations_usage(&dir, large, 2);
     let _ = std::fs::remove_dir_all(&dir);
     let per = heap_large.saturating_sub(heap_small) as f64 / (large - small) as f64;
     assert!(
         per < query,
+        "{small} open obligations took a heap of {} KB at peak, {large} took {} KB: {per:.0} bytes per obligation added, {:.2} times the mean query ({query:.0} bytes)",
+        heap_small / 1024,
+        heap_large / 1024,
+        per / query
+    );
+}
+
+/// A waiting query kept a copy of every constructor's fields' sorts, which
+/// only showing a counterexample needs: with constructors of 10 fields, 50
+/// to 200 such obligations added 0.72 times the mean query each to the peak
+/// heap (208 KB). Now the query is made again where there is a model to
+/// show, and they add 0.06 times (16 KB). Each obligation added may add at
+/// most 0.35 times. The peak moves by up to 5 MB with how many queries Z3
+/// is working on at once, so there are enough obligations for the copies to
+/// take four times that.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_open_obligation_keeps_no_constructors_fields() {
+    let dir = std::env::temp_dir().join(format!("checkers-scaling-{}-open-fields", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (small, large) = (25, 125);
+    let (heap_small, _) = open_obligations_usage(&dir, small, 10);
+    let (heap_large, query) = open_obligations_usage(&dir, large, 10);
+    let _ = std::fs::remove_dir_all(&dir);
+    let per = heap_large.saturating_sub(heap_small) as f64 / (large - small) as f64;
+    assert!(
+        per < 0.35 * query,
         "{small} open obligations took a heap of {} KB at peak, {large} took {} KB: {per:.0} bytes per obligation added, {:.2} times the mean query ({query:.0} bytes)",
         heap_small / 1024,
         heap_large / 1024,

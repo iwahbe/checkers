@@ -1108,12 +1108,19 @@ fn verify(e: &Elab, user: &str) -> Verified {
             (Ok(_), Some(Answer::Unsat)) if !proved => v.diags.push(failed(e, o, None)),
             (Ok(_), Some(Answer::Unsat)) => v.proved += 1,
             (Ok(q), Some(Answer::Sat(model))) => {
-                // A model of a query without the `forall` facts may break
-                // them, and one without every array's elements refined may
-                // hold elements no program can build (#692): shown only once
-                // checked against them.
-                let (shown, broken) = checked_model(e, user, o, q, weak[k], &defs, model);
-                let shown = shown.map(|m| render_model(e, &m, &ShownVars { query: &q.text.get(), shown: &q.shown, strings: &q.string_vars, arrays: &q.array_vars, cons: &q.con_sorts }, &private_cons(e, user)));
+                // The query again, with its texts, which an answered one let
+                // go of, and with how its model is shown.
+                let (shown, broken) = match smt::Builder::new(e, user).sharing(&defs).with_body_posts().query_shown(o) {
+                    Ok((q, by)) => {
+                        // A model of a query without the `forall` facts may
+                        // break them, and one without every array's elements
+                        // refined may hold elements no program can build
+                        // (#692): shown only once checked against them.
+                        let (shown, broken) = checked_model(e, user, o, &q, &by, weak[k], &defs, model);
+                        (shown.map(|m| render_model(e, &m, &q.text.get(), &by, &private_cons(e, user))), broken)
+                    }
+                    Err(_) => (None, None),
+                };
                 let any = shown.is_some();
                 let mut d = failed(e, o, shown);
                 if let Some(n) = broken {
@@ -1318,9 +1325,6 @@ fn solve(
             if let Ok(q) = &mut queries.borrow_mut()[k] {
                 if matches!(a, Answer::Unsat) || matches!(a, Answer::Sat(_)) && !bodies.borrow()[k] {
                     q.forget_texts();
-                    if matches!(a, Answer::Unsat) {
-                        q.forget_shown();
-                    }
                 } else {
                     q.keep_lines(&lines);
                 }
@@ -2841,13 +2845,10 @@ fn model_text(q: &smt::Query, weak: bool) -> String {
 /// checked against the facts `q` left out (`check_model`), and its strings
 /// made UTF-8, of which Z3 is told little: only what a program can
 /// build is shown.
-fn checked_model(e: &Elab, user: &str, o: &Obligation, q: &smt::Query, weak: bool, defs: &smt::Defs, mut model: String) -> (Option<String>, Option<Text>) {
-    let built = |m: &str| shape_of(q, m, true).0.iter().all(Stood::is_built);
-    let realize = |m: &str| {
-        // The query again, with its texts, which an answered one let go of.
-        let q = smt::Builder::new(e, user).sharing(defs).with_body_posts().query(o).ok()?;
-        realized(e, &q, &model_text(&q, weak), m)
-    };
+#[allow(clippy::too_many_arguments)]
+fn checked_model(e: &Elab, user: &str, o: &Obligation, q: &smt::Query, by: &smt::Shown, weak: bool, defs: &smt::Defs, mut model: String) -> (Option<String>, Option<Text>) {
+    let built = |m: &str| shape_of(by, m, true).0.iter().all(Stood::is_built);
+    let realize = |m: &str| realized(e, q, by, &model_text(q, weak), m);
     let none = |m: &str| {
         Some(if built(m) {
             text!("Z3 gave up (unknown)")
@@ -2902,16 +2903,16 @@ fn same_values(a: &str, b: &str) -> bool {
 /// are letters or, failing that, any UTF-8. Given how long each string and
 /// array is, Z3 unfolds the definitions only so far. The other values are the
 /// model's or, failing that, any: a number may be a length the model made up.
-fn realized(e: &Elab, q: &smt::Query, text: &str, model: &str) -> Option<String> {
+fn realized(e: &Elab, q: &smt::Query, by: &smt::Shown, text: &str, model: &str) -> Option<String> {
     let text = with_limit(text, QUICK_RLIMIT);
-    if shape_of(q, model, true).0.iter().all(Stood::is_built) {
+    if shape_of(by, model, true).0.iter().all(Stood::is_built) {
         if let Answer::Sat(m) = ask(&pinned(&text, model)) {
             return Some(m);
         }
     }
     let weak = with_limit(&q.without_axioms.as_ref().unwrap_or(&q.text).get(), QUICK_RLIMIT);
     for values in [true, false] {
-        let (consts, pins) = shape_of(q, model, values);
+        let (consts, pins) = shape_of(by, model, values);
         let given = format!("{}{pins}", declared(e, &consts));
         let strings: Vec<&str> = consts.iter().filter(|c| c.sort == Sort::Str).map(|c| c.name.as_str()).collect();
         for letters in [true, false] {
@@ -2930,11 +2931,11 @@ fn realized(e: &Elab, q: &smt::Query, text: &str, model: &str) -> Option<String>
 
 /// The shape of `model`'s values (`Shape`), each shown variable's said to
 /// be its: the constants in it, and those facts.
-fn shape_of(q: &smt::Query, model: &str, values: bool) -> (Vec<Stood>, String) {
-    let mut s = Shape { cons: &q.con_sorts, values, consts: Vec::new() };
+fn shape_of(by: &smt::Shown, model: &str, values: bool) -> (Vec<Stood>, String) {
+    let mut s = Shape { cons: &by.cons, values, consts: Vec::new() };
     let mut pins = String::new();
     for (k, v) in model_values(model) {
-        let Some((_, _, sort)) = q.shown.iter().find(|(n, _, _)| *n == k) else { continue };
+        let Some((_, _, sort)) = by.vars.iter().find(|(n, _, _)| *n == k) else { continue };
         if let Some(v) = s.of(&unlet(&v, &[]), sort) {
             pins += &format!("(assert (= {k} {}))\n", print_sx(&v));
         }
@@ -3263,21 +3264,9 @@ fn parse_one(c: &[char], i: &mut usize) -> Option<Sx> {
     }
 }
 
-/// The variables a counterexample shows: (SMT name, display name, sort),
-/// which are `String`s and which arrays of anything but `U8` (#624), and
-/// each constructor with its fields' sorts (`Query::con_sorts`).
-struct ShownVars<'a> {
-    /// The query: its sorts' declarations.
-    query: &'a str,
-    shown: &'a [(String, Text, Sort)],
-    strings: &'a [String],
-    arrays: &'a [String],
-    cons: &'a smt::ConSorts,
-}
-
 /// What a counterexample's values are made into terms by: the program's
 /// declarations, the constructors in `hide` (another package's private
-/// ones, §6 rule 9), each constructor's fields' sorts (`ShownVars::cons`),
+/// ones, §6 rule 9), each constructor's fields' sorts (`smt::Shown`),
 /// and `std.collection.array`'s `from` where it is loaded, which an array is shown
 /// built with, from a list.
 struct Shown<'a> {
@@ -3410,7 +3399,7 @@ impl<'a> Shown<'a> {
     }
 }
 
-/// `s` with its datatype's parameters `T0`, `T1`, … (`Query::con_sorts`)
+/// `s` with its datatype's parameters `T0`, `T1`, … (`smt::Shown`)
 /// replaced by `args`.
 fn subst(s: &Sort, args: &[Sort]) -> Sort {
     let all = |xs: &[Sort]| xs.iter().map(|x| subst(x, args)).collect();
@@ -3838,20 +3827,20 @@ fn is_hidden(x: &Sx, hide: &HashSet<String>) -> bool {
     hide.contains(at_any_sorts(con.trim_matches('|')))
 }
 
-/// The counterexample `text` gives, for the variables `shown`. A value of
-/// a constructor in `hide` (another package's private one, §6 rule 9) is
+/// The counterexample `text` gives, a model of `query`, for the variables
+/// `by` names. A value of a constructor in `hide` (another package's private one, §6 rule 9) is
 /// `…`; a variable whose whole value is one isn't listed, but variables
 /// with the same such value are shown equal, as cowns are. A function
 /// is `<function>` inside another value, and a variable whose whole value
 /// is one isn't listed: it would say nothing.
-fn render_model(e: &Elab, text: &str, q: &ShownVars, hide: &HashSet<String>) -> Text {
-    let (shown, strings, arrays) = (q.shown, q.strings, q.arrays);
+fn render_model(e: &Elab, text: &str, query: &str, by: &smt::Shown, hide: &HashSet<String>) -> Text {
+    let (shown, strings, arrays) = (&by.vars, &by.strings, &by.arrays);
     let from = e.g.defs.iter().position(|d| &*d.module == "std.collection.array" && &*d.name == "from").map(|i| crate::core::DefId(i as u32));
     let not = e.g.defs.iter().position(|d| &*d.module == "std.core" && &*d.name == "not").map(|i| crate::core::DefId(i as u32));
-    let decls = q.query.lines().filter(|l| l.starts_with("(declare-sort ") || l.starts_with("(declare-datatypes ")).map(|l| format!("{l}\n")).collect();
+    let decls = query.lines().filter(|l| l.starts_with("(declare-sort ") || l.starts_with("(declare-datatypes ")).map(|l| format!("{l}\n")).collect();
     let bag_def = |n: &str| e.g.defs.iter().position(|d| &*d.module == "std.collection.bag" && &*d.name == n).map(|i| crate::core::DefId(i as u32));
     let bag_of = bag_def("empty").zip(bag_def("add"));
-    let m = Shown { e, g: &e.g, hide, cons: q.cons, from, not, decls, bag_of, ev: Default::default() };
+    let m = Shown { e, g: &e.g, hide, cons: &by.cons, from, not, decls, bag_of, ev: Default::default() };
     let sx = parse_sx(text);
     let Some(Sx::List(pairs)) = sx.first() else { return Text::new() };
     let mut found: Vec<(usize, Text)> = Vec::new();
@@ -3942,11 +3931,10 @@ mod tests {
             let shown = [("|#xs#0|", "xs"), ("|#ys#1|", "ys"), ("|#t#2|", "t")].map(|(k, n)| (k.to_string(), super::local_named(n)));
             let shown: Vec<_> = shown.into_iter().zip(sorts).map(|((k, n), s)| (k, n, s)).collect();
             let hide: HashSet<String> = ["std.time.Instant".to_string()].into();
-            let cons = Default::default();
-            let vars = super::ShownVars { query: "", shown: &shown, strings: &[], arrays: &[], cons: &cons };
+            let by = super::smt::Shown { vars: shown, strings: Vec::new(), arrays: Vec::new(), cons: Default::default() };
             let (_, e) = crate::elaborate("main.ck", "module main\n", &std::env::temp_dir());
             let (e, _) = e.unwrap();
-            assert_eq!(super::render_model(&e, model, &vars, &hide).plain(), "xs = …, ys = …");
+            assert_eq!(super::render_model(&e, model, "", &by, &hide).plain(), "xs = …, ys = …");
         })
     }
 
