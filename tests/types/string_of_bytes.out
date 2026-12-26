@@ -1,0 +1,99 @@
+error[E0457]: no `s` meets `none_3`'s preconditions
+  --> string_of_bytes.ck:14:7
+   |
+14 | lemma none_3 s : s~String, s.bytes == b"\x80"
+   |       ^^^^^^ `s.bytes == b"\x80"` can't hold for values of these types
+   = help: `none_3` could never be used; remove or correct it
+
+error[E0457]: no `s` meets `none_5`'s preconditions
+  --> string_of_bytes.ck:20:7
+   |
+20 | lemma none_5 s : s~String, s.bytes == b"\xC1\x80"
+   |       ^^^^^^ `s.bytes == b"\xC1\x80"` can't hold for values of these types
+   = help: `none_5` could never be used; remove or correct it
+
+error[E0457]: no `s` meets `none_6`'s preconditions
+  --> string_of_bytes.ck:23:7
+   |
+23 | lemma none_6 s : s~String, s.bytes == b"\xC2"
+   |       ^^^^^^ `s.bytes == b"\xC2"` can't hold for values of these types
+   = help: `none_6` could never be used; remove or correct it
+
+error[E0457]: no `s` meets `none_7`'s preconditions
+  --> string_of_bytes.ck:26:7
+   |
+26 | lemma none_7 s : s~String, s.bytes == b"\xC2\xC2"
+   |       ^^^^^^ `s.bytes == b"\xC2\xC2"` can't hold for values of these types
+   = help: `none_7` could never be used; remove or correct it
+
+error[E0457]: no `s` meets `none_9`'s preconditions
+  --> string_of_bytes.ck:32:7
+   |
+32 | lemma none_9 s : s~String, s.bytes == b"\xDF\xBF\x80"
+   |       ^^^^^^ `s.bytes == b"\xDF\xBF\x80"` can't hold for values of these types
+   = help: `none_9` could never be used; remove or correct it
+
+error[E0457]: no `s` meets `none_11`'s preconditions
+  --> string_of_bytes.ck:38:7
+   |
+38 | lemma none_11 s : s~String, s.bytes == b"\xE0\x9F\xBF"
+   |       ^^^^^^^ `s.bytes == b"\xE0\x9F\xBF"` can't hold for values of these types
+   = help: `none_11` could never be used; remove or correct it
+
+error[E0457]: no `s` meets `none_13`'s preconditions
+  --> string_of_bytes.ck:44:7
+   |
+44 | lemma none_13 s : s~String, s.bytes == b"\xED\xA0\x80"
+   |       ^^^^^^^ `s.bytes == b"\xED\xA0\x80"` can't hold for values of these types
+   = help: `none_13` could never be used; remove or correct it
+
+error[E0457]: no `s` meets `none_15`'s preconditions
+  --> string_of_bytes.ck:50:7
+   |
+50 | lemma none_15 s : s~String, s.bytes == b"\xE1\x80"
+   |       ^^^^^^^ `s.bytes == b"\xE1\x80"` can't hold for values of these types
+   = help: `none_15` could never be used; remove or correct it
+
+error[E0457]: no `s` meets `none_16`'s preconditions
+  --> string_of_bytes.ck:53:7
+   |
+53 | lemma none_16 s : s~String, s.bytes == b"\xE1\x80\x80\x80"
+   |       ^^^^^^^ `s.bytes == b"\xE1\x80\x80\x80"` can't hold for values of these types
+   = help: `none_16` could never be used; remove or correct it
+
+error[E0457]: no `s` meets `none_18`'s preconditions
+  --> string_of_bytes.ck:59:7
+   |
+59 | lemma none_18 s : s~String, s.bytes == b"\xF0\x8F\x80\x80"
+   |       ^^^^^^^ `s.bytes == b"\xF0\x8F\x80\x80"` can't hold for values of these types
+   = help: `none_18` could never be used; remove or correct it
+
+error[E0457]: no `s` meets `none_20`'s preconditions
+  --> string_of_bytes.ck:65:7
+   |
+65 | lemma none_20 s : s~String, s.bytes == b"\xF4\x90\x80\x80"
+   |       ^^^^^^^ `s.bytes == b"\xF4\x90\x80\x80"` can't hold for values of these types
+   = help: `none_20` could never be used; remove or correct it
+
+error[E0457]: no `s` meets `none_21`'s preconditions
+  --> string_of_bytes.ck:68:7
+   |
+68 | lemma none_21 s : s~String, s.bytes == b"\xF5\x80\x80\x80"
+   |       ^^^^^^^ `s.bytes == b"\xF5\x80\x80\x80"` can't hold for values of these types
+   = help: `none_21` could never be used; remove or correct it
+
+error[E0457]: no `s` meets `none_22`'s preconditions
+  --> string_of_bytes.ck:71:7
+   |
+71 | lemma none_22 s : s~String, s.bytes == b"\xF1\x80\x80\x80\x80"
+   |       ^^^^^^^ `s.bytes == b"\xF1\x80\x80\x80\x80"` can't hold for values of these types
+   = help: `none_22` could never be used; remove or correct it
+
+error[E0457]: no `s` meets `none_23`'s preconditions
+  --> string_of_bytes.ck:74:7
+   |
+74 | lemma none_23 s : s~String, s.bytes == b"\xF1\x80\x80a"
+   |       ^^^^^^^ `s.bytes == b"\xF1\x80\x80a"` can't hold for values of these types
+   = help: `none_23` could never be used; remove or correct it
+
+string_of_bytes.ck: 14 errors, 0 warnings

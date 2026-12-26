@@ -4,7 +4,7 @@ error[E0450]: `auto` cannot prove `False`
 14 |             _ :: rest -> auto
    |                          ^^^^ the goal here
    = note: facts in scope: `(len s) == 2`
-   = note: counterexample: s = "au"
+   = note: counterexample: s = "aa"
    = help: split into cases with `match`, or add facts with `have`
 
 error[E0450]: cannot prove lemma `by_call`
@@ -13,7 +13,7 @@ error[E0450]: cannot prove lemma `by_call`
 18 |     ensures len (tail s) == 0
    |             ^^^^^^^^^^^^^^^^^ `len (tail s) == 0`
    = note: facts in scope: `(len s) == 2`
-   = note: counterexample: s = "aa"
+   = note: counterexample: s = "tt"
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 axiom_string_rest.ck: 2 errors, 0 warnings
