@@ -16,13 +16,13 @@ export transparent fn counted x -> n : Size t, x~t, n~Int
 
 fn weigh x -> n : x~Tree, n~Int, n == Size.count x
     match x
-        Leaf -> 1
+        Leaf     -> 1
         Node l r -> weigh l + weigh r
 
 instance Size Tree
     fn count x
         match x
-            Leaf -> 1
+            Leaf     -> 1
             Node l r -> weigh l + weigh r
     fn twice x -> n : x~Tree, n~Int, n == counted x + counted x
         count x + count x
