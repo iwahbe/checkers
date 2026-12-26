@@ -44,3 +44,12 @@ fn same x -> r : x~a, r~a
 fn by_argument n v -> r : n~Int, n >= 0, v~Any, r~Any
     decreasing n
     if n == 0 then v else by_argument (n - 1) (Any (same Any) v)
+
+# Through what exists only when checking.
+record Erased
+    t~ghost Type
+    x~ghost t
+
+fn by_ghost n v -> r : n~Int, n >= 0, v~Erased, r~Erased
+    decreasing n
+    if n == 0 then v else by_ghost (n - 1) (Erased Erased v)

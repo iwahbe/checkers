@@ -30,4 +30,12 @@ error[E0236]: `Any` would have to hold itself
    |                                                          ^^^ this `Any` must be smaller than the one it is put in
    = note: `Any` holds a type, and a type that holds types can't hold itself
 
-universe_self_in_loop.ck: 4 errors, 0 warnings
+error[E0236]: `Erased` would have to hold itself
+  --> universe_self_in_loop.ck:55:52
+   |
+55 |     if n == 0 then v else by_ghost (n - 1) (Erased Erased v)
+   |                           ---------------------------------- but `by_ghost` takes and returns the same `Erased`
+   |                                                    ^^^^^^ this `Erased` must be smaller than the one it is put in
+   = note: `Erased` holds a type, and a type that holds types can't hold itself
+
+universe_self_in_loop.ck: 5 errors, 0 warnings
