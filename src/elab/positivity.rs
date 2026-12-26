@@ -160,13 +160,14 @@ impl<'a> Look<'a> {
                     Tm::Def(d) => {
                         let (positive, _, _) = self.el.def_polarity(*d);
                         let arg = |(k, a): (usize, &Rc<Tm>)| if positive.get(k) == Some(&true) { self.holds(a, under, false) } else { anyhow(a) };
-                        args.into_iter().enumerate().map(arg).max().unwrap_or_default()
+                        args.into_iter().enumerate().map(arg).max().unwrap_or_default().max(self.stuck(*d))
                     }
                     // A type constructor parameter applied (M25) promises
                     // nothing about its argument.
                     _ => args.into_iter().map(|a| anyhow(a)).max().unwrap_or_default().max(self.holds(h, under, false)),
                 }
             }
+            Tm::Def(d) => self.stuck(*d),
             // A type computed by a `match` or an `if` may be any of its arms.
             Tm::Case(s, c) => case_arms(c).map(|(n, b)| self.holds(b, under + n, value)).max().unwrap_or_default().max(anyhow(s)),
             // Any other form promises nothing about what it holds.
@@ -206,6 +207,17 @@ impl<'a> Look<'a> {
         out
     }
 
+    /// How what a call of `d` gives, left stuck, holds the types looked for
+    /// by what `d` says itself: a type may be in what its function gives
+    /// where an instance gives the call (`type C = steps 3`). Nothing says
+    /// where the call puts them, nor what values of the types it reaches
+    /// tell.
+    fn stuck(&self, d: DefId) -> Holds {
+        let tells = |t: &TyId| self.told.get(t).is_some_and(|q| q.iter().any(|h| *h > Holds::No));
+        let reached = || self.el.tys_reached(d).iter().any(|t| self.tys.contains(t) || tells(t));
+        if self.el.may_give_type(d) && reached() { Holds::Anyhow } else { Holds::No }
+    }
+
     /// How a function that takes a `t`, or a type that does, holds what is
     /// looked for: not at all if a `t` holds no value of it.
     fn taken(&self, t: &Tm, under: usize) -> Holds {
@@ -222,6 +234,7 @@ impl<'a> Look<'a> {
         match t {
             Tm::Var(_) => self.var(t, under) > Holds::No,
             Tm::TyCon(x) | Tm::TyConApp(x, _) if self.tys.contains(x) => true,
+            Tm::Def(d) => self.stuck(*d) > Holds::No,
             _ => t.any_sub(|x, n| self.mentions(x, under + n)),
         }
     }
@@ -961,9 +974,54 @@ impl Elab {
     /// Does `d`'s body mention one of `tys`, through the definitions it
     /// mentions?
     fn def_reaches_ty(&self, d: DefId, tys: &BTreeSet<TyId>) -> bool {
+        self.tys_reached(d).iter().any(|t| tys.contains(t))
+    }
+
+    /// The types that `d`'s body mentions, through the definitions it
+    /// mentions, those that instances give among them.
+    fn tys_reached(&self, d: DefId) -> Vec<TyId> {
         let mut named = Vec::new();
-        self.defs_reached(d).into_iter().filter_map(|e| self.g.defs[e.0 as usize].body.as_ref()).for_each(|b| tys_in(b, &mut named));
-        named.iter().any(|t| tys.contains(t))
+        for e in self.defs_reached(d) {
+            self.g.defs[e.0 as usize].body.iter().for_each(|b| tys_in(b, &mut named));
+            named.extend(self.dict_tys_of(e));
+        }
+        named
+    }
+
+    /// Can what `d` gives be a type, or hold one: `mk` with `record Any`
+    /// holding a `t~Type`, not a function giving a number?
+    fn may_give_type(&self, d: DefId) -> bool {
+        let mut result = &self.g.defs[d.0 as usize].ty;
+        while let Tm::Pi(_, _, _, _, b, _) = result {
+            result = b;
+        }
+        self.may_hold_type(result, true, &mut BTreeSet::new(), &mut BTreeSet::new())
+    }
+
+    /// Can a value of type `t` be a type, or hold one? `vars`: one whose type
+    /// is a variable can. Not in a declaration, whose parameters are what
+    /// it is given, looked at where it is.
+    fn may_hold_type(&self, t: &Tm, vars: bool, tys: &mut BTreeSet<TyId>, defs: &mut BTreeSet<DefId>) -> bool {
+        let here = match t {
+            Tm::Univ(_) => true,
+            Tm::Var(_) => vars,
+            Tm::TyCon(x) | Tm::TyConApp(x, _) => tys.insert(*x) && {
+                let ctors = &self.g.tys[x.0 as usize].ctors;
+                ctors.iter().any(|c| self.g.cons[c.0 as usize].fields.iter().any(|f| self.may_hold_type(&f.3, false, tys, defs)))
+            },
+            Tm::Def(d) => defs.insert(*d) && self.g.defs[d.0 as usize].body.as_ref().is_some_and(|b| self.may_hold_type(b, false, tys, defs)),
+            _ => false,
+        };
+        here || t.any_sub(|x, _| self.may_hold_type(x, vars, tys, defs))
+    }
+
+    /// The types `t` mentions, and those the calls left stuck in it reach
+    /// (`Look::stuck`).
+    fn tys_named(&self, t: &Tm, out: &mut Vec<TyId>) {
+        tys_in(t, out);
+        let mut defs = Vec::new();
+        crate::core::defs_in(t, &mut defs);
+        defs.into_iter().filter(|d| self.may_give_type(*d)).for_each(|d| out.extend(self.tys_reached(d)));
     }
 
     fn def_reaches_alias_teqs(&self, d: DefId) -> bool {
@@ -1152,6 +1210,27 @@ impl Elab {
         go(self, t, me).flatten()
     }
 
+    /// The function whose call, left stuck in `t`, is alone why `me` may not
+    /// be strictly positive in it (`Look::stuck`).
+    fn stuck_holder(&self, t: &Tm, me: TyId) -> Option<DefId> {
+        fn without(el: &Elab, t: &Tm) -> Tm {
+            match t {
+                Tm::Def(d) if el.may_give_type(*d) => Tm::Error,
+                _ => t.map_sub(|x, _| without(el, x)),
+            }
+        }
+        let mut defs = Vec::new();
+        crate::core::defs_in(t, &mut defs);
+        defs.retain(|d| self.may_give_type(*d));
+        // Where only a call's argument is why, the argument is to blame.
+        if defs.is_empty() || self.def_holder(t, me).is_some() || !self.ty_positive(&without(self, t), me) {
+            return None;
+        }
+        // One that gives `me` itself before one that says something of it.
+        let one = BTreeSet::from([me]);
+        defs.iter().find(|d| self.def_reaches_ty(**d, &one)).or(defs.first()).copied()
+    }
+
     /// The first definition in `t`, over `depth` variables, that gives a
     /// type in which `me` isn't strictly positive once unfolded.
     fn hiding_def(&self, t: &Tm, depth: usize, me: TyId) -> Option<DefId> {
@@ -1203,11 +1282,11 @@ impl Elab {
             let to = |from: &TyId| {
                 let mut named = Vec::new();
                 for arm in &arms[from] {
-                    arm.fields.iter().for_each(|t| tys_in(t, &mut named));
+                    arm.fields.iter().for_each(|t| self.tys_named(t, &mut named));
                     for c in arm.clues.iter().filter(|_| clues) {
                         // What the others name is part of a field or an equation.
                         if let Says::Equal(a, b) = &c.says {
-                            [a, b].into_iter().for_each(|t| tys_in(t, &mut named));
+                            [a, b].into_iter().for_each(|t| self.tys_named(t, &mut named));
                         }
                     }
                 }
@@ -1502,7 +1581,12 @@ impl Elab {
         let t = &arm.fields[fi];
         let params = self.dict_ty(of).is_none().then(|| &self.g.tys[of.0 as usize].params);
         let occurs = |by: Text| Diagnostic::error("E0354", text!("`{name}` occurs in {place} as {by}, which may use it in a negative position"), at);
-        if let Some(f) = params.and_then(|params| self.param_holder(t, me, params, arm.n_vars - params.len())) {
+        if let Some(f) = self.stuck_holder(t, me) {
+            let f = self.named_def(f);
+            Diagnostic::error("E0354", text!("`{name}` may occur in a negative position in {place}, in what `{f}` gives"), at)
+                .with_note(text!("`{f}` isn't unfolded to its end, so nothing says where in what it gives a type is"))
+                .with_help(text!("give a type without `{f}`, or make the type a parameter of `{f}`, which may be where it is strictly positive"))
+        } else if let Some(f) = params.and_then(|params| self.param_holder(t, me, params, arm.n_vars - params.len())) {
             occurs(text!("an argument of `{f}`, a parameter"))
                 .with_help(text!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `{}`; `{f}` could be any type constructor, so nothing is known of how it uses its argument", self.prelude_named("List")))
         } else if let Some(f) = self.def_holder(t, me) {

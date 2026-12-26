@@ -199,6 +199,12 @@ impl Elab {
         self.dict_ty_at.get(&(inst, read)).map(|k| numbered(*k))
     }
 
+    /// The types instance `inst` gives, if it is one.
+    pub(super) fn dict_tys_of(&self, inst: DefId) -> Vec<TyId> {
+        let Some(&c) = self.dict_class(inst).and_then(|c| self.g.tys[c.0 as usize].ctors.first()) else { return Vec::new() };
+        self.types_read(c).into_iter().map(Some).chain([None]).filter_map(|read| self.dict_ty_of(inst, read)).collect()
+    }
+
     /// How type `id`, declared or given by an instance, holds its parameters.
     pub(super) fn uses(&self, id: TyId) -> UsesOf<'_> {
         match self.dict_ty(id) {
@@ -235,6 +241,15 @@ impl Elab {
     /// instance's parameters, which `vars` has. None where the instance is
     /// wrong, which is reported.
     pub(super) fn dict_ty_fields(&self, id: TyId) -> Option<(DictVars, Vec<Tm>)> {
+        // Steps of its own: what an instance gives never depends on what was
+        // computed before it, nor what comes after on it.
+        let saved = self.g.fuel.replace(crate::core::DEFAULT_FUEL);
+        let fields = self.dict_ty_fields_within(id);
+        self.g.fuel.set(saved);
+        fields
+    }
+
+    fn dict_ty_fields_within(&self, id: TyId) -> Option<(DictVars, Vec<Tm>)> {
         let DictTy { inst, read, .. } = self.dict_ty(id)?;
         let class = self.dict_class(*inst)?;
         let &c = self.g.tys[class.0 as usize].ctors.first()?;
@@ -247,9 +262,6 @@ impl Elab {
             dict = Tm::App(Rc::new(dict), Rc::new(Tm::Var(k)), *i, *m, crate::core::Pos::NONE);
             ty = b;
         }
-        // Steps of its own: what an instance gives never depends on what was
-        // computed before it.
-        self.g.fuel.set(crate::core::DEFAULT_FUEL);
         let env = self.g.id_env(vars.np);
         let value = crate::core::force(&self.g, eval(&self.g, &env, &dict));
         if matches!(value, Val::Neutral(..) | Val::Error) {
