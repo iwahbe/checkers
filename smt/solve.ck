@@ -51,7 +51,7 @@ import cdcl (Satisfied, Unsatisfiable, Exhausted, Failed, Derived)
 import cdcl
 import model (Model)
 import model
-import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit, Cong, SelCon, IsCon, Distinct, Inject, Shape)
+import cert (Refutation, Step, Symm, Fact, NotGoal, Structure, Resolve, Lit, Cong, SelCon, IsCon, Distinct, Inject, Shape)
 import cert (Linear, EqLe, EqGe, Split, LenNonneg, LenUnit, LenConcat, DivMod, ModNonneg, ModBelow, ModNonnegBy, ModBelowPos, ModBelowNeg,
              MulNonneg, MulNonpos, MulMixed, MulMixedRev, MulAtLeastRight, MulAtLeastLeft,
              IteThen, IteElse, NthUnit, NthLeft, Define)
@@ -1012,6 +1012,10 @@ fn walked sig t entries budget -> r : sig~term.Sig, t~Term, entries~List Entry, 
             if mine.cost > parts.left - here
                 Shaped mine.sort [] parts.left False
             else
+                # What `exact` asks of the new entry, from the parts' walk.
+                have parts.sorts == list.map (sort_at sig) ps
+                have mine.sort == sort_at sig t
+                have exact sig parts.entries
                 let e = Entry t (is_bool mine.sort) bools (n + 4) (clause_work s n lets)
                 Shaped mine.sort (e :: parts.entries) (parts.left - here - mine.cost) True
 

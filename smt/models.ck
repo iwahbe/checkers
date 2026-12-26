@@ -71,6 +71,7 @@ import std.files (Fs, Entry)
 import std.proc
 import std.system (Proc)
 import std.terminal (Term)
+import std.terminal
 import std.string
 import std.bytes
 import std.collection.list

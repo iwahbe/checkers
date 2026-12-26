@@ -43,6 +43,7 @@ module compare
 
 import std.system (ExitCode, Success, Failure)
 import std.terminal (Term)
+import std.terminal
 import std.files
 import std.io (Io)
 import std.files (Fs, Entry)
