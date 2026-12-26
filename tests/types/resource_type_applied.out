@@ -1,0 +1,43 @@
+error[E0401]: `x` holds a resource (`Applied (\x0 -> Option x0)`), so it must be used exactly once, but `by_constructor` may use it more than once
+  --> resource_type_applied.ck:38:19
+   |
+38 | fn by_constructor x -> r : x~Applied Option, r~(Applied Option, Applied Option)
+   |                   ^
+   = help: a resource can't be copied: each operation on it gives back the one to use next, `(x, f) <- op f`
+
+error[E0401]: `x` holds a resource (`Option File`), so it must be used exactly once, but `by_class_type` may use it more than once
+  --> resource_type_applied.ck:41:18
+   |
+41 | fn by_class_type x -> r : x~Opens.Opened Int, r~(Opens.Opened Int, Opens.Opened Int)
+   |                  ^
+   = help: a resource can't be copied: each operation on it gives back the one to use next, `(x, f) <- op f`
+
+error[E0401]: `x` holds a resource (`Holder Int`), so it must be used exactly once, but `by_clause` may use it more than once
+  --> resource_type_applied.ck:44:14
+   |
+44 | fn by_clause x -> r : x~Holder Int, r~(Holder Int, Holder Int)
+   |              ^
+   = help: a resource can't be copied: each operation on it gives back the one to use next, `(x, f) <- op f`
+
+error[E0401]: `x` holds a resource (`Tagged (Option File)`), so it must be used exactly once, but `by_equation` may use it more than once
+  --> resource_type_applied.ck:48:9
+   |
+48 |     let x = Wrap f
+   |         ^
+   = help: a resource can't be copied: each operation on it gives back the one to use next, `(x, f) <- op f`
+
+error[E0401]: `y` (`Option (f Int)`) may hold a resource, since an `own` parameter's type may be one, so it must be used exactly once, but `by_variable` may use it more than once
+  --> resource_type_applied.ck:52:9
+   |
+52 |     let y = Some x
+   |         ^
+   = help: a value built from an `own` value is used up by its use, as the `own` value is
+
+error[E0401]: `y` (`Keeps.Kept t`) may hold a resource, since an `own` parameter's type may be one, so it must be used exactly once, but `by_own_class_type` may use it more than once
+  --> resource_type_applied.ck:56:9
+   |
+56 |     let y = Keeps.keep x
+   |         ^
+   = help: a value built from an `own` value is used up by its use, as the `own` value is
+
+resource_type_applied.ck: 6 errors, 0 warnings

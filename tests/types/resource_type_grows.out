@@ -1,0 +1,29 @@
+error[E0401]: `m` holds a resource (`Made (\x0 -> List x0) File`), so it must be used exactly once, but `of_file` may use it more than once
+  --> resource_type_grows.ck:21:12
+   |
+21 | fn of_file m -> r : m~Made List File, r~(Made List File, Made List File)
+   |            ^
+   = help: a resource can't be copied: each operation on it gives back the one to use next, `(x, f) <- op f`
+
+error[E0401]: `m` holds a resource (`Made (\x0 -> Open x0) Nat`), so it must be used exactly once, but `of_open` may use it more than once
+  --> resource_type_grows.ck:28:12
+   |
+28 | fn of_open m -> r : m~Made Open Nat, r~(Made Open Nat, Made Open Nat)
+   |            ^
+   = help: a resource can't be copied: each operation on it gives back the one to use next, `(x, f) <- op f`
+
+error[E0401]: `m` holds a resource (`Swap (\x0 -> List x0) (\x0 -> Open x0) Nat`), so it must be used exactly once, but `of_swap` may use it more than once
+  --> resource_type_grows.ck:40:12
+   |
+40 | fn of_swap m -> r : m~Swap List Open Nat, r~(Swap List Open Nat, Swap List Open Nat)
+   |            ^
+   = help: a resource can't be copied: each operation on it gives back the one to use next, `(x, f) <- op f`
+
+error[E0401]: `m` holds a resource (`Files (\x0 -> List x0)`), so it must be used exactly once, but `of_files` may use it more than once
+  --> resource_type_grows.ck:48:13
+   |
+48 | fn of_files m -> r : m~Files List, r~(Files List, Files List)
+   |             ^
+   = help: a resource can't be copied: each operation on it gives back the one to use next, `(x, f) <- op f`
+
+resource_type_grows.ck: 4 errors, 0 warnings

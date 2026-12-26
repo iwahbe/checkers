@@ -1052,7 +1052,7 @@ impl Elab {
         } else {
             (a, av)
         };
-        let m = if r.own || self.type_linear(&a) { Mult::One } else { Mult::Many };
+        let m = if r.own || self.new_type_linear(&a) { Mult::One } else { Mult::Many };
         cx.bind(&x, av, Mult::Zero);
         // The types written in the result: their conditions are asked with
         // this function type's preconditions known (below).
