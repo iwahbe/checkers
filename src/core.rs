@@ -558,6 +558,9 @@ fn released(g: &Globals, m: MetaId) -> ! {
     panic!("internal error: unknown ?{} ({}) used after it was released", m.0, g.meta_name(m))
 }
 
+/// A constructor's field, by its position.
+pub type FieldAt = (ConId, usize);
+
 pub struct Globals {
     pub defs: Vec<DefInfo>,
     pub tys: Vec<TyInfo>,
@@ -1047,7 +1050,7 @@ impl Globals {
     /// class's own (`d.$Elem`), or, through the dictionaries its clauses
     /// make, another class's (`d.$super#0 ().$Elem`): the field of each
     /// clause on the way, and the type's.
-    pub fn class_type_read(&self, sp: &[Elim]) -> Option<(Vec<(ConId, usize)>, (ConId, usize))> {
+    pub fn class_type_read(&self, sp: &[Elim]) -> Option<(Vec<FieldAt>, FieldAt)> {
         let (Elim::Field(c, i), path) = sp.split_last()? else { return None };
         if !self.is_dict_type_field(*c, *i) || path.len() % 2 != 0 {
             return None;
