@@ -326,8 +326,8 @@ pub struct CallRec {
     pub compared: Option<bool>,
 }
 
-/// A use whose conditions' calls are found once the dictionaries they are
-/// at are known, at the module's end (`Elab::spec_calls`).
+/// A use whose conditions' calls are found once what they are at (their
+/// dictionaries, implicit arguments) is known (`Elab::spec_calls`).
 #[derive(Clone)]
 pub struct PendingUse {
     pub cx: Cx,
@@ -341,6 +341,8 @@ pub struct PendingUse {
     pub ghost: bool,
     /// What the arguments it lacks may be, where it is a function value.
     pub called: Called,
+    /// The type equations that hold there (#209).
+    pub givens: Vec<tyeq::Given>,
 }
 
 /// What a function value is called with, where it is given: a name there is

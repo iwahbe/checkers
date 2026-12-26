@@ -1,7 +1,7 @@
 //! Termination (§5.3): structural recursion, `decreasing` measures, `partial`,
 //! and measures guessed for recursion that is none of these (#641).
 
-use super::through::{dictionary_unsolved, OwnCall};
+use super::through::{dictionary_unsolved, unsolved, OwnCall};
 use super::*;
 
 /// A call between two functions of the module, neither with a measure: what
@@ -101,7 +101,9 @@ impl Elab {
     ///
     /// A class's function at an instance of this module is the instance's
     /// own there, with its own signature (§9.8), so where a dictionary
-    /// isn't known yet the use waits for the module's end.
+    /// isn't known yet the use waits, and so it does where anything else in
+    /// its conditions isn't (an implicit argument a later argument fixes):
+    /// until its body is checked, or for the module's end.
     ///
     /// A function used as a value, or given only some of its arguments, may
     /// be called with any others its own preconditions allow: `called`, what
@@ -118,7 +120,7 @@ impl Elab {
             return;
         }
         let ghost = self.in_spec > 0 || self.in_proof > 0 || self.in_erased > 0 || self.in_have > 0;
-        let u = PendingUse { cx: cx.clone(), call: t.clone(), span, head, owner, ghost, called };
+        let u = PendingUse { cx: cx.clone(), call: t.clone(), span, head, owner, ghost, called, givens: self.givens.clone() };
         match self.conditions_calls(&u, false) {
             Some(found) => found.into_iter().for_each(|c| self.spec_call(owner, span, c)),
             None => self.pending_uses.push(u),
@@ -132,22 +134,39 @@ impl Elab {
         self.spec_calls(cx, t, span, span, Called::default());
     }
 
-    /// The uses that waited for a dictionary (`spec_calls`), every one
-    /// known now.
+    /// The uses that waited (`spec_calls`), every unknown solved now that
+    /// will be.
     pub(super) fn pending_spec_calls(&mut self) {
-        let saved = self.cur_fn;
-        for u in std::mem::take(&mut self.pending_uses) {
+        let waited = std::mem::take(&mut self.pending_uses);
+        self.waited_uses(waited, true);
+    }
+
+    /// The uses by `owner` that waited, its body checked: those whose
+    /// unknowns are solved now.
+    pub(super) fn owners_spec_calls(&mut self, owner: DefId) {
+        let (mine, others) = std::mem::take(&mut self.pending_uses).into_iter().partition(|u| u.owner == owner);
+        self.pending_uses = others;
+        self.waited_uses(mine, false);
+    }
+
+    fn waited_uses(&mut self, waited: Vec<PendingUse>, last: bool) {
+        let (saved, givens) = (self.cur_fn, self.givens.clone());
+        for mut u in waited {
             self.cur_fn = Some(u.owner);
-            for c in self.conditions_calls(&u, true).unwrap_or_default() {
-                self.spec_call(u.owner, u.span, c);
+            self.givens = u.givens.clone();
+            u.call = crate::core::zonk_metas(&self.g, u.cx.lvl(), &u.call);
+            match self.conditions_calls(&u, last) {
+                Some(found) => found.into_iter().for_each(|c| self.spec_call(u.owner, u.span, c)),
+                None => self.pending_uses.push(u),
             }
         }
         self.cur_fn = saved;
+        self.givens = givens;
     }
 
     /// The calls the conditions of use `u` make (`spec_calls`), or `None`
-    /// if one is at a dictionary not known yet, unless this is the `last`
-    /// time to ask.
+    /// if something in them isn't known yet, unless this is the `last` time
+    /// to ask.
     fn conditions_calls(&mut self, u: &PendingUse, last: bool) -> Option<Vec<SpecCall>> {
         let (cx, span) = (&u.cx, u.span);
         let instances = self.has_instances();
@@ -200,7 +219,11 @@ impl Elab {
             let itself: HashSet<String> = inner.into_iter().map(|a| by_levels(&a.cx, &a.tm)).collect();
             for (cx, cond) in conds {
                 let mut apps = Vec::new();
-                self.condition_apps(&cx, path, &open, &cx.quote_held(&self.g, &cond), &mut apps);
+                let cond = cx.quote_held(&self.g, &cond);
+                if !last && unsolved(&cond) {
+                    return None;
+                }
+                self.condition_apps(&cx, path, &open, &cond, &mut apps);
                 for App { cx, path, tm: app, open, arm } in apps {
                     let known = !uses_levels(&cx, &app, &open);
                     let app = known_now(self, &cx, &app);

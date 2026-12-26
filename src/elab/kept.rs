@@ -766,7 +766,7 @@ persist_struct!(ListedName { name, at, local });
 persist_struct!(FnMeta { name, span, partial, decreasing, is_fn, member, params, n_implicit, inner, builtin, result });
 persist_struct!(ClosedLemma { module, span, def, pres, tm, sides, open });
 persist_struct!(CallRec { caller, callee, args, same, span, conds, through, used, code, compared });
-persist_struct!(PendingUse { cx, call, span, head, owner, ghost, called });
+persist_struct!(PendingUse { cx, call, span, head, owner, ghost, called, givens });
 persist_struct!(Called { elem, ty });
 persist_struct!(ElemSub { p, cond });
 persist_struct!(ElemPromise { k, j, pred, c, s });
