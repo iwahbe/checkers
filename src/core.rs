@@ -2936,6 +2936,13 @@ fn solve(g: &Globals, gamma: usize, m: MetaId, sp: &[Elim], rhs: &Val) -> Result
     Ok(())
 }
 
+/// Solve again the unknown `ty` is (as it was made, `force_meta` not
+/// applied), a type over the locals below `l`, by `with`: whether it could
+/// be, which it can't by what it mustn't mention.
+pub fn solve_again(g: &Globals, l: usize, ty: &Val, with: &Val) -> bool {
+    matches!(ty, Val::Neutral(Head::Meta(m), sp) if solve(g, l, *m, sp, with).is_ok())
+}
+
 fn unify_sp(g: &Globals, l: usize, a: &[Elim], b: &[Elim]) -> Result<(), UnifyError> {
     if a.len() != b.len() {
         return Err(UnifyError::Mismatch);

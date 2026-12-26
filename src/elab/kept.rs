@@ -122,6 +122,8 @@ impl Persist for Elab {
             admits,
             app_expected,
             alias_covered,
+            compared,
+            untyped,
             check_covered,
             head_checks_aliases,
             last_inferred,
@@ -356,6 +358,8 @@ impl Persist for Elab {
         admits.put(w);
         app_expected.put(w);
         alias_covered.put(w);
+        compared.put(w);
+        untyped.put(w);
         check_covered.put(w);
         head_checks_aliases.put(w);
         last_inferred.put(w);
@@ -597,6 +601,8 @@ impl Persist for Elab {
         e.admits = Persist::get(r)?;
         e.app_expected = Persist::get(r)?;
         e.alias_covered = Persist::get(r)?;
+        e.compared = Persist::get(r)?;
+        e.untyped = Persist::get(r)?;
         e.check_covered = Persist::get(r)?;
         e.head_checks_aliases = Persist::get(r)?;
         e.last_inferred = Persist::get(r)?;
@@ -772,6 +778,7 @@ persist_enum!(ObKind {
     TypeParams { ty, written },
     BuiltParams { ty },
     BuiltInside { ty, want },
+    PreInside { callee, want },
     CownInvariant { alias },
     Refined { alias, value },
     Weaken { role, value, sub, sup, callee, exact },
@@ -803,13 +810,13 @@ persist_struct!(ObFacts { shared, from, to, more });
 persist_struct!(Obligation { module, span, kind, text, ctx, facts, goal, by_size, built, only_if_nat, owner, notes, labels, reps, fresh, post_types, free });
 persist_struct!(FreeFacts { copies, at });
 persist_struct!(ObCx { env, locals, facts, goal_vars });
-persist_struct!(Built { ty, args, about });
+persist_struct!(Built { of, params, args, about });
 persist_struct!(KeptOb { cx, givens, reps, module, owner, span, kind, text, goal, by_size, built, only_if_nat, facts, notes, labels, proved });
 persist_struct!(ArithResult { result, operands, lvl, op, left, right, left_ty, right_ty, cx, span, givens, owner, site });
 persist_struct!(Pred { tm, text, span, is_post, alias, via });
 persist_struct!(Spec { preds, n_binders, n_implicit, lets, ensures, measure, sized, late, elems, inner, teqs, ty_teqs, binder_names });
 persist_struct!(Late { binder, ty, deps, n });
-persist_struct!(PendingPre { cx, call, span, owner, in_spec, typed });
+persist_struct!(PendingPre { cx, call, span, owner, in_spec, typed, spans });
 persist_struct!(PostTarget { posts, func, binders, result, invariants });
 persist_struct!(CownInv { alias, preds, proj });
 persist_struct!(Admit { module, span, what });
@@ -819,6 +826,8 @@ persist_struct!(OnceLift { k, span, given, cx, lost, dest, fn_result, at });
 persist_struct!(refine::Chain { names, at });
 persist_struct!(refine::LateRefinement { cx, expected, found, span, check, arg_of, givens, owner });
 persist_enum!(refine::LateCheck { Top { own, tm }, Parts, Inferred { v, asked } });
+persist_struct!(names::Untyped { names, uses });
+persist_struct!(names::NameUse { cx, level, at, span, in_spec });
 persist_struct!(inferred::Asked { span, kind, built });
 persist_struct!(tyeq::TyEq { lhs, rhs, text, span });
 persist_struct!(tyeq::ClassTeq { on, sides });

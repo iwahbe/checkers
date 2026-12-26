@@ -2110,6 +2110,7 @@ impl Elab {
         // Auto-bound implicit fields (#504), e.g. `m` in `xs~Vec a m`.
         let declared: HashSet<String> = names.iter().map(|n| n.name.clone()).collect();
         let mut autos = Vec::new();
+        let saved_untyped = std::mem::take(&mut self.untyped);
         for c in cs {
             if let Constraint::Typed { ty, .. } = c {
                 self.collect_free(&cx, ty, &declared, &mut autos);
@@ -2118,7 +2119,8 @@ impl Elab {
         for a in &autos {
             let mv = self.fresh_meta(&cx);
             let v = self.eval(&cx, &mv);
-            cx.bind(a, v, Mult::Zero);
+            let l = cx.bind(a, v, Mult::Zero);
+            self.name_untyped(&cx, l);
             fields.push((Rc::from(a.as_str()), Mult::Zero, Icit::Impl, mv));
             types_at.push(None);
         }
@@ -2199,6 +2201,26 @@ impl Elab {
                 invs.push((tm, text, span, cx.lvl(), None, via));
             }
         }
+        // What the fields' types ask of the implicit fields, whose types
+        // are what those make them.
+        let np = self.g.arity_ty(tid);
+        let mut open = Vec::new();
+        for (i, f) in fields.iter().enumerate().filter(|(_, f)| f.2 == Icit::Impl) {
+            let ty = self.found_type(np + i, &f.3);
+            if matches!(ty.head(), Tm::Meta(_)) {
+                open.push(i);
+            }
+            for (fact, text, alias, via) in self.alias_facts(&cx, np + i, &ty, Val::var(np + i)) {
+                let tm = quote(&self.g, cx.lvl(), &fact);
+                invs.push((tm, text, con.1, cx.lvl(), Some((np + i, alias)), via));
+            }
+        }
+        let mut from_uses = self.name_conditions(&cx, &[]);
+        for p in &from_uses {
+            let fact = self.fact(&cx, &p.tm);
+            cx.assume(fact);
+            invs.push((p.tm.clone(), p.text.clone(), p.span, cx.lvl(), None, p.via.clone()));
+        }
         self.stray_typings(&mut cx, cs, &|n| declared.contains(n), &|name| {
             Diagnostic::error("E0353", text!("`{}` is not a field of this constructor", verbatim(&name.name)), name.span)
         });
@@ -2241,6 +2263,17 @@ impl Elab {
             cx.assume(v);
             invs.push((p.tm, p.text, p.span, cx.lvl(), None, p.via));
         }
+        for i in open {
+            for (fact, text, alias, via) in self.alias_facts(&cx, np + i, &self.found_type(np + i, &fields[i].3), Val::var(np + i)) {
+                let tm = quote(&self.g, cx.lvl(), &fact);
+                invs.push((tm, text, con.1, cx.lvl(), Some((np + i, alias)), via));
+            }
+        }
+        let more = self.name_conditions(&cx, &from_uses);
+        invs.extend(more.iter().map(|p| (p.tm.clone(), p.text.clone(), p.span, cx.lvl(), None, p.via.clone())));
+        from_uses.extend(more);
+        self.rely_on_names(obligations_from, &from_uses, &cx);
+        self.untyped = saved_untyped;
         // Every invariant as a term over params ++ fields.
         let total = cx.lvl();
         // `fields_with_eqs` reads the equations over params ++ fields.
@@ -3480,6 +3513,12 @@ impl Elab {
         out
     }
 
+    /// The type of a header's name at level `k`, as it was found if it
+    /// wasn't written.
+    fn found_type(&self, k: usize, ty: &Tm) -> Tm {
+        if matches!(ty.head(), Tm::Meta(_)) { crate::core::zonk_metas(&self.g, k, ty) } else { ty.clone() }
+    }
+
     /// Elaborate `fn name params -> result : constraints` into a context and Π-type.
     // The loop over binders also visits the result slot (`k == nb`).
     #[allow(clippy::needless_range_loop)]
@@ -3490,6 +3529,7 @@ impl Elab {
         let saved_defer = self.ty_cond_defer.replace(Vec::new());
         let saved_sig_types = std::mem::replace(&mut self.sig_types, true);
         let obligations_from = self.obligations.len();
+        let saved_untyped = std::mem::take(&mut self.untyped);
         let mut cx = Cx::default();
         let mut binders = Vec::new();
         let mut declared: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
@@ -3548,7 +3588,8 @@ impl Elab {
                 self.elab_type(&mut cx, &kind)
             };
             let v = self.eval(&cx, &mv);
-            cx.bind(a, v, Mult::Zero);
+            let l = cx.bind(a, v, Mult::Zero);
+            self.name_untyped(&cx, l);
             binders.push((Rc::from(a.as_str()), Mult::Zero, Icit::Impl, mv));
         }
         for (k, e) in class_clauses.iter().enumerate() {
@@ -3603,6 +3644,9 @@ impl Elab {
             let l = cx.bind(&p.name, v, mult);
             cx.local_mut(l).param = Some(k);
             self.bound_at(&mut cx, l, p.span);
+            if Self::typed_constraint(cs, &p.name).is_none() {
+                self.name_untyped(&cx, l);
+            }
             binders.push((Rc::from(p.name.as_str()), mult, Icit::Expl, ty));
             for (j, e) in class_clauses.iter().enumerate() {
                 if after[j] == Some(k) {
@@ -3697,10 +3741,16 @@ impl Elab {
         }
         let mut preds = Vec::new();
         // Refinement-alias types on parameters (preconditions) and the result (postcondition).
+        let mut open = Vec::new();
         for k in 0..=nb {
             let (ty, span) = if k < nb {
                 let span = params.iter().find(|p| *p.name == *binders[k].0).map(|p| p.span).unwrap_or_default();
-                (binders[k].3.clone(), span)
+                // One not written, as its uses make it.
+                let ty = self.found_type(k, &binders[k].3);
+                if matches!(ty.head(), Tm::Meta(_)) {
+                    open.push((k, span));
+                }
+                (ty, span)
             } else {
                 (result_ty.clone(), result.map(|r| r.span).unwrap_or_default())
             };
@@ -3715,6 +3765,9 @@ impl Elab {
                 preds.push(Pred { tm, text, span, is_post: k == nb, alias: None, via });
             }
         }
+        // What the types ask of the names whose own aren't written.
+        let mut from_uses = self.name_conditions(&cx, &preds);
+        preds.extend(from_uses.iter().cloned());
         // While the signature is elaborated, each condition is known to the
         // ones after it, so a call in one may rely on those before (M17);
         // the body gets its facts its own way, so these are dropped after.
@@ -3775,6 +3828,19 @@ impl Elab {
                 preds.push(p);
             }
         }
+        // The same of the conditions' uses of those names, and of types
+        // the conditions found.
+        for (k, span) in open {
+            for (fact, text, alias, via) in self.alias_facts(&cx, k, &self.found_type(k, &binders[k].3), Val::var(k)) {
+                let tm = quote(&self.g, cx.lvl(), &fact);
+                preds.push(Pred { tm, text, span, is_post: false, alias: Some((k, alias)), via });
+            }
+        }
+        let more = self.name_conditions(&cx, &preds);
+        preds.extend(more.iter().cloned());
+        from_uses.extend(more);
+        self.rely_on_names(obligations_from, &from_uses, &cx);
+        self.untyped = saved_untyped;
         // The typings' calls, from the conditions (§7.1).
         let late_at: Vec<usize> = late.iter().map(|l| l.binder).collect();
         // A first typing at its name's level, unless it names a later

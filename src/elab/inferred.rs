@@ -6,8 +6,8 @@
 //! checking what it was elaborated from against the type would.
 
 use super::refine::LateCheck;
-use super::{Built, Cx, Elab, KeptOb, ObKind};
-use crate::core::{ConId, Elim, Head, Icit, Mult, Prim, Tm, Val, apply_closure, elim, eval, force_meta, quote, rename_words};
+use super::{Built, Cx, Elab, KeptOb, ObKind, Pred};
+use crate::core::{ConId, DefId, Elim, Head, Icit, Mult, Name, Prim, Tm, TyId, Val, text::Text, apply_closure, elim, eval, force_meta, quote, rename_words};
 use crate::source::Span;
 use std::rc::Rc;
 
@@ -26,10 +26,34 @@ struct Part {
     want: Val,
 }
 
+/// A use of what takes parameters, some of them found and not written: a
+/// constructor of type `of`, or a function.
+pub struct Taken<'a> {
+    pub name: Text,
+    pub of: Option<TyId>,
+    /// Each parameter's name, and its type over those before it.
+    pub params: Vec<(Name, Tm)>,
+    /// The type it gives, over them all.
+    pub result: Option<Tm>,
+    pub icits: Vec<Icit>,
+    /// The arguments given, for the first parameters; the explicit ones as
+    /// written, and the whole use.
+    pub args: &'a [Rc<Tm>],
+    pub spans: &'a [Span],
+    pub span: Span,
+}
+
+impl Taken<'_> {
+    /// What an obligation about parameters `about` says of the use.
+    pub fn built(&self, e: &Elab, cx: &Cx, about: Vec<usize>) -> Built {
+        Built { of: self.of, params: self.params.iter().map(|p| p.0.clone()).collect(), args: self.args.iter().map(|a| e.eval(cx, a)).collect(), about }
+    }
+}
+
 impl Elab {
-    /// That `v`, inferred for parameter `k` of type `ty`, whose type at the
-    /// arguments before it is `want`, is a `want` below its top (its top is
-    /// among the type's conditions). `has`: the type it is known to have. It
+    /// That `v`, found for a parameter whose type at the arguments before it
+    /// is `want`, is a `want` below its top (its top is among the
+    /// conditions of what takes it). `has`: the type it is known to have. It
     /// waits until `v` is known.
     pub(super) fn check_inferred(&mut self, cx: &Cx, v: &Val, has: &Val, want: &Val, asked: &Asked) {
         if super::has_meta(&crate::core::zonk_metas(&self.g, cx.lvl(), &quote(&self.g, cx.lvl(), v))) {
@@ -47,59 +71,138 @@ impl Elab {
         }
     }
 
-    /// The arguments `args` of a constructor of type `tid`, for its
-    /// parameters, against the parameters' types. Their values were found
-    /// from the types of the fields, where each has another type.
-    pub(super) fn con_params_fit(&mut self, cx: &Cx, c: ConId, args: &[Rc<Tm>], spans: &[Span], span: Span) {
-        let tid = self.g.cons[c.0 as usize].ty;
-        let np = self.g.arity_ty(tid);
-        // Types have no parts: most types' parameters are types.
-        if self.g.tys[tid.0 as usize].params.iter().all(|(_, ty)| matches!(ty, Tm::Univ(_))) {
-            return;
-        }
-        let params: Vec<Val> = args[..np].iter().map(|a| self.eval(cx, a)).collect();
-        for k in 0..np {
-            let (name, ty) = self.g.tys[tid.0 as usize].params[k].clone();
-            let want = eval(&self.g, &crate::core::Env::from(params[..k].to_vec()), &ty);
-            // What it is: a type, or a number or other value with no parts.
+    /// The arguments of a use of `taken` for its parameters `ks`, none of
+    /// them written, against the parameters' types: their values were found
+    /// from the types of the others, where each has another type.
+    pub(super) fn params_fit(&mut self, cx: &Cx, taken: &Taken) {
+        let ks: Vec<usize> = (0..taken.args.len().min(taken.params.len())).filter(|k| taken.icits[*k] == Icit::Impl && self.has_parts(&taken.params[*k].1)).collect();
+        let Some(last) = ks.last().copied() else { return };
+        let vals: Vec<Val> = taken.args[..=last].iter().map(|a| self.eval(cx, a)).collect();
+        for k in ks {
+            let (name, ty) = &taken.params[k];
+            let want = eval(&self.g, &crate::core::Env::from(vals[..k].to_vec()), ty);
             if matches!(self.force(&want), Val::Univ(_)) {
                 continue;
             }
-            let asked = Asked {
-                span: self.decides(cx, c, args, &[k], spans, span),
-                kind: ObKind::BuiltInside { ty: self.named_ty(tid), want: self.show_val(cx, &want) },
-                built: Some(Box::new(Built { ty: tid, args: params.clone(), about: vec![k] })),
+            let shown = self.show_val(cx, &want);
+            // Which of them asks it: the type, or the constructor.
+            let by = match taken.of {
+                Some(t) if k < self.g.arity_ty(t) => self.named_ty(t),
+                _ => taken.name.clone(),
             };
-            for (at, has) in self.taken_as(cx, c, args, &params, k, &name, &want) {
-                self.check_inferred(at.as_ref().unwrap_or(cx), &params[k], &has, &want, &asked);
+            let asked = Asked {
+                span: self.decides(cx, taken, &[k]),
+                kind: match taken.of {
+                    Some(_) => ObKind::BuiltInside { ty: by, want: shown },
+                    None => ObKind::PreInside { callee: by, want: shown },
+                },
+                built: Some(Box::new(taken.built(self, cx, vec![k]))),
+            };
+            for (at, has) in self.taken_as(cx, taken, &vals, k, name, &want) {
+                self.check_inferred(at.as_ref().unwrap_or(cx), &vals[k], &has, &want, &asked);
             }
         }
     }
 
-    /// The types a constructor's fields' types take parameter `k` at, as
-    /// `Tg` takes the `ns` of `tag~Tg ns`: its value was checked at one of
-    /// them, or at the type it must have, `want`, where the type built or a
-    /// field's is written with it. Which isn't known (a field `~List (V ns)`
-    /// that is `[]` says nothing of `ns`), so each is given that has a
-    /// refinement `want` doesn't, or doesn't have one it has. With it, the
-    /// context it is over where that isn't `cx` alone (a type under a
-    /// function type's parameter, which it mentions).
-    #[allow(clippy::too_many_arguments)]
-    fn taken_as(&self, cx: &Cx, c: ConId, args: &[Rc<Tm>], params: &[Val], k: usize, name: &str, want: &Val) -> Vec<(Option<Cx>, Val)> {
-        let np = params.len();
+    /// Does constructor `c` take a parameter not written whose value may
+    /// have parts?
+    pub(super) fn con_finds_parts(&self, c: ConId) -> bool {
+        let info = &self.g.cons[c.0 as usize];
+        self.g.tys[info.ty.0 as usize].params.iter().any(|p| self.has_parts(&p.1)) || info.fields.iter().any(|f| f.2 == Icit::Impl && self.has_parts(&f.3))
+    }
+
+    /// `con_finds_parts`, of function `d`.
+    pub(super) fn fn_finds_parts(&self, d: DefId) -> bool {
+        let mut ty = &self.g.defs[d.0 as usize].ty;
+        while let Tm::Pi(_, _, i, a, b, _) = ty {
+            if *i == Icit::Impl && self.has_parts(a) {
+                return true;
+            }
+            ty = b;
+        }
+        false
+    }
+
+    /// Constructor `c` used with `args`.
+    pub(super) fn taken_by_con<'a>(&self, c: ConId, args: &'a [Rc<Tm>], spans: &'a [Span], span: Span) -> Taken<'a> {
+        let info = &self.g.cons[c.0 as usize];
+        let params = &self.g.tys[info.ty.0 as usize].params;
+        Taken {
+            name: self.named_con(c),
+            of: Some(info.ty),
+            params: params.iter().cloned().chain(info.fields.iter().map(|f| (f.0.clone(), f.3.clone()))).collect(),
+            // The type it builds takes each parameter as its own.
+            result: None,
+            icits: crate::core::con_icits(&self.g, c),
+            args,
+            spans,
+            span,
+        }
+    }
+
+    /// Function `d`, of `n` parameters, used with `args`.
+    pub(super) fn taken_by_fn<'a>(&self, d: DefId, n: usize, args: &'a [Rc<Tm>], spans: &'a [Span], span: Span) -> Taken<'a> {
+        let mut out = Taken { name: self.named_def(d), of: None, params: Vec::new(), result: None, icits: Vec::new(), args, spans, span };
+        let mut ty = &self.g.defs[d.0 as usize].ty;
+        while let (Tm::Pi(x, _, i, a, b, _), true) = (ty, out.params.len() < n) {
+            out.params.push((x.clone(), (**a).clone()));
+            out.icits.push(*i);
+            ty = b;
+        }
+        out.result = Some(ty.clone());
+        out
+    }
+
+    /// Condition `p` of what `taken` is a use of, about its arguments
+    /// `env`: at the argument that decides them, if all it is about were
+    /// found and not written.
+    pub(super) fn oblige_taken(&mut self, cx: &Cx, taken: &Taken, p: &Pred, env: &[Val], kind: ObKind) {
+        let mut about = Vec::new();
+        super::free_levels(&p.tm, env.len(), 0, &mut about);
+        about.sort_unstable();
+        about.dedup();
+        let found = !about.is_empty() && about.iter().all(|k| taken.icits.get(*k) == Some(&Icit::Impl));
+        let at = if found { self.decides(cx, taken, &about) } else { taken.span };
+        let goal = self.inst_pred(p, env.to_vec());
+        let made = self.obligations.len();
+        self.oblige_noted(cx, at, kind, p.text.clone(), goal, super::refine::inherited(&p.text, &p.via, &self.g));
+        if found && self.obligations.len() > made {
+            self.obligations[made].built = Some(Box::new(taken.built(self, cx, about)));
+        }
+    }
+
+    /// May a value of type `ty` have parts of its own? A type and a
+    /// dictionary, as most implicit parameters are, have none.
+    fn has_parts(&self, ty: &Tm) -> bool {
+        match ty.head() {
+            Tm::Univ(_) => false,
+            Tm::TyCon(t) | Tm::TyConApp(t, _) => !self.class_defs.contains_key(t),
+            _ => true,
+        }
+    }
+
+    /// The types a use of `taken` takes the argument for its parameter `k`
+    /// at in the types of the others, as `Tg` takes the `ns` of `tag~Tg ns`:
+    /// its value was checked at one of them, or at the type it must have,
+    /// `want`, where a type is written with it. Which isn't known (an
+    /// argument `[]` for a `List (V ns)` says nothing of `ns`), so each is
+    /// given that has a refinement `want` doesn't, or doesn't have one it
+    /// has. With it, the context it is over where that isn't `cx` alone (a
+    /// type under a function type's parameter, which it mentions).
+    fn taken_as(&self, cx: &Cx, taken: &Taken, vals: &[Val], k: usize, name: &str, want: &Val) -> Vec<(Option<Cx>, Val)> {
         let mut inner = cx.clone();
-        // A local in its place, looked for in the fields' types.
+        // A local in its place, looked for in the types.
         let mark = inner.bind(name, want.clone(), Mult::Zero);
-        let mut env = params.to_vec();
-        env[k] = Val::var(mark);
+        let mut env = vals[..k].to_vec();
+        env.push(Val::var(mark));
         let mut found = Vec::new();
-        let fields: Vec<(String, Tm)> = self.g.cons[c.0 as usize].fields.iter().map(|f| (f.0.to_string(), f.3.clone())).collect();
-        for (i, (x, ty)) in fields.into_iter().enumerate() {
-            let ty = eval(&self.g, &crate::core::Env::from(env.clone()), &ty);
+        let after = taken.params[k + 1..].iter().map(|(x, ty)| (&**x, ty)).chain(taken.result.iter().map(|ty| ("result", ty)));
+        for (i, (x, ty)) in after.enumerate() {
+            let ty = eval(&self.g, &crate::core::Env::from(env.clone()), ty);
             self.taken_in(&mut inner, &ty, mark, &mut found);
-            env.push(match args.get(np + i) {
+            env.push(match taken.args.get(k + 1 + i) {
                 Some(a) => self.eval(cx, a),
-                None => Val::var(inner.bind(&x, ty, Mult::Zero)),
+                None => Val::var(inner.bind(x, ty, Mult::Zero)),
             });
         }
         let mut out: Vec<(Option<Cx>, Val)> = Vec::new();
@@ -109,7 +212,7 @@ impl Elab {
             let mut used = Vec::new();
             super::free_levels(&has, l, 0, &mut used);
             // The local is the parameter's value.
-            let of = |l: usize| if l == mark { params[k].clone() } else { Val::var(l) };
+            let of = |l: usize| if l == mark { vals[k].clone() } else { Val::var(l) };
             let has = eval(&self.g, &(0..l).map(of).collect::<crate::core::Env>(), &has);
             let refined = self.refined_inside(want, l) || self.refined_inside(&has, l);
             if refined && !self.same_type(&has, want) && !out.iter().any(|(_, t)| self.same_type(t, &has)) {
@@ -120,42 +223,40 @@ impl Elab {
         out
     }
 
-    /// Which of the arguments written, at `spans`, gives parameters `about`
-    /// of constructor `c`'s type their values: the first whose type mentions
-    /// one, before those that take it at the type it must have (`None` for
-    /// a field `~Option (V ns)`), which hold of any value it may have. The
-    /// whole use, `span`, where none does.
-    pub(super) fn decides(&self, cx: &Cx, c: ConId, args: &[Rc<Tm>], about: &[usize], spans: &[Span], span: Span) -> Span {
-        let info = &self.g.cons[c.0 as usize];
-        let np = self.g.arity_ty(info.ty);
-        let written = info.fields.iter().enumerate().filter(|(_, f)| f.2 == Icit::Expl).zip(spans);
-        let able: Vec<(usize, &Tm, Span)> = written
-            .map(|((i, f), at)| (i, &f.3, *at))
-            .filter(|(i, ty, _)| {
+    /// Which of the arguments written gives parameters `about` of `taken`,
+    /// none of which is written, their values: the first whose type mentions
+    /// one, before those that take it at the type it must have (`[]` for a
+    /// `List (V n)`), which hold of any value it may have. The whole use
+    /// where none does.
+    pub(super) fn decides(&self, cx: &Cx, taken: &Taken, about: &[usize]) -> Span {
+        let written = (0..taken.params.len()).filter(|k| taken.icits[*k] == Icit::Expl);
+        let able: Vec<(usize, Span)> = written
+            .zip(taken.spans.iter().copied())
+            .filter(|(k, _)| {
                 let mut used = Vec::new();
-                super::free_levels(ty, np + i, 0, &mut used);
+                super::free_levels(&taken.params[*k].1, *k, 0, &mut used);
                 used.iter().any(|l| about.contains(l))
             })
             .collect();
-        let gives = |i: usize, ty: &Tm| {
+        let gives = |i: usize| {
             about.iter().any(|&k| {
-                let mut env: Vec<Val> = args[..np + i].iter().map(|a| self.eval(cx, a)).collect();
-                let (name, want) = &self.g.tys[info.ty.0 as usize].params[k];
+                let mut env: Vec<Val> = taken.args[..i].iter().map(|a| self.eval(cx, a)).collect();
+                let (name, want) = &taken.params[k];
                 let want = eval(&self.g, &crate::core::Env::from(env[..k].to_vec()), want);
                 let mut inner = cx.clone();
                 let mark = inner.bind(name, want.clone(), Mult::Zero);
                 env[k] = Val::var(mark);
                 let mut found = Vec::new();
-                self.taken_in(&mut inner, &eval(&self.g, &crate::core::Env::from(env), ty), mark, &mut found);
+                self.taken_in(&mut inner, &eval(&self.g, &crate::core::Env::from(env), &taken.params[i].1), mark, &mut found);
                 found.iter().any(|(_, has)| !self.same_type(has, &want))
             })
         };
         let first = match &able[..] {
-            [] => return span,
+            [] => return taken.span,
             [one] => one,
-            _ => able.iter().find(|(i, ty, _)| gives(*i, ty)).unwrap_or(&able[0]),
+            _ => able.iter().find(|(i, _)| *i <= taken.args.len() && gives(*i)).unwrap_or(&able[0]),
         };
-        first.2
+        first.1
     }
 
     /// Each type `v` takes the local at level `mark` at, where it is an
@@ -357,7 +458,7 @@ impl Elab {
     }
 
     /// What refinement alias `d` asks of `v`.
-    fn fits_alias(&mut self, cx: &Cx, d: crate::core::DefId, args: Vec<Val>, v: &Val, asked: &Asked) {
+    fn fits_alias(&mut self, cx: &Cx, d: DefId, args: Vec<Val>, v: &Val, asked: &Asked) {
         let shown = self.show_val(cx, v);
         let shown = if shown.contains(' ') { text!("({shown})") } else { shown };
         for c in self.alias_chain(Some(cx), d, args) {

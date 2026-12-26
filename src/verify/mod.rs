@@ -2318,23 +2318,37 @@ fn nat(e: &Elab) -> Text {
     e.g.well_known.nat.map_or_else(|| wording("Nat"), |d| e.named_def(d))
 }
 
-/// The type a constructor builds (`ObKind::BuiltParams`), and what it makes
-/// of each parameter its condition is about: `` `n` is `-1` ``, unless that
-/// is a local of the same name.
+/// The use an obligation about parameters found is of (`Obligation::built`):
+/// the type built, if a constructor's, and what those parameters are.
 fn built(e: &Elab, o: &Obligation) -> (Text, Vec<Text>) {
     let Some(b) = &o.built else { return Default::default() };
     let names = o.scope(&e.g);
-    let args: Vec<Tm> = b.args.iter().map(|a| crate::core::zonk_metas(&e.g, names.names.len(), &crate::core::quote(&e.g, names.names.len(), a))).collect();
+    let l = names.names.len();
+    let args: Vec<Tm> = b.args.iter().map(|a| crate::core::zonk_metas(&e.g, l, &crate::core::quote(&e.g, l, a))).collect();
     let shown = |t: &Tm| crate::core::show_marked(&e.g, &names, t);
-    let params = &e.g.tys[b.ty.0 as usize].params;
     let here = b
         .about
         .iter()
-        .map(|&k| (local_named(&params[k].0), shown(&args[k])))
+        .map(|&k| (local_named(&b.params[k]), shown(&args[k])))
         .filter(|(n, v)| n.plain() != v.plain())
         .map(|(n, v)| text!("`{n}` is `{v}`"))
         .collect();
-    (shown(&Tm::TyConApp(b.ty, args)), here)
+    let of = b.of.map(|t| shown(&Tm::TyConApp(t, args[..e.g.arity_ty(t)].to_vec())));
+    (of.unwrap_or_default(), here)
+}
+
+/// What `of` requires, and what the parameters it is about are here.
+fn requires(e: &Elab, o: &Obligation, of: &Text, what: Text) -> Text {
+    let here = built(e, o).1;
+    if here.is_empty() { text!("`{of}` requires {what}") } else { text!("`{of}` requires {what}, and here {}", crate::elab::and_list(&here)) }
+}
+
+/// That a parameter is a `want`, as `requires` says it.
+fn to_be(o: &Obligation, want: &Text) -> Text {
+    match o.built.as_ref().and_then(|b| b.about.first().map(|k| local_named(&b.params[*k]))) {
+        Some(p) => text!("`{p}` to be {} `{want}`", article(want)),
+        None => text!("{} `{want}`", article(want)),
+    }
 }
 
 fn headline(e: &Elab, o: &Obligation) -> (Text, Text, Text) {
@@ -2343,7 +2357,7 @@ fn headline(e: &Elab, o: &Obligation) -> (Text, Text, Text) {
     match &o.kind {
         ObKind::Pre { callee } => (
             text!("cannot prove `{}`, required to call `{callee}`", o.text),
-            text!("`{callee}` requires `{}`", o.text),
+            requires(e, o, callee, text!("`{}`", o.text)),
             text!("make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition"),
         ),
         ObKind::Post { func, .. } => (
@@ -2353,7 +2367,7 @@ fn headline(e: &Elab, o: &Obligation) -> (Text, Text, Text) {
         ),
         ObKind::Invariant { con } => (
             text!("cannot prove `{}`, required to build `{con}`", o.text),
-            text!("`{con}` requires `{}`", o.text),
+            requires(e, o, con, text!("`{}`", o.text)),
             text!("check the value before building it, e.g. with an `if`"),
         ),
         ObKind::TypeParams { ty, written } => (
@@ -2361,24 +2375,20 @@ fn headline(e: &Elab, o: &Obligation) -> (Text, Text, Text) {
             text!("`{ty}` requires `{}`", o.text),
             text!("give arguments for which it holds, or require it where the type is written: in the function's preconditions, or in a condition on the enclosing type's parameters"),
         ),
-        ObKind::BuiltParams { ty } => {
-            let (built, here) = built(e, o);
+        ObKind::PreInside { callee, want } => (
+            text!("cannot prove `{}`, required to call `{callee}`", o.text),
+            requires(e, o, callee, to_be(o, want)),
+            text!("make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition"),
+        ),
+        ObKind::BuiltParams { ty } | ObKind::BuiltInside { ty, .. } => {
+            let (built, _) = built(e, o);
+            let what = match &o.kind {
+                ObKind::BuiltInside { want, .. } => to_be(o, want),
+                _ => text!("`{}`", o.text),
+            };
             (
                 text!("cannot prove `{}`, required to build {} `{built}`", o.text, article(&built)),
-                if here.is_empty() { text!("`{ty}` requires `{}`", o.text) } else { text!("`{ty}` requires `{}`, and here {}", o.text, crate::elab::and_list(&here)) },
-                text!("give arguments for which it holds, or make it true first, e.g. with an `if` or a precondition of this function"),
-            )
-        }
-        ObKind::BuiltInside { ty, want } => {
-            let (built, here) = built(e, o);
-            let param = o.built.as_ref().and_then(|b| b.about.first().map(|k| local_named(&e.g.tys[b.ty.0 as usize].params[*k].0)));
-            (
-                text!("cannot prove `{}`, required to build {} `{built}`", o.text, article(&built)),
-                match param {
-                    Some(p) if here.is_empty() => text!("`{ty}` requires `{p}` to be {} `{want}`", article(want)),
-                    Some(p) => text!("`{ty}` requires `{p}` to be {} `{want}`, and here {}", article(want), crate::elab::and_list(&here)),
-                    None => text!("`{ty}` requires {} `{want}`", article(want)),
-                },
+                requires(e, o, ty, what),
                 text!("give arguments for which it holds, or make it true first, e.g. with an `if` or a precondition of this function"),
             )
         }
