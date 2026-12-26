@@ -97,7 +97,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0285` | which instance to use can't be decided: the type isn't known there |
 | `E0286` | an instance for a type of the wrong kind |
 | `E0287` | a class used as a value |
-| `E0289` | `forall` outside a named precondition or a lemma's `ensures`, or in a negative place |
+| `E0289` | `forall` outside a named precondition, a postcondition or a lemma's `ensures`, or in a negative place; one in a postcondition with a variable that nothing reads the result at |
 | `E0290` | `have` with the wrong number of values for a `forall`'s variables |
 | `E0291` | a class's type (`C.Name`) without the types it is for |
 | `E0292` | an instance without a type for each of its class's parameters |
@@ -152,7 +152,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0378` | a test's input whose values a run can't make: an abstract type, a function, a type parameter, a `ghost` input or field, a constructor with a type equation, or a type holding one of these |
 | `E0379` | a test's precondition that can't run (`forall`) |
 | `E0380` | a test that states nothing of its result: no postcondition, and no refinement of its result's type |
-| `E0381` | a refinement in a test's result type that no run can check: inside a function type or an abstract type, of a `ghost` value, or with `forall`; also where a field of the type puts it there (`Fun Nat`, with a field `f~(Int -> a)`) |
+| `E0381` | a test's postcondition with a `forall`; a refinement in a test's result type that no run can check: inside a function type or an abstract type, of a `ghost` value, or with `forall`; also where a field of the type puts it there (`Fun Nat`, with a field `f~(Int -> a)`) |
 
 ## Usage: resources and `ghost`
 

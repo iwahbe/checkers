@@ -1,0 +1,9 @@
+error[E0456]: cannot prove that `(make x)` is a `Nat` (`((make x)) >= 0`)
+  --> forall_post_class_alias.ck:15:85
+   |
+15 | fn wrong n -> f : n~Int, f~(Int -> Bool), forall x : x~Int, f x == natural (the Nat (make x))
+   |                                                                                     ^^^^^^^^ `Make` at `Nat` runs `Int`'s instance, and its `make` isn't shown to give a `Nat` here
+   = note: counterexample: x = -1
+   = help: use `Int` here and check the result where a `Nat` is needed; or promise it in a signature of `instance Make Int`'s `make`
+
+forall_post_class_alias.ck: 1 error, 0 warnings

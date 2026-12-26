@@ -2813,7 +2813,7 @@ fn check_model<'a>(o: &Obligation, asked: &smt::Query, weak: bool, new: &dyn Fn(
     let why = |broken: bool| {
         if asked.foralls {
             text!(
-                "no counterexample: the one Z3 found {} a `forall` in scope, which the prover uses only by name, with `have`",
+                "no counterexample: the one Z3 found {} a `forall` in scope, which the prover uses only at values given with `have`",
                 if broken { text!("breaks") } else { text!("could not be checked against") }
             )
         } else {
@@ -3046,6 +3046,11 @@ fn checked_model<'a>(e: &Elab, o: &Obligation, q: &smt::Query, by: &smt::Shown, 
         match realize(&model) {
             Some(m) => model = m,
             None => return (None, none(&model)),
+        }
+        // Nor may it break what the axioms say, as what a call in a body
+        // promises: Z3 answers that for one value where it gave up on all.
+        if matches!(ask(&pinned(&with_limit(&model_text(q, false), QUICK_RLIMIT), &model)), Answer::Unsat) {
+            return (None, none(&model));
         }
     }
     let mut asked = None;

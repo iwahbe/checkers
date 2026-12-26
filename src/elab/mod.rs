@@ -35,6 +35,7 @@ pub use qualify::{collect_unmarked, take_unmarked};
 pub use pattern::BINDING_HELP;
 mod reach;
 mod refine;
+mod promise;
 pub mod settle;
 mod template;
 mod through;

@@ -1448,7 +1448,8 @@ impl Elab {
         };
         let res: Name = Rc::from(d.and_then(|d| self.fn_meta.get(d)).and_then(|m| m.result.clone()).unwrap_or_else(|| "result".to_string()).as_str());
         let mut posts = Vec::new();
-        for p in spec_preds.iter().filter(|p| p.is_post && last(p) == Some(n)) {
+        // A function's value doesn't promise its `forall`s (#1107).
+        for p in spec_preds.iter().filter(|p| p.is_post && last(p) == Some(n) && Self::forall_free(&p.tm)) {
             let mut e = env.clone();
             e.push(Val::var(l));
             posts.push(self.subst_pred(p, e, l + 1, &cx2, &res));

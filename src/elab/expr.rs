@@ -2641,12 +2641,8 @@ impl Elab {
         let ExprKind::Forall(vs, cs) = &e.kind else { return (Tm::Error, Val::Error) };
         if self.forall_ok == 0 {
             self.err(
-                Diagnostic::error("E0289", text!("`forall` is only allowed in a named precondition or a lemma's `ensures`"), e.span)
-                    .with_help(text!(
-                        "write it as a precondition with a name, `{}`, and use it in the body with `{}`",
-                        self.prelude_example("name: forall …", false),
-                        self.prelude_example("have name …", false)
-                    )),
+                Diagnostic::error("E0289", text!("`forall` can only be in a signature"), e.span)
+                    .with_help(text!("it says something of every value, which no program can compute: write it as a named precondition (`{}`), in a postcondition, or in a lemma's `ensures`", self.prelude_example("name: forall …", false))),
             );
             return (Tm::Error, Val::Error);
         }
@@ -4941,7 +4937,8 @@ pub fn negative_forall(e: &Expr, positive: bool) -> Option<Span> {
     }
 }
 
-fn any_forall(e: &Expr) -> Option<Span> {
+/// The first `forall` in `e`.
+pub fn any_forall(e: &Expr) -> Option<Span> {
     let mut found = None;
     fn go(e: &Expr, found: &mut Option<Span>) {
         if found.is_some() {

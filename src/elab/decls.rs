@@ -248,6 +248,7 @@ impl Elab {
         }
         let told = self.check_needs();
         self.check_termination(&told);
+        self.check_promises();
         self.settle_default_copies();
         // A transparent function's private helpers are visible to the prover
         // too, or its body would say nothing (#537): close the set over calls.
@@ -1718,6 +1719,15 @@ impl Elab {
     /// Check a predicate (refinement, invariant, `ensures`) as `Bool`; it becomes
     /// part of a specification (§7.1).
     pub fn elab_pred(&mut self, cx: &mut Cx, e: &Expr, is_post: bool) -> Pred {
+        // A signature's own conditions, which may have a `forall`, count in
+        // `forall_ok`: this one is a type's.
+        if let Some(at) = super::expr::any_forall(e).filter(|_| self.forall_ok == 0) {
+            self.err(
+                Diagnostic::error("E0289", text!("a type can't have a `forall`"), at)
+                    .with_help(text!("say it in the signature of a function: as a named precondition (`{}`), or as a postcondition", self.prelude_example("name: forall …", false))),
+            );
+            return Pred { tm: Tm::Error, text: self.text_kept(cx, &self.expr_text(e)), span: e.span, is_post, alias: None, via: Default::default() };
+        }
         let b = self.bool_ty();
         let saved = cx.type_pos;
         cx.type_pos = false;
@@ -2769,12 +2779,34 @@ impl Elab {
                     }
                     hyps.push((n.name.clone(), preds.len()));
                 }
-                if named {
+                // A postcondition may have a `forall` too (#1107), positively.
+                if is_post && !named {
+                    if let Some(bad) = super::expr::negative_forall(e, true) {
+                        self.err(
+                            Diagnostic::error("E0289", text!("this function would have to show a `forall` false, which takes a value it fails for"), bad)
+                                .with_label(text!("a `forall` before `implies` or under `{}`", self.prelude_named("not")))
+                                .with_help(text!("promise what holds of that value instead")),
+                        );
+                    }
+                }
+                if let Some(at) = super::expr::any_forall(e).filter(|_| !named && !is_post) {
+                    let mut help = text!(
+                        "write it as a precondition with a name, `{}`, and use it in the body with `{}`",
+                        self.prelude_example("name: forall …", false),
+                        self.prelude_example("have name …", false)
+                    );
+                    if let Some(r) = result {
+                        help = text!("{help}; or say it of the result, `{}`, to promise it", local_named(&r.name));
+                    }
+                    self.err(Diagnostic::error("E0289", text!("a precondition with a `forall` needs a name"), at).with_help(help));
+                    continue;
+                }
+                if named || is_post {
                     self.forall_ok += 1;
                 }
                 let part = if is_post { super::exposed::Part::Post } else { super::exposed::Part::Pre };
                 let p = self.in_part(part, |el| el.elab_pred(&mut cx, e, is_post));
-                if named {
+                if named || is_post {
                     self.forall_ok -= 1;
                 }
                 let v = self.fact(&cx, &p.tm);
