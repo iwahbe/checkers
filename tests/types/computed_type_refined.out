@@ -1,0 +1,52 @@
+error[E0450]: cannot prove that `n` is a `Small` (`n < 3`)
+  --> computed_type_refined.ck:11:5
+   |
+11 |     n                                           # error E0450
+   |     ^ this must be a `Small`
+   = note: counterexample: n = 3
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
+
+error[E0450]: cannot prove that `n` is a `Small` (`n < 3`)
+  --> computed_type_refined.ck:20:22
+   |
+20 |     if b then n else n                          # error E0450, in `else`
+   |                      ^ this must be a `Small`
+   = note: facts in scope: `not (b)`
+   = note: counterexample: b = False, n = 3
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
+
+error[E0450]: cannot prove that `n` is a `Small` (`n < 3`)
+  --> computed_type_refined.ck:26:17
+   |
+26 |     param False n                               # error E0450
+   |                 ^ this must be a `Small`
+   = note: counterexample: n = 3
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
+
+error[E0450]: cannot prove that `n` is a `Small` (`n < 3`)
+  --> computed_type_refined.ck:35:24
+   |
+35 |     elements False [0, n]                       # error E0450
+   |                        ^ this must be a `Small`
+   = note: counterexample: n = 3
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
+
+error[E0450]: cannot prove that every `Int` is a `Small`
+  --> computed_type_refined.ck:38:20
+   |
+38 |     elements False xs                           # error E0450
+   |                    ^^ `xs` holds `Int` values where `Small` values are expected
+   = note: it needs `n < 3`
+   = note: a refinement inside a type is gained only where every `Int` meets it: what is known of the values `xs` holds doesn't count
+   = note: counterexample: n = 3
+   = help: give the values the type `Small` where they are built, so that each is checked there
+
+error[E0450]: cannot prove that `n` is a `Small` (`n < 3`)
+  --> computed_type_refined.ck:44:11
+   |
+44 |     Field n                                     # error E0450
+   |           ^ this must be a `Small`
+   = note: counterexample: n = 3
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
+
+computed_type_refined.ck: 6 errors, 0 warnings
