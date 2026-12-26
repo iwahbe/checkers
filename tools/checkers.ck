@@ -13,7 +13,6 @@ import std.system (Env, Proc)
 import std.env
 import std.files
 import std.proc
-import std.string (debug)
 import std.string
 import std.bytes
 import std.collection.list
@@ -325,5 +324,5 @@ partial fn command args term fs e p -> code : args~List Bytes, term~Term, fs~Fs,
 # An argument of `doc` or `site` that isn't UTF-8.
 fn not_text b term -> code : b~Bytes, term~Term, code~Io ExitCode
     do
-        terminal.eprint_line ("checkers: the argument " ++ debug b ++ " isn't UTF-8") term
+        terminal.eprint_line ("checkers: the argument " ++ bytes.quote b ++ " isn't UTF-8") term
         pure (Failure 2)

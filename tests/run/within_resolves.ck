@@ -11,7 +11,7 @@ import std.terminal
 import std.terminal (Term)
 import std.files
 import std.files (Fs)
-import std.string (debug)
+import std.bytes
 import std.proc
 
 fn sh cmd p -> r : cmd~Bytes, p~Proc, r~Io Unit
@@ -23,7 +23,7 @@ fn read fs term -> r : fs~Fs, term~Term, r~Io Unit
     do
         res <- files.read b"x" fs
         match res
-            Ok b  -> terminal.print_line (debug b) term
+            Ok b  -> terminal.print_line (bytes.quote b) term
             Err e -> terminal.print_line (files.describe e) term
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode

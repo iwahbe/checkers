@@ -127,6 +127,7 @@ tests/scaling.rs     checking time and memory grow with the program, not its squ
 tests/rc_scaling.rs  reference counting's work grows with the code, not its square: nested `match`es reusing cells, chains of borrowing calls
 tests/rc_atomics.rs  no atomic count updates for static data, nor for a cell no one else holds whose fields a `match` takes (`CHECKERS_RC_ATOMICS`)
 tests/test_cache.rs  `checkers test` keeps passes until what they depend on changes, tries a failure's case first
+tests/array_layout.rs an array takes as few bytes an element as its element type's bounds allow: measured with `CHECKERS_ALLOCATED`, since no output says how one is stored
 tests/tailrec_scaling.rs `++` after a recursive call (`f.acc`) runs in time linear in the result: strings, bytes, arrays, lists
 tests/deep_values.rs a false closed lemma shows a value nested a million deep (its golden output would be megabytes)
 tests/package.rs     the release package, laid out by scripts/package.sh, builds and runs programs on its own (scripts/package_smoke.sh); without its runtime library it can't

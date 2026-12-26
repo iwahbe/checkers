@@ -3,6 +3,7 @@ module net_addresses
 
 import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.bytes
 import std.collection.list
 import std.net (Ip, SocketAddr, parse_ip, parse_socket_addr, v4, v6, LOOPBACK_V4, LOOPBACK_V6, ANY_V6)
 import std.string
@@ -13,13 +14,13 @@ fn ip s -> r : s~Bytes, r~String
     let shown = match parse_ip s
         Some a -> display a []
         None   -> "none"
-    debug s ++ " -> " ++ shown
+    bytes.quote s ++ " -> " ++ shown
 
 fn socket s -> r : s~Bytes, r~String
     let shown = match parse_socket_addr s
         Some a -> display a []
         None   -> "none"
-    debug s ++ " -> " ++ shown
+    bytes.quote s ++ " -> " ++ shown
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     let lines = list.map ip [b"10.0.0.1", b"0.0.0.0", b"255.255.255.255", b"::1", b"::", b"1::", b"fe80::1%3",

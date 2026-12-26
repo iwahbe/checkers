@@ -1,10 +1,10 @@
 -- stdout
-Ok [Entry b"a" False, Entry b"sub" True]
-Ok [Entry b"a" False, Entry b"sub" True]
-Ok [Entry b"a" False, Entry b"sub" True]
-Ok [Entry b"a" False, Entry b"sub" True]
-Ok [Entry b"a" False, Entry b"sub" True]
-Ok [Entry b"a" False, Entry b"sub" True]
-Ok [Entry b"a" False, Entry b"sub" True]
+Ok [Entry [97] False, Entry [115, 117, 98] True]
+Ok [Entry [97] False, Entry [115, 117, 98] True]
+Ok [Entry [97] False, Entry [115, 117, 98] True]
+Ok [Entry [97] False, Entry [115, 117, 98] True]
+Ok [Entry [97] False, Entry [115, 117, 98] True]
+Ok [Entry [97] False, Entry [115, 117, 98] True]
+Ok [Entry [97] False, Entry [115, 117, 98] True]
 -- stderr
 -- exit 0

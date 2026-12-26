@@ -134,12 +134,11 @@ lemma by_none_shown xs : xs~List Bytes, xs == list.map (\x -> x) []
     proof
         have none_shown
 
-# Running these shows or measures a value by a type nothing fixes, so they
-# are proved, as they hold whatever it is.
-lemma same_shown
-    let xs = array.concat []
-    ensures debug xs == debug xs
+lemma no_array_shown
+    ensures debug (array.concat []) == "[]"
 
+# Running this measures a value by a type nothing fixes, so it is proved, as
+# it holds whatever that is.
 lemma same_size
     ensures size (array.concat []) == size (array.concat [])
 

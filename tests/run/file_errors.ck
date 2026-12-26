@@ -11,7 +11,7 @@ import std.files
 import std.files (File, IoError)
 import std.proc
 import std.proc (Streams, Spawned, Pipe, Discard)
-import std.string (debug)
+import std.bytes
 
 fn closed what act term -> u : what~String, act~own (Io (Result IoError Unit)), term~Term, u~Io Unit
     do
@@ -26,7 +26,7 @@ partial fn lines what f term -> u : what~String, f~File, term~Term, u~Io Unit
         match r
             Ok (Some l) ->
                 do
-                    terminal.print_line (what ++ ": " ++ debug l) term
+                    terminal.print_line (what ++ ": " ++ bytes.quote l) term
                     lines what f term
             Ok None     ->
                 do

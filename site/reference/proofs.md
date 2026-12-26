@@ -147,7 +147,7 @@ error[E0260]: lemma `doubles_two` is false
 
 A run-time error while running it, such as a division by zero, is E0261. Running it gets no capabilities and runs no action, so it can't have effects; it runs only code whose obligations are proved, and calls only functions that end. Such a lemma takes no `proof`: one written for it would never be used, and is an error (E0377).
 
-A type nothing in the statement fixes may be any type, and the statement must hold whatever it is. `len (array.concat []) == 0` does. `debug (array.concat []) == "[]"` doesn't, since an empty `Array U8` is shown as `b""`, so it is an error (E0450); write the type with `the`:
+A type nothing in the statement fixes may be any type, and the statement must hold whatever it is. `len (array.concat []) == 0` does, and `debug (array.concat []) == "[]"` too. Where running the statement would show or measure (`size`) a value by such a type, running it decides nothing: it is proved instead, and is an error (E0450) if it can't be. To fix a type, write it with `the`:
 
 ```checkers
 module shown
