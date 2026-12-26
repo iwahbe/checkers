@@ -4395,7 +4395,7 @@ impl Elab {
     /// them get the facts, and a region with any counts as one with
     /// obligations.
     pub fn rely_on_conditions(&mut self, from: &Mark, typings: &[(Span, Option<usize>)], conds: &[(Span, Tm, Option<usize>)], cx: &Cx) {
-        let [_, _, _, _, _, from, .., pres, calls, dicts, _, local_calls, _, _, _, late] = from.lens;
+        let [_index, _diags, _deferred, _arith, _calls, from, _probes, _vacuities, _refs, _observed, _wanted, _insts, _dict_insts, _class_call_insts, _elem_conds, pres, calls, dicts, _value_uses, local_calls, _ty_cond, _postponed, _with_errors, late, ..] = from.lens;
         let total = cx.lvl();
         let nt = typings.len();
         let within = |span: Span, at: Span| at.start <= span.start && span.end <= at.end;
