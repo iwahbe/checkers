@@ -100,8 +100,8 @@ enum Exact {
     BagEmpty,
     /// `std.collection.bag.add`: one value counted once more.
     BagAdd,
-    /// `std.utf8.encode`, `std.string.bytes`: a string is already its
-    /// UTF-8 bytes.
+    /// `std.utf8.encode`, `std.string.bytes`: a string's UTF-8 bytes
+    /// (`Builder::bytes_of`).
     Bytes,
     /// `std.core.array_rest`: the slice after the first element.
     ArrayRest,
@@ -250,9 +250,10 @@ impl Sort {
             Sort::Int => "Int".into(),
             Sort::Bool => "Bool".into(),
             Sort::Size => sym(SIZE),
-            // A string is its UTF-8 bytes (§7.3): `++`, `len` and `utf8.encode`
-            // are then native, and literals are byte sequences.
-            Sort::Str => "(Seq Int)".into(),
+            // A string is its characters' scalar values (§7.3): `++`, `len`
+            // and `==` are then native. A name for `(Seq Int)`, so that the
+            // names made of sorts tell it from an array of integers.
+            Sort::Str => STR.into(),
             Sort::Seq(x) => format!("(Seq {})", x.render(e)),
             Sort::Bag(x) => format!("(Array {} Int)", x.render(e)),
             Sort::Data(t, args) if grow::growth(e).nested(e, *t) => sym(&nested_name(e, *t, args)),
@@ -272,9 +273,22 @@ const SIZE_SEL: [&str; 2] = ["size.parts", "size.numbers"];
 /// begin (declared after the others, which their definitions may use), and
 /// how those definitions do.
 const SIZE_FNS: [&str; 2] = ["parts<", "numbers<"];
-/// The function giving how many characters a string's bytes are
-/// (`Builder::chars_fun`).
+/// A string's sort: a name for `(Seq Int)`, which every query defines.
+pub const STR: &str = "|#std.string.String|";
+/// How many characters a string has: `seq.len`, which it is replaced by in
+/// every query (`counted`) but the one without the quantified axioms, asked
+/// for a counterexample, which knows only that it isn't negative. Z3 finds a
+/// model where a recursive function adds up strings' lengths
+/// (`total xs > 3`) only so; the strings are then chosen (`mod::realized`).
 pub const CHARS: &str = "|#chars|";
+/// The UTF-8 bytes of a character, of a string (`Builder::bytes_fun`), and
+/// the string whose bytes are given.
+const ENC: &str = "|#bytes.enc|";
+pub const BYTES: &str = "|#bytes|";
+const TEXT: &str = "|#bytes.text|";
+/// How the keys of the axioms about `std.string`'s builtins end
+/// (`Builder::string_builtin`).
+const STRING_AXIOM: &str = ".chars";
 const SUM: &str = "sum.";
 const SUM_BODY: &str = " (ite (= (seq.len s) 0) 0 ";
 /// `<` and `<=` of sizes, over their parts and numbers: what a query is
@@ -1617,7 +1631,7 @@ impl Query {
     /// one about a function it has the definition of, it would need
     /// induction, which it doesn't do.
     pub fn without_lemmas(&self, t: &str) -> Option<String> {
-        if self.lemmas.is_empty() {
+        if self.lemmas.is_empty() && self.model_defs.is_empty() {
             return None;
         }
         let mut changed = false;
@@ -1864,9 +1878,6 @@ fn first_term(s: &str) -> &str {
 /// Where the variables of a type over its values start (`over_values`).
 const OVER: usize = 1 << 40;
 
-/// The predicate that a string's bytes are UTF-8: its membership.
-const UTF8: &str = "|#std.string.valid_utf8|";
-
 /// How the variables of a `Skeleton` are written.
 const VALUE: &str = "|dom.v";
 
@@ -2020,6 +2031,8 @@ pub struct Builder<'a> {
     tables_given: HashSet<String>,
     /// `Nat` results of functions, as pattern-guarded axioms (emitted after the definitions).
     axioms: BTreeMap<String, String>,
+    /// String literals' terms, each with its UTF-8 bytes.
+    literals: HashMap<String, Vec<u8>>,
     /// The keys of the `axioms` that are lemmas: they follow from the
     /// definitions the full query gives (a defined function's `Nat`
     /// result, the length of a string's characters over `++`), so the
@@ -2221,6 +2234,7 @@ impl<'a> Builder<'a> {
             consts: Vec::new(),
             asserts: Vec::new(),
             axioms: BTreeMap::new(),
+            literals: HashMap::new(),
             lemmas: BTreeSet::new(),
             model_defs: BTreeMap::new(),
             body_axioms: BTreeMap::new(),
@@ -3910,9 +3924,6 @@ impl<'a> Builder<'a> {
                 let raw = self.quote_ctx(lvl, l.ty);
                 let facts = self.value_terms(&env, &raw, &name, &s);
                 self.asserts.extend(facts.into_iter().filter(|t| Some(t) != nat.as_ref()));
-                if s == Sort::Str {
-                    self.string_fact(&name);
-                }
                 if let Sort::Data(..) = &s {
                     self.real_values.push((name.clone(), s.clone(), Vec::new()));
                 }
@@ -4010,22 +4021,7 @@ impl<'a> Builder<'a> {
             Ok((ft, Sort::Bool)) => ft,
             _ => return None,
         };
-        // Two strings together are one: `++` gives a `String`.
-        if !self.axioms.contains_key("valid_utf8.concat") {
-            let f = of.strip_prefix('(')?.strip_suffix(')')?.strip_suffix(t)?.trim_end().to_string();
-            self.axioms.insert(
-                "valid_utf8.concat".into(),
-                format!("(forall ((x (Seq Int)) (y (Seq Int))) (! (=> (and ({f} x) ({f} y)) ({f} (seq.++ x y))) :pattern (({f} (seq.++ x y)))))"),
-            );
-        }
         Some(of)
-    }
-
-    /// A string's bytes are UTF-8 (#170): what `String`'s field says.
-    fn string_fact(&mut self, t: &str) {
-        if let Some(f) = self.valid_utf8(t) {
-            self.asserts.push(f);
-        }
     }
 
     /// Whether the bytes of a literal are UTF-8, which `valid_utf8` says of
@@ -4394,7 +4390,7 @@ impl<'a> Builder<'a> {
     /// and nor is one `DATA_DEPTH` datatypes deep (a value deeper has its
     /// facts where the program names it, by a pattern or a field). Without
     /// `top`, only what is said of the parts.
-    fn type_terms(&mut self, env: &[Ent], ty: &Tm, x: &str, xs: &Sort, mut inside: Option<&mut Vec<String>>, top: bool) -> Vec<String> {
+    fn type_terms(&mut self, env: &[Ent], ty: &Tm, x: &str, xs: &Sort, inside: Option<&mut Vec<String>>, top: bool) -> Vec<String> {
         let mut out = Vec::new();
         let ty = if has_meta(ty) { self.zonk(env.len(), ty) } else { ty.clone() };
         // A type parameter at an instance: the type a known dictionary says
@@ -4496,15 +4492,17 @@ impl<'a> Builder<'a> {
             }
             _ => ty,
         };
-        // A string is its bytes (§7.3): what its field's type says of them.
-        if let (Tm::TyCon(id) | Tm::TyConApp(id, _), Sort::Str, Some(bytes)) = (shape.head(), xs, self.e.g.well_known.bytes) {
-            if Some(*id) == self.e.g.well_known.string {
-                let ts = self.type_terms(env, &Tm::Def(bytes), x, &Sort::Seq(Box::new(Sort::Int)), inside.as_deref_mut(), true);
+        // A string is an array of characters (§7.3).
+        if let (Tm::TyCon(id) | Tm::TyConApp(id, _), Sort::Str) = (shape.head(), xs) {
+            if let (true, Some(chars)) = (Some(*id) == self.e.g.well_known.string, self.chars_ty()) {
+                // That each is one is not left out of a counterexample's
+                // query, to be asked again (`elements`): a counterexample's
+                // strings are chosen of characters (`mod::realized`).
+                let saved = (std::mem::take(&mut self.elements), self.elements_left);
+                let ts = self.type_terms(env, &chars, x, &Sort::Seq(Box::new(Sort::Int)), inside, true);
+                (self.elements, self.elements_left) = saved;
                 add(&mut out, ts);
-                match self.valid_utf8(x) {
-                    Some(t) => add(&mut out, vec![t]),
-                    None => self.gap = true,
-                }
+                return out;
             }
         }
         // An array's elements are members of their type, however many.
@@ -6418,8 +6416,7 @@ impl<'a> Builder<'a> {
             // out (an obligation that mentions one isn't given its value).
             Tm::Known(_) => out("a value known at compile time"),
             Tm::Lit(Lit::Str(s)) => {
-                self.literal_utf8(s.as_bytes());
-                Ok((smt_bytes(s.as_bytes()), Sort::Str))
+                Ok((self.string_literal(s), Sort::Str))
             }
             Tm::Lit(Lit::Bytes(b)) => {
                 self.literal_utf8(b);
@@ -6434,9 +6431,9 @@ impl<'a> Builder<'a> {
                     }
                 }
                 let (xt, xs) = self.term(env, x)?;
-                // A string is its bytes (#546, #170).
+                // A string's one field is its bytes (#170).
                 if xs == Sort::Str {
-                    return Ok((xt, Sort::Seq(Box::new(Sort::Int))));
+                    return Ok((self.bytes_of(&xt), Sort::Seq(Box::new(Sort::Int))));
                 }
                 // A clause on the class's parameters (#1272) of a dictionary
                 // Z3 can't see into: a function of it, the same for every
@@ -6652,11 +6649,11 @@ impl<'a> Builder<'a> {
         if args.len() < np + ci.len() {
             return out("a partially applied constructor");
         }
-        // A string is its bytes (#546, #170).
+        // The string whose bytes are given (#170).
         if Some(id) == wk.string {
             let (t, s) = self.term(env, &args[np])?;
             self.expect(&s, &Sort::Seq(Box::new(Sort::Int)))?;
-            return Ok((t, Sort::Str));
+            return Ok((self.text_of(&t), Sort::Str));
         }
         let sort = {
             let ptys: Vec<Tm> = args[..np].to_vec();
@@ -8092,8 +8089,7 @@ impl<'a> Builder<'a> {
                 let s = tys.first().cloned().ok_or(Outside::Phrase("`size` without its type"))?;
                 return Ok((self.size_term(&vals[0], &s)?, Sort::Size));
             }
-            // A string is already its UTF-8 bytes.
-            Some(Exact::Bytes) => return Ok((vals[0].clone(), Sort::Seq(Box::new(Sort::Int)))),
+            Some(Exact::Bytes) => return Ok((self.bytes_of(&vals[0]), Sort::Seq(Box::new(Sort::Int)))),
             // An array but its first element: the slice after it, as the
             // runtime's primitive makes it, so a sequence pattern's rest is
             // known (`x :: rest` on `b"ab" ++ post` leaves `b"b" ++ post`, #232).
@@ -8201,6 +8197,7 @@ impl<'a> Builder<'a> {
                     }
                 }
                 self.funs.insert(name.clone(), format!("(declare-fun {name} ({}) {})", arg_sorts.join(" "), rs.render(self.e)));
+                self.string_builtin(d, &name);
                 if self.is_nat_tm(&t) {
                     self.nat_axiom(&name, &arg_sorts, false);
                 }
@@ -8373,7 +8370,11 @@ impl<'a> Builder<'a> {
             Prim::Len => match &ts[0].1 {
                 Sort::Seq(_) => Ok((format!("(seq.len {})", ts[0].0), Sort::Int)),
                 // A string's length is its characters.
-                Sort::Str => Ok((format!("({} {})", self.chars_fun(), ts[0].0), Sort::Int)),
+                Sort::Str => {
+                    let t = format!("({CHARS} {})", ts[0].0);
+                    self.nat_fact(&t);
+                    Ok((t, Sort::Int))
+                }
                 s if is_list(s) => {
                     let s = s.clone();
                     let f = self.list_fun("len", &s, 1, Sort::Int)?;
@@ -8437,7 +8438,7 @@ impl<'a> Builder<'a> {
         Ok(match s {
             Sort::Int => (zero(), format!("(abs {t})")),
             Sort::Size => size_split(t),
-            Sort::Str => (format!("({} {t})", self.chars_fun()), zero()),
+            Sort::Str => (format!("({CHARS} {t})"), zero()),
             Sort::Seq(e) => {
                 let (ep, en) = self.size_holds(e)?;
                 let len = format!("(seq.len {t})");
@@ -8564,46 +8565,209 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// The number of characters in a string's bytes: those that don't
-    /// continue a character (`0x80`–`0xBF`). Z3 is given what it is for no
-    /// bytes, for one, and for bytes after bytes, which is enough for
-    /// literals and `++`, and doesn't unfold down a sequence; and its
-    /// bounds: no more than the bytes, and in UTF-8, whose characters take
-    /// up to four bytes, no fewer than a quarter of them. Those facts
-    /// are lemmas (`lemmas`): the query for a model defines it by
-    /// recursion on the bytes instead, which Z3 evaluates on a model's
-    /// string. With the facts, Z3 would check a candidate model against
-    /// them byte by byte, never done.
-    fn chars_fun(&mut self) -> String {
-        let f = CHARS.to_string();
-        if !self.funs.contains_key(&f) {
-            self.funs.insert(f.clone(), format!("(declare-fun {f} ((Seq Int)) Int)"));
-            let cont = "(and (<= 128 (seq.nth s 0)) (< (seq.nth s 0) 192))";
-            self.model_defs.insert(
-                f.clone(),
-                format!("(define-fun-rec {f} ((s (Seq Int))) Int (ite (= (seq.len s) 0) 0 (+ (ite {cont} 0 1) ({f} (seq.extract s 1 (- (seq.len s) 1))))))"),
-            );
-            self.nat_axiom(&f, &["(Seq Int)".to_string()], true);
-            let mut facts = vec![
-                ("empty", format!("(= ({f} (as seq.empty (Seq Int))) 0)")),
-                ("unit", format!("(forall ((b Int)) (! (= ({f} (seq.unit b)) (ite (and (<= 128 b) (< b 192)) 0 1)) :pattern (({f} (seq.unit b)))))")),
-                ("concat", format!("(forall ((x (Seq Int)) (y (Seq Int))) (! (= ({f} (seq.++ x y)) (+ ({f} x) ({f} y))) :pattern (({f} (seq.++ x y)))))")),
-                ("most", format!("(forall ((a0 (Seq Int))) (! (<= ({f} a0) (seq.len a0)) :pattern (({f} a0))))")),
-            ];
-            // `a0` is the axiom's own: nothing is asserted of it on the way.
-            let saved = std::mem::replace(&mut self.in_def, true);
-            let utf8 = self.valid_utf8("a0");
-            self.in_def = saved;
-            if let Some(utf8) = utf8 {
-                facts.push(("least", format!("(forall ((a0 (Seq Int))) (! (=> {utf8} (<= (seq.len a0) (* 4 ({f} a0)))) :pattern (({f} a0))))")));
+    /// What the solver is told of builtin `d` of `std.string`, named `name`,
+    /// where its postconditions can't say it in characters: an axiom of the
+    /// function, declared, and its definition in the query for a model. (Not
+    /// a definition here too: Z3 deepens its unfolding of every definition
+    /// together, and never ends.)
+    fn string_builtin(&mut self, d: DefId, name: &str) {
+        let info = &self.e.g.defs[d.0 as usize];
+        if &*info.module != "std.string" {
+            return;
+        }
+        let base = name.trim_end_matches('|').trim_end_matches(&*info.name).to_string();
+        let first = format!("{base}string_first|");
+        let (axiom, model) = match &*info.name {
+            "from_char" => (
+                format!("(forall ((c Int)) (! (= ({name} c) (seq.unit c)) :pattern (({name} c))))"),
+                Some(format!("((c Int)) {STR} (seq.unit c)")),
+            ),
+            "string_first" => (
+                format!("(forall ((s {STR})) (! (=> (< 0 (seq.len s)) (= ({name} s) (seq.nth s 0))) :pattern (({name} s))))"),
+                Some(format!("((s {STR})) Int (seq.nth s 0)")),
+            ),
+            "string_rest" => {
+                self.funs.entry(first.clone()).or_insert_with(|| format!("(declare-fun {first} ({STR}) Int)"));
+                (
+                    format!("(forall ((s {STR})) (! (=> (< 0 (seq.len s)) (= s (seq.++ (seq.unit ({first} s)) ({name} s)))) :pattern (({name} s))))"),
+                    Some(format!("((s {STR})) {STR} (seq.extract s 1 (- (seq.len s) 1))")),
+                )
             }
-            for (k, a) in facts {
-                let key = format!("{f}.{k}");
-                self.axioms.insert(key.clone(), a);
-                self.lemmas.insert(key);
+            // A string whose bytes begin another's begins it: no character's
+            // bytes begin another character's.
+            "string_prefix" => {
+                self.bytes_fun();
+                (
+                    format!("(forall ((s {STR}) (k Int)) (! (=> (seq.prefixof ({BYTES} ({name} s k)) ({BYTES} s)) (seq.prefixof ({name} s k) s)) :pattern (({name} s k))))"),
+                    None,
+                )
+            }
+            _ => return,
+        };
+        let key = format!("{name}{STRING_AXIOM}");
+        self.axioms.insert(key.clone(), axiom);
+        self.lemmas.insert(key);
+        if let Some(m) = model {
+            self.model_defs.insert(name.to_string(), format!("(define-fun-rec {name} {m})"));
+        }
+    }
+
+    /// An array of `Char`, as a type: what a string is to the solver.
+    fn chars_ty(&self) -> Option<Tm> {
+        let g = &self.e.g;
+        let char = g.well_known.layouts.iter().find(|(d, _)| &*g.defs[d.0 as usize].name == "Char")?.0;
+        Some(Tm::TyConApp(g.well_known.array?, vec![Tm::Def(char)]))
+    }
+
+    /// A string literal: its characters' scalar values.
+    fn string_literal(&mut self, s: &str) -> String {
+        let chars: Vec<u32> = s.chars().map(u32::from).collect();
+        let t = smt_ints(&chars);
+        self.literals.insert(t.clone(), s.as_bytes().to_vec());
+        t
+    }
+
+    /// The UTF-8 bytes of the string `x`: a literal's, written out; otherwise
+    /// a function of it Z3 is given facts about (`bytes_fun`), with those
+    /// that hold of every string said of this one, for the queries that
+    /// leave out quantified ones. Those of `a ++ b` are `a`'s and then `b`'s.
+    fn bytes_of(&mut self, x: &str) -> String {
+        if let Some(b) = self.literals.get(x) {
+            return smt_bytes(&b.clone());
+        }
+        self.bytes_fun();
+        let t = format!("({BYTES} {x})");
+        if !self.in_def && self.fact_seen.insert(format!("bytes {x}")) {
+            self.asserts.push(format!("(= ({TEXT} {t}) {x})"));
+            self.asserts.push(format!("(and (<= (seq.len {x}) (seq.len {t})) (<= (seq.len {t}) (* 4 (seq.len {x}))))"));
+            if let Some(v) = self.valid_utf8(&t) {
+                self.asserts.push(v);
             }
         }
-        f
+        // Written out, but with the function applied to `a ++ b` said to be
+        // that too: a string equal to it, however it is written, then has
+        // the same bytes.
+        if let Some(SeqPart::Concat(a, b)) = self.parts.get(x).cloned() {
+            let (a, b) = (self.bytes_of(&a), self.bytes_of(&b));
+            let whole = self.seq_concat(&a, &b);
+            if !self.in_def && self.fact_seen.insert(format!("whole {x}")) {
+                self.asserts.push(format!("(= {t} {whole})"));
+            }
+            return whole;
+        }
+        t
+    }
+
+    /// The string whose UTF-8 bytes are `b`.
+    fn text_of(&mut self, b: &str) -> String {
+        if let Some(x) = b.strip_prefix(&format!("({BYTES} ")).and_then(|x| x.strip_suffix(')')) {
+            return x.to_string();
+        }
+        self.bytes_fun();
+        self.text_fact();
+        let t = format!("({TEXT} {b})");
+        if !self.in_def && self.fact_seen.insert(format!("text {b}")) {
+            if let Some(v) = self.valid_utf8(b) {
+                self.asserts.push(format!("(=> {v} (= ({BYTES} {t}) {b}))"));
+            }
+        }
+        t
+    }
+
+    /// A string made of valid UTF-8 has those bytes: a lemma, given only
+    /// where a string is made of bytes. Of the other strings with a `TEXT`,
+    /// those said to be made of their own bytes (`bytes_fun`), it says
+    /// nothing new.
+    fn text_fact(&mut self) {
+        let key = format!("{BYTES}.text");
+        if self.axioms.contains_key(&key) {
+            return;
+        }
+        let saved = std::mem::replace(&mut self.in_def, true);
+        let valid = self.valid_utf8("a0");
+        self.in_def = saved;
+        if let Some(b) = valid {
+            self.axioms.insert(key.clone(), format!("(forall ((a0 (Seq Int))) (! (=> {b} (= ({BYTES} ({TEXT} a0)) a0)) :pattern (({TEXT} a0))))"));
+            self.lemmas.insert(key);
+        }
+    }
+
+    /// A string's UTF-8 bytes, as a function of its characters. Z3 is given
+    /// what they are for no characters, one, and characters after
+    /// characters; that the string is the one with those bytes; how many
+    /// they are; and that they begin with the first character's. Those facts
+    /// are lemmas (`lemmas`): the query for a model defines the functions by
+    /// recursion instead.
+    ///
+    /// Each fact is true of every sequence of integers, not only of those
+    /// that are characters, so none needs a guard: a number that is no
+    /// character is given itself as its one byte (`enc`), no byte being
+    /// negative or past `0xD7FF`. So no character's bytes, nor such a number's,
+    /// begin another's, and different sequences have different bytes. And
+    /// `valid_utf8 b` says that `b` is the bytes of some sequence, which for
+    /// bytes, each below 256, is what the builtin computes.
+    fn bytes_fun(&mut self) {
+        if self.funs.contains_key(BYTES) {
+            return;
+        }
+        let unit = |x: &str| format!("(seq.unit {x})");
+        let cont = |d: &str| format!("(seq.unit (+ 128 (mod {d} 64)))");
+        self.funs.insert(
+            ENC.into(),
+            format!(
+                "(define-fun {ENC} ((c Int)) (Seq Int) (ite (or (< c 128) (and (<= 55296 c) (< c 57344)) (<= 1114112 c)) (seq.unit c) (ite (< c 2048) (seq.++ {} {}) (ite (< c 65536) (seq.++ {} {} {}) (seq.++ {} {} {} {})))))",
+                unit("(+ 192 (div c 64))"),
+                cont("c"),
+                unit("(+ 224 (div c 4096))"),
+                cont("(div c 64)"),
+                cont("c"),
+                unit("(+ 240 (div c 262144))"),
+                cont("(div c 4096)"),
+                cont("(div c 64)"),
+                cont("c"),
+            ),
+        );
+        self.funs.insert(BYTES.into(), format!("(declare-fun {BYTES} ({STR}) (Seq Int))"));
+        self.funs.insert(TEXT.into(), format!("(declare-fun {TEXT} ((Seq Int)) {STR})"));
+        self.model_defs.insert(
+            BYTES.into(),
+            format!("(define-fun-rec {BYTES} ((s {STR})) (Seq Int) (ite (= (seq.len s) 0) (as seq.empty (Seq Int)) (seq.++ ({ENC} (seq.nth s 0)) ({BYTES} (seq.extract s 1 (- (seq.len s) 1))))))"),
+        );
+        // Each first byte says how many follow, if they are there.
+        let at = |k: usize| format!("(seq.nth b {k})");
+        let from = |n: usize| format!("({TEXT} (seq.extract b {n} (- (seq.len b) {n})))");
+        self.model_defs.insert(
+            TEXT.into(),
+            format!(
+                "(define-fun-rec {TEXT} ((b (Seq Int))) {STR} (ite (= (seq.len b) 0) (as seq.empty (Seq Int)) (ite (and (<= 194 {0} 223) (<= 2 (seq.len b))) (seq.++ (seq.unit (+ (* 64 (- {0} 192)) (- {1} 128))) {4}) (ite (and (<= 224 {0} 239) (<= 3 (seq.len b))) (seq.++ (seq.unit (+ (* 4096 (- {0} 224)) (* 64 (- {1} 128)) (- {2} 128))) {5}) (ite (and (<= 240 {0} 244) (<= 4 (seq.len b))) (seq.++ (seq.unit (+ (* 262144 (- {0} 240)) (* 4096 (- {1} 128)) (* 64 (- {2} 128)) (- {3} 128))) {6}) (seq.++ (seq.unit {0}) {7}))))))",
+                at(0), at(1), at(2), at(3), from(2), from(3), from(4), from(1),
+            ),
+        );
+        // A character's first byte.
+        let lead = |c: &str| format!("(ite (or (< {c} 128) (and (<= 55296 {c}) (< {c} 57344)) (<= 1114112 {c})) {c} (ite (< {c} 2048) (+ 192 (div {c} 64)) (ite (< {c} 65536) (+ 224 (div {c} 4096)) (+ 240 (div {c} 262144)))))");
+        // `a0` is the axioms' own: nothing is asserted of it on the way.
+        let saved = std::mem::replace(&mut self.in_def, true);
+        let (of_string, of_bytes) = (self.valid_utf8(&format!("({BYTES} a0)")), self.valid_utf8("a0"));
+        self.in_def = saved;
+        // What is so of any string's bytes: one fact, as one term asks for it.
+        let mut each = format!("(= ({TEXT} ({BYTES} a0)) a0) (<= (seq.len a0) (seq.len ({BYTES} a0))) (<= (seq.len ({BYTES} a0)) (* 4 (seq.len a0)))");
+        if let (Some(s), Some(b)) = (of_string, of_bytes) {
+            each += &format!(" {s}");
+            let f = b.trim_start_matches('(').split(' ').next().unwrap_or_default().to_string();
+            self.model_defs.insert(f.clone(), format!("(define-fun-rec {f} ((a0 (Seq Int))) Bool (= ({BYTES} ({TEXT} a0)) a0))"));
+        }
+        let facts = [
+            ("each", format!("(forall ((a0 {STR})) (! (and {each}) :pattern (({BYTES} a0))))")),
+            ("empty", format!("(= ({BYTES} (as seq.empty (Seq Int))) (as seq.empty (Seq Int)))")),
+            ("unit", format!("(forall ((c Int)) (! (= ({BYTES} (seq.unit c)) ({ENC} c)) :pattern (({BYTES} (seq.unit c)))))")),
+            ("concat", format!("(forall ((x {STR}) (y {STR})) (! (= ({BYTES} (seq.++ x y)) (seq.++ ({BYTES} x) ({BYTES} y))) :pattern (({BYTES} (seq.++ x y)))))")),
+            ("first", format!("(forall ((a0 {STR})) (! (=> (< 0 (seq.len a0)) (= (seq.nth ({BYTES} a0) 0) {})) :pattern ((seq.nth ({BYTES} a0) 0))))", lead("(seq.nth a0 0)"))),
+        ];
+        for (k, a) in facts {
+            let key = format!("{BYTES}.{k}");
+            self.axioms.insert(key.clone(), a);
+            self.lemmas.insert(key);
+        }
     }
 
     /// The size functions of an uninterpreted sort, a type parameter's (or
@@ -8873,14 +9037,15 @@ impl<'a> Builder<'a> {
                     arms.push((Some(cond), bt, bs));
                 }
             }
-            // A string's one constructor holds its bytes, which it is (#170).
+            // A string's one constructor holds its bytes (#170).
             Sort::Str => {
+                let b = self.bytes_of(&x);
                 for (_, n, body) in &c.branches {
                     if matches!(body, Tm::Error) {
                         continue;
                     }
                     let mut env2 = env.to_vec();
-                    env2.extend((0..*n).map(|_| Ent::Term(x.clone(), Sort::Seq(Box::new(Sort::Int)))));
+                    env2.extend((0..*n).map(|_| Ent::Term(b.clone(), Sort::Seq(Box::new(Sort::Int)))));
                     let (bt, bs) = self.arm(&env2, &arms, None, body)?;
                     arms.push((None, bt, bs));
                 }
@@ -8894,7 +9059,7 @@ impl<'a> Builder<'a> {
             let (lt, ls) = match l {
                 Lit::Num(n) => (smt_int(*n), Sort::Int),
                 Lit::Big(n) => (smt_int((**n).clone()), Sort::Int),
-                Lit::Str(s) => (smt_bytes(s.as_bytes()), Sort::Str),
+                Lit::Str(s) => (self.string_literal(s), Sort::Str),
                 Lit::Bytes(b) => (smt_bytes(b), Sort::Seq(Box::new(Sort::Int))),
             };
             self.expect(&ss, &ls)?;
@@ -10541,7 +10706,7 @@ impl<'a> Builder<'a> {
                 super::Sx::Atom(a) => Some(self.e.g.bool_val(a == "true")),
                 _ => None,
             },
-            Sort::Str => Some(Val::Lit(Lit::Str(Rc::from(String::from_utf8(super::seq_bytes(x)?).ok()?)))),
+            Sort::Str => Some(Val::Lit(Lit::Str(Rc::from(super::seq_text(x)?)))),
             // Bytes: the type checker has no value for another array.
             Sort::Seq(_) => {
                 let Val::TyCon(id, params) = self.shape_val(ty) else { return None };
@@ -10807,9 +10972,6 @@ impl<'a> Builder<'a> {
         }
         let facts = self.apart(|b| b.value_terms(env, &tm, &v, &s));
         self.asserts.extend(facts);
-        if s == Sort::Str {
-            self.string_fact(&v);
-        }
         self.opened.fields.insert(h.clone(), (v.clone(), s.clone()));
         match m.values.get(&v) {
             Some(x) if self.may_hold(&s) => {
@@ -11015,6 +11177,9 @@ impl<'a> Builder<'a> {
         }
         text += &super::options(super::RLIMIT);
         text += "(set-logic ALL)\n";
+        let strings_at = text.len();
+        text += &format!("(define-sort {STR} () (Seq Int))\n");
+        let strings_len = text.len() - strings_at;
         for s in sorts {
             text += &s;
             text += "\n";
@@ -11026,6 +11191,14 @@ impl<'a> Builder<'a> {
         // here, in every variant of the query (their facts are axioms,
         // below, which the lighter variants leave out), as a definition
         // can mention one: a function value restricted to its domain.
+        // First of all, a function that uses no other (`ENC`): a declaration
+        // may be replaced by a definition that uses it (`model_defs`).
+        for f in self.funs.values() {
+            if f.starts_with("(define-fun ") {
+                text += f;
+                text += "\n";
+            }
+        }
         for f in self.funs.values() {
             if f.starts_with("(declare-fun") {
                 text += f;
@@ -11080,7 +11253,13 @@ impl<'a> Builder<'a> {
         let asserts_at = text.len();
         let mut lean_asserts = String::new();
         let mut members = false;
+        // That strings' lengths aren't negative (`CHARS`).
+        let mut counts = String::new();
         for (k, a) in self.asserts.iter().enumerate() {
+            if is_count(a) {
+                counts += &format!("(assert {a})\n");
+                continue;
+            }
             let lean = without_members(a);
             members |= lean.is_some();
             let lean = lean.as_deref().unwrap_or(a);
@@ -11130,13 +11309,25 @@ impl<'a> Builder<'a> {
         } else {
             text[split + axioms.len()..].to_string()
         };
-        let without_axioms = (!axioms.is_empty() || members).then(|| format!("{}{lean_tail}", &text[..split]));
+        let without_axioms = (!axioms.is_empty() || members || text.contains(CHARS)).then(|| {
+            let mut t = format!("{}{lean_tail}", &text[..split]);
+            if t.contains(CHARS) {
+                let goal = t.rfind("(assert (not ").unwrap_or(t.len());
+                t.insert_str(goal, &counts);
+                t.insert_str(sorts_end, &chars_decl());
+            }
+            t
+        });
         let body_at = split + axioms.len() - body_axioms.len();
         let without_bodies = (!body_axioms.is_empty()).then(|| format!("{}{}", &text[..body_at], &text[split + axioms.len()..]));
         let decls: String = opaque_defs.iter().map(|d| format!("{d}\n")).collect();
         let facts_only = reflected.then(|| format!("{}{decls}{}{}", &text[..defs_at], &text[defs_end..body_at], &text[split + axioms.len()..]));
-        let facts_lean = reflected.then(|| format!("{}{decls}{}{lean_tail}", &text[..defs_at], &text[defs_end..split]));
-        let with_defs = |d: String| format!("{}{d}{}{lean_tail}", &text[..defs_at], &text[defs_end..split]);
+        // What strings' bytes are stays in every weaker query that proves:
+        // without it, `(s ++ t).bytes` says nothing of `s` and `t`.
+        let strings: String =
+            self.axioms.iter().filter(|(k, _)| k.starts_with(BYTES) || k.ends_with(STRING_AXIOM)).map(|(_, a)| format!("(assert {a})\n")).collect();
+        let facts_lean = reflected.then(|| format!("{}{decls}{}{strings}{lean_tail}", &text[..defs_at], &text[defs_end..split]));
+        let with_defs = |d: String| format!("{}{d}{}{strings}{lean_tail}", &text[..defs_at], &text[defs_end..split]);
         // A `let`'s name mentions what its value does.
         let focused = focus.mentioned_in(&self.with_let_values(&goal), false).map(with_defs);
         let premised = focus.mentioned_in(&self.with_let_values(&facts.join("\n")), true).map(with_defs);
@@ -11163,8 +11354,7 @@ impl<'a> Builder<'a> {
         };
         // Each variant without the quantified facts a predicate guards
         // leaves out that predicate too, as the full query does.
-        // A string's is `valid_utf8`.
-        let members = self.funs.iter().filter(|(p, d)| (p.starts_with("|in-#") || *p == UTF8) && d.starts_with("(declare-fun")).map(|(p, _)| p);
+        let members = self.funs.iter().filter(|(p, d)| p.starts_with("|in-#") && d.starts_with("(declare-fun")).map(|(p, _)| p);
         let doms: Vec<&str> = self.doms.keys().chain(members).map(String::as_str).collect();
         // The functions that have a definition: `(define-fun-rec f ((`, or
         // `(f ((` among the heads of `define-funs-rec`.
@@ -11184,9 +11374,12 @@ impl<'a> Builder<'a> {
         };
         let (text, no_tables, lean, without_axioms, without_bodies) = (lone(text), no_tables.map(lone), lean.map(lone), without_axioms.map(lone), without_bodies.map(lone));
         let (facts_only, facts_lean, focused, premised) = (facts_only.map(lone), facts_lean.map(lone), focused.map(lone), premised.map(lone));
-        let lemmas: Vec<String> = self.lemmas.iter().filter_map(|k| self.axioms.get(k)).map(|a| format!("(assert {a})\n")).collect();
+        let (text, no_tables, lean, without_bodies) = (counted(text), no_tables.map(counted), lean.map(counted), without_bodies.map(counted));
+        let (facts_only, facts_lean, focused, premised) = (facts_only.map(counted), facts_lean.map(counted), focused.map(counted), premised.map(counted));
+        let lemmas: Vec<String> = self.lemmas.iter().filter_map(|k| self.axioms.get(k)).map(|a| counted(format!("(assert {a})\n"))).collect();
         let mut model_defs: Vec<(String, String)> =
             self.model_defs.iter().filter_map(|(f, d)| Some((format!("{}\n", self.funs.get(f)?), format!("{d}\n")))).collect();
+        model_defs.push((chars_decl(), format!("(define-fun {CHARS} ((s {STR})) Int (seq.len s))\n")));
         let (mut text, mut no_tables, mut lean, mut without_axioms, mut without_bodies) = (text, no_tables, lean, without_axioms, without_bodies);
         let (mut facts_only, mut facts_lean, mut focused, mut premised, mut lemmas) = (facts_only, facts_lean, focused, premised, lemmas);
         // A table every text uses only through its length and elements is
@@ -11218,6 +11411,15 @@ impl<'a> Builder<'a> {
         order(&mut text, false);
         lean.iter_mut().for_each(|t| order(t, true));
         [&mut no_tables, &mut without_axioms, &mut without_bodies, &mut facts_only, &mut facts_lean, &mut focused, &mut premised].into_iter().flatten().for_each(|t| order(t, false));
+        // A query without strings doesn't define them: any declaration moves
+        // Z3's search.
+        let mut sorts_end = sorts_end;
+        if !text[strings_at + strings_len..].contains(STR) && !without_axioms.as_ref().is_some_and(|t| t.contains(CHARS)) {
+            let cut = |t: &mut String| t.replace_range(strings_at..strings_at + strings_len, "");
+            cut(&mut text);
+            [&mut no_tables, &mut lean, &mut without_axioms, &mut without_bodies, &mut facts_only, &mut facts_lean, &mut focused, &mut premised].into_iter().flatten().for_each(cut);
+            sorts_end -= strings_len;
+        }
         // Each text Z3 is given declares the instances it needs.
         let sorted = |t: &mut String| *t = with_inst_sorts(t, sorts_end, &inst_syms);
         sorted(&mut text);
@@ -11382,7 +11584,7 @@ fn defined_doms(t: &str, doms: &BTreeMap<String, Member>, computed: &HashSet<Str
         let mut names = is.split('|').skip(1).step_by(2);
         // One it mentions that this variant leaves out can't be called true:
         // a guard would then say less.
-        if t.contains(&m.decl) && !names.any(|f| computed.contains(f) || ((f.starts_with("in-#") || UTF8 == format!("|{f}|")) && !t.contains(&format!("(declare-fun |{f}| ")))) {
+        if t.contains(&m.decl) && !names.any(|f| computed.contains(f) || (f.starts_with("in-#") && !t.contains(&format!("(declare-fun |{f}| ")))) {
             open.insert(p, is);
         }
     }
@@ -11413,7 +11615,9 @@ fn defined_doms(t: &str, doms: &BTreeMap<String, Member>, computed: &HashSet<Str
     let mut kept = String::with_capacity(t.len() + defs.len());
     // After the last declaration of a function before the first definition.
     let lines: Vec<&str> = t.split_inclusive('\n').collect();
-    let end = lines.iter().position(|l| l.starts_with("(define-fun") || l.starts_with("(assert") || l.starts_with("(declare-const")).unwrap_or(lines.len());
+    let first = lines.iter().position(|l| l.starts_with("(declare-fun")).unwrap_or(0);
+    let ends = |l: &&str| l.starts_with("(define-fun") || l.starts_with("(assert") || l.starts_with("(declare-const");
+    let end = lines[first..].iter().position(ends).map_or(lines.len(), |k| first + k);
     for (k, l) in lines.iter().enumerate() {
         if k == end {
             kept += &defs;
@@ -11600,7 +11804,7 @@ fn strip_apps(t: &str, names: &HashSet<String>) -> String {
                 }
                 i += 1;
             }
-            b'(' if t[i + 1..].starts_with("|in-#") || t[i + 1..].starts_with(UTF8) => {
+            b'(' if t[i + 1..].starts_with("|in-#") => {
                 let end = t[i + 2..].find('|').map_or(b.len(), |k| i + 3 + k);
                 if !names.contains(&t[i + 1..end]) {
                     i += 1;
@@ -11770,6 +11974,34 @@ fn pattern_term(t: &str) -> bool {
 }
 
 fn smt_bytes(b: &[u8]) -> String {
+    smt_ints(&b.iter().map(|&x| u32::from(x)).collect::<Vec<_>>())
+}
+
+/// `CHARS`, of which nothing is known.
+fn chars_decl() -> String {
+    format!("(declare-fun {CHARS} ({STR}) Int)\n")
+}
+
+/// `t` with strings' lengths said as `seq.len` (`CHARS`).
+fn counted(t: String) -> String {
+    if t.contains(CHARS) { t.replace(CHARS, "seq.len") } else { t }
+}
+
+/// Whether the fact `a` says only that a string's length isn't negative,
+/// which `seq.len` says itself.
+fn is_count(a: &str) -> bool {
+    fn says(x: &Sx) -> bool {
+        let Sx::List(items) = x else { return false };
+        match &items[..] {
+            [Sx::Atom(f), _, then] if f == "=>" => says(then),
+            [Sx::Atom(f), Sx::List(n), Sx::Atom(zero)] => f == ">=" && zero == "0" && matches!(n.first(), Some(Sx::Atom(c)) if c == CHARS),
+            _ => false,
+        }
+    }
+    a.contains(CHARS) && super::parse_sx(a).iter().all(says)
+}
+
+fn smt_ints(b: &[u32]) -> String {
     if b.is_empty() {
         return "(as seq.empty (Seq Int))".into();
     }

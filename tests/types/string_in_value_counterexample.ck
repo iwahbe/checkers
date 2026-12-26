@@ -51,7 +51,6 @@ lemma different xs ys : xs~List String, ys~List String, len xs == 1, len ys == 1
 lemma not_ascii xs s : xs~List String, s~String, xs == [s], total xs == 3, len s.bytes == 5
     ensures False
 
-# No string begins with a byte that continues a character, though the prover
-# can't tell.
+# No string begins with a byte that continues a character: proved.
 lemma continues s : s~String, len s.bytes > 0, s.bytes[0] == 128
     ensures False
