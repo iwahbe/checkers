@@ -11,9 +11,10 @@
 //!   it is an argument of already checks them (a parameter or field whose
 //!   declared type is the alias).
 //! - After unification, the expected and found types are compared by
-//!   variance (`refined_mismatch`): where both have a refinement, one must
-//!   imply the other, an obligation for any value (#575, #579); a refinement
-//!   may be forgotten (`List Small` as `List Nat`) but never gained (E0262).
+//!   variance (`refined_mismatch`): the one's refinement must imply the
+//!   other's, an obligation for any value (#575, #579), so one may be
+//!   forgotten (`List Small` as `List Nat`), and gained only where every
+//!   value of the type has it.
 //! - A function with a specification, used as a value or partially applied,
 //!   gets a refined function type (`refined_fn_type`, #579, #578).
 
@@ -43,9 +44,6 @@ pub struct Gained {
     pub expected: Val,
     pub found: Val,
     pub variance: Variance,
-    /// What made the position contravariant or invariant: a function's
-    /// argument, or a parameter of a type constructor.
-    pub via: Via,
     /// The context `expected` and `found` live in: inside a function
     /// type's result, its parameter is bound (`sr~Option s, shorter sr ys`
     /// mentions `ys`), so they are shown there, not at the comparison's.
@@ -61,6 +59,8 @@ pub struct Walk {
     kind: Option<ObKind>,
     /// The whole expected type, for a weakened refinement's help.
     expected: Option<Val>,
+    /// How many obligations there were before it.
+    from: usize,
 }
 
 /// A pair of types `gain` compares, and where: the variance and what made
@@ -569,29 +569,11 @@ impl Elab {
     /// Compare an expected and a found type that unify (#554, #575, #579).
     /// Where both have a refinement in the same place, the found one must
     /// imply the expected one (flipped in a contravariant place): an
-    /// obligation for any value. Where only the one that must imply has
-    /// none, it is gained: the first such place is returned (E0262), except
-    /// for a function's parameter, where an unrefined expectation is the
-    /// weakest, and where the two must match: an obligation too.
-    /// Is `sup` a refinement of `sub`'s alias, through the aliases it is
-    /// defined with (`Small = n~Nat, …` refines `Nat`)?
-    pub fn refines(&self, lvl: usize, sup: &Val, sub: &Val) -> bool {
-        if self.refined_alias(sub).is_none() {
-            return false;
-        }
-        // However many aliases: unfolding them ends (see `peel`).
-        let mut v = force_meta(&self.g, sup.clone());
-        loop {
-            match crate::core::unfold(&self.g, &v) {
-                Some(u) => v = force_meta(&self.g, u),
-                None => return false,
-            }
-            if self.same_refinement(lvl, &v, sub) {
-                return true;
-            }
-        }
-    }
-
+    /// obligation for any value, whether or not the one that must imply
+    /// has one: `List Int` is a `List (n~Int, n >= 0 or n < 0)`. The first
+    /// place that would have to be a class's type of its own is returned
+    /// (E0262). Types with one whose class's instance isn't known yet are
+    /// compared once it is (`check_late`).
     pub fn refined_mismatch(&mut self, cx: &Cx, expected: &Val, found: &Val, span: Span) -> Option<Gained> {
         // The same type on both sides gains nothing; most types have no
         // refinement inside them. Either way: nothing to walk, and no need
@@ -616,7 +598,7 @@ impl Elab {
             Some(inner) if !inner.contains(['(', ')']) => text.part(1..text.len() - 1),
             _ => text,
         };
-        let w = Walk { span, value, callee: self.arg_of.clone(), kind: None, expected: Some(expected.clone()) };
+        let w = Walk { span, value, callee: self.arg_of.clone(), kind: None, expected: Some(expected.clone()), from: self.obligations.len() };
         self.gain(&mut cx2, expected, found, true, &w)
     }
 
@@ -632,7 +614,7 @@ impl Elab {
             return false;
         }
         let mut cx2 = cx.clone();
-        let w = Walk { span, value: Text::new(), callee: None, kind: Some(kind), expected: None };
+        let w = Walk { span, value: Text::new(), callee: None, kind: Some(kind), expected: None, from: self.obligations.len() };
         // Not as the top: a refinement at the top is compared too.
         self.gain(&mut cx2, expected, found, false, &w).is_none()
     }
@@ -644,7 +626,7 @@ impl Elab {
     /// false where one is a class's type of its own.
     pub fn refined_both_ways(&mut self, cx: &Cx, a: &Val, b: &Val, span: Span, kind: ObKind) -> bool {
         let mut cx2 = cx.clone();
-        let w = Walk { span, value: Text::new(), callee: None, kind: Some(kind), expected: None };
+        let w = Walk { span, value: Text::new(), callee: None, kind: Some(kind), expected: None, from: self.obligations.len() };
         self.gain_from(&mut cx2, a, b, Variance::Inv, false, &w).is_none()
     }
 
@@ -658,7 +640,7 @@ impl Elab {
             return None;
         }
         let mut cx2 = cx.clone();
-        let w = Walk { span, value: Text::new(), callee: None, kind: Some(kind), expected: None };
+        let w = Walk { span, value: Text::new(), callee: None, kind: Some(kind), expected: None, from: self.obligations.len() };
         self.gain(&mut cx2, expected, found, true, &w)
     }
 
@@ -779,12 +761,14 @@ impl Elab {
             if pairs.iter().any(|(sub, sup)| self.based_class_type(sup) && !self.class_type_pending(sub)) {
                 let f = if self.g.reads_type_field(&f) { found.clone() } else { f.clone() };
                 let e = if self.g.reads_type_field(&e) { exp.clone() } else { e.clone() };
-                return Some(Gained { expected: e, found: f, variance: pol, via, cx: cx.clone() });
+                return Some(Gained { expected: e, found: f, variance: pol, cx: cx.clone() });
             }
         }
         if !top && (self.refined_alias(&e).is_some() || self.refined_alias(&f).is_some()) && !self.same_refinement(cx.lvl(), &e, &f) {
             let role = if pol == Variance::Contra && matches!(via, Via::Fn) {
                 WeakenRole::Param
+            } else if pol == Variance::Contra {
+                WeakenRole::Taken
             } else if in_result {
                 WeakenRole::Result
             } else {
@@ -807,28 +791,10 @@ impl Elab {
                 Variance::Inv => vec![(&f, &e), (&e, &f)],
             };
             for (sub, sup) in pairs {
-                // A `sub` whose alias `sup` refines further (`Nat` under
-                // `Small`) is its base, as an unrefined type is (#609).
-                // A class's type with a base type has its predicates
-                // (#360): a refinement too.
-                let sub_ref = (self.refined_alias(sub).is_some() || self.based_class_type(sub)) && !self.refines(cx.lvl(), sup, sub);
-                let sup_ref = self.refined_alias(sup).is_some();
-                if !sup_ref {
+                if self.refined_alias(sup).is_none() {
                     continue;
                 }
-                // Where the two must match, one with no refinement is asked
-                // for too: every `Int` may be a `(n~Int, n >= 0 or n < 0)`.
-                // Not a class's type whose instance isn't known yet, which
-                // is looked at again once it is.
-                let exactly = pol == Variance::Inv && !self.class_type_pending(sub);
-                if sub_ref || exactly || role == WeakenRole::Param {
-                    self.weaken_obligation(cx, sub, sup, role, w, exact.clone());
-                } else {
-                    // A class's type is shown as written (`Seq.Elem s`),
-                    // not as its dictionary's field.
-                    let f = if self.g.reads_type_field(&f) { found.clone() } else { f.clone() };
-                    return Some(Gained { expected: e.clone(), found: f, variance: pol, via, cx: cx.clone() });
-                }
+                self.weaken_obligation(cx, sub, sup, role, w, exact.clone());
             }
         }
         let (e, f) = (self.base(&e), self.base(&f));
@@ -916,7 +882,23 @@ impl Elab {
                 Some(kind) => kind.clone(),
                 None => ObKind::Weaken { role, value: w.value.clone(), sub: sub_s.clone(), sup: sup_s.clone(), callee: w.callee.clone(), exact: exact.clone() },
             };
+            // A part checked as one (`AtAlias`) is told by its type.
+            let mut notes = notes;
+            let text = if matches!(kind, ObKind::AtAlias { whole: Some(_), .. }) {
+                notes.notes.insert(0, text!("it needs `{}`", crate::elab::first_line(&text)));
+                Text::new()
+            } else {
+                text
+            };
+            // Once, for a type with several such values (`(Int, Int)`).
+            let n = self.obligations.len();
             self.oblige_noted(cx, w.span, kind, text, goal, notes);
+            if self.obligations.len() > n {
+                let o = self.obligations.pop().unwrap();
+                if !self.asked_since(w.from, &o) {
+                    self.obligations.push(o);
+                }
+            }
         }
         // Its type equations, from those of `sub` (SPEC §9.3): wanted as a
         // call's are.
@@ -963,47 +945,23 @@ impl Elab {
         }
     }
 
-    /// E0262: a refinement gained through a type argument.
+    /// E0262: a value inside a type would have to be one of a class's type
+    /// of its own (#360).
     pub fn report_gained(&mut self, cx: &Cx, expected: &Val, found: &Val, g: &Gained, span: Span, what: &'static str) {
         let what = wording(what);
         let (e, f) = (self.show_val(cx, expected), self.show_val(cx, found));
-        let (ge, gf) = (self.show_val(&g.cx, &g.expected), self.show_val(&g.cx, &g.found));
-        let mut d = Diagnostic::error("E0262", text!("type mismatch: expected `{e}`, found `{f}`"), span);
-        let ty = |t: TyId| self.named_ty(t);
-        // A class's type with a base type (#360), where the value would
-        // have to be one of its values.
-        let (sub, sup) = if g.variance == Variance::Contra { (&g.expected, &g.found) } else { (&g.found, &g.expected) };
+        let (mut sub, mut sup) = (&g.found, &g.expected);
+        // In an invariant position either may be the class's.
+        if g.variance == Variance::Contra || crate::core::class_type_base(&self.g, sup).is_none() {
+            (sub, sup) = (sup, sub);
+        }
+        let mut d = Diagnostic::error("E0262", text!("type mismatch: expected `{e}`, found `{f}`"), span).with_label(text!("{what} has type `{f}`"));
         if let Some(base) = crate::core::class_type_base(&self.g, sup) {
             let (sub, sup, base) = (self.show_val(&g.cx, sub), self.show_val(&g.cx, sup), self.show_val(&g.cx, &base));
-            let d = d
-                .with_label(text!("{what} has type `{f}`"))
+            d = d
                 .with_note(text!("`{sup}` is a type of its own: its values are `{base}`s, but `{sub}`s aren't known to be its values"))
                 .with_help(text!("give the value the type `{e}` where it is built, from values of `{sup}`"));
-            self.err(d);
-            return;
         }
-        d = match (g.variance, &g.via) {
-            (Variance::Inv, via) => {
-                let (note, help) = self.exact_reason(&g.cx, via, &gf, &ge, &e);
-                let d = d.with_label(text!("{what} has type `{f}`")).with_note(note);
-                match help {
-                    Some(h) => d.with_help(h),
-                    None => d,
-                }
-            }
-            (Variance::Contra, Via::Ty(t, _)) => d
-                .with_label(text!("{what} has type `{f}`"))
-                .with_note(text!("`{}` is marked `-`: a `{f}` accepts only `{gf}` values, but is used where any `{ge}` may be given to it", ty(*t)))
-                .with_help(text!("use a `{e}` here")),
-            (Variance::Contra, _) => d
-                .with_label(text!("{what} has type `{f}`"))
-                .with_note(text!("this function needs a `{gf}`, but is given where any `{ge}` may be passed to it"))
-                .with_help(text!("check the argument inside the function instead, e.g. with an `if`")),
-            (Variance::Co, _) => d
-                .with_label(text!("{what} has type `{f}`, so its `{gf}` values aren't known to be `{ge}`"))
-                .with_note(text!("a refinement inside a type is never gained from an existing value: that would need a proof about every element"))
-                .with_help(text!("give the value the type `{e}` where it is built, so that each part is checked there")),
-        };
         self.err(d);
     }
 

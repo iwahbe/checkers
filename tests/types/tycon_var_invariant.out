@@ -1,4 +1,4 @@
-error[E0450]: cannot prove that every `Int` is a `Even`
+error[E0450]: cannot prove that every `Int` is an `Even`
   --> tycon_var_invariant.ck:11:5
    |
 11 |     c                                           # error E0450
@@ -8,7 +8,7 @@ error[E0450]: cannot prove that every `Int` is a `Even`
    = note: counterexample: n = 1
    = help: give the value the type `m Int` where it is built
 
-error[E0450]: cannot prove that every `Int` is a `Even`
+error[E0450]: cannot prove that every `Int` is an `Even`
   --> tycon_var_invariant.ck:14:5
    |
 14 |     c                                           # error E0450
@@ -18,7 +18,7 @@ error[E0450]: cannot prove that every `Int` is a `Even`
    = note: counterexample: n = 1
    = help: give the value the type `m Even` where it is built
 
-error[E0450]: cannot prove that every `Int` is a `Even`
+error[E0450]: cannot prove that every `Int` is an `Even`
   --> tycon_var_invariant.ck:17:5
    |
 17 |     c                                           # error E0450
@@ -28,7 +28,7 @@ error[E0450]: cannot prove that every `Int` is a `Even`
    = note: counterexample: n = 1
    = help: give the value the type `m Int Int` where it is built
 
-error[E0450]: cannot prove that every `Int` is a `Even`
+error[E0450]: cannot prove that every `Int` is an `Even`
   --> tycon_var_invariant.ck:20:5
    |
 20 |     c                                           # error E0450
@@ -38,7 +38,7 @@ error[E0450]: cannot prove that every `Int` is a `Even`
    = note: counterexample: n = 1
    = help: give the value the type `List (m Int)` where it is built
 
-error[E0450]: cannot prove that every `Odd` is a `Even`
+error[E0450]: cannot prove that every `Odd` is an `Even`
   --> tycon_var_invariant.ck:26:22
    |
 26 |     if c then a else b                          # error E0450: `b` is no `m Even`
@@ -49,7 +49,7 @@ error[E0450]: cannot prove that every `Odd` is a `Even`
    = note: counterexample: c = False, n = 1
    = help: give the value the type `m Even` where it is built
 
-error[E0450]: cannot prove that every `Even` is a `Odd`
+error[E0450]: cannot prove that every `Even` is an `Odd`
   --> tycon_var_invariant.ck:26:22
    |
 26 |     if c then a else b                          # error E0450: `b` is no `m Even`
@@ -60,7 +60,7 @@ error[E0450]: cannot prove that every `Even` is a `Odd`
    = note: counterexample: c = False, n = 0
    = help: give the value the type `m Even` where it is built
 
-error[E0450]: cannot prove that every `Odd` is a `Even`
+error[E0450]: cannot prove that every `Odd` is an `Even`
   --> tycon_var_invariant.ck:32:12
    |
 32 |     both a b                                    # error E0450: `b` is no `m Even`
@@ -70,7 +70,7 @@ error[E0450]: cannot prove that every `Odd` is a `Even`
    = note: counterexample: n = 1
    = help: give the value the type `m Even` where it is built
 
-error[E0450]: cannot prove that every `Even` is a `Odd`
+error[E0450]: cannot prove that every `Even` is an `Odd`
   --> tycon_var_invariant.ck:32:12
    |
 32 |     both a b                                    # error E0450: `b` is no `m Even`

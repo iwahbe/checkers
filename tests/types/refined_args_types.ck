@@ -8,7 +8,7 @@ import std.cown (Cown)
 
 type Small = n~Nat, n < 10
 
-# Gaining a refinement through an existing value's type: a type error (E0262).
+# Gaining a refinement through an existing value's type: every value must have it (E0450).
 fn takes_small xs -> r : xs~List Small, r~Nat
     0
 

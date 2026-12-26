@@ -14,13 +14,15 @@ error[E0450]: cannot prove that `x` is a `Nat` (`x >= 0`)
    = note: counterexample: x = -1
    = help: make it true first, e.g. with an `if`, or start from a value that is already a `Nat`
 
-error[E0262]: type mismatch: expected `(t, t)`, found `(Int, Int)`
+error[E0450]: cannot prove that every `Int` is a `Nat`
   --> type_eq_refinement_given.ck:17:5
    |
-17 |     p                                           # error E0262
-   |     ^ this expression has type `(Int, Int)`, so its `Int` values aren't known to be `Nat`
-   = note: a refinement inside a type is never gained from an existing value: that would need a proof about every element
-   = help: give the value the type `(t, t)` where it is built, so that each part is checked there
+17 |     p                                           # error E0450
+   |     ^ `p` holds `Int` values where `Nat` values are expected
+   = note: it needs `n >= 0`
+   = note: a refinement inside a type is gained only where every `Int` meets it: what is known of the values `p` holds doesn't count
+   = note: counterexample: n = -1
+   = help: give the values the type `Nat` where they are built, so that each is checked there
 
 error[E0450]: cannot prove that `x` is a `Nat` (`x >= 0`)
   --> type_eq_refinement_given.ck:20:10
@@ -63,12 +65,14 @@ error[E0450]: cannot prove that `x` is a `U8` (`x < 256`)
    = note: counterexample: x = 256
    = help: make it true first, e.g. with an `if`, or start from a value that is already a `U8`
 
-error[E0262]: type mismatch: expected `List t`, found `List Int`
+error[E0450]: cannot prove that every `Int` is a `Nat`
   --> type_eq_refinement_given.ck:43:5
    |
-43 |     xs                                          # error E0262
-   |     ^^ this expression has type `List Int`, so its `Int` values aren't known to be `Nat`
-   = note: a refinement inside a type is never gained from an existing value: that would need a proof about every element
-   = help: give the value the type `List t` where it is built, so that each part is checked there
+43 |     xs                                          # error E0450
+   |     ^^ `xs` holds `Int` values where `Nat` values are expected
+   = note: it needs `n >= 0`
+   = note: a refinement inside a type is gained only where every `Int` meets it: what is known of the values `xs` holds doesn't count
+   = note: counterexample: n = -1
+   = help: give the values the type `Nat` where they are built, so that each is checked there
 
 type_eq_refinement_given.ck: 9 errors, 0 warnings

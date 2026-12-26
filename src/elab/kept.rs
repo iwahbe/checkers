@@ -746,7 +746,7 @@ persist_enum!(ObKind {
     Div,
     Index,
     Lemma { name },
-    ClassType { name, given },
+    ClassType { name, given, base },
     Refines { class, member, pre, declared, at },
     AtAlias { class, inst, alias, base, member, call, param, inside, whole },
     KnownResult { call, alias, inside, pres, inst, member },
@@ -758,7 +758,7 @@ persist_struct!(Vacuity { ob, kind, name, at, conds, within });
 persist_enum!(VacuityKind { Pre { params, lemma }, TypeParams, Fields, Alias { subject }, ClassType { subject } });
 persist_enum!(ProbeKind { Arm, Then, Else, Types, Body });
 persist_struct!(Probe { ob, kind, region, before });
-persist_enum!(WeakenRole { Element, Param, Result });
+persist_enum!(WeakenRole { Element, Param, Result, Taken });
 persist_struct!(Exact { found, expected, note, help });
 persist_struct!(ObLocals { env, locals });
 persist_struct!(Fact { lvl, v, by });

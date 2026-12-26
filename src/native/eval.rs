@@ -35,6 +35,8 @@ pub struct Evaluator<'g> {
     given: Called,
     /// The prelude's `size`.
     size: Option<crate::core::DefId>,
+    /// The descriptors of the types met while showing a value (owned).
+    described: HashMap<String, W>,
 }
 
 impl<'g> Evaluator<'g> {
@@ -47,7 +49,7 @@ impl<'g> Evaluator<'g> {
         gen.p.keep_lambdas = true;
         let invoke = super::shared_invoke();
         let prog = checkers_rt::prog::make(&super::descriptor(g, &gen.p), invoke);
-        Evaluator { g, gen, prog, lam_codes: Default::default(), con_named: Default::default(), may_call: Called::default(), given: Called::default(), size: size_fn(g) }
+        Evaluator { g, gen, prog, lam_codes: Default::default(), con_named: Default::default(), may_call: Called::default(), given: Called::default(), size: size_fn(g), described: Default::default() }
     }
 
     /// An evaluator for a program's own code as native code compiles it
@@ -62,7 +64,7 @@ impl<'g> Evaluator<'g> {
         let invoke = super::shared_invoke();
         let prog = checkers_rt::prog::make(&super::descriptor(g, &gen.p), invoke);
         gen.p.specs.borrow_mut().frozen = true;
-        Evaluator { g, gen, prog, lam_codes: Default::default(), con_named: Default::default(), may_call: Called::all(g), given: Called::default(), size: size_fn(g) }
+        Evaluator { g, gen, prog, lam_codes: Default::default(), con_named: Default::default(), may_call: Called::all(g), given: Called::default(), size: size_fn(g), described: Default::default() }
     }
 
     /// The runtime may call `called` from here on, which whoever runs code
@@ -173,7 +175,12 @@ impl<'g> Evaluator<'g> {
         match ty {
             Some(ty) => {
                 self.install(true);
-                self.within(|| self.show_typed(v, ty, 0))
+                let prog = self.prog;
+                checkers_rt::prog::within(prog, || {
+                    let s = self.show_typed(v, ty, 0);
+                    self.described.drain().for_each(|(_, d)| w::drop_w(d));
+                    s
+                })
             }
             None => {
                 let s = self.show(v);
@@ -203,7 +210,7 @@ impl<'g> Evaluator<'g> {
 
     /// What is left to write is a list on the heap, not the stack: a long
     /// value takes no more stack than a short one (§13.3).
-    fn show_typed(&self, v: W, ty: &Tm, p: u8) -> Text {
+    fn show_typed(&mut self, v: W, ty: &Tm, p: u8) -> Text {
         let mut out = Text::new();
         let mut todo = vec![Shown::Val(v, p, Rc::new(ty.clone()))];
         while let Some(next) = todo.pop() {
@@ -227,10 +234,17 @@ impl<'g> Evaluator<'g> {
     }
 
     /// Write `v`, a value of type `ty`, onto `out`, leaving its parts in `todo`.
-    fn show_step(&self, v: W, ty: &Tm, p: u8, out: &mut Text, todo: &mut Vec<Shown>) {
+    fn show_step(&mut self, v: W, ty: &Tm, p: u8, out: &mut Text, todo: &mut Vec<Shown>) {
         let g = self.g;
         // What this function doesn't handle itself: by the type's descriptor.
-        let rt = |out: &mut Text| out.push(&self.runtime_shown(&self.show_by_descriptor(v, ty, p)));
+        let mut rt = |out: &mut Text| {
+            let s = self.show_by_descriptor(v, ty, p);
+            out.push(&self.runtime_shown(&s))
+        };
+        if let Some(t) = picked(g, ty) {
+            todo.push(Shown::Val(v, p, Rc::new(t)));
+            return;
+        }
         match ty {
             Tm::Def(d) => {
                 let info = &g.defs[d.0 as usize];
@@ -295,7 +309,7 @@ impl<'g> Evaluator<'g> {
                 // Stored as its one kept field (#170): the value is that field.
                 if let Some((c, k)) = unboxed_con(g, *id) {
                     let ci = &g.cons[c.0 as usize];
-                    let (_, m, icit, fty) = &ci.fields[k];
+                    let (_, m, icit, _) = &ci.fields[k];
                     if *icit != crate::core::Icit::Expl || *m == crate::core::Mult::Zero {
                         out.push(&mark(Marked::Con(c), &ci.name));
                         return;
@@ -306,7 +320,7 @@ impl<'g> Evaluator<'g> {
                     }
                     out.push(&mark(Marked::Con(c), &ci.name));
                     out.push(&text!(" "));
-                    match subst_params(g, fty, args, k) {
+                    match self.field_type_at(c, k, args, &|_| w::ERASED) {
                         Some(t) => todo.push(Shown::Val(v, 1, Rc::new(t))),
                         None => out.push(&self.runtime_shown(&checkers_rt::ops::show_derived(v, 1))),
                     }
@@ -321,11 +335,11 @@ impl<'g> Evaluator<'g> {
                         return rt(out);
                     }
                     let mut parts = Vec::new();
-                    for (i, (_, _, _, fty)) in ci.fields.iter().enumerate() {
+                    for i in 0..nf {
                         let rest = (i + 1 == nf && n > nf).then(|| checkers_rt::ops::ck_tuple_rest(v, i as W));
                         let fv = rest.unwrap_or_else(|| w::slot(v, i));
                         parts.push(Shown::Text(" "));
-                        parts.push(match subst_params(g, fty, args, i) {
+                        parts.push(match self.field_type_at(c, i, args, &|j| w::slot(v, j)) {
                             Some(t) => Shown::Val(fv, 1, Rc::new(t)),
                             None => Shown::Derived(fv),
                         });
@@ -353,16 +367,14 @@ impl<'g> Evaluator<'g> {
                 if ci.ty != *id || (!w::is_nullary(v) && w::nfields(v) != ci.fields.len()) {
                     return rt(out);
                 }
-                // A field's type is in the context of the type's parameters
-                // and the earlier fields; only closed ones are used.
                 let mut parts = Vec::new();
-                for (i, (_, m, icit, fty)) in ci.fields.iter().enumerate() {
+                for (i, (_, m, icit, _)) in ci.fields.iter().enumerate() {
                     if *icit != crate::core::Icit::Expl || *m == crate::core::Mult::Zero {
                         continue;
                     }
                     let fv = w::field(v, i);
                     parts.push(Shown::Text(" "));
-                    parts.push(match subst_params(g, fty, args, i) {
+                    parts.push(match self.field_type_at(ConId(c), i, args, &|j| w::field(v, j)) {
                         Some(t) => Shown::Val(fv, 1, Rc::new(t)),
                         None => Shown::Derived(fv),
                     });
@@ -384,16 +396,59 @@ impl<'g> Evaluator<'g> {
 
     /// `v` shown by the runtime's printer, by the descriptor of the closed
     /// type `ty` (#170).
-    fn show_by_descriptor(&self, v: W, ty: &Tm, p: u8) -> String {
-        fn rt_ty(d: &crate::core::Desc) -> checkers_rt::desc::Ty {
+    fn show_by_descriptor(&mut self, v: W, ty: &Tm, p: u8) -> String {
+        /// The runtime's type, if no code need run to describe it.
+        fn plain(d: &crate::core::Desc) -> Option<checkers_rt::desc::Ty> {
             match d {
-                crate::core::Desc::Known(tag, args) => checkers_rt::desc::Ty::Con { tag: *tag, args: args.iter().map(rt_ty).collect() },
-                crate::core::Desc::Stuck(layout) => checkers_rt::desc::Ty::Con { tag: checkers_rt::desc::tag(None, *layout), args: Vec::new() },
-                _ => checkers_rt::desc::Ty::Unknown,
+                crate::core::Desc::Known(tag, args) => Some(checkers_rt::desc::Ty::Con { tag: *tag, args: args.iter().map(plain).collect::<Option<_>>()? }),
+                _ => None,
             }
         }
         let tv = crate::core::eval(self.g, &crate::core::Env::new(), ty);
-        checkers_rt::ops::show_typed_derived(v, &rt_ty(&crate::core::desc_of(self.g, &tv)), p)
+        if let Some(t) = plain(&crate::core::desc_of(self.g, &tv)) {
+            return checkers_rt::ops::show_typed_derived(v, &t, p);
+        }
+        // Compiled and run once for each type a value shown holds.
+        let key = format!("{ty:?}");
+        let d = match self.described.get(&key) {
+            Some(d) => *d,
+            None => {
+                let d = self.eval_ir(&super::ir::Compiler::new(self.g, None).descriptor(ty)).unwrap_or(w::ERASED);
+                self.described.insert(key, d);
+                d
+            }
+        };
+        checkers_rt::ops::show_typed_derived(v, &checkers_rt::desc::Ty::of_word(d), p)
+    }
+
+    /// Field `k`'s type, of a value of constructor `c`'s type at `args`
+    /// (closed) whose fields' words `field` gives: closed, with the earlier
+    /// fields it is computed from read back; `None` where one isn't kept.
+    fn field_type_at(&self, c: ConId, k: usize, args: &[Tm], field: &dyn Fn(usize) -> W) -> Option<Tm> {
+        let g = self.g;
+        if matches!(crate::core::field_type(g, c, k), crate::core::FieldType::NotKept(_)) {
+            return None;
+        }
+        let ci = &g.cons[c.0 as usize];
+        let t = &ci.fields[k].3;
+        let mut free = std::collections::BTreeSet::new();
+        crate::core::free_vars(t, 0, &mut free);
+        let empty = crate::core::Env::new();
+        let mut env: Vec<crate::core::Val> = args.iter().map(|a| crate::core::eval(g, &empty, a)).collect();
+        for j in 0..k {
+            env.push(if free.contains(&(k - 1 - j)) && g.is_runtime_field(c, j) {
+                if crate::core::is_type_former(&ci.fields[j].3) {
+                    return None;
+                }
+                let before = self.field_type_at(c, j, args, field);
+                crate::core::eval(g, &empty, &self.reify_typed(field(j), before.as_ref())?)
+            } else {
+                // Not mentioned, or where it says nothing of how a value is
+                // stored or shown (`Vec a m`'s `m`).
+                crate::core::Val::Univ(0)
+            });
+        }
+        Some(crate::core::quote(g, 0, &crate::core::eval(g, &crate::core::Env::from(env), t)))
     }
 
     pub fn release(&self, v: W) {
@@ -589,6 +644,7 @@ struct Reifier<'a, 'g> {
     types: Vec<Tm>,
     type_ids: HashMap<String, usize>,
     /// A field's type at a type: by constructor, the type's index, field.
+    /// Only one not computed from the earlier fields.
     field_types: HashMap<(ConId, usize, usize), Option<usize>>,
     /// The node of each word read at each type.
     done: crate::known::FxMap<Key, u32>,
@@ -610,18 +666,21 @@ impl Reifier<'_, '_> {
         self.types.len() - 1
     }
 
-    /// Field `k` of constructor `c`'s type at type `t`, if it is closed.
-    fn field_type(&mut self, c: ConId, t: usize, k: usize) -> Option<usize> {
+    /// Field `k` of constructor `c`'s type at type `t`, for a value whose
+    /// fields' words `field` gives, where it is known.
+    fn field_type(&mut self, c: ConId, t: usize, k: usize, field: &dyn Fn(usize) -> W) -> Option<usize> {
         if let Some(r) = self.field_types.get(&(c, t, k)) {
             return *r;
         }
-        let g = self.ev.g;
-        let r = match &self.types[t] {
-            Tm::TyConApp(_, args) => subst_params(g, &g.cons[c.0 as usize].fields[k].3, args, k).map(|ft| self.intern(ft)),
-            _ => None,
-        };
-        self.field_types.insert((c, t, k), r);
-        r
+        let Tm::TyConApp(_, args) = &self.types[t] else { return None };
+        let args = args.clone();
+        let ft = self.ev.field_type_at(c, k, &args, field).map(|ft| self.intern(ft));
+        let mut free = std::collections::BTreeSet::new();
+        crate::core::free_vars(&self.ev.g.cons[c.0 as usize].fields[k].3, 0, &mut free);
+        if free.iter().all(|i| *i >= k) {
+            self.field_types.insert((c, t, k), ft);
+        }
+        ft
     }
 
     /// The graph's node of `root`: a depth-first walk, its stack a vector.
@@ -684,6 +743,9 @@ impl Reifier<'_, '_> {
     fn step(&mut self, (v, t): Key) -> Option<Step> {
         let g = self.ev.g;
         if let Some(t) = t {
+            if let Some(u) = picked(g, &self.types[t]) {
+                return Some(Step::Parts(Make::Same, vec![(v, Some(self.intern(u)))]));
+            }
             match self.types[t].clone() {
                 Tm::Def(_) => {
                     return Some(match unfolded(g, &self.types[t]) {
@@ -703,7 +765,7 @@ impl Reifier<'_, '_> {
                     let nf = g.cons[c.0 as usize].fields.len();
                     let n = w::nfields(v);
                     if n >= nf {
-                        let mut parts: Vec<Key> = (0..nf - 1).map(|i| (w::slot(v, i), self.field_type(c, t, i))).collect();
+                        let mut parts: Vec<Key> = (0..nf - 1).map(|i| (w::slot(v, i), self.field_type(c, t, i, &|j| w::slot(v, j)))).collect();
                         let last = if n == nf {
                             w::slot(v, nf - 1)
                         } else {
@@ -711,7 +773,7 @@ impl Reifier<'_, '_> {
                             self.held.push(rest);
                             rest
                         };
-                        parts.push((last, self.field_type(c, t, nf - 1)));
+                        parts.push((last, self.field_type(c, t, nf - 1, &|j| w::slot(v, j))));
                         return Some(Step::Parts(Make::Con(c), parts));
                     }
                 }
@@ -729,7 +791,7 @@ impl Reifier<'_, '_> {
                             return None;
                         }
                         let n = g.cons[c.0 as usize].fields.len();
-                        let ft = self.field_type(c, t, k);
+                        let ft = self.field_type(c, t, k, &|_| w::ERASED);
                         return Some(Step::Parts(Make::Kept(c, k, n), vec![(v, ft)]));
                     }
                     if let Some(c) = w::con_of(v) {
@@ -739,7 +801,7 @@ impl Reifier<'_, '_> {
                             if w::is_nullary(v) {
                                 return Some(Step::Leaf(Node::Con(c, Box::new([]))));
                             }
-                            let parts = (0..w::nfields(v)).map(|i| (w::field(v, i), self.field_type(c, t, i))).collect();
+                            let parts = (0..w::nfields(v)).map(|i| (w::field(v, i), self.field_type(c, t, i, &|j| w::field(v, j)))).collect();
                             return Some(Step::Parts(Make::Con(c), parts));
                         }
                     }
@@ -878,20 +940,22 @@ fn size_fn(g: &Globals) -> Option<crate::core::DefId> {
     (0..g.defs.len() as u32).map(crate::core::DefId).find(|d| g.is_size(*d))
 }
 
-/// A field's type `t` (under the type's parameters, then `earlier` fields)
-/// at the parameters `args`, if it mentions no earlier field.
-fn subst_params(g: &Globals, t: &Tm, args: &[Tm], earlier: usize) -> Option<Tm> {
-    let mut free = std::collections::BTreeSet::new();
-    crate::core::free_vars(t, 0, &mut free);
-    if free.iter().any(|&k| k < earlier) {
+/// The type a closed `ty` computes to, where it is a call of a function
+/// giving one (`pick True`) or a `match`: a type, or an alias's name.
+/// Whatever its functions' modules hide (§6): it is what the value is
+/// stored as.
+fn picked(g: &Globals, ty: &Tm) -> Option<Tm> {
+    if !matches!(ty, Tm::App(..) | Tm::Case(..) | Tm::Let(..) | Tm::Field(..)) {
         return None;
     }
-    let empty = crate::core::Env::new();
-    let mut env: Vec<crate::core::Val> = args.iter().map(|a| crate::core::eval(g, &empty, a)).collect();
-    let np = env.len();
-    env.extend((0..earlier).map(|k| crate::core::Val::var(np + k)));
-    let v = crate::core::eval(g, &crate::core::Env::from(env), t);
-    Some(crate::core::quote(g, np + earlier, &v))
+    crate::core::with_all_open(g, || {
+        let mut v = crate::core::force_cases(g, crate::core::eval(g, &crate::core::Env::new(), ty));
+        while matches!(&v, crate::core::Val::Neutral(crate::core::Head::Def(_), sp) if !sp.is_empty()) {
+            v = crate::core::force_cases(g, crate::core::unfold(g, &v)?);
+        }
+        let t = crate::core::quote(g, 0, &v);
+        matches!(t, Tm::Def(_) | Tm::TyCon(_) | Tm::TyConApp(..) | Tm::Pi(..)).then_some(t)
+    })
 }
 
 #[cfg(test)]

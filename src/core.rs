@@ -666,6 +666,9 @@ pub struct Globals {
     /// checked (`with_module_open`): the prover's, computing a type in one
     /// of its obligations.
     pub open_module: RefCell<Option<Name>>,
+    /// Whether every sealed function unfolds (`with_all_open`): for reading
+    /// a value back or showing it, by a type its own code computes.
+    pub all_open: Cell<bool>,
 }
 
 #[derive(Default, Clone)]
@@ -923,6 +926,7 @@ impl Globals {
             unfolds_left: Cell::new(u64::MAX),
             delta: Cell::new(true),
             open_module: RefCell::new(None),
+            all_open: Cell::new(false),
         }
     }
 
@@ -1466,8 +1470,16 @@ pub enum Desc {
     Var(usize),
     /// A class's type kept in the dictionary at this level (#133).
     Dict(usize, ConId, usize),
-    /// A type constructor variable at this level applied to arguments (M25).
+    /// A type constructor variable at this level applied to arguments
+    /// (M25): types, or values (`Value`) where it takes values.
     Apply(usize, Vec<Desc>),
+    /// A type that something known only when the program runs computes (a
+    /// call `pick b`, a `match` on a field), or a function whose body isn't
+    /// visible here (§6): run for its descriptor.
+    Computed(Val),
+    /// A type constructor that is a function (`\a -> List (Option a)`,
+    /// `pick`), not a type short of its last arguments: run on each argument.
+    Fun(Val),
     /// A value argument of a type, which its fields' types are computed
     /// from (`ByParam True`): the value, in the descriptor.
     Value(Val),
@@ -1475,9 +1487,6 @@ pub enum Desc {
     /// implicit argument of the type, in the descriptor as a value is, so
     /// the type's own `Debug` is given it (§9.11).
     Clause(Val),
-    /// A type not worked out here, laid out as this layout says: its word
-    /// names no type, so a value of it is shown by its constructor.
-    Stuck(u8),
 }
 
 impl Desc {
@@ -1488,10 +1497,64 @@ impl Desc {
     }
 }
 
-/// The descriptor of `v`, a type (#170). Its layout is `layout_of`'s; a
-/// type variable is its word at run time.
+/// Which variables, by level, stand for values rather than types, where a
+/// type is described: a type constructor may be applied to either
+/// (`p b`, for `p~(Bool -> Type)`).
+pub type IsValue<'a> = &'a dyn Fn(usize) -> bool;
+
+/// The descriptor of `v`, a type (#170), whose variables are all types. Its
+/// layout is `layout_of`'s; a type variable is its word at run time.
 pub fn desc_of(g: &Globals, v: &Val) -> Desc {
-    desc_at(g, v)
+    desc_at(g, v, &|_| false)
+}
+
+/// Whether variables of these types (a type's parameters, then a
+/// constructor's fields) are values.
+pub fn values_in(g: &Globals, c: ConId, k: usize) -> Vec<bool> {
+    let ci = &g.cons[c.0 as usize];
+    let params = g.tys[ci.ty.0 as usize].params.iter().map(|p| !is_type_former(&p.1));
+    params.chain(ci.fields[..k].iter().map(|f| !is_type_former(&f.3))).collect()
+}
+
+/// Whether `v`, an argument of a type constructor, is a value rather than a
+/// type: by its head's type, and what is read of it.
+pub fn is_value_arg(g: &Globals, v: &Val, is_value: IsValue) -> bool {
+    match force(g, v.clone()) {
+        Val::TyCon(..) | Val::Pi(..) | Val::Univ(_) => false,
+        Val::Lam(_, _, _, c) => {
+            const BOUND: usize = usize::MAX / 2 - 1;
+            is_value_arg(g, &apply_closure(g, &c, Val::var(BOUND)), is_value)
+        }
+        Val::Neutral(h, sp) => {
+            let mut value = match &h {
+                Head::Var(l) => is_value(*l),
+                Head::Def(d) => !is_type_former(&g.defs[d.0 as usize].ty),
+                Head::Meta(_) => false,
+                Head::Prim(..) => true,
+            };
+            for e in sp.iter() {
+                match e {
+                    Elim::App(..) => {}
+                    Elim::Field(c, i) => value = !is_type_former(&g.cons[c.0 as usize].fields[*i].3),
+                    // What its arms are: any of them tells.
+                    Elim::Case(c, env) => {
+                        let n = c.branches.first().map_or(0, |b| b.1);
+                        let arm = c.branches.first().map(|b| &b.2).or(c.lits.first().map(|l| &l.1)).or(c.default.as_ref());
+                        const BOUND: usize = usize::MAX / 4;
+                        let mut env = env.clone();
+                        (0..n).for_each(|k| env.push(Val::var(BOUND + k)));
+                        let bound = |l: usize| match c.branches.first() {
+                            Some((con, ..)) if (BOUND..BOUND + n).contains(&l) => !is_type_former(&g.cons[con.0 as usize].fields[l - BOUND].3),
+                            _ => is_value(l),
+                        };
+                        value = arm.is_some_and(|b| is_value_arg(g, &eval(g, &env, b), &bound));
+                    }
+                }
+            }
+            value
+        }
+        _ => true,
+    }
 }
 
 /// A type the compiler doesn't know where it runs code (`desc::OPEN`), in
@@ -1499,7 +1562,7 @@ pub fn desc_of(g: &Globals, v: &Val) -> Desc {
 pub const OPEN_TYPE: u32 = u32::MAX;
 
 /// However deep the type: its descriptor is as deep.
-fn desc_at(g: &Globals, v: &Val) -> Desc {
+pub fn desc_at(g: &Globals, v: &Val, is_value: IsValue) -> Desc {
     let layout = match layout_of(g, v) {
         Ok(l) => l,
         Err(level) => return Desc::Var(level),
@@ -1509,7 +1572,7 @@ fn desc_at(g: &Globals, v: &Val) -> Desc {
         // out in place when it is one too (§14): the runtime's tuple
         // descriptor, which takes a last part that is a tuple apart.
         Val::TyCon(id, args) if Some(id) == g.well_known.pair && args.len() == 2 => {
-            Desc::Known(checkers_rt::desc::tag(Some(checkers_rt::desc::TUPLE), 0), args.iter().map(|t| desc_at(g, t)).collect())
+            Desc::Known(checkers_rt::desc::tag(Some(checkers_rt::desc::TUPLE), 0), args.iter().map(|t| desc_at(g, t, is_value)).collect())
         }
         Val::Univ(OPEN_TYPE) => Desc::Known(checkers_rt::desc::tag(Some(checkers_rt::desc::OPEN), 0), Vec::new()),
         // `Unit`, shown as `()` (§9.5): the tuple of no parts.
@@ -1522,7 +1585,7 @@ fn desc_at(g: &Globals, v: &Val) -> Desc {
                 .iter()
                 .enumerate()
                 .map(|(k, a)| match ti.params.get(k) {
-                    Some((_, t)) if is_type_former(t) => desc_at(g, a),
+                    Some((_, t)) if is_type_former(t) => desc_at(g, a, is_value),
                     // Its header's dictionaries, its last parameters.
                     Some(_) if k >= first_dict => Desc::Clause(a.clone()),
                     // A value parameter that a field's type is computed from.
@@ -1540,13 +1603,18 @@ fn desc_at(g: &Globals, v: &Val) -> Desc {
                 x,
                 sp.iter()
                     .map(|e| match e {
-                        Elim::App(a, _) => desc_at(g, a),
+                        Elim::App(a, _) if is_value_arg(g, a, is_value) => Desc::Value(a.clone()),
+                        Elim::App(a, _) => desc_at(g, a, is_value),
                         _ => Desc::unknown(0),
                     })
                     .collect(),
             ),
-            _ => Desc::Stuck(layout),
+            _ => Desc::Computed(v.clone()),
         },
+        // A function's code, run: `v` as written, so that one that calls
+        // itself is called, not unfolded for ever.
+        Val::Neutral(Head::Def(d), _) if g.defs[d.0 as usize].body.is_none() => Desc::unknown(layout),
+        Val::Neutral(Head::Def(_) | Head::Prim(..), _) => Desc::Computed(v.clone()),
         // A type constructor written as a function (`\a -> Option a`, M25):
         // the type it applies to its argument, short of that argument.
         // Where the type takes it last but keeps it before its header's
@@ -1555,22 +1623,29 @@ fn desc_at(g: &Globals, v: &Val) -> Desc {
             const PROBE: usize = usize::MAX / 2;
             let is_probe = |a: &Val| matches!(a, Val::Neutral(Head::Var(PROBE), sp) if sp.is_empty());
             match force(g, apply_closure(g, &c, Val::var(PROBE))) {
-                Val::TyCon(id, args) if g.ty_order(id).last().is_some_and(|s| args.get(*s).is_some_and(is_probe)) => {
+                Val::TyCon(id, args) if g.ty_order(id).last().is_some_and(|s| args.get(*s).is_some_and(is_probe) && !args.iter().enumerate().any(|(k, a)| k != *s && mentions(g, a, PROBE))) => {
                     let s = *g.ty_order(id).last().unwrap();
-                    match desc_at(g, &Val::TyCon(id, args)) {
+                    match desc_at(g, &Val::TyCon(id, args), is_value) {
                         Desc::Known(tag, mut ds) if s < ds.len() => {
                             ds.remove(s);
                             Desc::Known(tag, ds)
                         }
-                        _ => Desc::Stuck(layout),
+                        _ => Desc::Fun(v.clone()),
                     }
                 }
-                _ => Desc::Stuck(layout),
+                _ => Desc::Fun(v.clone()),
             }
         }
-        Val::Pi(..) | Val::Univ(_) => Desc::unknown(layout),
-        _ => Desc::Stuck(layout),
+        _ => Desc::unknown(layout),
     }
+}
+
+/// Whether `v` mentions the variable at `level`, none of its others being
+/// above it.
+fn mentions(g: &Globals, v: &Val, level: usize) -> bool {
+    let mut free = std::collections::BTreeSet::new();
+    free_vars(&quote(g, level + 1, v), 0, &mut free);
+    free.contains(&0)
 }
 
 /// The value parameters of type `id` that its fields' types are computed
@@ -1580,12 +1655,34 @@ pub fn value_params_needed(g: &Globals, id: TyId) -> std::collections::BTreeSet<
     if let Some(s) = g.value_params.borrow().get(&id) {
         return s.clone();
     }
-    // Recursive types reach themselves: none, until worked out.
-    g.value_params.borrow_mut().insert(id, Default::default());
+    // Types may reach each other: none needed at first, then what each
+    // needs of the others until nothing changes. `found`: those not
+    // worked out before.
+    let mut found: std::collections::BTreeMap<TyId, std::collections::BTreeSet<usize>> = std::collections::BTreeMap::from([(id, Default::default())]);
+    loop {
+        let known = found.len();
+        let mut changed = false;
+        for t in found.keys().copied().collect::<Vec<_>>() {
+            let s = value_params_from(g, t, &mut found);
+            changed |= found.insert(t, s.clone()) != Some(s);
+        }
+        if !changed && found.len() == known {
+            break;
+        }
+    }
+    let out = found[&id].clone();
+    g.value_params.borrow_mut().extend(found);
+    out
+}
+
+/// `value_params_needed` of `id`, as far as `found` says of the types it
+/// reaches: one not there yet is added, needing none so far.
+fn value_params_from(g: &Globals, id: TyId, found: &mut std::collections::BTreeMap<TyId, std::collections::BTreeSet<usize>>) -> std::collections::BTreeSet<usize> {
     let mut out = std::collections::BTreeSet::new();
     let ti = &g.tys[id.0 as usize];
     let np = ti.params.len();
-    let is_value = |l: usize| l < np && !is_type_former(&ti.params[l].1);
+    // Not its header's dictionaries, always in its descriptor (`Clause`).
+    let is_value = |l: usize| l < np - ti.dicts && !is_type_former(&ti.params[l].1);
     for c in &ti.ctors {
         let ci = &g.cons[c.0 as usize];
         for k in 0..ci.fields.len() {
@@ -1594,63 +1691,63 @@ pub fn value_params_needed(g: &Globals, id: TyId) -> std::collections::BTreeSet<
             }
             let n = np + k;
             let env = (0..n).map(Val::var).collect::<crate::core::Env>();
-            let v = force(g, eval(g, &env, &ci.fields[k].3));
-            let mut levels = std::collections::BTreeSet::new();
-            if fixed_type(&v) {
-                value_args(g, &v, n, &mut levels);
-            } else {
-                let mut free = std::collections::BTreeSet::new();
-                free_vars(&quote(g, n, &v), 0, &mut free);
-                levels.extend(free.into_iter().map(|i| n - 1 - i));
-            }
-            out.extend(levels.into_iter().filter(|l| is_value(*l)));
-        }
-    }
-    g.value_params.borrow_mut().insert(id, out.clone());
-    out
-}
-
-/// The levels (at `n`) that the value arguments in type `v` mention, at
-/// the value parameters of the types it applies that their fields need.
-fn value_args(g: &Globals, v: &Val, n: usize, out: &mut std::collections::BTreeSet<usize>) {
-    // However deep the type: a worklist.
-    let mut work = vec![v.clone()];
-    while let Some(v) = work.pop() {
-        if let Val::TyCon(id, args) = force(g, v) {
-            let needed = value_params_needed(g, id);
-            let params = &g.tys[id.0 as usize].params;
-            for (k, a) in args.iter().enumerate() {
-                if params.get(k).is_some_and(|p| is_type_former(&p.1)) {
-                    work.push(a.clone());
-                } else if needed.contains(&k) {
-                    let mut free = std::collections::BTreeSet::new();
-                    free_vars(&quote(g, n, a), 0, &mut free);
-                    out.extend(free.into_iter().map(|i| n - 1 - i));
+            // However deep the type: a worklist.
+            let mut work = vec![eval(g, &env, &ci.fields[k].3)];
+            while let Some(v) = work.pop() {
+                match force(g, v) {
+                    Val::TyCon(id, args) => {
+                        let done = g.value_params.borrow().get(&id).cloned();
+                        let needed = done.unwrap_or_else(|| found.entry(id).or_default().clone());
+                        let params = &g.tys[id.0 as usize].params;
+                        for (k, a) in args.iter().enumerate() {
+                            if params.get(k).is_some_and(|p| is_type_former(&p.1)) {
+                                work.push(a.clone());
+                            } else if needed.contains(&k) {
+                                levels_in(g, a, n, &mut out);
+                            }
+                        }
+                    }
+                    // Computed from every variable it mentions.
+                    v => levels_in(g, &v, n, &mut out),
                 }
             }
         }
     }
+    out.retain(|l| is_value(*l));
+    out
 }
 
-/// Whether a type (forced) is a type former applied, not computed from
-/// values: a type, a tuple or function type, or a type variable (applied).
-fn fixed_type(v: &Val) -> bool {
-    match v {
-        Val::Neutral(Head::Var(_), sp) => sp.iter().all(|e| matches!(e, Elim::App(..))) || matches!(sp.as_slice(), [Elim::Field(..)]),
-        Val::Neutral(..) => false,
-        _ => true,
-    }
+/// Add to `out` the levels, below `n`, of the variables `v` mentions.
+fn levels_in(g: &Globals, v: &Val, n: usize, out: &mut std::collections::BTreeSet<usize>) {
+    let mut free = std::collections::BTreeSet::new();
+    free_vars(&quote(g, n, v), 0, &mut free);
+    out.extend(free.into_iter().map(|i| n - 1 - i));
 }
 
-/// Whether a descriptor holds a value (`Desc::Value`), or a dictionary
-/// (`Desc::Clause`) other than one of the `np` parameters of the type
-/// whose field it describes: a descriptor template names only those.
-fn has_value(d: &Desc, np: usize) -> bool {
+/// Whether a descriptor template can't say `d`, the type of a field after
+/// `n - np` others of a type with `np` parameters, so that it is computed
+/// when the value is shown; and, in `out`, the levels it is computed from.
+/// A template names only types applied to its type's own parameters.
+fn run_for(g: &Globals, d: &Desc, np: usize, n: usize, out: &mut std::collections::BTreeSet<usize>) -> bool {
     match d {
-        Desc::Value(_) => true,
-        Desc::Clause(v) => !matches!(v, Val::Neutral(Head::Var(l), sp) if sp.is_empty() && *l < np),
-        Desc::Known(_, xs) | Desc::Apply(_, xs) => xs.iter().any(|x| has_value(x, np)),
-        _ => false,
+        Desc::Known(_, xs) => xs.iter().fold(false, |r, x| run_for(g, x, np, n, out) | r),
+        Desc::Var(l) if *l < np => false,
+        Desc::Clause(Val::Neutral(Head::Var(l), sp)) if sp.is_empty() && *l < np => false,
+        Desc::Var(l) | Desc::Dict(l, ..) => {
+            out.insert(*l);
+            true
+        }
+        Desc::Apply(l, xs) => {
+            out.insert(*l);
+            xs.iter().for_each(|x| {
+                run_for(g, x, np, n, out);
+            });
+            true
+        }
+        Desc::Value(v) | Desc::Clause(v) | Desc::Computed(v) | Desc::Fun(v) => {
+            levels_in(g, v, n, out);
+            true
+        }
     }
 }
 
@@ -1659,9 +1756,10 @@ pub enum FieldType {
     /// From its type's parameters alone: a descriptor template says it.
     Fixed,
     /// Computed when the value is shown, from earlier fields (`v~(if
-    /// is_text then String else Int)`) or from value parameters of its
-    /// type (`ByParam b`), which its descriptor holds: this type, in the
-    /// context of the parameters and earlier fields.
+    /// is_text then String else Int)`, `v~pick is_text`), from value
+    /// parameters of its type (`ByParam b`) or type constructors
+    /// (`x~f Int`), which its descriptor holds: this type, in the context
+    /// of the parameters and earlier fields.
     FromFields(Tm),
     /// Computed from a field that isn't kept when the program runs (this
     /// level: the type's parameters, then the fields).
@@ -1674,22 +1772,19 @@ pub fn field_type(g: &Globals, c: ConId, k: usize) -> FieldType {
     let np = g.arity_ty(ci.ty);
     let n = np + k;
     let env = (0..n).map(Val::var).collect::<crate::core::Env>();
-    let v = force(g, eval(g, &env, &ci.fields[k].3));
-    let t = quote(g, n, &v);
-    if fixed_type(&v) {
-        // A type holding a value its own fields need (`ByParam b`), from
-        // this type's: computed when shown, as the value is known then.
-        return if has_value(&desc_of(g, &v), np) { FieldType::FromFields(t) } else { FieldType::Fixed };
+    let v = eval(g, &env, &ci.fields[k].3);
+    let values = values_in(g, c, k);
+    let mut from = std::collections::BTreeSet::new();
+    if !run_for(g, &desc_at(g, &v, &|l| values.get(l).copied().unwrap_or(false)), np, n, &mut from) {
+        return FieldType::Fixed;
     }
-    let mut free = std::collections::BTreeSet::new();
-    free_vars(&t, 0, &mut free);
-    for i in free {
-        let level = n - 1 - i;
-        if level >= np && !g.is_runtime_field(c, level - np) {
-            return FieldType::NotKept(level);
-        }
+    // A type in a field (`t~Type`) is erased as a ghost field is, unless a
+    // dictionary holds it.
+    let kept = |i: usize| g.is_runtime_field(c, i) && (values[np + i] || g.is_dict_type_field(c, i));
+    match from.into_iter().find(|l| *l >= np && !kept(l - np)) {
+        Some(l) => FieldType::NotKept(l),
+        None => FieldType::FromFields(quote(g, n, &v)),
     }
-    FieldType::FromFields(t)
 }
 
 /// The literal the type checker's evaluation reaches from `v`, unfolding
@@ -1731,6 +1826,16 @@ pub fn with_module_open<T>(g: &Globals, module: &str, f: impl FnOnce() -> T) -> 
     r
 }
 
+/// `f` run with every sealed function unfolding, and nothing it computes
+/// kept: what a type is when the program runs, whoever may see it (§6).
+pub fn with_all_open<T>(g: &Globals, f: impl FnOnce() -> T) -> T {
+    let (open, keeping) = (g.all_open.replace(true), g.keeping.replace(false));
+    let r = f();
+    g.all_open.set(open);
+    g.keeping.set(keeping);
+    r
+}
+
 /// `f` run with no definition unfolding (`Globals::delta`): evaluation
 /// reduces only what is in front of it (β, projections, `match` on a
 /// constructor, primitives on literals). A call is left as it is.
@@ -1760,7 +1865,7 @@ pub fn unfold_head(g: &Globals, v: &Val) -> Option<Val> {
 /// Does `info`'s body stay folded here: sealed by its module (§6), and
 /// that module isn't open (`with_module_open`)?
 pub fn sealed_here(g: &Globals, info: &DefInfo) -> bool {
-    info.sealed && g.open_module.borrow().as_deref() != Some(&*info.module)
+    info.sealed && !g.all_open.get() && g.open_module.borrow().as_deref() != Some(&*info.module)
 }
 
 /// Weak-head normal form: resolve metas and unfold definitions at the
@@ -3391,9 +3496,17 @@ pub fn article(word: &Text) -> Text {
     if word.contains(MARK) {
         return Text::with_marks(ARTICLE.to_string());
     }
-    match word.trim_start_matches('(').chars().next() {
-        Some(c) if "AEIOUaeiou".contains(c) => wording("an"),
-        _ => wording("a"),
+    wording(if vowel_sound(word.trim_start_matches('(')) { "an" } else { "a" })
+}
+
+/// Whether `word` is said with a vowel first. A `U` that isn't followed by a
+/// small letter is said as the letter, "you" (`U8`).
+fn vowel_sound(word: &str) -> bool {
+    let mut cs = word.chars().filter(|c| !matches!(c, ' ' | '`' | '(' | '\u{1}'..='\u{4}'));
+    match cs.next() {
+        Some('U') => cs.next().is_some_and(|c| c.is_lowercase()),
+        Some(c) => "AEIOaeiou".contains(c),
+        None => false,
     }
 }
 
@@ -3407,8 +3520,7 @@ pub fn articles(s: &str) -> String {
     while let Some(i) = rest.find(ARTICLE) {
         out.push_str(&rest[..i]);
         rest = &rest[i + ARTICLE.len()..];
-        let first = rest.chars().find(|c| !matches!(c, ' ' | '`' | '(' | '\u{1}'..='\u{4}'));
-        out.push_str(if first.is_some_and(|c| "AEIOUaeiou".contains(c)) { "an" } else { "a" });
+        out.push_str(if vowel_sound(rest) { "an" } else { "a" });
     }
     out.push_str(rest);
     out
@@ -4540,6 +4652,7 @@ mod kept {
                 known_disk: _,
                 // Whether this process keeps known values: its own.
                 keeping: _,
+                all_open: _,
                 unfolds_left,
                 delta,
                 open_module,

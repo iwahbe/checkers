@@ -1,10 +1,11 @@
-error[E0262]: type mismatch: expected `Sink Nat`, found `Sink Small`
+error[E0450]: cannot prove that every `Nat` is a `Small`
   --> polarity_variance.ck:28:5
    |
-28 |     s                                           # error E0262: needs a `Small`
-   |     ^ this expression has type `Sink Small`
-   = note: `Sink` is marked `-`: a `Sink Small` accepts only `Small` values, but is used where any `Nat` may be given to it
-   = help: use a `Sink Nat` here
+28 |     s                                           # error E0450: needs a `Small`
+   |     ^ `s` accepts only `Small` values, but any `Nat` may be given to it here
+   = note: it needs `n < 10`
+   = note: counterexample: n = 10
+   = help: use one that accepts every `Nat`
 
 error[E0450]: cannot prove that every `Nat` is a `Small`
   --> polarity_variance.ck:31:5

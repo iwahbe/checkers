@@ -499,7 +499,7 @@ impl Elab {
                 } else if let Some(args) = args {
                     self.once_unlifted(args);
                 }
-                // A refinement inside a type argument is never gained (#554).
+                // Refinements inside the types are compared (#554).
                 // An instance's function with a signature of its own, in its
                 // dictionary, is checked to refine the class's by the prover
                 // (#225, E0371).
@@ -538,16 +538,9 @@ impl Elab {
                     self.last_inferred = Some(ty);
                     return t;
                 }
-                let mut gained = self.refined_mismatch(cx, expected, &ty, e.span);
-                // A class's type at an instance not found yet (`Seq.Elem` of
-                // `Seq.uncons xs`, #190): find the instances the types known
-                // so far choose, and look again.
-                if gained.is_some() && !self.inst_reqs.is_empty() {
-                    self.solve_instances(false);
-                    self.retry_waiting(false);
-                    gained = self.refined_mismatch(cx, expected, &ty, e.span);
-                }
-                if let Some(g) = gained {
+                // One with a class's type at an instance not found yet waits
+                // for it (`Seq.Elem` of `Seq.uncons xs`, #190).
+                if let Some(g) = self.refined_mismatch(cx, expected, &ty, e.span) {
                     self.report_gained(cx, expected, &ty, &g, e.span, "this expression");
                     return Tm::Error;
                 }
