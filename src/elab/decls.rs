@@ -293,6 +293,7 @@ impl Elab {
             }
         }
         self.g.known_disk.borrow_mut().sealed();
+        super::levels2::check_module(self, name);
         self.loading.pop();
         self.declaring = declaring;
         self.deps_changes += 1;
@@ -4344,7 +4345,10 @@ impl Elab {
                             let saved = self.proof_goal.replace((goal, ens.text.clone()));
                             let unit = self.unit();
                             self.in_proof += 1;
-                            let _ = self.check_block(&mut sig.cx, block, &unit, true);
+                            let pt = self.check_block(&mut sig.cx, block, &unit, true);
+                            let pt = crate::core::zonk_metas(&self.g, sig.cx.lvl(), &pt);
+                            super::levels::PROOFS.with(|p| p.borrow_mut().push((*did, pt.clone())));
+                            super::levels2::note_proof(self, *did, &sig.cx, pt);
                             self.in_proof -= 1;
                             self.proof_goal = saved;
                             self.solve_deferred();

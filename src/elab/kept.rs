@@ -14,6 +14,8 @@ use crate::persist::{Persist, R, W};
 impl Persist for Elab {
     fn put(&self, w: &mut W) {
         let Elab {
+            levels: _,
+            levels_trace: _,
             g,
             modules,
             reexporters,

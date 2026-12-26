@@ -43,6 +43,8 @@ mod remade;
 mod test_build;
 mod twice;
 pub mod unused;
+pub mod levels;
+pub mod levels2;
 
 use crate::core::*;
 use crate::diag::Diagnostic;
@@ -1452,6 +1454,8 @@ pub struct OnceLift {
 pub type ParamPolarity = (Vec<bool>, Vec<bool>, Vec<bool>);
 
 pub struct Elab {
+    pub levels: levels2::Tables,
+    pub levels_trace: bool,
     pub g: Globals,
     pub modules: HashMap<String, ModuleInfo>,
     /// The modules re-exporting each declaration (§6 rule 12), in the
@@ -2120,6 +2124,8 @@ pub struct Failed;
 impl Elab {
     pub fn new() -> Elab {
         Elab {
+            levels: Default::default(),
+            levels_trace: false,
             g: Globals::new(),
             modules: HashMap::new(),
             reexporters: HashMap::new(),
@@ -5767,6 +5773,7 @@ pub fn check_module_at(name_hint: &str, file: &SourceFile, m: &ast::Module, dir:
     }
     e.sources.insert(name.clone(), SourceFile::new(file.name.clone(), file.text.clone()));
     e.elab_module(&name, m, is_std);
+    levels::scan(&e);
     // Checks and proofs read the state, and make no unknowns of their own.
     e.release_metas();
     e
