@@ -6402,6 +6402,11 @@ impl Elab {
         let mut ty_t = fty.clone();
         let mut ty_b = fty;
         let mut args_t: Vec<(Val, Icit, Mult)> = Vec::new();
+        // The arguments of the call the goals are about: each of the class's
+        // types an alias is used at is its base there, where its instance is.
+        // The prover takes a call's result to be of the type the call has:
+        // at the alias, that is what is to be shown of it.
+        let mut args_v: Vec<(Val, Icit, Mult)> = Vec::new();
         let mut params: Vec<(usize, String, Val, Val)> = Vec::new();
         for i in 0..lay.arity {
             let (Val::Pi(x, m, icit, dt, ct, _), Val::Pi(_, _, _, db, cb, _)) = (self.force(&ty_t), self.force(&ty_b)) else { return };
@@ -6426,13 +6431,15 @@ impl Elab {
             if icit == Icit::Expl && lay.pos[i].is_none() {
                 params.push((i, x.to_string(), (*dt).clone(), (*db).clone()));
             }
+            let at = if lay.pos[i].is_some() { self.alias_base(&vt) } else { vt.clone() };
+            args_v.push((at, icit, m));
             args_t.push((vt.clone(), icit, m));
             ty_t = apply_closure(&self.g, &ct, vt);
             ty_b = apply_closure(&self.g, &cb, vb);
         }
         let lvl = cx.lvl();
         let mut value = Tm::Def(f);
-        for (a, i, m) in &args_t {
+        for (a, i, m) in &args_v {
             value = Tm::App(Rc::new(value), Rc::new(quote(&self.g, lvl, a)), *i, *m, crate::core::Pos::NONE);
         }
         // Without a call: the class's preconditions hold of the arguments.
@@ -6448,12 +6455,11 @@ impl Elab {
             }
         }
         let call_text = call.map(|(_, _, s)| self.src_marked(&cx, s, false));
-        // The instance that runs: the class at its types, the alias's base
+        // The instance that runs: the class at its types, each alias's base
         // in the alias's place (`Conv Bool Int`).
         let inst_s = std::iter::once(cname.clone())
-            .chain(ad.tys.iter().enumerate().map(|(k, t)| {
-                let t = if k == ad.pos { base_ty.clone() } else { t.clone() };
-                let s = self.show_val(&cx, &t);
+            .chain(ad.tys.iter().map(|t| {
+                let s = self.show_val(&cx, &self.alias_base(t));
                 if s.contains(' ') && !(s.starts_with('(') && s.ends_with(')')) { text!("({s})") } else { s }
             }))
             .collect::<Vec<_>>()

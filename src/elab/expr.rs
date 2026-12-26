@@ -2434,7 +2434,7 @@ impl Elab {
                         let iargs: Vec<Rc<Tm>> = iargs.into_iter().cloned().collect();
                         self.pre_obligations(&cx, *f, &name, &iargs, &direct, span);
                         if !typed {
-                            self.known_result_obligations(&cx, *d, *f, &args, &iargs, &call, span);
+                            self.known_result_obligations(&cx, *d, *f, &args, &iargs, &direct, span);
                         }
                         continue;
                     }
@@ -2446,9 +2446,10 @@ impl Elab {
         (self.cur_fn, self.in_spec) = saved;
     }
 
-    /// A call `call` of class function `d` (its arguments `args`) at a
-    /// known instance whose function `f` (its arguments `iargs`) has a
-    /// signature of its own: the call checked `f`'s preconditions, so the
+    /// A call of class function `d` (its arguments `args`) at a known
+    /// instance whose function `f` (its arguments `iargs`) has a signature
+    /// of its own; `call` is it as a call of `f`, whose type is the
+    /// instance's: the class's is what is to be shown. The call checked `f`'s preconditions, so the
     /// class's refined result type holds only where the class's
     /// preconditions do too. Elsewhere, each refinement in the class's
     /// result type that the instance's result type doesn't have must
