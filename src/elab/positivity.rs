@@ -1502,10 +1502,7 @@ impl Elab {
         let t = &arm.fields[fi];
         let params = self.dict_ty(of).is_none().then(|| &self.g.tys[of.0 as usize].params);
         let occurs = |by: Text| Diagnostic::error("E0354", text!("`{name}` occurs in {place} as {by}, which may use it in a negative position"), at);
-        if let Some(a) = self.assoc_holder(t, me) {
-            occurs(text!("the argument of `{a}`, a type each instance gives"))
-                .with_help(text!("a recursive type can't hold a class's type at itself: the instance's type isn't known while `{name}` is checked; write that type in the field"))
-        } else if let Some(f) = params.and_then(|params| self.param_holder(t, me, params, arm.n_vars - params.len())) {
+        if let Some(f) = params.and_then(|params| self.param_holder(t, me, params, arm.n_vars - params.len())) {
             occurs(text!("an argument of `{f}`, a parameter"))
                 .with_help(text!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `{}`; `{f}` could be any type constructor, so nothing is known of how it uses its argument", self.prelude_named("List")))
         } else if let Some(f) = self.def_holder(t, me) {
@@ -1666,22 +1663,6 @@ impl Elab {
             }
         }
         go(t, me, 0, params, params.len() + field)
-    }
-
-    /// A class's type (#133) at a type holding `me`: `Display.Options` in
-    /// `List (Display.Options Tree)`.
-    fn assoc_holder(&self, t: &Tm, me: TyId) -> Option<Text> {
-        if let (Tm::Def(d), args) = t.spine() {
-            if self.g.assoc_def(*d).is_some_and(|(_, _, n)| args.iter().take(n).any(|a| occurs_ty(a, me))) {
-                return Some(self.named_def(*d));
-            }
-        }
-        let mut found = None;
-        t.any_sub(|x, _| {
-            found = self.assoc_holder(x, me);
-            found.is_some()
-        });
-        found
     }
 
     /// The type constructor that holds `me` in a parameter not known to be

@@ -66,6 +66,8 @@ enum Dict {
     Within(usize),
     /// An instance's, at its arguments.
     Inst(DefId, Vec<Tm>),
+    /// None was found, which is reported (E0284).
+    Missing,
     Unknown,
 }
 
@@ -160,6 +162,7 @@ impl DictVars {
             }
             Dict::Within(v) => Some(Tm::Var(under + self.var(v.checked_sub(under)?))),
             Dict::Inst(d, args) => self.inst(el, d, Some(i), &args, under),
+            Dict::Missing => Some(Tm::Univ(0)),
             Dict::Unknown => None,
         }
     }
@@ -169,6 +172,7 @@ impl DictVars {
         let known = match el.dict_named(dict, under + self.np + self.nf) {
             Dict::Var(v) | Dict::Within(v) if v >= under => Some(Tm::Var(under + self.var(v - under))),
             Dict::Inst(d, args) => self.inst(el, d, None, &args, under),
+            Dict::Missing => Some(Tm::Univ(0)),
             _ => None,
         };
         known.unwrap_or_else(|| dict.map_sub(|x, k| self.canon(el, x, under + k)))
@@ -454,6 +458,7 @@ impl Elab {
         let (h, args) = t.spine_cloned();
         match h {
             Tm::Var(i) if args.is_empty() => Dict::Var(*i),
+            Tm::Meta(_) | Tm::Error => Dict::Missing,
             Tm::Def(d) if self.dict_class(*d).is_some() && args.len() == self.def_params(*d).len() => Dict::Inst(*d, args),
             // One held by another: made when asked for (`d.field ()`).
             Tm::Field(x, c, f, _) if self.is_class_con(*c) => match self.dict_named(x, depth) {
@@ -467,7 +472,7 @@ impl Elab {
                     let made = args.iter().fold(held, |v, _| crate::core::elim(&self.g, v, crate::core::Elim::App(crate::core::unit_val(&self.g), Icit::Expl)));
                     self.dict_named(&quote(&self.g, depth, &made), depth)
                 }
-                Dict::Unknown => Dict::Unknown,
+                unknown => unknown,
             },
             _ => Dict::Unknown,
         }
