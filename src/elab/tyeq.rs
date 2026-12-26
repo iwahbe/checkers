@@ -84,7 +84,7 @@ pub enum WantedKind {
     /// An instance's dictionary (`inst`, as its header names it), whose
     /// class's types (each named, at this instance) don't meet the class's
     /// equation; a side through clauses, as written, with its type here.
-    Instance { inst: Text, types: Vec<(String, Val)>, through: Vec<(Text, Val)>, label: Text },
+    Instance { inst: Text, types: Vec<(String, Val)>, through: Vec<(Text, Val)>, label: Text, refill: Option<super::classes::Refill> },
     /// Constructor `con` of type `tid`, at the type's arguments `args`; the
     /// parameter the equation fixes, if one side is one; the function it is
     /// an argument of, if any.
@@ -905,12 +905,17 @@ impl Elab {
                     }
                 }
                 let on = field_named(&info.on);
+                let refill = self.refills.get(&format!("{dname}.{}#{}", info.on, super::classes::equation_part(q.span))).cloned();
                 let (at, label) = match spans.iter().find(|(n, _)| *n == info.on) {
                     Some((_, s)) => (*s, text!("`{on}` is given here")),
                     None if default.as_ref() == Some(&info.on) => (span, text!("the default of `{on}`")),
-                    // The class's to meet: a default the instance takes, or
-                    // a type an instance gives.
-                    None => continue,
+                    // A default taken, with a type the instance gives.
+                    None => match &refill {
+                        Some(r) => (r.span, r.label()),
+                        // The class's to meet: a default the instance takes,
+                        // or a type an instance gives.
+                        None => continue,
+                    },
                 };
                 self.wanted.push(Wanted {
                     lvl: cx.lvl(),
@@ -919,7 +924,7 @@ impl Elab {
                     rhs,
                     span: at,
                     text: q.text.clone(),
-                    kind: WantedKind::Instance { inst: inst.clone(), types, through, label },
+                    kind: WantedKind::Instance { inst: inst.clone(), types, through, label, refill },
                     owner,
                     givens: self.givens.clone(),
                 });
@@ -1164,7 +1169,7 @@ impl Elab {
                 };
                 Diagnostic::error("E0294", text!("`{callee}` needs `{}`, but here {here}", w.text), w.span)
             }
-            WantedKind::Instance { inst, types, through, label } => {
+            WantedKind::Instance { inst, types, through, label, refill } => {
                 let mut parts: Vec<Text> = Vec::new();
                 // `C.Item` of `C.Item Part`.
                 let class_type = |written: &Text, n: &str| {
@@ -1193,7 +1198,12 @@ impl Elab {
                     .with_label(label.clone());
                 match w.owner.and_then(|o| self.type_default(o, false)) {
                     Some(_) => d.with_help(text!("a default is for every type the class allows: give the type in each instance")),
-                    None => d,
+                    None => match refill {
+                        // Where only a refinement differs, the help says which.
+                        Some(r) if unify(&self.g, w.lvl, &w.lhs, &w.rhs).is_ok() => r.placed(d).with_note(r.help()),
+                        Some(r) => r.told(d),
+                        None => d,
+                    },
                 }
             }
             WantedKind::Passed { value, taken_by, param, assumed } => {

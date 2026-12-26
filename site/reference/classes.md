@@ -369,7 +369,7 @@ fn first_smaller xs ys -> r : Take s, xs~s, ys~s, r~Bool
         _                -> False
 ```
 
-A clause is a class of the type itself (`Ord Item`; E0370 otherwise). An instance whose type has no such instance is E0284, at its `type Item = …`. A default without one is E0284 at the default: `type Keys = List s : Ord Keys` needs `Ord s` on the class (`class Sorted s : Ord s`), since `List s` has `Ord` only where `s` does. Where a constraint on a default names another of the class's types that has a default, it is checked with that default, so an instance giving the other type gives this one too (E0364).
+A clause is a class of the type itself (`Ord Item`; E0370 otherwise). An instance whose type has no such instance is E0284, at its `type Item = …`. A default without one is E0284 at the default: `type Keys = List s : Ord Keys` needs `Ord s` on the class (`class Sorted s : Ord s`), since `List s` has `Ord` only where `s` does. Where a constraint on a default names another of the class's types that has a default, it is checked with that default. An instance that gives the other type and takes this default has the constraint checked again with its own type; if it doesn't hold, the error is at the instance, which then gives this type too.
 
 A predicate names a value of the type first (`u~Unit`). A class's type is a type of its own, even inside the class, so a predicate reaches its values through the class's functions; a function whose arguments don't tell the instance takes the class's parameter as a `ghost Type`:
 

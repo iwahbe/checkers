@@ -233,6 +233,7 @@ impl Persist for Elab {
             taken_defaults,
             type_defaults,
             taken_checks,
+            refills,
             left_to_instances,
             default_dict,
             type_dict_reqs,
@@ -468,6 +469,7 @@ impl Persist for Elab {
         taken_defaults.put(w);
         type_defaults.put(w);
         taken_checks.put(w);
+        refills.put(w);
         left_to_instances.put(w);
         default_dict.put(w);
         type_dict_reqs.put(w);
@@ -698,6 +700,7 @@ impl Persist for Elab {
         e.taken_defaults = Persist::get(r)?;
         e.type_defaults = Persist::get(r)?;
         e.taken_checks = Persist::get(r)?;
+        e.refills = Persist::get(r)?;
         e.left_to_instances = Persist::get(r)?;
         e.default_dict = Persist::get(r)?;
         e.type_dict_reqs = Persist::get(r)?;
@@ -769,7 +772,7 @@ persist_enum!(ObKind {
     Div,
     Index,
     Lemma { name },
-    ClassType { name, given },
+    ClassType { name, given, refill },
     Refines { class, member, pre, declared, at },
     AtAlias { class, inst, alias, base, member, call, param, inside, whole },
     KnownResult { call, alias, inside, pres, inst, member },
@@ -809,7 +812,7 @@ persist_struct!(tyeq::Given { a, b, text, dict });
 persist_struct!(tyeq::Wanted { lvl, names, lhs, rhs, span, text, kind, owner, givens });
 persist_enum!(tyeq::WantedKind {
     Call { callee, params },
-    Instance { inst, types, through, label },
+    Instance { inst, types, through, label, refill },
     Build { con, tid, args, fixes, taken_by },
     Passed { value, taken_by, param, assumed }
 });
@@ -840,6 +843,7 @@ persist_struct!(classes::PendingInst { class, class_name, heads, head_names, var
 persist_enum!(classes::Origin { Written, ClassRecord, ClassMethod, ClassLemma, ClassDefault, InstType, InstDict(a), InstMember(a), ClassLeftOut });
 persist_struct!(classes::InstInfo { class, def, module, span, n_vars, pats, context, members, text });
 persist_enum!(classes::InstPat { Head(a, b), Var(a) });
+persist_struct!(classes::Refill { own, given, span, default });
 persist_struct!(classes::TypeDefault { key, class, name, span, value, bases, preds, relied });
 persist_struct!(classes::InstReq {
     meta,

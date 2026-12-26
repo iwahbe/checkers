@@ -785,7 +785,7 @@ pub enum ObKind {
     /// A predicate on a class's type, for every value of the type an
     /// instance gives it (#176): the class's type (`Encoding.Unit`) and the
     /// type given (`Nat`).
-    ClassType { name: Text, given: Text },
+    ClassType { name: Text, given: Text, refill: Option<classes::Refill> },
     /// An instance's function with a signature of its own (#225): a
     /// precondition of it that the class's don't imply (`pre`), or a
     /// postcondition of the class's that the instance's don't imply. The
@@ -2036,6 +2036,9 @@ pub struct Elab {
     /// The checks at an instance of the values of a default it takes: the
     /// default's key and which check.
     pub(super) taken_checks: HashMap<String, (String, String)>,
+    /// What an instance asks again of a default it takes: by its check, or
+    /// by its type (`C T.Name#`) and which of the class's constraints.
+    pub(super) refills: HashMap<String, classes::Refill>,
     /// What a class asks of a default's values that depends on the class's
     /// functions, proved at each instance: the default's key, which check.
     pub(super) left_to_instances: HashSet<(String, String)>,
@@ -2310,6 +2313,7 @@ impl Elab {
             taken_defaults: HashSet::new(),
             type_defaults: HashMap::new(),
             taken_checks: HashMap::new(),
+            refills: HashMap::new(),
             left_to_instances: HashSet::new(),
             default_dict: None,
             type_dict_reqs: None,
