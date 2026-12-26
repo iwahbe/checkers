@@ -73,7 +73,7 @@ struct Named {
 
 enum Says {
     /// Two types are equal.
-    Equal(Named, Named),
+    Equal(Box<[Named; 2]>),
     /// A value of a type at these arguments.
     Type(TyId, Vec<Named>),
     /// A value of the type a stuck call of a function gives.
@@ -306,7 +306,7 @@ impl Clue {
     /// The types it is made of, which marks are opened in.
     fn named(&mut self) -> Vec<&mut Named> {
         match &mut self.says {
-            Says::Equal(a, b) => vec![a, b],
+            Says::Equal(sides) => sides.iter_mut().collect(),
             Says::Type(_, args) | Says::Call(_, args) => args.iter_mut().collect(),
             Says::Anything(_) => Vec::new(),
         }
@@ -323,7 +323,8 @@ impl Clue {
             }
         };
         match &self.says {
-            Says::Equal(a, b) => {
+            Says::Equal(sides) => {
+                let [a, b] = &**sides;
                 say(a, look.holds(&b.held, u, false));
                 say(b, look.holds(&a.held, u, false));
             }
@@ -943,7 +944,7 @@ impl Elab {
         }
         let mut eqs = Vec::new();
         split_teq(&l, &r, under, &mut eqs);
-        out.extend(eqs.into_iter().map(|(a, b, under)| Clue { says: Says::Equal(Named::new(a), Named::new(b)), under, at }));
+        out.extend(eqs.into_iter().map(|(a, b, under)| Clue { says: Says::Equal(Box::new([Named::new(a), Named::new(b)])), under, at }));
     }
 
     /// What values of the types in `t`, under `under` binders, can say:
@@ -1256,8 +1257,8 @@ impl Elab {
                     arm.fields.iter().for_each(|t| tys_in(t, &mut named));
                     for c in arm.clues.iter().filter(|_| clues) {
                         // What the others name is part of a field or an equation.
-                        if let Says::Equal(a, b) = &c.says {
-                            [a, b].into_iter().for_each(|t| tys_in(&t.ty, &mut named));
+                        if let Says::Equal(sides) = &c.says {
+                            sides.iter().for_each(|t| tys_in(&t.ty, &mut named));
                         }
                     }
                 }
