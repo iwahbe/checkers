@@ -48,6 +48,14 @@ impl Elab {
         let mut work = vec![ty.clone()];
         while let Some(ty) = work.pop() {
             match self.force(&ty) {
+                // A type a sealed function gives (§6), or one computed from
+                // its call, or a type constructor that is a function: from
+                // every variable it mentions.
+                ty @ (Val::Neutral(Head::Def(_) | Head::Prim(..), _) | Val::Lam(..)) => {
+                    let mut free = BTreeSet::new();
+                    crate::core::free_vars(&quote(&self.g, lvl, &ty), 0, &mut free);
+                    vars.extend(free.into_iter().map(|i| lvl - 1 - i));
+                }
                 Val::TyCon(id, args) => {
                     let params = self.g.tys[id.0 as usize].params.clone();
                     let needed = crate::core::value_params_needed(&self.g, id);
@@ -108,7 +116,7 @@ impl Elab {
                 }
                 let env = (0..np + k).map(Val::var).collect::<crate::core::Env>();
                 let mut found = None;
-                self.each_tycon(&eval(&self.g, &env, &ci.fields[k].3), &mut |t| {
+                self.each_tycon(&eval(&self.g, &env, &ci.fields[k].3), np + k, &mut |t| {
                     if found.is_none() {
                         found = self.not_kept(t, seen);
                     }
@@ -121,16 +129,42 @@ impl Elab {
         None
     }
 
-    /// `f` on each type constructor `ty` applies, however deep: a
-    /// worklist.
-    fn each_tycon(&self, ty: &Val, f: &mut dyn FnMut(TyId)) {
+    /// `f` on each type constructor `ty`, under `lvl` variables, applies,
+    /// however deep: a worklist. In a type a function computes, those its
+    /// code mentions: which one it gives is known when the program runs.
+    fn each_tycon(&self, ty: &Val, lvl: usize, f: &mut dyn FnMut(TyId)) {
         let mut work = vec![ty.clone()];
         while let Some(ty) = work.pop() {
-            if let Val::TyCon(id, args) = self.force(&ty) {
-                f(id);
-                work.extend(args.iter().rev().cloned());
+            match self.force(&ty) {
+                Val::TyCon(id, args) => {
+                    f(id);
+                    work.extend(args.iter().rev().cloned());
+                }
+                Val::Lit(_) | Val::Univ(_) => {}
+                ty => {
+                    let mut seen = BTreeSet::new();
+                    let mut code = vec![quote(&self.g, lvl, &ty)];
+                    while let Some(t) = code.pop() {
+                        self.types_in(&t, f, &mut |d| {
+                            let info = &self.g.defs[d.0 as usize];
+                            if crate::core::is_type_former(&info.ty) && seen.insert(d) {
+                                code.extend(info.body.clone());
+                            }
+                        });
+                    }
+                }
             }
         }
+    }
+
+    /// `f` on each type constructor `t` mentions, `g` on each definition.
+    fn types_in(&self, t: &Tm, f: &mut dyn FnMut(TyId), g: &mut dyn FnMut(DefId)) {
+        match t {
+            Tm::TyCon(id) | Tm::TyConApp(id, _) => f(*id),
+            Tm::Def(d) => g(*d),
+            _ => {}
+        }
+        t.each_sub(|x, _| self.types_in(x, f, g));
     }
 
     /// The type parameters of `owner` that `ty` (at level `lvl`) needs
@@ -145,7 +179,7 @@ impl Elab {
         }
         let mut seen = BTreeSet::new();
         let mut found = None;
-        self.each_tycon(ty, &mut |t| {
+        self.each_tycon(ty, lvl, &mut |t| {
             if found.is_none() {
                 found = self.not_kept(t, &mut seen);
             }

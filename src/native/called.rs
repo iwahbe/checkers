@@ -42,13 +42,7 @@ impl Called {
 }
 
 /// The types some code describes.
-#[derive(Default)]
-pub struct Described {
-    tys: BTreeSet<TyId>,
-    /// Whether it describes one not worked out, whose values are shown by
-    /// their constructors.
-    stuck: bool,
-}
+type Described = BTreeSet<TyId>;
 
 /// What each definition's code describes, kept between walks of one program.
 pub type Memo = Rc<RefCell<HashMap<DefId, Rc<Described>>>>;
@@ -64,6 +58,8 @@ pub enum Reached {
 /// Code to look through for the types it describes.
 enum Code {
     Term(Tm),
+    /// A type, described.
+    Type(Tm),
     Def(DefId),
     Field(ConId, usize, Tm),
 }
@@ -85,11 +81,9 @@ pub struct Reach<'g> {
     prints: bool,
     measures: bool,
     derives: bool,
-    /// The types described, and those mentioned: a value of a type not
-    /// worked out is of one of these.
+    /// The types described: one a function gives (`pick b`) is where that
+    /// function's code is.
     tys: BTreeSet<TyId>,
-    stuck: bool,
-    mentioned: HashSet<TyId>,
     /// The types whose fields' types were looked at.
     opened: HashSet<TyId>,
     called: Called,
@@ -108,8 +102,6 @@ impl<'g> Reach<'g> {
             measures: false,
             derives: false,
             tys: BTreeSet::new(),
-            stuck: false,
-            mentioned: HashSet::new(),
             opened: HashSet::new(),
             called: Called::default(),
         }
@@ -125,8 +117,7 @@ impl<'g> Reach<'g> {
     pub fn derive(&mut self, ty: &Tm) {
         self.derives = true;
         self.mention(ty);
-        let d = describe(&[desc_of(self.g, &eval(self.g, &Env::new(), ty))], self.g, false);
-        self.add(&d);
+        self.code.push(Code::Type(ty.clone()));
     }
 
     /// Something reached and not given before.
@@ -188,7 +179,6 @@ impl<'g> Reach<'g> {
     fn mention(&mut self, t: &Tm) {
         let mut m = Mentions::default();
         self.g.mentions(t, &mut m);
-        self.mentioned.extend(m.tys);
         for d in m.defs {
             self.reach(d);
         }
@@ -200,32 +190,28 @@ impl<'g> Reach<'g> {
         }
     }
 
-    fn add(&mut self, d: &Described) {
-        self.tys.extend(&d.tys);
-        self.stuck |= d.stuck;
-    }
-
     /// The types code `c` describes.
     fn look(&mut self, c: Code) {
         let g = self.g;
         let noted = |owner: Option<DefId>, f: &dyn Fn(&Compiler)| {
             let out = RefCell::new(Vec::new());
             f(&Compiler::noting(g, owner, &out));
-            Rc::new(describe(&out.take(), g, false))
+            Rc::new(describe(&out.take(), g))
         };
         let d = match c {
             Code::Term(t) => noted(None, &|c| drop(c.compile(&t))),
+            Code::Type(t) => noted(None, &|c| drop(c.descriptor(&t))),
             Code::Field(con, k, t) => noted(None, &|c| drop(c.field_type_fn(con, k, &t))),
             Code::Def(d) => {
                 let known = self.memo.borrow().get(&d).cloned();
                 known.unwrap_or_else(|| {
-                    let r = noted(Some(d), &|c| drop(super::ir::body_of(g, d).map(|b| c.compile(&b))));
+                    let r = noted(Some(d), &|c| drop(super::ir::body_of(g, d).map(|b| c.definition(Some(d), &b))));
                     self.memo.borrow_mut().insert(d, r.clone());
                     r
                 })
             }
         };
-        self.add(&d);
+        self.tys.extend(&*d);
     }
 
     /// What the runtime calls to show and measure values of the types
@@ -237,7 +223,7 @@ impl<'g> Reach<'g> {
             // The derived form shows some values by their constructors
             // alone: any of the standard library's instances may be called.
             let std = self.derives && g.defs[f.0 as usize].module.starts_with("std.");
-            if std || self.prints && (self.tys.contains(t) || self.stuck && self.mentioned.contains(t)) {
+            if std || self.prints && self.tys.contains(t) {
                 if self.called.insts.insert(*f) {
                     self.reach(*f);
                 }
@@ -268,11 +254,6 @@ impl<'g> Reach<'g> {
                 continue;
             }
             match field_type(g, c, k) {
-                FieldType::Fixed => {
-                    let env = (0..np + k).map(Val::var).collect::<Env>();
-                    let d = describe(&[desc_of(g, &eval(g, &env, &f.3))], g, true);
-                    self.add(&d);
-                }
                 FieldType::FromFields(ty) => {
                     if self.called.fields.insert((c, k)) {
                         self.todo.push(Reached::Field(c, k));
@@ -280,34 +261,32 @@ impl<'g> Reach<'g> {
                     self.mention(&ty);
                     self.code.push(Code::Field(c, k, ty));
                 }
-                // No descriptor names it, and none is asked for (E0293).
-                FieldType::NotKept(_) => {}
+                // Said by a template (`super::field_template`), but for
+                // the part computed from what isn't kept.
+                FieldType::Fixed | FieldType::NotKept(_) => {
+                    let env = (0..np + k).map(Val::var).collect::<Env>();
+                    self.tys.extend(describe(&[desc_of(g, &eval(g, &env, &f.3))], g));
+                }
             }
         }
     }
 }
 
-/// The types descriptors `ds` name; `field`: the types of a type's field,
-/// where all but the type's parameters is unknown to the runtime
-/// (`super::field_template`).
-fn describe(ds: &[Desc], g: &Globals, field: bool) -> Described {
-    let mut out = Described::default();
+/// The types descriptors `ds` name. One computed (`pick b`) is named by the
+/// code computing it, looked through too, and a variable's where the code
+/// is given it.
+fn describe(ds: &[Desc], g: &Globals) -> Described {
+    let mut out = Described::new();
     let mut work: Vec<&Desc> = ds.iter().collect();
     while let Some(d) = work.pop() {
         match d {
             Desc::Known(tag, args) => {
                 // A tuple's and the like name no type of the program.
-                out.tys.extend(checkers_rt::desc::tag_id(*tag).filter(|t| (*t as usize) < g.tys.len()).map(TyId));
+                out.extend(checkers_rt::desc::tag_id(*tag).filter(|t| (*t as usize) < g.tys.len()).map(TyId));
                 work.extend(args);
             }
-            Desc::Apply(_, args) => {
-                out.stuck |= field;
-                work.extend(args);
-            }
-            Desc::Dict(..) => out.stuck |= field,
-            Desc::Stuck(_) => out.stuck = true,
-            // Described where the code is given it, or a value.
-            Desc::Var(_) | Desc::Value(_) | Desc::Clause(_) => {}
+            Desc::Apply(_, args) => work.extend(args),
+            Desc::Var(_) | Desc::Dict(..) | Desc::Computed(_) | Desc::Fun(_) | Desc::Value(_) | Desc::Clause(_) => {}
         }
     }
     out
