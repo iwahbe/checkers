@@ -1,0 +1,22 @@
+error[E0450]: cannot prove `n >= 0`, required to call `used`
+  --> untyped_parameter_condition.ck:14:5
+   |
+14 |     used (-1) []
+   |     ^^^^^^^^^^^^ `used` requires `n >= 0`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove `n >= 0`, required to call `sum_first`
+  --> untyped_parameter_condition.ck:23:5
+   |
+23 |     sum_first (-1) [] t + sum_last (-1) t []
+   |     ^^^^^^^^^^^^^^^^^^^ `sum_first` requires `n >= 0`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove `n >= 0`, required to call `sum_last`
+  --> untyped_parameter_condition.ck:23:27
+   |
+23 |     sum_first (-1) [] t + sum_last (-1) t []
+   |                           ^^^^^^^^^^^^^^^^^^ `sum_last` requires `n >= 0`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+untyped_parameter_condition.ck: 3 errors, 0 warnings

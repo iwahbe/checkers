@@ -32,6 +32,7 @@ pub use qualify::{collect_unmarked, take_unmarked};
 pub use pattern::BINDING_HELP;
 mod reach;
 mod inferred;
+mod names;
 mod refine;
 pub mod settle;
 mod template;
@@ -771,6 +772,8 @@ pub enum ObKind {
     /// What a part of such a parameter's value must satisfy: the type's
     /// name and the parameter's type (`ns~List Nat`, `Elab::check_inferred`).
     BuiltInside { ty: Text, want: Text },
+    /// The same of a parameter of a function called.
+    PreInside { callee: Text, want: Text },
     /// A behaviour must hand back contents of the cown's refinement (§8.5).
     CownInvariant { alias: Text },
     /// A value checked against a refinement alias from a type argument (#554).
@@ -1049,7 +1052,8 @@ pub struct Obligation {
     /// Of a measure that is a parameter's `len`: the goal for its `size`
     /// (§5.3), over `ctx`, and that measure, suggested if it does hold.
     pub by_size: Option<Box<(Tm, Text)>>,
-    /// Of `ObKind::BuiltParams`: the type built, shown once it is known.
+    /// What it is of, where it is about parameters found: shown once they
+    /// are known.
     pub built: Option<Box<Built>>,
     /// Only an obligation if this type turns out to be `Nat` (subtraction).
     pub only_if_nat: Option<Val>,
@@ -1072,12 +1076,15 @@ pub struct Obligation {
     pub free: FreeFacts,
 }
 
-/// The type a constructor builds a value of, at parameters found from its
-/// arguments or the type expected (`ObKind::BuiltParams`).
+/// The use an obligation about parameters found, not written, is of
+/// (`inferred::Taken`): a constructor's, building a type, or a call.
 #[derive(Clone)]
 pub struct Built {
-    pub ty: TyId,
-    /// Its parameters, over the obligation's locals.
+    /// The type a constructor builds.
+    pub of: Option<TyId>,
+    /// The parameters' names, and the arguments, over the obligation's
+    /// locals.
+    pub params: Vec<Name>,
     pub args: Vec<Val>,
     /// Those the condition is about, by position.
     pub about: Vec<usize>,
@@ -1258,7 +1265,8 @@ pub struct KeptOb {
     pub text: Text,
     pub goal: Val,
     pub by_size: Option<Box<(Tm, Text)>>,
-    /// Of `ObKind::BuiltParams`: the type built, shown once it is known.
+    /// What it is of, where it is about parameters found: shown once they
+    /// are known.
     pub built: Option<Box<Built>>,
     /// Only an obligation if this type turns out to be `Nat` (subtraction).
     pub only_if_nat: Option<Val>,
@@ -1370,6 +1378,8 @@ pub struct PendingPre {
     pub owner: Option<DefId>,
     pub in_spec: usize,
     pub typed: bool,
+    /// Its explicit arguments, as written.
+    pub spans: Vec<Span>,
 }
 
 /// The postconditions to check at each value the current function returns.
@@ -1746,6 +1756,12 @@ pub struct Elab {
     /// The argument being checked is for a parameter or field declared with a
     /// refinement alias, so the call's own obligations cover it (#554).
     pub alias_covered: bool,
+    /// What `check` checks next is an operand that takes the other's type,
+    /// not its refinement (`check_operand`).
+    pub compared: bool,
+    /// The names of the declaration being elaborated whose types aren't
+    /// written, and the types they are used at (`names::Untyped`).
+    pub untyped: names::Untyped,
     /// `alias_covered`, for the expression `check_inner` is checking.
     pub check_covered: bool,
     /// The head of the application being elaborated checks its arguments'
@@ -2252,6 +2268,8 @@ impl Elab {
             admits: Vec::new(),
             app_expected: None,
             alias_covered: false,
+            compared: false,
+            untyped: Default::default(),
             check_covered: false,
             head_checks_aliases: false,
             last_inferred: None,
@@ -4360,6 +4378,7 @@ impl Elab {
                     | ObKind::TypeParams { .. }
                     | ObKind::BuiltParams { .. }
                     | ObKind::BuiltInside { .. }
+                    | ObKind::PreInside { .. }
                     | ObKind::Invariant { .. }
                     | ObKind::Refined { .. }
                     | ObKind::Weaken { .. }
@@ -4404,9 +4423,12 @@ impl Elab {
     /// not where the type is written with them, which asks them there: in
     /// the signature of the function it is in (`r~Ordered lo hi`), or
     /// around it (`the (V 3) (V t)`). Those asked with the same goal, where
-    /// no more was known, are left out, once every type is.
+    /// no more was known, are left out, once every type is. So is what a
+    /// call asks of a parameter it found (`f (V t)`, for `v~V n`), which the
+    /// type of the value that gave it was asked.
     pub(super) fn drop_known_conds(&mut self) {
-        let built = |o: &KeptOb| matches!(o.kind, ObKind::BuiltParams { .. });
+        let of_type = |o: &KeptOb| matches!(o.kind, ObKind::BuiltParams { .. } | ObKind::TypeParams { .. });
+        let built = |o: &KeptOb| o.built.is_some() && matches!(o.kind, ObKind::BuiltParams { .. } | ObKind::Pre { .. } | ObKind::Invariant { .. });
         if !self.obligations.iter().any(|o| o.module == self.cur && built(o)) {
             return;
         }
@@ -4414,7 +4436,7 @@ impl Elab {
             .obligations
             .iter()
             .enumerate()
-            .filter(|(_, o)| o.module == self.cur && matches!(o.kind, ObKind::BuiltParams { .. } | ObKind::TypeParams { .. }))
+            .filter(|(_, o)| o.module == self.cur && (of_type(o) || built(o)))
             .collect();
         // By the declaration it is in: each reports its own.
         let decls = self.decl_spans.get(&self.cur);
@@ -4425,7 +4447,7 @@ impl Elab {
         let mut dropped = HashSet::new();
         for &(i, o) in &asked {
             // One left out isn't what another relies on.
-            if built(o) && asked.iter().any(|&(j, a)| i != j && !dropped.contains(&j) && decl(a) == decl(o) && self.asked_with_less(a, o)) {
+            if built(o) && asked.iter().any(|&(j, a)| i != j && of_type(a) && !dropped.contains(&j) && decl(a) == decl(o) && self.asked_with_less(a, o)) {
                 dropped.insert(i);
             }
         }
