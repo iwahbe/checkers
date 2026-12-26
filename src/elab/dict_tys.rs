@@ -28,6 +28,8 @@ pub struct DictTy {
     pub module: String,
     /// Of the instance's parameters, as `TyInfo` has them.
     pub uses: Uses,
+    /// Those it holds only negatively, as `TyInfo::negative`.
+    pub negative: Vec<bool>,
 }
 
 /// How a type holds its parameters (`TyInfo`'s fields of these names).
@@ -98,6 +100,20 @@ impl DictVars {
     /// The dictionary, and the type read from it, that parameter `p` is.
     pub(super) fn read(&self, p: usize) -> Option<(usize, ConId, usize)> {
         self.reads.get(p.checked_sub(self.np)?).copied()
+    }
+
+    /// The types of the variables, those added too, by level. `params` and
+    /// `fields` are as written, each over those before it.
+    pub(super) fn tys<'t>(&self, el: &Elab, params: impl IntoIterator<Item = &'t Tm>, fields: impl IntoIterator<Item = &'t Tm>) -> Vec<Val> {
+        let at = |t: &Tm, depth: usize| eval(&el.g, &el.g.id_env(depth), t);
+        let mut out: Vec<Val> = params.into_iter().enumerate().map(|(k, t)| at(t, k)).collect();
+        // A class's types are of type `Type`.
+        out.extend(self.reads.iter().map(|_| Val::Univ(0)));
+        for (k, t) in fields.into_iter().enumerate() {
+            let t = crate::core::rename_free(t, 0, &|i| if i < k { i } else { i + self.reads.len() });
+            out.push(at(&t, self.arity() + k));
+        }
+        out
     }
 
     /// The index of written variable `i`, once the parameters are added.
@@ -202,7 +218,7 @@ impl Elab {
     /// How type `id`, declared or given by an instance, holds its parameters.
     pub(super) fn uses(&self, id: TyId) -> UsesOf<'_> {
         match self.dict_ty(id) {
-            Some(DictTy { uses: u, .. }) => UsesOf { positive: &u.positive, negative: &[], phantom: &u.phantom, links: &u.links, fixed: &u.fixed },
+            Some(DictTy { uses: u, negative, .. }) => UsesOf { positive: &u.positive, negative, phantom: &u.phantom, links: &u.links, fixed: &u.fixed },
             None => {
                 let ti = &self.g.tys[id.0 as usize];
                 UsesOf { positive: &ti.positive, negative: &ti.negative, phantom: &ti.phantom, links: &ti.links, fixed: &ti.fixed }
@@ -215,6 +231,19 @@ impl Elab {
         self.dict_tys[(u32::MAX - id.0) as usize].uses = uses;
     }
 
+    /// `UsesOf::negative` of `id`, to set.
+    pub(super) fn negative_mut(&mut self, id: TyId) -> &mut Vec<bool> {
+        match self.dict_ty(id) {
+            Some(_) => &mut self.dict_tys[(u32::MAX - id.0) as usize].negative,
+            None => &mut self.g.tys[id.0 as usize].negative,
+        }
+    }
+
+    /// The types of the parameters of `id`, a type an instance gives.
+    pub(super) fn dict_ty_params(&self, id: TyId) -> Vec<&Tm> {
+        self.dict_ty(id).map_or_else(Vec::new, |t| self.def_params(t.inst))
+    }
+
     /// The types the instances `insts` of this module give, each of its own.
     pub(super) fn add_dict_tys(&mut self, insts: &[DefId]) -> Vec<TyId> {
         let mut out = Vec::new();
@@ -223,7 +252,7 @@ impl Elab {
             let Some(&c) = self.g.tys[class.0 as usize].ctors.first() else { continue };
             for read in self.types_read(c).into_iter().map(Some).chain([None]) {
                 let k = self.dict_tys.len();
-                self.dict_tys.push(DictTy { inst: *d, read, module: self.cur.clone(), uses: Uses::default() });
+                self.dict_tys.push(DictTy { inst: *d, read, module: self.cur.clone(), uses: Uses::default(), negative: Vec::new() });
                 self.dict_ty_at.insert((*d, read), k);
                 out.push(numbered(k));
             }
@@ -326,8 +355,10 @@ impl Elab {
         if let Some((dict, ..)) = self.class_type_read(t) {
             if matches!(self.dict_named(&dict, depth), Dict::Inst(..)) {
                 let given = crate::core::force(&self.g, eval(&self.g, &self.g.id_env(depth), t));
-                if !matches!(given, Val::Neutral(..) | Val::Error) {
-                    return self.given_types(&quote(&self.g, depth, &given), depth);
+                // It may give a variable, but not itself, still not known.
+                let given = quote(&self.g, depth, &given);
+                if !matches!(given, Tm::Error) && self.class_type_read(&given).is_none() {
+                    return self.given_types(&given, depth);
                 }
             }
         }

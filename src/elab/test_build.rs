@@ -274,7 +274,7 @@ impl Build<'_> {
         let src = Tm::TyConApp(self.std.source, Vec::new());
         let draws = Tm::TyConApp(self.std.draws, Vec::new());
         let result = self.option(self.pair_ty(self.quote(depth + 3, a), draws.clone()));
-        let pi = |x: &str, d: Tm, c: Tm| Tm::Pi(Rc::from(x), Mult::Many, Icit::Expl, Rc::new(d), Rc::new(c), false);
+        let pi = |x: &str, d: Tm, c: Tm| Tm::Pi(Rc::from(x), Mult::Many, Icit::Expl, Rc::new(d), Rc::new(c), Arrow::Fn);
         pi("size", self.nat_ty(), pi("src", src, pi("drawn", draws, result)))
     }
 
@@ -449,7 +449,7 @@ impl Build<'_> {
                 },
             };
             body = Tm::Lam(x.clone(), mult, icit, Rc::new(body));
-            ty = Tm::Pi(x, mult, icit, Rc::new(dom), Rc::new(ty), false);
+            ty = Tm::Pi(x, mult, icit, Rc::new(dom), Rc::new(ty), Arrow::Fn);
         }
         (body, ty)
     }
@@ -490,7 +490,7 @@ impl Build<'_> {
         let applied = crate::core::app(g, t.clone(), a.clone(), icit);
         let rest = apply_closure(g, &c, a.clone());
         let dom_tm = self.quote(depth, &dom);
-        let pi = |m, i, d: Tm, b: Tm| Tm::Pi(x.clone(), m, i, Rc::new(d), Rc::new(b), false);
+        let pi = |m, i, d: Tm, b: Tm| Tm::Pi(x.clone(), m, i, Rc::new(d), Rc::new(b), Arrow::Fn);
         if !crate::core::is_type_former(&dom_tm) {
             return pi(Mult::Many, Icit::Expl, dom_tm, self.maker_ty(of, &applied, &rest, depth + 1));
         }
@@ -853,7 +853,7 @@ impl Build<'_> {
         };
         let of = |t: &Val, depth: usize| {
             let bool_ty = self.wk().bool_ty.map(|b| Tm::TyConApp(b, Vec::new())).unwrap_or(Tm::Error);
-            Tm::Pi(Rc::from("value"), Mult::Many, Icit::Expl, Rc::new(self.quote(depth, t)), Rc::new(bool_ty), false)
+            Tm::Pi(Rc::from("value"), Mult::Many, Icit::Expl, Rc::new(self.quote(depth, t)), Rc::new(bool_ty), Arrow::Fn)
         };
         let (body, ty) = self.over(&m.scope, &of, lam("value", body), of(&m.ty, depth));
         self.define(self.checkers[i], body, ty);

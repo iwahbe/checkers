@@ -194,6 +194,7 @@ impl Persist for Elab {
             waiting,
             waiting_late,
             late_refinements,
+            mark_wants,
             pending_classes,
             local_class_supers,
             class_mults,
@@ -435,6 +436,7 @@ impl Persist for Elab {
         waiting.put(w);
         waiting_late.put(w);
         late_refinements.put(w);
+        mark_wants.put(w);
         pending_classes.put(w);
         local_class_supers.put(w);
         class_mults.put(w);
@@ -671,6 +673,7 @@ impl Persist for Elab {
         e.waiting = Persist::get(r)?;
         e.waiting_late = Persist::get(r)?;
         e.late_refinements = Persist::get(r)?;
+        e.mark_wants = Persist::get(r)?;
         e.pending_classes = Persist::get(r)?;
         e.local_class_supers = Persist::get(r)?;
         e.class_mults = Persist::get(r)?;
@@ -824,6 +827,7 @@ persist_struct!(ArgDest { span, callee, param, head, k });
 persist_struct!(OnceLift { k, span, given, cx, lost, dest, fn_result, at });
 
 persist_struct!(refine::Chain { names, at });
+persist_struct!(marks::MarkWant { cx, value, kind, span, asked, givens, owner });
 persist_struct!(refine::LateRefinement { cx, expected, found, span, check, arg_of, givens, owner });
 persist_enum!(refine::LateCheck { Top { own, tm }, Parts });
 persist_struct!(tyeq::TyEq { lhs, rhs, text, span });
@@ -854,14 +858,14 @@ persist_enum!(unused::RefKind { Use, Build, Match, Read });
 persist_struct!(unused::Entry { span, name, what, sym, export, internal, origin });
 persist_struct!(exposed::Iface { who, member, vis, part });
 persist_enum!(exposed::Part { Signature, Pre, Post, Statement, Fields, Invariant, Clause, Definition, Type, Base, Condition, Default });
-persist_struct!(classes::ClassDef { module, name, params, members, tid, span, clauses, supers });
+persist_struct!(classes::ClassDef { module, name, params, members, kinds, tid, span, clauses, supers });
 persist_struct!(classes::InstRefine { class, member, result, constraints, declared });
 persist_struct!(classes::DefaultCopy { key, inst, class, module, at, header, name, hidden });
 persist_struct!(classes::AliasDict { meta, cx, span, owner, class, tys, pos, dict, members });
 persist_struct!(classes::SigInst { class, heads });
 persist_struct!(classes::PendingInst { class, class_name, heads, head_names, vars, context, span, text, members });
 persist_enum!(classes::Origin { Written, ClassRecord, ClassMethod, ClassLemma, ClassDefault, InstType, InstDict(a), InstMember(a), ClassLeftOut });
-persist_struct!(dict_tys::DictTy { inst, read, module, uses });
+persist_struct!(dict_tys::DictTy { inst, read, module, uses, negative });
 persist_struct!(dict_tys::Uses { positive, phantom, links, fixed });
 persist_struct!(classes::InstInfo { class, def, module, span, n_vars, pats, context, members, text });
 persist_enum!(classes::InstPat { Head(a, b), Var(a) });

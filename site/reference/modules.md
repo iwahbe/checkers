@@ -257,7 +257,7 @@ fn fake -> t : t~Token
 - `-a`: `a` occurs only in negative places. The type is contravariant in `a`.
 - no mark: no promise; the type is invariant in `a`.
 
-The module checks each mark against the fields (E0359). Marks are allowed only on abstract types (E0360): any other type's variance is worked out from its constructors. Variance decides when a value with a refined type argument may be used at a weaker one ([Types](types.md#refinements-inside-types)).
+The module checks each mark against the fields (E0359). In a declaration's header, marks are allowed only on abstract types (E0360): any other type's variance is worked out from its constructors. A type constructor parameter's kind takes them too ([Types](types.md#type-parameters)). Variance decides when a value with a refined type argument may be used at a weaker one ([Types](types.md#refinements-inside-types)).
 
 ```checkers
 module boxes

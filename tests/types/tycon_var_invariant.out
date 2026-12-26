@@ -6,7 +6,7 @@ error[E0450]: cannot prove that every `Int` is an `Even`
    = note: nothing says how `m` uses its argument, so `Even` and `Int` must match exactly
    = note: it needs `n % 2 == 0`
    = note: counterexample: n = 1
-   = help: give the value the type `m Int` where it is built
+   = help: give the value the type `m Int` where it is built, or say by its kind that `m` only holds values of its argument: `+Type -> Type`
 
 error[E0450]: cannot prove that every `Int` is an `Even`
   --> tycon_var_invariant.ck:14:5
@@ -16,7 +16,7 @@ error[E0450]: cannot prove that every `Int` is an `Even`
    = note: nothing says how `m` uses its argument, so `Int` and `Even` must match exactly
    = note: it needs `n % 2 == 0`
    = note: counterexample: n = 1
-   = help: give the value the type `m Even` where it is built
+   = help: give the value the type `m Even` where it is built, or say by its kind that `m` only holds values of its argument: `+Type -> Type`
 
 error[E0450]: cannot prove that every `Int` is an `Even`
   --> tycon_var_invariant.ck:17:5
@@ -26,7 +26,7 @@ error[E0450]: cannot prove that every `Int` is an `Even`
    = note: nothing says how `m` uses its argument, so `Even` and `Int` must match exactly
    = note: it needs `n % 2 == 0`
    = note: counterexample: n = 1
-   = help: give the value the type `m Int Int` where it is built
+   = help: give the value the type `m Int Int` where it is built, or say by its kind that `m` only holds values of its argument: `+Type -> +Type -> Type`
 
 error[E0450]: cannot prove that every `Int` is an `Even`
   --> tycon_var_invariant.ck:20:5
@@ -36,7 +36,7 @@ error[E0450]: cannot prove that every `Int` is an `Even`
    = note: nothing says how `m` uses its argument, so `Even` and `Int` must match exactly
    = note: it needs `n % 2 == 0`
    = note: counterexample: n = 1
-   = help: give the value the type `List (m Int)` where it is built
+   = help: give the value the type `List (m Int)` where it is built, or say by its kind that `m` only holds values of its argument: `+Type -> Type`
 
 error[E0450]: cannot prove that every `Odd` is an `Even`
   --> tycon_var_invariant.ck:26:22
@@ -47,7 +47,7 @@ error[E0450]: cannot prove that every `Odd` is an `Even`
    = note: it needs `n % 2 == 0`
    = note: facts in scope: `not (c)`
    = note: counterexample: c = False, n = 1
-   = help: give the value the type `m Even` where it is built
+   = help: give the value the type `m Even` where it is built, or say by its kind that `m` only holds values of its argument: `+Type -> Type`
 
 error[E0450]: cannot prove that every `Even` is an `Odd`
   --> tycon_var_invariant.ck:26:22
@@ -58,7 +58,7 @@ error[E0450]: cannot prove that every `Even` is an `Odd`
    = note: it needs `n % 2 == 1`
    = note: facts in scope: `not (c)`
    = note: counterexample: c = False, n = 0
-   = help: give the value the type `m Even` where it is built
+   = help: give the value the type `m Even` where it is built, or say by its kind that `m` only holds values of its argument: `+Type -> Type`
 
 error[E0450]: cannot prove that every `Odd` is an `Even`
   --> tycon_var_invariant.ck:32:12
@@ -68,7 +68,7 @@ error[E0450]: cannot prove that every `Odd` is an `Even`
    = note: nothing says how `m` uses its argument, so `Odd` and `Even` must match exactly
    = note: it needs `n % 2 == 0`
    = note: counterexample: n = 1
-   = help: give the value the type `m Even` where it is built
+   = help: give the value the type `m Even` where it is built, or say by its kind that `m` only holds values of its argument: `+Type -> Type`
 
 error[E0450]: cannot prove that every `Even` is an `Odd`
   --> tycon_var_invariant.ck:32:12
@@ -78,7 +78,7 @@ error[E0450]: cannot prove that every `Even` is an `Odd`
    = note: nothing says how `m` uses its argument, so `Odd` and `Even` must match exactly
    = note: it needs `n % 2 == 1`
    = note: counterexample: n = 0
-   = help: give the value the type `m Even` where it is built
+   = help: give the value the type `m Even` where it is built, or say by its kind that `m` only holds values of its argument: `+Type -> Type`
 
 error[E0450]: cannot prove that `3` is a `Even` (`3 % 2 == 0`)
   --> tycon_var_invariant.ck:38:12

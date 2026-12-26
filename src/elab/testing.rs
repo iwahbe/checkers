@@ -539,7 +539,7 @@ impl Elab {
                 let inner = inside || r.arrow.is_some();
                 self.refinement_written(&r.dom, d, inner).or_else(|| r.arrow.as_ref().and_then(|(_, c)| self.refinement_written(c, d, true)))
             }
-            ExprKind::Arrow(a, b) => self.refinement_written(a, d, true).or_else(|| self.refinement_written(b, d, true)),
+            ExprKind::Arrow(_, a, b) => self.refinement_written(a, d, true).or_else(|| self.refinement_written(b, d, true)),
             ExprKind::Own(a) => self.refinement_written(a, d, inside),
             ExprKind::Tuple(xs) => xs.iter().find_map(|x| self.refinement_written(x, d, inside)),
             ExprKind::App(..) => {
@@ -593,7 +593,7 @@ fn type_at<'a>(mut e: &'a crate::syntax::ast::Expr, path: &[Option<usize>]) -> &
                 }
                 args.into_iter().rev().nth(k)
             }
-            ExprKind::Arrow(a, b) => [&**a, &**b].get(k).copied(),
+            ExprKind::Arrow(_, a, b) => [&**a, &**b].get(k).copied(),
             ExprKind::Refine(r) => r.types().get(k).copied(),
             // `(a, b, c)` is a pair of `a` and a pair of `b` and `c`.
             ExprKind::Tuple(xs) => {

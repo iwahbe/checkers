@@ -72,6 +72,8 @@ struct Pair {
     via: Via,
     in_result: bool,
     top: bool,
+    /// Of a type constructor's argument, its parameter's kind (or type).
+    kind: Option<Val>,
 }
 
 /// A refinement whose type wasn't known where a value was checked against
@@ -99,7 +101,7 @@ pub enum LateCheck {
 /// `gain`'s work, done last pushed first: a pair to compare, or a function's
 /// parameter to bind for its result and to unbind after.
 enum Step {
-    Compare(Pair),
+    Compare(Box<Pair>),
     Bind(String, Val),
     Pop,
 }
@@ -183,6 +185,7 @@ impl Elab {
                     work.push((apply_closure(&self.g, &c, Val::var(lvl)), lvl + 1));
                     work.push(((*a).clone(), lvl));
                 }
+                Val::Lam(_, _, _, c) => work.push((apply_closure(&self.g, &c, Val::var(lvl)), lvl + 1)),
                 b => {
                     if let Some((_, args)) = self.applied_args(&b) {
                         work.extend(args.into_iter().map(|a| (a, lvl)));
@@ -220,6 +223,10 @@ impl Elab {
             return;
         }
         self.check_based(cx, expected, found, span);
+        if matches!(force(&self.g, expected.clone()), Val::Pi(..)) {
+            let v = self.eval(cx, tm);
+            self.want_marks(cx, &v, expected, span, None);
+        }
         if let Some((d, args)) = self.refinement_at(cx, expected) {
             let already = own.is_some_and(|ty| self.gives_refinement(cx, ty, expected));
             if !already {
@@ -301,41 +308,40 @@ impl Elab {
         same(a, b) || !self.givens.is_empty() && same(&self.rep_deep(l, a), &self.rep_deep(l, b)) || !cx.known_as.is_empty() && same(&known(a), &known(b))
     }
 
-    /// `v` as a type applied to arguments at a head that declares no
-    /// variance: a type constructor parameter (`m` in `m Int`, §9.8), an
-    /// unsolved meta, or a definition that isn't unfolded. Nothing says how
-    /// it uses its arguments, so each is invariant (§7.5). The head (with
-    /// no arguments) and the arguments; `None` for anything else, a
-    /// refinement alias included.
+    /// `v` as a type applied to arguments at a head that isn't a known
+    /// type: a type constructor parameter (`m` in `m Int`, §9.8), one a
+    /// record holds (`b.f` in `b.f Int`), one an `if` or a `match` gives,
+    /// an unsolved meta, or a definition that isn't unfolded. The head
+    /// (without the arguments) and the arguments, whose variance is what
+    /// the head's kind says (`head_variances`, §7.5); `None` for anything
+    /// else, a refinement alias included.
     pub fn applied_args(&self, v: &Val) -> Option<(Val, Vec<Val>)> {
-        match v {
-            Val::Neutral(h @ (Head::Var(_) | Head::Meta(_) | Head::Def(_)), sp) if !sp.is_empty() => {
-                if matches!(h, Head::Def(d) if self.alias_preds.contains_key(d)) {
-                    return None;
-                }
-                let args = sp
-                    .iter()
-                    .map(|e| match e {
-                        Elim::App(a, _) => Some(a.clone()),
-                        _ => None,
-                    })
-                    .collect::<Option<Vec<Val>>>()?;
-                Some((Val::Neutral(h.clone(), Rc::new(Vec::new())), args))
-            }
-            _ => None,
+        let Val::Neutral(h, sp) = v else { return None };
+        let n = sp.iter().rposition(|e| !matches!(e, Elim::App(..))).map_or(0, |k| k + 1);
+        if n == sp.len() || matches!(h, Head::Def(d) if self.alias_preds.contains_key(d)) {
+            return None;
         }
+        let args = sp[n..].iter().filter_map(|e| if let Elim::App(a, _) = e { Some(a.clone()) } else { None }).collect();
+        Some((Val::Neutral(h.clone(), Rc::new(sp[..n].to_vec())), args))
     }
 
-    /// `e` and `f` as one head of unknown variance (`applied_args`)
-    /// applied to as many arguments: the head and the arguments' pairs.
+    /// `x` and `y`, one of them a type constructor written as a function
+    /// (as one partly applied is: `Pair Int`), each applied to `any`, a
+    /// type that may be any: what holds a type constructor's values holds
+    /// it applied to some type, so two compare as they do there (§7.5).
+    pub fn applied_to_any(&self, x: &Val, y: &Val, any: Val) -> Option<(Val, Val)> {
+        let ((Val::Lam(_, _, i, _), _) | (_, Val::Lam(_, _, i, _))) = (x, y) else { return None };
+        let of = |c: &Val| crate::core::app(&self.g, c.clone(), any.clone(), *i);
+        Some((of(x), of(y)))
+    }
+
+    /// `e` and `f` as one head (`applied_args`) applied to as many
+    /// arguments: the head and the arguments' pairs.
     pub fn applied_pairs(&self, e: &Val, f: &Val) -> Option<(Val, Vec<(Val, Val)>)> {
         let ((h1, a1), (h2, a2)) = (self.applied_args(e)?, self.applied_args(f)?);
-        let same = match (&h1, &h2) {
-            (Val::Neutral(Head::Var(x), _), Val::Neutral(Head::Var(y), _)) => x == y,
-            (Val::Neutral(Head::Meta(x), _), Val::Neutral(Head::Meta(y), _)) => x == y,
-            (Val::Neutral(Head::Def(x), _), Val::Neutral(Head::Def(y), _)) => x == y,
-            _ => false,
-        };
+        // A level above every local's: the heads are compared, not shown.
+        let read = |h: &Val| quote(&self.g, usize::MAX / 2, h);
+        let same = self.same_type(&h1, &h2) || crate::core::tm_eq(&read(&h1), &read(&h2));
         (same && a1.len() == a2.len()).then(|| (h1, a1.into_iter().zip(a2).collect()))
     }
 
@@ -454,6 +460,7 @@ impl Elab {
                     work.push((apply_closure(&self.g, &c, Val::var(lvl)), lvl + 1));
                     work.push(((*a).clone(), lvl));
                 }
+                Val::Lam(_, _, _, c) => work.push((apply_closure(&self.g, &c, Val::var(lvl)), lvl + 1)),
                 p => {
                     if let Some((_, args)) = self.applied_args(&p) {
                         work.extend(args.into_iter().rev().map(|a| (a, lvl)));
@@ -509,7 +516,8 @@ impl Elab {
 
     /// The variance of each parameter of a type constructor: from its
     /// marks for an abstract type (#511), otherwise covariant where the
-    /// parameter is strictly positive and invariant elsewhere.
+    /// parameter is strictly positive, contravariant where it occurs only
+    /// negatively, and invariant elsewhere.
     /// A parameter a constructor's type equation mentions is invariant
     /// whatever its polarity (SPEC §7.5): the value fixes it, as `t == Nat`
     /// builds only an `F Nat`.
@@ -542,7 +550,7 @@ impl Elab {
     /// argument of a type constructor whose parameter there is invariant,
     /// at any depth (`List (Cell a)` holds `a` invariantly where `Cell`'s
     /// parameter is), or both co- and contravariantly?
-    pub fn holds_invariantly(&self, ty: &Val, m: MetaId) -> bool {
+    pub fn holds_invariantly(&self, cx: &Cx, ty: &Val, m: MetaId) -> bool {
         let mut seen = (false, false);
         let mut work = vec![(ty.clone(), Variance::Co)];
         while let Some((v, pol)) = work.pop() {
@@ -558,9 +566,12 @@ impl Elab {
                         work.push((a.clone(), pol.then(vs.get(k).copied().unwrap_or(Variance::Inv))));
                     }
                 }
+                // One applied to a type that may be any (§7.5).
+                Val::Lam(_, _, _, c) => work.push((apply_closure(&self.g, &c, Val::var(cx.lvl())), pol)),
                 v => {
-                    if let Some((_, args)) = self.applied_args(&v) {
-                        work.extend(args.into_iter().map(|a| (a, Variance::Inv)));
+                    if let Some((head, args)) = self.applied_args(&v) {
+                        let vs = self.head_variances(cx, &head, args.len());
+                        work.extend(args.into_iter().zip(vs).map(|(a, v)| (a, pol.then(v))));
                     }
                 }
             }
@@ -700,6 +711,7 @@ impl Elab {
                     work.push((apply_closure(&self.g, &c, Val::var(lvl)), lvl + 1, false));
                     work.push(((*a).clone(), lvl, false));
                 }
+                Val::Lam(_, _, _, c) => work.push((apply_closure(&self.g, &c, Val::var(lvl)), lvl + 1, false)),
                 b => {
                     if let Some((_, args)) = self.applied_args(&b) {
                         work.extend(args.into_iter().rev().map(|a| (a, lvl, false)));
@@ -723,12 +735,12 @@ impl Elab {
 
     /// `gain`, the whole types in a place of variance `pol`.
     fn gain_from(&mut self, cx: &mut Cx, exp: &Val, found: &Val, pol: Variance, top: bool, w: &Walk) -> Option<Gained> {
-        let first = Pair { exp: exp.clone(), found: found.clone(), pol, via: Via::Nothing, in_result: false, top };
-        let mut work = vec![Step::Compare(first)];
+        let first = Pair { exp: exp.clone(), found: found.clone(), pol, via: Via::Nothing, in_result: false, top, kind: None };
+        let mut work = vec![Step::Compare(Box::new(first))];
         while let Some(step) = work.pop() {
             match step {
                 Step::Compare(p) => {
-                    if let Some(g) = self.gain_at(cx, p, w, &mut work) {
+                    if let Some(g) = self.gain_at(cx, *p, w, &mut work) {
                         return Some(g);
                     }
                 }
@@ -744,7 +756,7 @@ impl Elab {
     /// One pair of `gain`'s walk: what it gains here, or its parts pushed
     /// on `work`, last first, to compare next.
     fn gain_at(&mut self, cx: &mut Cx, p: Pair, w: &Walk, work: &mut Vec<Step>) -> Option<Gained> {
-        let Pair { exp, found, pol, via, in_result, top } = p;
+        let Pair { exp, found, pol, via, in_result, top, kind } = p;
         let (exp, found) = (&exp, &found);
         // One type by the equations in scope (§9.3), whatever each says.
         if self.equal_here(exp, found) {
@@ -800,14 +812,17 @@ impl Elab {
             }
         }
         let (e, f) = (self.base(&e), self.base(&f));
-        let pair = |exp: &Val, found: &Val, pol, via, in_result| Step::Compare(Pair { exp: exp.clone(), found: found.clone(), pol, via, in_result, top: false });
+        let pair = |exp: &Val, found: &Val, pol, via, in_result| Step::Compare(Box::new(Pair { exp: exp.clone(), found: found.clone(), pol, via, in_result, top: false, kind: None }));
+        let arg = |exp: &Val, found: &Val, pol, via, in_result, kind| Step::Compare(Box::new(Pair { exp: exp.clone(), found: found.clone(), pol, via, in_result, top: false, kind }));
         match (&e, &f) {
             (Val::TyCon(t1, a1), Val::TyCon(t2, a2)) if t1 == t2 && a1.len() == a2.len() => {
                 let vs = self.variance(*t1);
                 for (k, (x, y)) in a1.iter().zip(a2.iter()).enumerate().rev() {
                     let v = vs.get(k).copied().unwrap_or(Variance::Inv);
                     let via = if v == Variance::Co { via.clone() } else { Via::Ty(*t1, k) };
-                    work.push(pair(x, y, pol.then(v), via, in_result));
+                    let env = a1[..k].iter().cloned().collect::<crate::core::Env>();
+                    let kind = eval(&self.g, &env, &self.g.tys[t1.0 as usize].params[k].1);
+                    work.push(arg(x, y, pol.then(v), via, in_result, Some(kind)));
                 }
             }
             (Val::Pi(x1, _, _, a1, c1, _), Val::Pi(x2, _, _, a2, c2, _)) => {
@@ -835,10 +850,22 @@ impl Elab {
                 work.push(Step::Bind(name, (**dom).clone()));
                 work.push(pair(a1, a2, pol.then(Variance::Contra), Via::Fn, false));
             }
+            // Two type constructors (`applied_to_any`).
+            (Val::Lam(x, ..), _) | (_, Val::Lam(x, ..)) if kind.as_ref().is_some_and(|k| self.is_kind(k, cx.lvl())) => {
+                let Some(Val::Pi(_, _, _, dom, cod, _)) = kind.map(|k| force(&self.g, k)) else { return None };
+                let any = Val::var(cx.lvl());
+                let (b1, b2) = self.applied_to_any(&e, &f, any.clone())?;
+                work.push(Step::Pop);
+                work.push(arg(&b1, &b2, pol, via, in_result, Some(apply_closure(&self.g, &cod, any.clone()))));
+                work.push(Step::Bind(x.to_string(), (*dom).clone()));
+            }
             _ => {
                 if let Some((head, args)) = self.applied_pairs(&e, &f) {
-                    for (x, y) in args.iter().rev() {
-                        work.push(pair(x, y, Variance::Inv, Via::Applied(head.clone()), in_result));
+                    let vs = self.head_variances(cx, &head, args.len());
+                    let kinds = self.arg_kinds(cx, &head, args.iter().map(|(x, _)| x));
+                    for (((x, y), v), kind) in args.iter().zip(vs).zip(kinds).rev() {
+                        let via = if v == Variance::Co { via.clone() } else { Via::Applied(head.clone()) };
+                        work.push(arg(x, y, pol.then(v), via, in_result, kind));
                     }
                 }
             }
@@ -973,9 +1000,12 @@ impl Elab {
     fn exact_reason(&self, cx: &Cx, via: &Via, gf: &Text, ge: &Text, e: &Text) -> (Text, Option<Text>) {
         let ty = |t: TyId| self.named_ty(t);
         if let Via::Applied(h) = via {
+            let kind = self.holding_kind(cx, h);
+            let h = self.show_val(cx, h);
+            let mark = kind.map_or(Text::new(), |k| text!(", or say by its kind that `{h}` only holds values of its argument: `{k}`"));
             return (
-                text!("nothing says how `{}` uses its argument, so `{gf}` and `{ge}` must match exactly", self.show_val(cx, h)),
-                Some(text!("give the value the type `{e}` where it is built")),
+                text!("nothing says how `{h}` uses its argument, so `{gf}` and `{ge}` must match exactly"),
+                Some(text!("give the value the type `{e}` where it is built{mark}")),
             );
         }
         let &Via::Ty(t, k) = via else {
@@ -1025,11 +1055,13 @@ impl Elab {
         // parameter; or its own class clause, an implicit dictionary.
         if let (Some(p), Some((None, b_expr))) = (&r.param, &r.arrow) {
             if p.name.starts_with('\'') {
-                let m = if self.class_clause(&r.dom).is_some() { Mult::Many } else { Mult::Zero };
-                cx.bind(&p.name, av, m);
+                let clause = self.class_clause(&r.dom).is_some();
+                let m = if clause { Mult::Many } else { Mult::Zero };
+                let a = self.bind_own_var(cx, &p.name, a, av, m, clause);
                 let b = self.elab_type(cx, b_expr);
+                let a = a.unwrap_or_else(|| self.local_kind(cx, cx.lvl() - 1));
                 cx.pop();
-                return Tm::Pi(Rc::from(&p.name[1..]), m, Icit::Impl, Rc::new(a), Rc::new(b), false);
+                return Tm::Pi(Rc::from(&p.name[1..]), m, Icit::Impl, Rc::new(a), Rc::new(b), Arrow::Fn);
             }
         }
         let Some((res, b_expr)) = &r.arrow else {
@@ -1132,7 +1164,7 @@ impl Elab {
             }
         }
         let dom = self.anon_alias_eq(cx, &x, &a_text, a, pres, teqs);
-        Tm::Pi(Rc::from(x.as_str()), m, Icit::Expl, Rc::new(dom), Rc::new(cod), false)
+        Tm::Pi(Rc::from(x.as_str()), m, Icit::Expl, Rc::new(dom), Rc::new(cod), Arrow::Fn)
     }
 
     /// The alias `subject~base, preds` (preds over the locals of `cx` and the
@@ -1187,7 +1219,7 @@ impl Elab {
         for lv in levels.iter().rev() {
             let n = cx.locals[*lv].name.clone();
             body = Tm::Lam(n.clone(), Mult::Zero, Icit::Expl, Rc::new(body));
-            ty = Tm::Pi(n, Mult::Zero, Icit::Expl, Rc::new(Tm::Univ(0)), Rc::new(ty), false);
+            ty = Tm::Pi(n, Mult::Zero, Icit::Expl, Rc::new(Tm::Univ(0)), Rc::new(ty), Arrow::Fn);
         }
         let info = &mut self.g.defs[did.0 as usize];
         info.body = Some(body);
@@ -1413,7 +1445,7 @@ impl Elab {
         let mut env: Vec<Val> = args.iter().map(|a| self.eval(cx, a)).collect();
         let mut cur = ty;
         // (name, mult, icit, domain) of each remaining binder, over `cx2`.
-        let mut binders: Vec<(Name, Mult, Icit, Tm, bool)> = Vec::new();
+        let mut binders: Vec<(Name, Mult, Icit, Tm, Arrow)> = Vec::new();
         for k in given..n {
             let Val::Pi(x, m, i, dom, c, o) = self.force(&cur) else { return cur };
             let l = cx2.lvl();

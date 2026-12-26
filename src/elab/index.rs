@@ -134,6 +134,26 @@ impl Elab {
         });
     }
 
+    /// The local at `l`, of type `was` until now, has another type that its
+    /// declaration's header gives it (a kind's marks, §9.8): the names of
+    /// it in the header, just indexed, show that one.
+    pub fn index_retyped(&mut self, cx: &Cx, l: usize, was: &Val) {
+        if !self.indexing() {
+            return;
+        }
+        let shown = |e: &Elab, ty: &Val| e.named_in(&e.cur, &e.show_val(cx, ty));
+        let (was, is) = (shown(self, was), shown(self, &cx.locals[l].ty));
+        let decls = self.decl_spans.get(&self.cur).into_iter().flatten().map(|(s, _)| *s);
+        let Some(decl) = self.index.last().and_then(|last| decls.clone().find(|s| s.start <= last.span.start && last.span.end <= s.end)) else { return };
+        for u in self.index.iter_mut().rev().take_while(|u| u.module == self.cur && decl.start <= u.span.start && u.span.end <= decl.end) {
+            if let Use::Local { name, ty, .. } = &mut u.what {
+                if **name == *cx.locals[l].name && *ty == was {
+                    *ty = is.clone();
+                }
+            }
+        }
+    }
+
     /// Bind-site bookkeeping: the local at `l` was bound by the name at `span`.
     pub fn bound_at(&mut self, cx: &mut Cx, l: usize, span: Span) {
         cx.local_mut(l).span = Some(span);

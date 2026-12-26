@@ -260,6 +260,33 @@ lemma pair_mixes_types
 
 A type parameter applied to arguments is a type constructor: in `xs~f Int`, `f` has kind `Type -> Type`, and may be `List`, `Option` or `Array`. Such parameters are usually constrained by a class ([Classes](classes.md#classes-over-type-constructors)).
 
+**Marks in kinds.** A type constructor of kind `Type -> Type` may use its argument in any way: hold values of it, as `List` does, or take them, as `record Takes a` with a field `run~(a -> Nat)` does. A mark before the argument says which, as an abstract type's marks say of its parameters ([Modules](modules.md#abstract-types)):
+
+- `+Type -> Type`: it only holds values of its argument, which is never to the left of a `->`. So with `f~(+Type -> Type)`, an `f Nat` is an `f Int`, and a recursive type may hold itself under `f`.
+- `-Type -> Type`: it only takes values of its argument. An `f Int` is an `f Nat`.
+
+```checkers
+enum Free f a : f~(+Type -> Type), a~Type
+    Done x    : x~a
+    More rest : rest~f (Free f a)
+
+fn widen t -> r : t~Free List Nat, r~Free List Int
+    t
+```
+
+A type constructor given for one of these must keep the mark (E0382). One of a marked kind may be given where no mark is asked, not the other way round. A class clause says it too: `Functor`'s parameter is marked `+`, so in a function with the clause `Functor f`, `f` only holds values of its argument.
+
+```checkers,compile_fail,E0382
+record Holds f : f~(+Type -> Type)
+    at~f Int
+
+record Takes a
+    run~(a -> Nat)
+
+fn held x -> n : x~Holds Takes, n~Nat
+    0
+```
+
 A name used as a module qualifier (`future` in `future.Future`) is never taken as a type parameter.
 
 ## Types that depend on values

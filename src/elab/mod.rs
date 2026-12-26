@@ -41,6 +41,7 @@ pub mod stdlib;
 pub mod termination;
 pub mod testing;
 mod making;
+mod marks;
 mod remade;
 mod test_build;
 mod twice;
@@ -1400,6 +1401,8 @@ pub struct Admit {
 /// Where elaboration's records ended (`Elab::mark`).
 pub struct Mark {
     lens: [usize; 24],
+    /// How many `mark_wants` there were.
+    mark_wants: usize,
 }
 
 impl Mark {
@@ -1952,6 +1955,9 @@ pub struct Elab {
     pub waiting_late: Vec<(usize, Val, Val, Span, Names, Option<Text>)>,
     /// Refinements waiting for the type they are in (`refine`).
     pub late_refinements: Vec<refine::LateRefinement>,
+    /// Type constructors given where a kind with marks is asked (§5.2),
+    /// checked once what they are made of is known (`Elab::check_marks`).
+    pub mark_wants: Vec<marks::MarkWant>,
     /// This module's classes, until their types are registered.
     pub pending_classes: Vec<classes::PendingClass>,
     /// How many clauses on its parameters each class of this module has
@@ -2315,6 +2321,7 @@ impl Elab {
             waiting: Vec::new(),
             waiting_late: Vec::new(),
             late_refinements: Vec::new(),
+            mark_wants: Vec::new(),
             pending_classes: Vec::new(),
             local_class_supers: HashMap::new(),
             class_type_preds: HashMap::new(),
@@ -2513,6 +2520,7 @@ impl Elab {
     /// elaboration adds (`rollback`).
     pub fn mark(&self) -> Mark {
         Mark {
+            mark_wants: self.mark_wants.len(),
             lens: [
                 self.index.len(),
                 self.diags.len(),
@@ -2572,6 +2580,7 @@ impl Elab {
         if let Some(d) = &mut self.ty_cond_defer {
             d.truncate(ty_cond);
         }
+        self.mark_wants.truncate(m.mark_wants);
         self.g.postponed.borrow_mut().truncate(postponed);
     }
 
@@ -2723,9 +2732,9 @@ impl Elab {
             match (e, a) {
                 (Tm::Pi(_, me, ie, de, eb, _), Tm::Pi(x, ma, ia, da, ab, o)) if ie == ia => {
                     let (m, d) = match (*ia, *me, *ma, &**de, &**da) {
-                        (Icit::Expl, Mult::Many, Mult::One, Tm::Pi(.., false), Tm::Pi(y, m, i, dd, db, true)) => {
+                        (Icit::Expl, Mult::Many, Mult::One, Tm::Pi(.., Arrow::Fn), Tm::Pi(y, m, i, dd, db, Arrow::Once)) => {
                             *changed = true;
-                            (Mult::Many, Rc::new(Tm::Pi(y.clone(), *m, *i, dd.clone(), db.clone(), false)))
+                            (Mult::Many, Rc::new(Tm::Pi(y.clone(), *m, *i, dd.clone(), db.clone(), Arrow::Fn)))
                         }
                         // An action to run exactly once (`own (Io a)`).
                         (Icit::Expl, Mult::Many, Mult::One, Tm::TyConApp(io, _), Tm::TyConApp(once, xs)) if *io != *once && io_once == Some(*once) => {
@@ -3348,7 +3357,7 @@ impl Elab {
                 None => Lin::No,
             },
             // A function used exactly once (§8.4).
-            Tm::Pi(.., true) => Lin::Yes,
+            Tm::Pi(.., Arrow::Once) => Lin::Yes,
             // A type variable: a generic container (#545), decided by its argument.
             Tm::Var(_) | Tm::Pi(..) | Tm::Univ(_) | Tm::Lit(_) | Tm::Error => Lin::No,
             // A proposition (a refinement field) or a value: never a resource.
@@ -3410,7 +3419,7 @@ impl Elab {
                 Some(v) => self.val_linear(&v),
                 None => false,
             },
-            Tm::Pi(.., once) => *once,
+            Tm::Pi(.., arrow) => arrow.once(),
             Tm::Var(_) | Tm::Univ(_) | Tm::Lit(_) | Tm::Error => false,
             _ if !self.computes_type(t) => false,
             _ => self.closed_linear(t),
@@ -3481,7 +3490,7 @@ impl Elab {
                     }
                 }
                 // A function used exactly once (§8.4).
-                Val::Pi(.., true) => return true,
+                Val::Pi(.., Arrow::Once) => return true,
                 // A type variable of an `own` parameter, in its function's
                 // body: it may be a resource (§8.4).
                 Val::Neutral(Head::Var(l), sp) if sp.is_empty() && self.own_tyvars.contains(&l) => return true,
@@ -3955,7 +3964,7 @@ impl Elab {
                 true,
                 text!("it must be run exactly once"),
             ),
-            (None, Val::Pi(_, _, _, _, _, true)) => (
+            (None, Val::Pi(_, _, _, _, _, Arrow::Once)) => (
                 text!("this is `{}`: a function to call exactly once", self.show_val(cx, given)),
                 text!("which"),
                 false,
@@ -4177,7 +4186,7 @@ impl Elab {
     /// of the same shape, has it.
     fn or_once_tm(&self, a: &Tm, b: &Tm) -> Tm {
         match (a, b) {
-            (Tm::Pi(x, m, i, d, c1, o1), Tm::Pi(_, _, _, _, c2, o2)) => Tm::Pi(x.clone(), *m, *i, d.clone(), Rc::new(self.or_once_tm(c1, c2)), *o1 || *o2),
+            (Tm::Pi(x, m, i, d, c1, o1), Tm::Pi(_, _, _, _, c2, o2)) => Tm::Pi(x.clone(), *m, *i, d.clone(), Rc::new(self.or_once_tm(c1, c2)), o1.or_once(*o2)),
             (Tm::TyConApp(id, x1), Tm::TyConApp(id2, x2)) if (id == id2 || self.g.same_action(*id, *id2)) && x1.len() == x2.len() => {
                 let id = if id != id2 { self.g.well_known.io_once.unwrap_or(*id) } else { *id };
                 Tm::TyConApp(id, x1.iter().zip(x2.iter()).map(|(x, y)| self.or_once_tm(x, y)).collect())
@@ -4214,7 +4223,7 @@ impl Elab {
         while let Some((g, e, l)) = work.pop() {
             match (self.force(&g), self.force(&e)) {
                 (Val::Pi(_, _, _, _, c1, o1), Val::Pi(_, _, _, _, c2, o2)) => {
-                    if o1 && !o2 {
+                    if o1.once() && !o2.once() {
                         return true;
                     }
                     let v = Val::var(l);
@@ -4272,7 +4281,7 @@ impl Elab {
                 let mut fv = std::collections::BTreeSet::new();
                 crate::core::free_vars(&cod, 0, &mut fv);
                 let x = if fv.contains(&0) || m != Mult::Many { x } else { Rc::from("_") };
-                Tm::Pi(x, m, i, Rc::new(quote(&self.g, lvl, &d)), Rc::new(cod), o1 || o2)
+                Tm::Pi(x, m, i, Rc::new(quote(&self.g, lvl, &d)), Rc::new(cod), o1.or_once(o2))
             }
             (Val::TyCon(id, x1), Val::TyCon(id2, x2)) if (id == id2 || self.g.same_action(id, id2)) && x1.len() == x2.len() => {
                 let id = if id != id2 { self.g.well_known.io_once.unwrap_or(id) } else { id };
@@ -5939,7 +5948,7 @@ pub(crate) fn has_meta(t: &Tm) -> bool {
 /// arrow after the first that is written with it: `own (a -> b -> c)`.
 pub fn once_fn(t: &Tm) -> Tm {
     match t {
-        Tm::Pi(x, m, Icit::Expl, a, b, _) => Tm::Pi(x.clone(), *m, Icit::Expl, a.clone(), Rc::new(once_fn(b)), true),
+        Tm::Pi(x, m, Icit::Expl, a, b, _) => Tm::Pi(x.clone(), *m, Icit::Expl, a.clone(), Rc::new(once_fn(b)), Arrow::Once),
         other => other.clone(),
     }
 }
