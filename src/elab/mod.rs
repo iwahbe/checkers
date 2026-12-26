@@ -32,6 +32,7 @@ pub use qualify::{collect_unmarked, take_unmarked};
 pub use pattern::BINDING_HELP;
 mod reach;
 mod refine;
+pub mod seq;
 pub mod settle;
 mod template;
 mod through;
@@ -1431,7 +1432,7 @@ pub struct Admit {
 
 /// Where elaboration's records ended (`Elab::mark`).
 pub struct Mark {
-    lens: [usize; 25],
+    lens: [usize; 26],
 }
 
 impl Mark {
@@ -1564,6 +1565,11 @@ pub struct Elab {
     /// program's own package, or `std`.
     pub module_pkg: HashMap<String, String>,
     pub deferred: Vec<Deferred>,
+    /// The sequences written where their type wasn't known (§9.8), and
+    /// the kind of each undecided type, with the level it is at. Empty
+    /// between declarations.
+    pub seq_sites: Vec<seq::SeqSite>,
+    pub seq_kinds: Vec<(usize, Val)>,
     /// Results of arithmetic whose operands' type wasn't known yet:
     /// the result's type (a meta), the operands' type, the level.
     pub arith_results: Vec<ArithResult>,
@@ -2190,6 +2196,8 @@ impl Elab {
             user_modules: Vec::new(),
             module_pkg: HashMap::new(),
             deferred: Vec::new(),
+            seq_sites: Vec::new(),
+            seq_kinds: Vec::new(),
             arith_results: Vec::new(),
             ranges: HashMap::new(),
             joins: HashMap::new(),
@@ -2570,6 +2578,7 @@ impl Elab {
                 self.with_errors.len(),
                 self.late_refinements.len(),
                 self.pending_uses.len(),
+                self.seq_sites.len(),
             ],
         }
     }
@@ -2578,7 +2587,8 @@ impl Elab {
     /// diagnostics, obligations or requests behind. (The unknowns it solved
     /// stay solved: elaborating the same text again solves them the same way.)
     pub fn rollback(&mut self, m: &Mark) {
-        let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, class_call_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed, with_errors, late, uses] = m.lens;
+        let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, class_call_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed, with_errors, late, uses, seqs] = m.lens;
+        self.seq_sites.truncate(seqs);
         self.index.truncate(index);
         self.diags.truncate(diags);
         self.with_errors.truncate(with_errors);
@@ -2868,7 +2878,10 @@ impl Elab {
             self.g.postponed.borrow_mut().clear();
         }
         match r {
-            Ok(()) => true,
+            Ok(()) => {
+                self.decide_sequences();
+                true
+            }
             Err(why) => {
                 // Show computed types (`BadPlaceholder`, not the call that gives
                 // it), but a refinement alias by its name (`U8`, not `Nat`).
@@ -2972,6 +2985,11 @@ impl Elab {
                             "{subject} is defined in `{module}`, where function bodies are sealed: its value isn't visible here unless it is exported `transparent`"
                         ),
                     });
+                }
+                if crate::core::undecided(&self.g, actual).is_some() {
+                    if let Some(h) = self.build_help(cx, expected) {
+                        d = d.with_help(h);
+                    }
                 }
                 self.err(d);
                 false
@@ -3331,9 +3349,10 @@ impl Elab {
     /// hold a resource (#643 k). A future of a resource is a resource, joined
     /// exactly once (#643 l).
     /// An action (`Io a`) holds none of what it gives: it gives it when it
-    /// runs (§8).
+    /// runs (§8). Nor does an instance hold what its functions give: `nil`,
+    /// at a list of files, is an empty list, given as often as it is used.
     fn is_owner(&self, t: TyId) -> bool {
-        Some(t) == self.g.well_known.cown || Some(t) == self.g.well_known.io
+        Some(t) == self.g.well_known.cown || Some(t) == self.g.well_known.io || self.class_defs.contains_key(&t)
     }
 
     /// Is a type declared with a resource in a constructor field (#533)? `Depends`
@@ -5570,6 +5589,15 @@ impl Elab {
         self.retry_waiting(false);
         self.solve_wanted(false);
         self.solve_instances(false);
+        self.decide_sequences();
+        // A sequence nothing has decided is a `List` (§9.8).
+        if self.default_sequences() {
+            self.solve_instances(false);
+            self.retry_waiting(false);
+            self.solve_wanted(false);
+            self.solve_instances(false);
+        }
+        self.seq_sites.clear();
         self.decide_class_operators();
         let mut ds = std::mem::take(&mut self.deferred);
         // A number literal whose type its uses made a refinement alias

@@ -971,7 +971,7 @@ fn pure(ir: &Ir, pure_call: &dyn Fn(DefId, usize) -> bool) -> bool {
         Ir::Proj(x, ..) | Ir::Field(x, _) | Ir::At(_, x) => pure(x, pure_call),
         Ir::Prim(op, xs, nat, _) => {
             let safe = match op {
-                Op::Add | Op::Mul | Op::Neg | Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::Len | Op::Concat | Op::TypeApply => true,
+                Op::Add | Op::Mul | Op::Neg | Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::Len | Op::Concat | Op::TypeApply | Op::ArrayOf | Op::StringOf => true,
                 Op::Sub => !nat,
                 Op::Div | Op::Rem | Op::Index | Op::Par | Op::When => false,
             };

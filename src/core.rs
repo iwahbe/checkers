@@ -575,6 +575,14 @@ pub struct Globals {
     /// operands' type wasn't known (a number's or a class's, §9.8):
     /// filled in with their operands as written, not computed (`zonk_metas`).
     pub op_metas: RefCell<std::collections::HashSet<MetaId>>,
+    /// The types with an instance of `Build` (§9.8).
+    pub builds: std::collections::HashSet<TyId>,
+    /// The sequences whose elements' type is one of their parameters
+    /// (`List a`'s `a`), and which (`build_param`).
+    pub seq_params: HashMap<TyId, usize>,
+    /// Whether an undecided sequence's type became known since the
+    /// elaborator last looked (`Elab::decide_sequences`).
+    pub seq_decided: Cell<bool>,
     /// Remaining δ-unfoldings before evaluation stops unfolding (guards against
     /// non-terminating definitions whose termination isn't checked yet).
     pub fuel: Cell<u64>,
@@ -701,6 +709,12 @@ pub struct WellKnown {
     /// array of them (`checkers_rt::array::Layout`, #624).
     pub layouts: Vec<(DefId, u8)>,
     pub list: Option<TyId>,
+    /// The type of `[]`, `x :: xs` and `[x, y]` whose sequence isn't known
+    /// yet (§9.8), `undecided kind elem`: `kind`, an unknown type
+    /// constructor, is what makes the type known (`force_meta`), a `List`
+    /// where nothing else says. It is one nowhere else, and never is once
+    /// a declaration is elaborated.
+    pub undecided: Option<TyId>,
     pub nil: Option<ConId>,
     pub cons: Option<ConId>,
     pub option: Option<TyId>,
@@ -905,6 +919,9 @@ impl Globals {
             meta_origins: RefCell::new(HashMap::new()),
             meta_scopes: RefCell::new(Vec::new()),
             op_metas: RefCell::new(std::collections::HashSet::new()),
+            builds: std::collections::HashSet::new(),
+            seq_params: HashMap::new(),
+            seq_decided: Cell::new(false),
             fuel: Cell::new(DEFAULT_FUEL),
             well_known: WellKnown::default(),
             set_aside: std::collections::HashSet::new(),
@@ -1019,6 +1036,14 @@ impl Globals {
             Tm::Field(x, c, i, _) if n > 0 && matches!(**x, Tm::Var(0)) && self.is_type_field(*c, *i) => Some((*c, *i, n)),
             _ => None,
         }
+    }
+
+    /// The parameter of `t` that is its elements' type, where a value of
+    /// `t` is one at any wider type of elements (it is covariant there); a
+    /// sequence's elements' type is otherwise its instance's to give.
+    pub fn build_param(&self, t: TyId) -> Option<usize> {
+        let ti = &self.tys[t.0 as usize];
+        self.seq_params.get(&t).copied().filter(|&k| ti.positive.get(k) == Some(&true) && ti.fixed.get(k) != Some(&true))
     }
 
     /// Is field `i` of constructor `c` a type (of type `Type`)?
@@ -1350,8 +1375,21 @@ pub fn force_meta(g: &Globals, v: Val) -> Val {
             }
             None => Val::Neutral(Head::Meta(m), sp),
         },
+        Val::TyCon(t, args) if Some(t) == g.well_known.undecided => match force_meta(g, args[0].clone()) {
+            Val::Neutral(Head::Meta(_), _) => Val::TyCon(t, args),
+            kind => force_meta(g, app(g, kind, args[1].clone(), Icit::Expl)),
+        },
         Val::Known(k) => known_open(g, &k),
         v => v,
+    }
+}
+
+/// The kind and the elements' type of a sequence not decided yet
+/// (`WellKnown::undecided`).
+pub fn undecided(g: &Globals, v: &Val) -> Option<(Val, Val)> {
+    match v {
+        Val::TyCon(t, args) if Some(*t) == g.well_known.undecided => Some((args[0].clone(), args[1].clone())),
+        _ => None,
     }
 }
 
@@ -3047,7 +3085,66 @@ pub fn unify(g: &Globals, l: usize, a: &Val, b: &Val) -> Result<(), UnifyError> 
     if let Some(b2) = bbase {
         return unify(g, l, &a, &b2);
     }
-    r
+    // A sequence not decided yet and a type that can't be computed (a type
+    // parameter): it is of that type, whose clause says how it is built
+    // (`Elab::decide_sequences`, which compares its elements).
+    let r2 = match (undecided(g, &a), undecided(g, &b)) {
+        (Some((kind, _)), None) => kind_is(g, l, &kind, &b),
+        (None, Some((kind, _))) => kind_is(g, l, &kind, &a),
+        _ => None,
+    };
+    r2.unwrap_or(r)
+}
+
+/// The kind of a sequence not decided yet, one of type `ty` whatever its
+/// elements: `None` for what no sequence is.
+fn kind_is(g: &Globals, l: usize, kind: &Val, ty: &Val) -> Option<Result<(), UnifyError>> {
+    if !matches!(ty, Val::Neutral(..) | Val::TyCon(..)) {
+        return None;
+    }
+    let env = (0..l).map(Val::var).collect::<Env>();
+    let f = eval(g, &env, &Tm::Lam(Rc::from("_"), Mult::Many, Icit::Expl, Rc::new(quote(g, l + 1, ty))));
+    g.seq_decided.set(true);
+    Some(set_kind(g, l, kind, &f))
+}
+
+/// Which sequence an undecided one's `kind` is: `f`. One made in a function
+/// that is then applied to a value (`(\x -> [x]) 1`) is an unknown applied to
+/// that value, which `f` doesn't depend on.
+pub fn set_kind(g: &Globals, l: usize, kind: &Val, f: &Val) -> Result<(), UnifyError> {
+    let Val::Neutral(Head::Meta(m), sp) = force_meta(g, kind.clone()) else { return unify(g, l, kind, f) };
+    let variable = |a: &Val| matches!(force(g, a.clone()), Val::Neutral(Head::Var(_), s) if s.is_empty());
+    let sp: Vec<Elim> = sp
+        .iter()
+        .enumerate()
+        .map(|(k, e)| match e {
+            // A variable of its own, far above any context.
+            Elim::App(a, i) if !variable(a) => Elim::App(Val::var(usize::MAX / 2 + k), *i),
+            e => e.clone(),
+        })
+        .collect();
+    unify(g, l, &Val::Neutral(Head::Meta(m), Rc::new(sp)), f)
+}
+
+/// A sequence not decided yet, compared with type `t` applied to `args`:
+/// it is one, if `t` can be built (§9.8).
+fn unify_kind(g: &Globals, l: usize, (kind, elem): (&Val, &Val), t: TyId, args: &Rc<[Val]>) -> Result<(), UnifyError> {
+    let ty = Val::TyCon(t, args.clone());
+    if !g.builds.contains(&t) {
+        return Err(UnifyError::Mismatch);
+    }
+    match g.build_param(t) {
+        None => kind_is(g, l, kind, &ty).unwrap_or(Err(UnifyError::Mismatch)),
+        Some(k) => {
+            // `\y -> T … y …`, at level `l`.
+            let ts: Vec<Tm> = args.iter().enumerate().map(|(j, a)| if j == k { Tm::Var(0) } else { quote(g, l + 1, a) }).collect();
+            let env = (0..l).map(Val::var).collect::<Env>();
+            let f = eval(g, &env, &Tm::Lam(Rc::from("y"), Mult::Many, Icit::Expl, Rc::new(Tm::TyConApp(t, ts))));
+            g.seq_decided.set(true);
+            set_kind(g, l, kind, &f)?;
+            unify(g, l, elem, &args[k])
+        }
+    }
 }
 
 /// The base type of a class's type read from a dictionary that is a
@@ -3162,6 +3259,8 @@ fn unify_whnf(g: &Globals, l: usize, a: &Val, b: &Val) -> Result<(), UnifyError>
         // An action holding a resource is an action (`own (Io a)`, §8.4):
         // which one may be given where is the usage check's.
         (Val::TyCon(t1, a1), Val::TyCon(t2, a2)) if t1 != t2 && g.same_action(*t1, *t2) => unify_many(g, l, a1, a2),
+        (Val::TyCon(t1, a1), Val::TyCon(t2, a2)) if t1 != t2 && Some(*t1) == g.well_known.undecided => unify_kind(g, l, (&a1[0], &a1[1]), *t2, a2),
+        (Val::TyCon(t1, a1), Val::TyCon(t2, a2)) if t1 != t2 && Some(*t2) == g.well_known.undecided => unify_kind(g, l, (&a2[0], &a2[1]), *t1, a1),
         (Val::TyCon(t1, a1), Val::TyCon(t2, a2)) if t1 == t2 => {
             // A type's header's dictionaries (#385) are fixed by its other
             // arguments: one instance per class and types (coherence). Two
@@ -4049,6 +4148,9 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
                 h = f;
             }
             args.reverse();
+            if built(g, t).is_some() {
+                return show_built(g, ns, t, p);
+            }
             // An inline refinement (#576) prints as written.
             if let Tm::Def(d) = h {
                 if is_anon_alias(g, *d) {
@@ -4110,6 +4212,10 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
             let io = g.well_known.io.map_or("Io".into(), |io| global(Marked::Ty(io), &g.tys[io.0 as usize].name));
             format!("own ({io} {})", show_prec(g, ns, &args[0], 2))
         }
+        // Not decided yet: a `List`, unless something says otherwise.
+        Tm::TyConApp(ty, args) if Some(*ty) == g.well_known.undecided && g.well_known.list.is_some() => {
+            show_prec(g, ns, &Tm::TyConApp(g.well_known.list.unwrap_or(*ty), vec![args[1].clone()]), p)
+        }
         Tm::TyConApp(ty, args) => {
             let ti = &g.tys[ty.0 as usize];
             // Its header's dictionaries are never shown (#385).
@@ -4127,13 +4233,8 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
         Tm::ConApp(c, args) => {
             let ci = &g.cons[c.0 as usize];
             let np = g.arity_ty(ci.ty);
-            if c.0 as usize == g.well_known.cons.map(|c| c.0 as usize).unwrap_or(usize::MAX) && args.len() == np + 2 {
-                // A whole list, as written: `[1, 2]` (§11).
-                if let Some(items) = list_items(g, t) {
-                    return format!("[{}]", items.iter().map(|x| show_prec(g, ns, x, 0)).collect::<Vec<_>>().join(", "));
-                }
-                let s = format!("{} :: {}", show_prec(g, ns, &args[np], 3), show_prec(g, ns, &args[np + 1], 1));
-                return paren(p > 0, s);
+            if let Some(Built::Cons(..)) = built(g, t) {
+                return show_built(g, ns, t, p);
             }
             let explicit: Vec<&Tm> = args[np..]
                 .iter()
@@ -4232,21 +4333,54 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
     }
 }
 
-/// The elements of `t` when it is a whole list, `Cons`es ending in `Nil`.
-fn list_items<'a>(g: &Globals, mut t: &'a Tm) -> Option<Vec<&'a Tm>> {
-    let (cons, nil) = (g.well_known.cons?, g.well_known.nil?);
-    let mut items = Vec::new();
-    loop {
-        match t {
-            Tm::ConApp(c, args) if *c == cons && args.len() >= 2 => {
-                items.push(&args[args.len() - 2]);
-                t = &args[args.len() - 1];
+/// How a sequence is built (§9.8).
+enum Built<'a> {
+    Nil,
+    Cons(&'a Tm, &'a Tm),
+}
+
+/// `t` as a sequence built by `[]` or `x :: xs`: a list's constructors, or
+/// `Build`'s functions.
+fn built<'a>(g: &Globals, t: &'a Tm) -> Option<Built<'a>> {
+    let wk = &g.well_known;
+    match t {
+        Tm::ConApp(c, args) if Some(*c) == wk.cons && args.len() >= 2 => Some(Built::Cons(&args[args.len() - 2], &args[args.len() - 1])),
+        Tm::ConApp(c, _) | Tm::Con(c) if Some(*c) == wk.nil => Some(Built::Nil),
+        Tm::App(f, xs, i, ..) => {
+            let Tm::Def(d) = t.head() else { return None };
+            let info = &g.defs[d.0 as usize];
+            if &*info.module != "std.seq" || !wk.class_fns.contains(d) {
+                return None;
             }
-            Tm::ConApp(c, _) if *c == nil => return Some(items),
-            Tm::Con(c) if *c == nil => return Some(items),
-            _ => return None,
+            match (&*info.name, &**f) {
+                ("nil", _) if *i == Icit::Impl => Some(Built::Nil),
+                ("cons", Tm::App(h, x, Icit::Expl, ..)) if *i == Icit::Expl && matches!(&**h, Tm::App(_, _, Icit::Impl, ..)) => Some(Built::Cons(x, xs)),
+                _ => None,
+            }
         }
+        _ => None,
     }
+}
+
+/// A sequence as written: `[1, 2]` for a whole one (§11), `x :: xs`.
+fn show_built<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> String {
+    let mut items = Vec::new();
+    let mut rest = t;
+    let whole = loop {
+        match built(g, rest) {
+            Some(Built::Cons(x, xs)) => {
+                items.push(x);
+                rest = xs;
+            }
+            Some(Built::Nil) => break true,
+            None => break false,
+        }
+    };
+    if whole {
+        return format!("[{}]", items.iter().map(|x| show_prec(g, ns, x, 0)).collect::<Vec<_>>().join(", "));
+    }
+    let items: Vec<String> = items.iter().map(|x| show_prec(g, ns, x, 3)).collect();
+    paren(p > 0, format!("{} :: {}", items.join(" :: "), show_prec(g, ns, rest, 1)))
 }
 
 /// The free variables of `t` under `depth` binders, as indices from outside
@@ -4350,6 +4484,10 @@ pub fn zonk_metas(g: &Globals, l: usize, t: &Tm) -> Tm {
                 let (na, nb, nc) = (rc(a, 0), rc(b, 0), rc(c, 1));
                 (na.is_some() || nb.is_some() || nc.is_some()).then(|| Tm::Let(x.clone(), *m, keep(na, a), keep(nb, b), keep(nc, c)))
             }
+            Tm::TyConApp(c, v) if Some(*c) == g.well_known.undecided => match eval(g, &g.id_env(l), t) {
+                known if undecided(g, &force_meta(g, known.clone())).is_none() => Some(quote(g, l, &known)),
+                _ => many(v).map(|v| Tm::TyConApp(*c, v)),
+            },
             Tm::TyConApp(c, v) => many(v).map(|v| Tm::TyConApp(*c, v)),
             Tm::ConApp(c, v) => many(v).map(|v| Tm::ConApp(*c, v)),
             Tm::PrimApp(p, v, pos) => many(v).map(|v| Tm::PrimApp(p.clone(), v, *pos)),
@@ -4457,7 +4595,10 @@ enum RigidHead {
     Univ(u32),
 }
 
-fn rigid_head(v: &Val) -> Option<RigidHead> {
+fn rigid_head(g: &Globals, v: &Val) -> Option<RigidHead> {
+    if undecided(g, v).is_some() {
+        return None;
+    }
     Some(match v {
         Val::TyCon(t, _) => RigidHead::TyCon(*t),
         Val::Con(c, _) => RigidHead::Con(*c),
@@ -4477,14 +4618,14 @@ fn invert_case(g: &Globals, l: usize, m: MetaId, sp: &[Elim], other: &Val) -> Op
     if !args.iter().all(|e| matches!(e, Elim::App(..))) || !c.lits.is_empty() || c.default.is_some() {
         return None;
     }
-    let want = rigid_head(&force(g, other.clone()))?;
+    let want = rigid_head(g, &force(g, other.clone()))?;
     let mut heads = Vec::new();
     let mut found = None;
     for (con, n, body) in &c.branches {
         let mut e = env.clone();
         // The fields, unknown: far above any context.
         e.extend((0..*n).map(|k| Val::var(usize::MAX / 2 + k)));
-        let h = rigid_head(&force(g, eval(g, &e, body)))?;
+        let h = rigid_head(g, &force(g, eval(g, &e, body)))?;
         if heads.contains(&h) {
             return None;
         }
@@ -4621,6 +4762,7 @@ mod kept {
         size,
         layouts,
         list,
+        undecided,
         nil,
         cons,
         option,
@@ -4653,6 +4795,10 @@ mod kept {
                 meta_origins,
                 meta_scopes,
                 op_metas,
+                builds,
+                seq_params,
+                // Nothing is undecided between declarations.
+                seq_decided: _,
                 fuel,
                 well_known,
                 postponed,
@@ -4698,6 +4844,8 @@ mod kept {
             }
             meta_scopes.put(w);
             op_metas.put(w);
+            builds.put(w);
+            seq_params.put(w);
             fuel.put(w);
             well_known.put(w);
             postponed.put(w);
@@ -4730,6 +4878,8 @@ mod kept {
             g.meta_origins = Persist::get(r)?;
             g.meta_scopes = Persist::get(r)?;
             g.op_metas = Persist::get(r)?;
+            g.builds = Persist::get(r)?;
+            g.seq_params = Persist::get(r)?;
             g.fuel = Persist::get(r)?;
             g.well_known = Persist::get(r)?;
             g.postponed = Persist::get(r)?;

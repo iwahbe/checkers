@@ -1597,7 +1597,8 @@ impl Elab {
         if !any_seq {
             return None;
         }
-        let ty = self.force(&cx.ty_of(occ));
+        // One not decided yet is a list.
+        let ty = self.settled(cx.lvl(), &cx.ty_of(occ));
         if matches!(&ty, Val::TyCon(t, _) if Some(*t) == self.g.well_known.list) {
             return None;
         }

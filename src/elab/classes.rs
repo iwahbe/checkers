@@ -5358,6 +5358,9 @@ impl Elab {
             self.g.well_known.debug_insts.push((t, *f));
         }
         self.dicts_to_describe.push(def);
+        if self.is_build(class) {
+            self.g.builds.insert(key);
+        }
         self.instances.entry((class, key)).or_default().push(InstInfo {
             class,
             def,
@@ -5376,6 +5379,7 @@ impl Elab {
         match self.force(ty) {
             // Without its header's dictionaries (#385): an instance's head
             // names its parameters only.
+            Val::TyCon(t, _) if Some(t) == self.g.well_known.undecided => Shape::Unknown,
             Val::TyCon(t, args) => {
                 let ti = &self.g.tys[t.0 as usize];
                 Shape::Known(t, args[..args.len().min(ti.params.len() - ti.dicts)].to_vec())
@@ -5387,6 +5391,7 @@ impl Elab {
                 // before it, and the shape must too.
                 let is_last = |a: &Val| matches!(a, Val::Neutral(Head::Var(v), sp) if *v == lvl && sp.is_empty());
                 match self.force(&apply_closure(&self.g, &c, Val::var(lvl))) {
+                    Val::TyCon(t, _) if Some(t) == self.g.well_known.undecided => Shape::Unknown,
                     // The parameter it takes last (§9.8: its header's
                     // dictionaries come right after what their clauses
                     // mention), without the dictionaries.
@@ -5683,6 +5688,23 @@ impl Elab {
                 }
             }
         }
+    }
+
+    /// The types (each one's last) that a dictionary of `class` at `tys`
+    /// is, or holds through the clauses on its class's parameters (#1272),
+    /// one of class `of` for.
+    pub(super) fn held_for(&self, class: TyId, tys: &[Val], of: TyId) -> std::vec::IntoIter<Val> {
+        let mut found = Vec::new();
+        let mut todo = vec![(class, tys.to_vec())];
+        while let Some((c, ts)) = todo.pop() {
+            if c == of {
+                found.extend(ts.last().cloned());
+                continue;
+            }
+            let Some(cd) = self.class_defs.get(&c) else { continue };
+            todo.extend(cd.supers.iter().filter_map(|(s, ps, _)| Some((*s, ps.iter().map(|p| ts.get(*p).cloned()).collect::<Option<Vec<Val>>>()?))));
+        }
+        found.into_iter()
     }
 
     /// Whether `ds` has a dictionary of `d`'s class at its types.

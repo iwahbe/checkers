@@ -1385,6 +1385,27 @@ impl Elab {
                 wk.list = Some(tid);
                 wk.nil = ctors.first().copied();
                 wk.cons = ctors.get(1).copied();
+                // A sequence not decided yet: covariant in its elements, as
+                // every type it may turn out to be read from is
+                // (`Globals::builds`).
+                let kind = Tm::Pi(Rc::from("_"), Mult::Many, Icit::Expl, Rc::new(Tm::Univ(0)), Rc::new(Tm::Univ(0)), false);
+                let list = &self.g.tys[tid.0 as usize];
+                let (name, module) = (list.name.clone(), list.module.clone());
+                self.g.tys.push(TyInfo {
+                    name,
+                    module,
+                    params: vec![(Rc::from("kind"), kind), (Rc::from("a"), Tm::Univ(0))],
+                    ctors: Vec::new(),
+                    is_record: false,
+                    is_abstract: true,
+                    positive: vec![false, true],
+                    negative: vec![false, false],
+                    fixed: vec![false, false],
+                    dicts: 0,
+                    order: Vec::new(),
+                    plain: false,
+                });
+                self.g.well_known.undecided = Some(TyId(self.g.tys.len() as u32 - 1));
             }
             ("std.core", "Option") => {
                 wk.option = Some(tid);
@@ -4181,6 +4202,7 @@ impl Elab {
         });
         self.cur_fn = saved_fn;
         self.givens = saved_givens;
+        self.note_sequence(did, &known);
         self.g.inst_types.insert(did, known);
     }
 

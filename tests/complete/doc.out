@@ -4,6 +4,7 @@ replaces 1:68-1:70
   Applicative        type            
   Array              type            
   Bool               type            
+  Build              type            
   Bytes              function        
   Char               function        
   Cons               constructor     

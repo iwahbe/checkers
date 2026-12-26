@@ -45,6 +45,7 @@ src/elab/expr.rs     bidirectional checking of expressions, blocks, `try`, `when
 src/elab/pattern.rs  `match` → case trees, exhaustiveness witnesses
 src/elab/index.rs    names for tools: each use, its definition, kind and hover text (`--json`, #601); `ckc index`, a package's (#648)
 src/elab/join.rs     the join of types (§7.5): an inferred `if`'s or `match`'s branches, values deciding a type parameter; refinements by disjunction, preconditions under path conditions
+src/elab/seq.rs      `[]`, `x :: xs` and `[x, y]` (§9.8, #1612): the instance of `Build` a type gives; a sequence whose type isn't known yet (`wk.undecided`), decided later (`decide_sequences`) or a `List`
 src/elab/interval.rs arithmetic keeps constant bounds: ranges as anonymous refinements, joined branches, their array layouts (#616)
 src/core/text.rs     `Text`: a diagnostic's text, whose names are all marked; what `text!` puts in (`Shown`), the names in a quoted text
 src/known.rs         values known at compile time as graphs: hash-consed nodes, walked by loops, never recursion (§8.9); `Tm::Known`, `Val::Known`

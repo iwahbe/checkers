@@ -2,7 +2,7 @@
 module std.collection.list
 
 import std.core (Bool, True, False, Eq, Functor, Nat, Option, Some, None, Ord, antisym, fmap, fmap_comp, fmap_id, le, not, size, total, trans)
-import std.seq (Seq, contains, drop, len, take)
+import std.seq (Build, Seq, contains, drop, len, take)
 import std.collection.bag (Bag, sum)
 import std.collection.bag
 
@@ -89,6 +89,13 @@ instance Seq (List a)
     transparent fn split_at n xs
         let rest = list_drop n xs
         (list_take n xs, rest)
+
+# Built in, as its `match` is; this instance is for generic code.
+instance Build (List a)
+    transparent fn nil
+        []
+    transparent fn cons x xs
+        x :: xs
 
 # The first `n` elements of `xs` (all of them if it is shorter): its cells,
 # reused where it isn't shared.

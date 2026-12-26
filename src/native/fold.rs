@@ -966,6 +966,8 @@ pub fn describe(g: &Globals, specs: Option<&crate::native::spec::Specs>, ir: &Ir
                 Op::Par => "par",
                 Op::When => "when",
                 Op::TypeApply => "a type's descriptor",
+                Op::ArrayOf => "an array",
+                Op::StringOf => "a string",
             };
             match &args[..] {
                 [a, b] if !matches!(op, Op::Index) && sym.len() <= 2 => format!("`{} {sym} {}`", arg(a), arg(b)),

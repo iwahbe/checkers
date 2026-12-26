@@ -45,6 +45,9 @@ impl Persist for Elab {
             deps_changes,
             module_pkg,
             deferred,
+            // Empty between declarations.
+            seq_sites: _,
+            seq_kinds: _,
             arith_results,
             ranges,
             joins,

@@ -73,11 +73,15 @@ pub enum Op {
     When,
     /// A type constructor's descriptor applied to one more argument's (#170).
     TypeApply,
+    /// `[x1, …, xn]`, an array: its elements' layout, then the elements.
+    ArrayOf,
+    /// `[c1, …, cn]`, a string: its characters.
+    StringOf,
 }
 
 impl Op {
     /// Every operation, as code written with names reads them back.
-    pub const ALL: [Op; 18] = [
+    pub const ALL: [Op; 20] = [
         Op::Add,
         Op::Sub,
         Op::Mul,
@@ -96,6 +100,8 @@ impl Op {
         Op::Par,
         Op::When,
         Op::TypeApply,
+        Op::ArrayOf,
+        Op::StringOf,
     ];
 
     pub fn of(p: &Prim) -> Option<Op> {
@@ -251,6 +257,9 @@ impl<'g> Compiler<'g> {
             Tm::TyCon(_) | Tm::Univ(_) | Tm::Pi(..) | Tm::TyConApp(..) | Tm::Meta(_) => Ir::Erased,
             Tm::Lam(_, _, _, b) => Ir::Lam(self.owner, self.under(1).compile(b)),
             Tm::App(..) => {
+                if let Some(built) = self.built(t) {
+                    return built;
+                }
                 if let Some(direct) = known_instance(self.g, t) {
                     return self.go(&direct);
                 }
@@ -704,6 +713,84 @@ impl<'g> Compiler<'g> {
             call = app(call, x, Icit::Expl, *m);
         }
         Some(lets.into_iter().rev().fold(call, |b, v| Tm::Let(Rc::from("$a"), Mult::Many, Rc::new(Tm::Error), Rc::new(v), Rc::new(b))))
+    }
+
+    /// `x1 :: … :: xn :: rest` of a sequence whose `Build` instance puts
+    /// one element before the rest with `++`, as the standard library's do:
+    /// `[x1, …, xn] ++ rest`, or `[x1, …, xn]` where `rest` is `[]`, its
+    /// elements put in one array (or string) as it is made (§14).
+    fn built(&self, t: &Tm) -> Option<Ir> {
+        let mut items = Vec::new();
+        let mut one = None;
+        let mut rest: Option<Tm> = Some(t.clone());
+        while let Some((op, layout, x, xs)) = rest.as_ref().and_then(|t| self.one_before(t)) {
+            one = one.or(Some((op, layout)));
+            items.push(self.compile(&x));
+            rest = (!self.builds_nil(&xs)).then(|| (*xs).clone());
+        }
+        let (op, layout) = one?;
+        let of = Ir::Prim(op, layout.into_iter().map(Arc::new).chain(items).collect(), false, crate::core::Pos::NONE);
+        Some(match rest {
+            None => of,
+            Some(xs) => Ir::Prim(Op::Concat, vec![Arc::new(of), self.compile(&xs)], false, crate::core::Pos::NONE),
+        })
+    }
+
+    /// `x` and `xs` of a call of an instance's `Build.cons` whose body is
+    /// `array_one x ++ xs` or `from_char x ++ xs`: how those are made, and
+    /// an array's elements' layout.
+    #[allow(clippy::type_complexity)]
+    fn one_before(&self, t: &Tm) -> Option<(Op, Option<Ir>, Rc<Tm>, Rc<Tm>)> {
+        let call = known_instance(self.g, t)?;
+        let (h, args) = call.spine();
+        let mut body = match h {
+            Tm::Def(d) => self.g.defs.get(d.0 as usize)?.body.as_ref()?,
+            _ => return None,
+        };
+        let mut n = 0;
+        while let Tm::Lam(_, _, _, b) = body {
+            body = b;
+            n += 1;
+        }
+        let Tm::PrimApp(Prim::Concat, parts, _) = body else { return None };
+        let [first, Tm::Var(0), ..] = &parts[..] else { return None };
+        let (f, xs) = first.spine();
+        let Tm::Def(f) = f else { return None };
+        if n != args.len() || n < 2 || !matches!(xs.last().map(|x| &***x), Some(Tm::Var(1))) {
+            return None;
+        }
+        let info = &self.g.defs[f.0 as usize];
+        let (op, layout) = match (&*info.module, &*info.name) {
+            ("std.collection.array", "array_one") => {
+                let Tm::Var(v) = &**xs[0] else { return None };
+                (Op::ArrayOf, Some(self.erased(args[n - 1 - v])))
+            }
+            ("std.string", "from_char") => (Op::StringOf, None),
+            _ => return None,
+        };
+        Some((op, layout, args[n - 2].clone(), args[n - 1].clone()))
+    }
+
+    /// Is `t` a sequence's `Build.nil`, at a known instance?
+    fn builds_nil(&self, t: &Tm) -> bool {
+        let Some(call) = known_instance(self.g, t) else { return false };
+        let (h, args) = call.spine();
+        let Tm::Def(d) = h else { return false };
+        let Some(mut body) = self.g.defs.get(d.0 as usize).and_then(|i| i.body.as_ref()) else { return false };
+        let mut n = 0;
+        while let Tm::Lam(_, _, _, b) = body {
+            body = b;
+            n += 1;
+        }
+        let empty = match body.head() {
+            Tm::Def(f) => {
+                let info = &self.g.defs[f.0 as usize];
+                (&*info.module, &*info.name) == ("std.collection.array", "array_empty")
+            }
+            Tm::Lit(crate::core::Lit::Str(s)) => s.is_empty(),
+            _ => false,
+        };
+        empty && n == args.len()
     }
 
     /// This compiler, for code of definition `o` (a runtime error in it
@@ -1835,6 +1922,10 @@ pub fn show_code_with(g: &Globals, ir: &Ir, names: &mut Vec<String>, p: u8, glob
             match (op, xs.as_slice()) {
                 (_, [a, b]) if !sym.is_empty() => paren(p > 0, format!("{} {sym} {}", show_code(g, a, names, 2), show_code(g, b, names, 2))),
                 (Op::Neg, [a]) => format!("-{}", show_code(g, a, names, 2)),
+                // An array's layout is how it is stored, not what it holds.
+                (Op::ArrayOf, [_, xs @ ..]) | (Op::StringOf, xs) => {
+                    format!("[{}]", xs.iter().map(|x| show_code(g, x, names, 0)).collect::<Vec<_>>().join(", "))
+                }
                 (Op::Index, [a, i, ..]) => format!("{}[{}]", show_code(g, a, names, 2), show_code(g, i, names, 0)),
                 _ => {
                     let name = if matches!(op, Op::Len) { "len".to_string() } else { format!("{op:?}").to_lowercase() };

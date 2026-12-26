@@ -1,0 +1,32 @@
+error[E0201]: type mismatch: expected `Set Int`, found `List _`
+ --> build_errors.ck:7:5
+  |
+7 |     [1, 2]
+  |     ^^^^^^ this expression has type `List _`
+  = help: `[…]` and `::` don't build a `Set Int`: make one from its elements with `std.collection.set.from […]`
+
+error[E0201]: type mismatch: expected `s`, found `List (Seq.Elem s)`
+  --> build_errors.ck:10:5
+   |
+10 |     x :: xs
+   |     ^^^^^^^ this expression has type `List (Seq.Elem s)`
+   = help: `[…]` and `::` build a `s` where `Build s` is known: add that clause to the signature
+
+error[E0450]: cannot prove that `300` is a `U8` (`300 < 256`)
+  --> build_errors.ck:13:9
+   |
+13 |     [1, 300]
+   |         ^^^ this must be a `U8`
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `U8`
+
+error[E0450]: cannot prove `len r == 4`, the postcondition of `length`
+  --> build_errors.ck:15:14
+   |
+15 | fn length -> r : r~(b~Bytes, len b == 4)
+   |              ^ promised here
+16 |     [1, 2]
+   |     ------ the value returned
+   = note: facts in scope: `(len [1, 2]) == 2`
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+build_errors.ck: 4 errors, 0 warnings

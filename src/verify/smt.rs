@@ -107,6 +107,10 @@ enum Exact {
     ArrayRest,
     /// `std.core.array_slice`: the elements from `i` to `j`, a slice.
     ArraySlice,
+    /// `std.collection.array.array_empty`: no elements.
+    ArrayEmpty,
+    /// `std.collection.array.array_one`: one element.
+    ArrayOne,
     /// `std.bytes.matches_at`: the Rust primitive, exactly.
     MatchesAt,
     /// `std.collection.array.set`: the elements before the one set, it, and those
@@ -133,6 +137,8 @@ fn exact(e: &Elab, d: DefId) -> Option<Exact> {
         ("std.utf8", "encode") | ("std.string", "bytes") => Exact::Bytes,
         ("std.collection.array", "array_rest") => Exact::ArrayRest,
         ("std.collection.array", "array_slice") => Exact::ArraySlice,
+        ("std.collection.array", "array_empty") => Exact::ArrayEmpty,
+        ("std.collection.array", "array_one") => Exact::ArrayOne,
         ("std.bytes", "matches_at") => Exact::MatchesAt,
         ("std.collection.array", "set") => Exact::ArraySet,
         ("std.core", "size") => Exact::Size,
@@ -7573,7 +7579,10 @@ impl<'a> Builder<'a> {
     /// built-in length): that primitive applied to `args`. The function
     /// names the primitive and adds nothing a proof needs, while a
     /// definition of its own, which Z3 unfolds, cost it far more work than
-    /// the primitive.
+    /// the primitive. So is how an array and a string are built, `Build`'s
+    /// functions there: Z3's sequence of one element, and `++` (§9.8). That
+    /// building is matching's inverse, the class's postcondition, Z3 knows
+    /// of them.
     fn prim_alias(&self, d: DefId, args: &[(Tm, Mult)]) -> Option<Tm> {
         if !self.reflected(d) {
             return None;
@@ -7585,7 +7594,6 @@ impl<'a> Builder<'a> {
                 _ => return None,
             }
         }
-        let Tm::PrimApp(_, operands, _) = body else { return None };
         // Its operands are its parameters, and types made of them.
         fn of_params(t: &Tm) -> bool {
             match t {
@@ -7594,7 +7602,23 @@ impl<'a> Builder<'a> {
                 _ => false,
             }
         }
-        if !operands.iter().all(of_params) {
+        // A builtin of them, besides.
+        fn built(e: &Elab, t: &Tm) -> bool {
+            match t {
+                Tm::Lit(_) => true,
+                Tm::PrimApp(_, v, _) => v.iter().all(|x| of_params(x) || built(e, x)),
+                Tm::App(..) => match t.spine() {
+                    (Tm::Def(d), args) => e.g.defs[d.0 as usize].body.is_none() && args.iter().all(|a| of_params(a)),
+                    _ => false,
+                },
+                _ => false,
+            }
+        }
+        let alias = match body {
+            Tm::PrimApp(_, operands, _) if operands.iter().all(of_params) => true,
+            _ => self.e.builds_member(d) && built(self.e, body),
+        };
+        if !alias {
             return None;
         }
         let n = args.len();
@@ -8186,6 +8210,8 @@ impl<'a> Builder<'a> {
                 let rest = self.seq_concat(&one, &after);
                 return Ok((self.seq_concat(&before, &rest), rs));
             }
+            Some(Exact::ArrayEmpty) => return Ok((format!("(as seq.empty {})", rs.render(self.e)), rs)),
+            Some(Exact::ArrayOne) => return Ok((self.seq_unit(&vals[0]), rs)),
             // `word` occurs in `src` at `i` (the Rust primitive, exactly).
             Some(Exact::MatchesAt) => {
                 let (src, i, w) = (&vals[0], &vals[1], &vals[2]);

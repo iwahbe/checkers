@@ -871,7 +871,7 @@ pub fn prelude_home(name: &str) -> &'static str {
         "List" => "std.collection.list",
         "Array" | "Bytes" => "std.collection.array",
         "String" | "valid_utf8" => "std.string",
-        "Seq" | "View" | "Split" | "len" | "uncons" | "contains" | "count" | "all" | "any" | "take" | "drop" => "std.seq",
+        "Seq" | "Build" | "View" | "Split" | "len" | "uncons" | "contains" | "count" | "all" | "any" | "take" | "drop" => "std.seq",
         _ => "std.core",
     }
 }

@@ -55,7 +55,7 @@ From highest precedence to lowest:
 | `-` (prefix) | | negation |
 | `*` `/` `%` | left | multiplication, Euclidean division and remainder |
 | `+` `-` `++` | left | addition, subtraction, joining |
-| `::` | right | a list's first element and the rest |
+| `::` | right | a sequence's first element and the rest: [Sequences](#sequences) |
 | `==` `!=` `<` `<=` `>` `>=` | none | comparison |
 | `and` | right | conjunction, short-circuit |
 | `or` | right | disjunction, short-circuit |
@@ -283,9 +283,44 @@ fn item count -> s : count~Nat, s~String
 
 `r.f` reads the field `f` of a record `r` (E0207 if it has none). `a[i]` is element `i` of an array or of `Bytes`, and needs `i < len a` proven; lists are not indexed.
 
+## Sequences
+
+`[]`, `x :: xs` and `[a, b]`, which is `a :: b :: []`, build a value of any type with an instance of the prelude's class `Build`: a list, an array (`Bytes` too) or a string. The type expected decides which, or the other operand of `::`:
+
+```checkers
+fn header version -> r : version~U8, r~Bytes
+    [0x7F, version]
+
+fn quoted s -> r : s~String, r~String
+    c'"' :: s ++ "\""
+
+lemma literals
+    ensures header 1 == b"\x7F\x01" and quoted "a" == "\"a\""
+```
+
+A sequence no type is expected of, as in `let xs = [1, 2]`, takes its type from how it is used later; it is a `List` where nothing decides, and where its type is needed at once, as in a `match` on it.
+
+Each element must have the type's `Seq.Elem`: `[1, 300]` isn't a `Bytes` (E0450). Building undoes a `match`: the prover knows that `x :: xs`, taken apart, gives `x` and `xs`, whatever the type.
+
+`x :: xs` takes constant time at a list, and at an array or a string copies `xs`. `[a, b, c]` is made at once, whatever its type.
+
+A set or a map isn't built this way, since it keeps its elements in an order of its own: use `set.from [1, 2]` and `map.from [(1, "a")]`. `list.from`, `array.from` and these make one sequence of another.
+
+A function that builds any such sequence has the clause `Build s`, which lets it take one apart too:
+
+```checkers
+fn doubled xs -> r : Build s, Seq.Elem s == Int, xs~s, r~s
+    match xs
+        []        -> []
+        x :: rest -> 2 * x :: doubled rest
+
+fn doubled_array xs -> r : xs~Array Int, r~Array Int
+    doubled xs
+```
+
 ## Other expressions
 
 - `len e` is the length of a `String` (in characters; `len s.bytes` in bytes), an `Array`, a `List`, or any other sequence: the class `Seq`'s function, a function like any other ([Classes](classes.md#the-prelude-s-classes)). To show a value as text, see [Showing values](execution.md#showing-values).
 - `par (e1, e2, …)` evaluates the components in parallel ([Concurrency](concurrency.md#par)).
 - `auto` and `admit` are allowed only in proofs (E0212, [Proofs](proofs.md)).
-- `()` is the unit value; `(a, b)` a tuple; `[a, b]` a list.
+- `()` is the unit value; `(a, b)` a tuple; `[a, b]` a sequence, below.

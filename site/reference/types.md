@@ -132,7 +132,7 @@ fn checked b -> r : b~Bytes, r~Option String
 
 `Array a` is an immutable sequence with constant-time length and indexing. `len a` is its length; `a[i]` is its element `i` and needs `i < len a` proven (indices are `Nat`s, so `i >= 0` is given). `a ++ b` joins two arrays. `std.collection.array` builds and transforms them (`from`, `init`, `map`, `set`, `slice`, …).
 
-`Bytes` is `Array U8`, written `b"…"`. Arrays of fixed-width numbers (`U8`, `I32`, `U64`, …), of `Char`s and of `Bool`s are stored packed, one to eight bytes per element; any other element takes a machine word.
+`Bytes` is `Array U8`, written `b"…"`. `[1, 2, 3]` is an array where one is expected. Arrays of fixed-width numbers (`U8`, `I32`, `U64`, …), of `Char`s and of `Bool`s are stored packed, one to eight bytes per element; any other element takes a machine word.
 
 ```checkers
 import std.collection.array
@@ -141,7 +141,7 @@ fn last xs -> x : xs~Array Int, len xs > 0, x~Int
     xs[len xs - 1]
 
 lemma last_of_array
-    ensures last (array.from [1, 2, 3]) == 3
+    ensures last [1, 2, 3] == 3
 lemma byte_index_is_char
     ensures b"hi"[0] == 'h'
 ```

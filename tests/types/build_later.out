@@ -1,0 +1,7 @@
+error[E0201]: type mismatch: expected `List Int`, found `Array U8`
+  --> build_later.ck:31:10
+   |
+31 |     (xs, xs)
+   |          ^^ this expression has type `Array U8`
+
+build_later.ck: 1 error, 0 warnings

@@ -251,7 +251,7 @@ impl Quiet {
             E::Borrow { op, args, .. } => {
                 let op = match op {
                     BOp::Prim(p, nat) => match p {
-                        Op::Add | Op::Mul | Op::Neg | Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::Len | Op::Concat | Op::TypeApply => true,
+                        Op::Add | Op::Mul | Op::Neg | Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::Len | Op::Concat | Op::TypeApply | Op::ArrayOf | Op::StringOf => true,
                         // Guarded: they fail only where a check is compiled.
                         Op::Sub => !nat || self.proved,
                         Op::Div | Op::Rem | Op::Index => self.proved,

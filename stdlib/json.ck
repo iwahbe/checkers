@@ -563,7 +563,7 @@ fn escape_char c -> s : c~Char, s~String
         _     -> string.from_char c
 
 fn hex4_string n -> s : n~Nat, n < 0x10000, s~String
-    string.from_chars [hex_char (n / 4096), hex_char (n / 256 % 16), hex_char (n / 16 % 16), hex_char (n % 16)]
+    [hex_char (n / 4096), hex_char (n / 256 % 16), hex_char (n / 16 % 16), hex_char (n % 16)]
 
 fn hex_char d -> c : d~Nat, d < 16, c~Char
     if d < 10 then char.from_ascii ('0' + d) else char.from_ascii ('a' + (d - 10))
@@ -919,11 +919,6 @@ lemma hex4_bytes n : n~Nat, n < 0x10000
         have hex_char_round (n / 256 % 16)
         have hex_char_round (n / 16 % 16)
         have hex_char_round (n % 16)
-        have string.from_chars_cons d0 [d1, d2, d3]
-        have string.from_chars_cons d1 [d2, d3]
-        have string.from_chars_cons d2 [d3]
-        have string.from_chars_cons d3 []
-        have string.from_chars_nil
 
 # `hex4` reads back what `hex4_string` writes.
 lemma hex4_round n post : n~Nat, n < 0x10000, post~Bytes

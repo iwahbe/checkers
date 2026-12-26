@@ -65,6 +65,8 @@ const RUNTIME: &[(&str, usize, bool)] = &[
     ("ck_tuple_flat", 1, true),
     ("ck_tuple_rest", 2, true),
     ("ck_type_apply", 2, true),
+    ("ck_array_of", 2, true),
+    ("ck_string_of", 2, true),
 ];
 
 // The runtime's `TailCall` holds as many arguments as code takes.
@@ -3633,6 +3635,8 @@ impl<'p, M: Module> Gen<'p, M> {
         match p {
             Op::Concat => self.call1(b, st, "ck_concat", &[a[0], a[1]]),
             Op::TypeApply => self.call1(b, st, "ck_type_apply", &[a[0], a[1]]),
+            Op::ArrayOf => self.call_array(b, st, "ck_array_of", a),
+            Op::StringOf => self.call_array(b, st, "ck_string_of", a),
             Op::Len => {
                 // Inline for strings, bytes and arrays, which keep their
                 // length in their first word (#624); lists go to the runtime.

@@ -74,6 +74,7 @@ replaces 16:33-16:33
   valid_utf8         function        export fn valid_utf8 b -> r : b~Bytes, r~Bool  (documented)
   Add                class           export class Add a  (documented)
   Applicative        class           export class Applicative f : Functor f  (documented)
+  Build              class           export class Build s : Seq s  (documented)
   Cons               constructor     Cons x xs : x~a, xs~List a  (of `List`)
   Eq                 class           export class Eq a  (documented)
   Err                constructor     Err x : x~e  (of `Result`)

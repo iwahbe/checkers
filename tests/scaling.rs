@@ -98,6 +98,26 @@ fn running_a_call_while_checking_takes_linear_time() {
     });
 }
 
+/// A literal at a type with an instance of `Build` (§9.8): four times the
+/// elements may take at most eight times as long.
+#[test]
+fn a_literal_of_an_array_checks_in_linear_time() {
+    assert_literal_costs("array_literal", 4000, 16000, 8.0, |name, n| {
+        format!("module {name}\n\nexport fn array_literal x -> xs : x~Int, xs~Array Int\n    [{}]\n", vec!["x"; n].join(", "))
+    });
+}
+
+/// The same where its type is found only after it.
+#[test]
+fn a_literal_decided_later_checks_in_linear_time() {
+    assert_literal_costs("later_literal", 4000, 16000, 8.0, |name, n| {
+        format!(
+            "module {name}\n\nexport fn later_literal x -> xs : x~Int, xs~Array Int\n    let ys = [{}]\n    ys\n",
+            vec!["x"; n].join(", ")
+        )
+    });
+}
+
 /// A field of a call's result, where no type needs the call's value:
 /// checking doesn't run it, so the literal doesn't change the time. (Running
 /// it would stop at the unfolding limit, still many times as long.)
