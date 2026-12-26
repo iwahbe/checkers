@@ -261,7 +261,7 @@ impl Elab {
             Some(i) => out.push(vars.canon(self, &self.unfold_types(&quote(&self.g, vars.np, &field(*i)), vars.np, &mut Vec::new()), 0)),
             None => {
                 out.extend(self.types_read(c).into_iter().filter_map(|i| vars.read_of(self, &dict, c, i, 0)));
-                for f in self.dicts_held(class) {
+                for f in self.clause_dicts(class) {
                     // Each is made when asked for (`() -> D Name`).
                     let held = crate::core::elim(&self.g, field(f), crate::core::Elim::App(crate::core::unit_val(&self.g), Icit::Expl));
                     out.push(vars.dict(self, &quote(&self.g, vars.np, &held), 0));
@@ -420,7 +420,7 @@ impl Elab {
 
     /// The fields of `class`'s record that hold dictionaries: of the clauses
     /// on its types (#176) and on its parameters (#1272).
-    fn dicts_held(&self, class: TyId) -> Vec<usize> {
+    fn clause_dicts(&self, class: TyId) -> Vec<usize> {
         let Some(cd) = self.class_defs.get(&class) else { return Vec::new() };
         cd.clauses.iter().map(|c| c.2).chain(cd.supers.iter().map(|s| s.2)).collect()
     }
