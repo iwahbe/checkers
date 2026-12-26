@@ -1,0 +1,83 @@
+error[E0456]: cannot prove `n >= 0` of the `Nat`s inside `option n`
+  --> class_alias_inside.ck:28:5
+   |
+28 |     option n
+   |     ^^^^^^^^ `Give` at `Nat` runs `Int`'s instance, and its `option` isn't shown to give a `Nat` here
+   = note: counterexample: n = -1
+   = help: use `Int` here and check the result where a `Nat` is needed; or promise it in a signature of `instance Give Int`'s `option`
+
+error[E0456]: cannot prove that `nested n` has type `Option (Option Nat)`
+  --> class_alias_inside.ck:31:5
+   |
+31 |     nested n
+   |     ^^^^^^^^ `Give` at `Nat` runs `Int`'s instance, and its `nested` isn't shown to give a `Nat` here
+   = note: it needs `n >= 0`
+   = note: counterexample: n = -1
+   = help: use `Int` here and check the result where a `Nat` is needed; or promise it in a signature of `instance Give Int`'s `nested`: `Option (Option Nat)` in its result
+
+error[E0456]: cannot prove `n >= 0` of the `Nat`s inside `tuple n`
+  --> class_alias_inside.ck:34:5
+   |
+34 |     tuple n
+   |     ^^^^^^^ `Give` at `Nat` runs `Int`'s instance, and its `tuple` isn't shown to give a `Nat` here
+   = note: counterexample: n = -1
+   = help: use `Int` here and check the result where a `Nat` is needed; or promise it in a signature of `instance Give Int`'s `tuple`
+
+error[E0456]: cannot prove `n >= 0` of the `Nat`s inside `field n`
+  --> class_alias_inside.ck:37:5
+   |
+37 |     field n
+   |     ^^^^^^^ `Give` at `Nat` runs `Int`'s instance, and its `field` isn't shown to give a `Nat` here
+   = note: counterexample: n = -1
+   = help: use `Int` here and check the result where a `Nat` is needed; or promise it in a signature of `instance Give Int`'s `field`
+
+error[E0456]: cannot prove `n >= 0` of the `Nat`s inside `option n`
+  --> class_alias_inside.ck:40:11
+   |
+40 |     match option n
+   |           ^^^^^^^^ `Give` at `Nat` runs `Int`'s instance, and its `option` isn't shown to give a `Nat` here
+   = note: counterexample: n = -1
+   = help: use `Int` here and check the result where a `Nat` is needed; or promise it in a signature of `instance Give Int`'s `option`
+
+error[E0456]: `Give` at `Nat` runs `Int`'s instance, whose `option` isn't shown to return a `Nat` (`n >= 0`)
+  --> class_alias_inside.ck:53:5
+   |
+53 |     generic n
+   |     ^^^^^^^ `Give` is used at `Nat` here, by code that may call `option` with any arguments
+   = note: counterexample: n = -1
+   = help: use `Int` here instead of `Nat`; or promise it, for every argument, in a signature of `instance Give Int`'s `option`
+
+error[E0456]: `Give` at `Nat` runs `Int`'s instance, whose `nested` isn't shown to return a value of type `Option (Option Nat)`
+  --> class_alias_inside.ck:53:5
+   |
+53 |     generic n
+   |     ^^^^^^^ `Give` is used at `Nat` here, by code that may call `nested` with any arguments
+   = note: it needs `n >= 0`
+   = note: counterexample: n = -1
+   = help: use `Int` here instead of `Nat`; or promise it, for every argument, in a signature of `instance Give Int`'s `nested`: `Option (Option Nat)` in its result
+
+error[E0456]: `Give` at `Nat` runs `Int`'s instance, whose `tuple` isn't shown to return a `Nat` (`n >= 0`)
+  --> class_alias_inside.ck:53:5
+   |
+53 |     generic n
+   |     ^^^^^^^ `Give` is used at `Nat` here, by code that may call `tuple` with any arguments
+   = note: counterexample: n = -1
+   = help: use `Int` here instead of `Nat`; or promise it, for every argument, in a signature of `instance Give Int`'s `tuple`
+
+error[E0456]: `Give` at `Nat` runs `Int`'s instance, whose `field` isn't shown to return a `Nat` (`n >= 0`)
+  --> class_alias_inside.ck:53:5
+   |
+53 |     generic n
+   |     ^^^^^^^ `Give` is used at `Nat` here, by code that may call `field` with any arguments
+   = note: counterexample: n = -1
+   = help: use `Int` here instead of `Nat`; or promise it, for every argument, in a signature of `instance Give Int`'s `field`
+
+error[E0456]: cannot prove `n >= 0` of the `Nat`s inside `both n`
+  --> class_alias_inside.ck:64:5
+   |
+64 |     both n
+   |     ^^^^^^ `Both` at `Nat` runs `Int`'s instance, and its `both` isn't shown to give a `Nat` here
+   = note: counterexample: n = -1
+   = help: use `Int` here and check the result where a `Nat` is needed; or promise it in a signature of `instance Both Int Int`'s `both`
+
+class_alias_inside.ck: 10 errors, 0 warnings
