@@ -6148,6 +6148,8 @@ lemma inner_below v es acc : v~Value, es~List Nat, acc~Nat, acc >= 1
                 have number_append head (values_bytes xs ++ es) acc
                 have number_at_least head acc
                 have all_inner_below xs es (number_of head acc)
+                # The number `v`'s bytes give, from the one its head gives.
+                have number_of (value_bytes v ++ es) acc == number_of (values_bytes xs ++ es) (number_of head acc)
             Constructed k fs ->
                 let head = 3 :: nat_bytes k ++ nat_bytes (len fs)
                 have list.append_assoc head (values_bytes fs) es
