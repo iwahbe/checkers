@@ -12,6 +12,10 @@ enum E n : n~Int, n > 0
     None1
     One tag : tag~Tag n
 
+record Several n : n~Nat
+    none~Option (V n)
+    tag~Tag n
+
 fn by_argument t -> r : t~Tag (-1), r~Int
     let v = V t
     v.tag.x
@@ -31,6 +35,9 @@ fn by_type_written u -> r : u~Unit, r~Int
     match the (E 0) None1
         One t -> t.x
         None1 -> 0
+
+fn after_another t -> r : t~Tag (-1), r~Int
+    (Several None t).tag.x
 
 fn known n t -> r : n~Int, t~Tag n, n >= 0, r~Int
     (V t).tag.x

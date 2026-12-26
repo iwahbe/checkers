@@ -6,8 +6,8 @@
 //! checking what it was elaborated from against the type would.
 
 use super::refine::LateCheck;
-use super::{Built, Cx, Elab, ObKind};
-use crate::core::{ConId, Elim, Head, Mult, Prim, Tm, Val, apply_closure, elim, eval, force_meta, quote, rename_words};
+use super::{Built, Cx, Elab, KeptOb, ObKind};
+use crate::core::{ConId, Elim, Head, Icit, Mult, Prim, Tm, Val, apply_closure, elim, eval, force_meta, quote, rename_words};
 use crate::source::Span;
 use std::rc::Rc;
 
@@ -39,15 +39,18 @@ impl Elab {
         }
         let made = self.obligations.len();
         self.fits(&mut cx.clone(), Part { v: v.clone(), has: has.clone(), want: want.clone() }, true, asked);
-        for o in &mut self.obligations[made..] {
-            o.built = asked.built.clone();
+        for o in self.obligations.split_off(made) {
+            // Once, where it is taken at several types.
+            if !self.asked_since(0, &o) {
+                self.obligations.push(KeptOb { built: asked.built.clone(), ..o });
+            }
         }
     }
 
     /// The arguments `args` of a constructor of type `tid`, for its
     /// parameters, against the parameters' types. Their values were found
     /// from the types of the fields, where each has another type.
-    pub(super) fn con_params_fit(&mut self, cx: &Cx, c: ConId, args: &[Rc<Tm>], span_of: impl Fn(&Elab, &[usize]) -> Span) {
+    pub(super) fn con_params_fit(&mut self, cx: &Cx, c: ConId, args: &[Rc<Tm>], spans: &[Span], span: Span) {
         let tid = self.g.cons[c.0 as usize].ty;
         let np = self.g.arity_ty(tid);
         // Types have no parts: most types' parameters are types.
@@ -62,91 +65,142 @@ impl Elab {
             if matches!(self.force(&want), Val::Univ(_)) {
                 continue;
             }
-            let Some((at, has)) = self.taken_as(cx, c, args, &params, k, &name, &want) else { continue };
-            if self.same_type(&has, &want) || !self.refined_inside(&want, cx.lvl()) && !self.refined_inside(&has, cx.lvl()) {
-                continue;
-            }
             let asked = Asked {
-                span: span_of(self, &[k]),
+                span: self.decides(cx, c, args, &[k], spans, span),
                 kind: ObKind::BuiltInside { ty: self.named_ty(tid), want: self.show_val(cx, &want) },
                 built: Some(Box::new(Built { ty: tid, args: params.clone(), about: vec![k] })),
             };
-            self.check_inferred(at.as_ref().unwrap_or(cx), &params[k], &has, &want, &asked);
+            for (at, has) in self.taken_as(cx, c, args, &params, k, &name, &want) {
+                self.check_inferred(at.as_ref().unwrap_or(cx), &params[k], &has, &want, &asked);
+            }
         }
     }
 
-    /// The type a constructor's fields' types take parameter `k` at, as
-    /// `Tg` takes the `ns` of `tag~Tg ns`: any value it is given there is
-    /// one. With it, the context it is over where that isn't `cx` alone (a
-    /// type under a function type's parameter, which it mentions). `None`
-    /// where no field's type mentions it: what fixes it is then the type
-    /// written.
+    /// The types a constructor's fields' types take parameter `k` at, as
+    /// `Tg` takes the `ns` of `tag~Tg ns`: its value was checked at one of
+    /// them, or at the type it must have, `want`, where the type built or a
+    /// field's is written with it. Which isn't known (a field `~List (V ns)`
+    /// that is `[]` says nothing of `ns`), so each is given that has a
+    /// refinement `want` doesn't, or doesn't have one it has. With it, the
+    /// context it is over where that isn't `cx` alone (a type under a
+    /// function type's parameter, which it mentions).
     #[allow(clippy::too_many_arguments)]
-    fn taken_as(&self, cx: &Cx, c: ConId, args: &[Rc<Tm>], params: &[Val], k: usize, name: &str, want: &Val) -> Option<(Option<Cx>, Val)> {
+    fn taken_as(&self, cx: &Cx, c: ConId, args: &[Rc<Tm>], params: &[Val], k: usize, name: &str, want: &Val) -> Vec<(Option<Cx>, Val)> {
         let np = params.len();
         let mut inner = cx.clone();
         // A local in its place, looked for in the fields' types.
         let mark = inner.bind(name, want.clone(), Mult::Zero);
         let mut env = params.to_vec();
         env[k] = Val::var(mark);
+        let mut found = Vec::new();
         let fields: Vec<(String, Tm)> = self.g.cons[c.0 as usize].fields.iter().map(|f| (f.0.to_string(), f.3.clone())).collect();
         for (i, (x, ty)) in fields.into_iter().enumerate() {
             let ty = eval(&self.g, &crate::core::Env::from(env.clone()), &ty);
-            if let Some((at, found)) = self.taken_in(&mut inner, &ty, mark) {
-                let mut used = Vec::new();
-                let found = quote(&self.g, at.lvl(), &found);
-                super::free_levels(&found, at.lvl(), 0, &mut used);
-                // The local is the parameter's value.
-                let of = |l: usize| if l == mark { params[k].clone() } else { Val::var(l) };
-                let found = eval(&self.g, &(0..at.lvl()).map(of).collect::<crate::core::Env>(), &found);
-                let alone = used.iter().all(|l| *l <= mark);
-                return Some(((!alone).then_some(at), found));
-            }
+            self.taken_in(&mut inner, &ty, mark, &mut found);
             env.push(match args.get(np + i) {
                 Some(a) => self.eval(cx, a),
                 None => Val::var(inner.bind(&x, ty, Mult::Zero)),
             });
         }
-        None
+        let mut out: Vec<(Option<Cx>, Val)> = Vec::new();
+        for (at, has) in found {
+            let l = at.lvl();
+            let has = quote(&self.g, l, &has);
+            let mut used = Vec::new();
+            super::free_levels(&has, l, 0, &mut used);
+            // The local is the parameter's value.
+            let of = |l: usize| if l == mark { params[k].clone() } else { Val::var(l) };
+            let has = eval(&self.g, &(0..l).map(of).collect::<crate::core::Env>(), &has);
+            let refined = self.refined_inside(want, l) || self.refined_inside(&has, l);
+            if refined && !self.same_type(&has, want) && !out.iter().any(|(_, t)| self.same_type(t, &has)) {
+                let alone = used.iter().all(|l| *l <= mark);
+                out.push(((!alone).then_some(at), has));
+            }
+        }
+        out
     }
 
-    /// The type `v` takes the local at level `mark` at, where it is an
+    /// Which of the arguments written, at `spans`, gives parameters `about`
+    /// of constructor `c`'s type their values: the first whose type mentions
+    /// one, before those that take it at the type it must have (`None` for
+    /// a field `~Option (V ns)`), which hold of any value it may have. The
+    /// whole use, `span`, where none does.
+    pub(super) fn decides(&self, cx: &Cx, c: ConId, args: &[Rc<Tm>], about: &[usize], spans: &[Span], span: Span) -> Span {
+        let info = &self.g.cons[c.0 as usize];
+        let np = self.g.arity_ty(info.ty);
+        let written = info.fields.iter().enumerate().filter(|(_, f)| f.2 == Icit::Expl).zip(spans);
+        let able: Vec<(usize, &Tm, Span)> = written
+            .map(|((i, f), at)| (i, &f.3, *at))
+            .filter(|(i, ty, _)| {
+                let mut used = Vec::new();
+                super::free_levels(ty, np + i, 0, &mut used);
+                used.iter().any(|l| about.contains(l))
+            })
+            .collect();
+        let gives = |i: usize, ty: &Tm| {
+            about.iter().any(|&k| {
+                let mut env: Vec<Val> = args[..np + i].iter().map(|a| self.eval(cx, a)).collect();
+                let (name, want) = &self.g.tys[info.ty.0 as usize].params[k];
+                let want = eval(&self.g, &crate::core::Env::from(env[..k].to_vec()), want);
+                let mut inner = cx.clone();
+                let mark = inner.bind(name, want.clone(), Mult::Zero);
+                env[k] = Val::var(mark);
+                let mut found = Vec::new();
+                self.taken_in(&mut inner, &eval(&self.g, &crate::core::Env::from(env), ty), mark, &mut found);
+                found.iter().any(|(_, has)| !self.same_type(has, &want))
+            })
+        };
+        let first = match &able[..] {
+            [] => return span,
+            [one] => one,
+            _ => able.iter().find(|(i, ty, _)| gives(*i, ty)).unwrap_or(&able[0]),
+        };
+        first.2
+    }
+
+    /// Each type `v` takes the local at level `mark` at, where it is an
     /// argument of something in it, and the context there.
-    fn taken_in(&self, cx: &mut Cx, v: &Val, mark: usize) -> Option<(Cx, Val)> {
+    fn taken_in(&self, cx: &mut Cx, v: &Val, mark: usize, out: &mut Vec<(Cx, Val)>) {
         let is_it = |a: &Val| matches!(force_meta(&self.g, a.clone()), Val::Neutral(Head::Var(l), sp) if l == mark && sp.is_empty());
         // An argument, at the type it is taken at.
-        let arg = |cx: &mut Cx, a: &Val, ty: Val| if is_it(a) { Some((cx.clone(), ty)) } else { self.taken_in(cx, a, mark) };
+        let arg = |cx: &mut Cx, a: &Val, ty: Val, out: &mut Vec<(Cx, Val)>| {
+            if is_it(a) {
+                out.push((cx.clone(), ty));
+            } else {
+                self.taken_in(cx, a, mark, out);
+            }
+        };
         match force_meta(&self.g, v.clone()) {
             Val::TyCon(t, args) => {
                 let params = &self.g.tys[t.0 as usize].params;
-                (0..args.len()).find_map(|j| arg(cx, &args[j], eval(&self.g, &crate::core::Env::from(args[..j].to_vec()), &params[j].1)))
+                for j in 0..args.len() {
+                    arg(cx, &args[j], eval(&self.g, &crate::core::Env::from(args[..j].to_vec()), &params[j].1), out);
+                }
             }
             Val::Con(c, args) => {
                 let info = &self.g.cons[c.0 as usize];
                 let np = self.g.arity_ty(info.ty);
-                (np..args.len()).find_map(|j| arg(cx, &args[j], eval(&self.g, &crate::core::Env::from(args[..j].to_vec()), &info.fields[j - np].3)))
+                for j in np..args.len() {
+                    arg(cx, &args[j], eval(&self.g, &crate::core::Env::from(args[..j].to_vec()), &info.fields[j - np].3), out);
+                }
             }
             Val::Pi(x, _, _, a, c, _) => {
-                if let Some(found) = self.taken_in(cx, &a, mark) {
-                    return Some(found);
-                }
+                self.taken_in(cx, &a, mark, out);
                 let l = cx.bind(&x, (*a).clone(), Mult::Zero);
-                let found = self.taken_in(cx, &apply_closure(&self.g, &c, Val::var(l)), mark);
+                self.taken_in(cx, &apply_closure(&self.g, &c, Val::var(l)), mark, out);
                 cx.pop();
-                found
             }
-            Val::Neutral(Head::Prim(_, args), _) => args.iter().find_map(|a| self.taken_in(cx, a, mark)),
-            Val::Neutral(h, sp) => (0..sp.len()).find_map(|j| match &sp[j] {
-                Elim::App(a, _) => {
-                    let f = self.neutral_type(cx, &h, &sp[..j]).map(|t| self.force(&t));
-                    match f {
-                        Some(Val::Pi(_, _, _, dom, _, _)) => arg(cx, a, (*dom).clone()),
-                        _ => self.taken_in(cx, a, mark),
+            Val::Neutral(Head::Prim(_, args), _) => args.iter().for_each(|a| self.taken_in(cx, a, mark, out)),
+            Val::Neutral(h, sp) => {
+                for j in 0..sp.len() {
+                    let Elim::App(a, _) = &sp[j] else { continue };
+                    match self.neutral_type(cx, &h, &sp[..j]).map(|t| self.force(&t)) {
+                        Some(Val::Pi(_, _, _, dom, _, _)) => arg(cx, a, (*dom).clone(), out),
+                        _ => self.taken_in(cx, a, mark, out),
                     }
                 }
-                _ => None,
-            }),
-            _ => None,
+            }
+            _ => {}
         }
     }
 

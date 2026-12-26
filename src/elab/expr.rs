@@ -2135,19 +2135,7 @@ impl Elab {
         if args.len() < np {
             return;
         }
-        // The first argument whose type mentions one of parameters `about`.
-        let decides = |e: &Self, about: &[usize]| {
-            let fields = e.g.cons[c.0 as usize].fields.iter().enumerate().filter(|(_, f)| f.2 == Icit::Expl);
-            fields
-                .zip(spans)
-                .find(|((i, f), _)| {
-                    let mut used = Vec::new();
-                    super::free_levels_pub(&f.3, np + i, 0, &mut used);
-                    used.iter().any(|l| about.contains(l))
-                })
-                .map_or(span, |(_, at)| *at)
-        };
-        self.con_params_fit(cx, c, args, decides);
+        self.con_params_fit(cx, c, args, spans, span);
         let Some(conds) = self.ty_conds.get(&tid).cloned() else { return };
         let env: Vec<Val> = args[..np].iter().map(|a| self.eval(cx, a)).collect();
         let ty = self.named_ty(tid);
@@ -2161,7 +2149,7 @@ impl Elab {
             super::free_levels_pub(&p.tm, np, 0, &mut about);
             about.sort_unstable();
             about.dedup();
-            let at = decides(self, &about);
+            let at = self.decides(cx, c, args, &about, spans, span);
             let goal = self.inst_pred(p, env.clone());
             let made = self.obligations.len();
             self.oblige_noted(cx, at, ObKind::BuiltParams { ty: ty.clone() }, p.text.clone(), goal, super::refine::inherited(&p.text, &p.via, &self.g));

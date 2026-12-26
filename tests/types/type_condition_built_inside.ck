@@ -18,6 +18,10 @@ record Gn f : f~(Nat -> Int)
 record U f : f~(Int -> Int)
     gn~Gn f
 
+record Several ns : ns~List Nat
+    none~Option (V ns)
+    tag~Tag ns
+
 fn ints x -> r : x~Int, r~Int
     x
 
@@ -41,6 +45,9 @@ fn lambda_result t -> r : t~Fn (\_ -> -1), r~Int
 
 fn lambda_parameter t -> r : t~Gn (\x -> x), r~Int
     (U t).gn.x
+
+fn after_another t -> r : t~Tag [-1], r~Int
+    (Several None t).tag.x
 
 fn fine_literal t -> r : t~Tag [1, 2], r~Int
     (V t).tag.x
