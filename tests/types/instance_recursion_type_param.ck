@@ -54,8 +54,8 @@ instance Bound Ones
     lemma small xs a
         proof
             match xs
-                []        -> ()
-                _ :: rest -> small rest a
+                []        -> auto
+                _ :: rest -> have small rest a
 
 fn wrong xs -> r : xs~List Int, r~Nat
     0

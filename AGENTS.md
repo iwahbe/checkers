@@ -40,7 +40,9 @@ src/lint.rs          naming warnings (#514)
 macros/              `text!`, the procedural macro that writes a diagnostic's text (`core::text::Text`)
 src/core.rs          core terms and values (their traversals: `any_sub`, `map_sub`, `head`, `spine`), evaluation (NbE), lazy unfolding, unification, printing
 src/elab/mod.rs      elaborator state, metas, deferred operator constraints (#528)
-src/elab/decls.rs    imports, declarations, positivity, signatures (auto-binding, #504)
+src/elab/decls.rs    imports, declarations, signatures (auto-binding, #504)
+src/elab/positivity.rs strict positivity (§5.2): parameters' polarities, what a `match` arm can learn of its types from equations and values (#1618), groups; recursive types that have a value (#666)
+src/elab/dict_tys.rs what dictionaries hold, as strict positivity takes them (#1619): the types an instance gives as types of its group, those read from a class's clause as parameters
 src/elab/expr.rs     bidirectional checking of expressions, blocks, `try`, `when`
 src/elab/pattern.rs  `match` → case trees, exhaustiveness witnesses
 src/elab/index.rs    names for tools: each use, its definition, kind and hover text (`--json`, #601); `ckc index`, a package's (#648)

@@ -171,7 +171,7 @@ lemma all_naturals
     ensures forall n : n~Nat, n + 1 > 0
 ```
 
-**Proofs.** A `proof` block is code that is checked but never run: its statements are `have`s and `let`s, and `match` and `if` split the proof into cases, each proved separately. The block's last line, in each case, is `auto` (prove the goal from the facts), `admit` (assume it, without a proof), or a `have`, after which the goal is proved as by `auto`.
+**Proofs.** A `proof` block is code that is checked but never run: its statements are `have`s and `let`s, and `match` and `if` split the proof into cases, each proved separately. The block's last line, in each case, is `auto` (prove the goal from the facts), `admit` (assume it, without a proof), or a `have`, after which the goal is proved as by `auto`. A value there (`()`, or a lemma's call without `have`) proves nothing, and is an error (E0459).
 
 ### Induction
 

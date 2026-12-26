@@ -119,7 +119,7 @@ impl Persist for Elab {
             app_use,
             in_app_head,
             poly_use,
-            post_target,
+            tail_owes,
             proof_goal,
             admits,
             app_expected,
@@ -151,6 +151,8 @@ impl Persist for Elab {
             body_elems,
             memberships,
             def_polarity,
+            dict_tys,
+            dict_ty_at,
             match_span,
             match_binding,
             pm,
@@ -357,7 +359,7 @@ impl Persist for Elab {
         app_use.put(w);
         in_app_head.put(w);
         poly_use.put(w);
-        post_target.put(w);
+        tail_owes.put(w);
         proof_goal.put(w);
         admits.put(w);
         app_expected.put(w);
@@ -389,6 +391,8 @@ impl Persist for Elab {
         body_elems.put(w);
         memberships.put(w);
         def_polarity.put(w);
+        dict_tys.put(w);
+        dict_ty_at.put(w);
         match_span.put(w);
         match_binding.put(w);
         if !pm.is_initial() { w.refuse("pm") }
@@ -602,7 +606,7 @@ impl Persist for Elab {
         e.app_use = Persist::get(r)?;
         e.in_app_head = Persist::get(r)?;
         e.poly_use = Persist::get(r)?;
-        e.post_target = Persist::get(r)?;
+        e.tail_owes = Persist::get(r)?;
         e.proof_goal = Persist::get(r)?;
         e.admits = Persist::get(r)?;
         e.app_expected = Persist::get(r)?;
@@ -633,6 +637,8 @@ impl Persist for Elab {
         e.body_elems = Persist::get(r)?;
         e.memberships = Persist::get(r)?;
         e.def_polarity = Persist::get(r)?;
+        e.dict_tys = Persist::get(r)?;
+        e.dict_ty_at = Persist::get(r)?;
         e.match_span = Persist::get(r)?;
         e.match_binding = Persist::get(r)?;
         e.class_defs = Persist::get(r)?;
@@ -821,6 +827,7 @@ persist_struct!(Pred { tm, text, span, is_post, alias, via });
 persist_struct!(Spec { preds, n_binders, n_implicit, lets, ensures, measure, sized, late, elems, inner, teqs, ty_teqs, binder_names });
 persist_struct!(Late { binder, ty, deps, n });
 persist_struct!(PendingPre { cx, call, span, owner, in_spec, typed });
+persist_enum!(TailOwes { Posts(a), Goal });
 persist_struct!(PostTarget { posts, func, binders, result, invariants });
 persist_struct!(CownInv { alias, preds, proj });
 persist_struct!(Admit { module, span, what });
@@ -868,6 +875,8 @@ persist_struct!(classes::AliasDict { meta, cx, span, owner, in_spec, class, tys,
 persist_struct!(classes::SigInst { class, heads });
 persist_struct!(classes::PendingInst { class, class_name, heads, head_names, vars, context, span, text, members });
 persist_enum!(classes::Origin { Written, ClassRecord, ClassMethod, ClassLemma, ClassDefault, InstType, InstDict(a), InstMember(a), ClassLeftOut });
+persist_struct!(dict_tys::DictTy { inst, read, module, uses });
+persist_struct!(dict_tys::Uses { positive, phantom, links, fixed });
 persist_struct!(classes::InstInfo { class, def, module, span, n_vars, pats, context, members, text });
 persist_enum!(classes::InstPat { Head(a, b), Var(a) });
 persist_struct!(classes::Refill { own, given, default });

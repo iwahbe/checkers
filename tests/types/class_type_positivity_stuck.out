@@ -1,0 +1,17 @@
+error[E0354]: `Direct` may occur in a negative position in `Carrier.C Direct`, in what `nest` gives
+  --> class_type_positivity_stuck.ck:13:14
+   |
+13 |     type C = nest 1
+   |              ^^^^^^
+   = note: `nest` isn't unfolded to its end, so nothing says where in what it gives a type is
+   = help: give a type without `nest`, or make the type a parameter of `nest`, which may be where it is strictly positive
+
+error[E0354]: `Said` may occur in a negative position in field `w`, in what `reps` gives
+  --> class_type_positivity_stuck.ck:29:20
+   |
+29 |     MkSaid w x : w~reps 1 t, x~t
+   |                    ^^^^^^^^
+   = note: `reps` isn't unfolded to its end, so nothing says where in what it gives a type is
+   = help: give a type without `reps`, or make the type a parameter of `reps`, which may be where it is strictly positive
+
+class_type_positivity_stuck.ck: 2 errors, 0 warnings

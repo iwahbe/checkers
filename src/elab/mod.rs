@@ -28,6 +28,8 @@ pub use interval::CODEGEN_WORK;
 pub mod index;
 pub(crate) mod order;
 mod pattern;
+mod dict_tys;
+mod positivity;
 mod qualify;
 pub use qualify::{collect_unmarked, take_unmarked};
 pub use pattern::BINDING_HELP;
@@ -1385,6 +1387,17 @@ pub struct PendingPre {
     pub typed: bool,
 }
 
+/// What each end of the body being checked must establish: where its value
+/// is given, through every `if`, `match` and block (`check`'s `tail`).
+#[derive(Clone)]
+pub enum TailOwes {
+    /// A function's, or a `when`'s: the postconditions of the value there.
+    Posts(PostTarget),
+    /// A proof's: `Elab::proof_goal`, so it is a step that proves it
+    /// (`Elab::proof_end`), never a value.
+    Goal,
+}
+
 /// The postconditions to check at each value the current function returns.
 #[derive(Clone)]
 pub struct PostTarget {
@@ -1637,6 +1650,10 @@ pub struct Elab {
     /// An instance's dictionary's definition, by name: its header, and
     /// where it gives each of its class's types (§9.8).
     pub inst_type_spans: HashMap<String, (Span, Vec<(String, Span)>)>,
+    /// The types that instances give, as types of their own (`dict_tys`), and
+    /// each one's place: by the instance's function and the class's type.
+    pub dict_tys: Vec<dict_tys::DictTy>,
+    pub dict_ty_at: HashMap<(DefId, Option<usize>), usize>,
     /// The type equations that hold where elaboration is (#209).
     pub givens: Vec<tyeq::Given>,
     /// Type equations uses must meet, waiting for their types (#209).
@@ -1751,8 +1768,8 @@ pub struct Elab {
     /// class's dictionary's field): its type parameters are abstract there,
     /// and its type equations are wanted where the value is called.
     pub poly_use: bool,
-    /// Postconditions to check where the current function returns (§7.1).
-    pub post_target: Option<PostTarget>,
+    /// What is to be established where the current body ends (§7.1).
+    pub tail_owes: Option<TailOwes>,
     /// The goal of the proof being elaborated (#547).
     pub proof_goal: Option<(Val, Text)>,
     pub admits: Vec<Admit>,
@@ -2233,6 +2250,8 @@ impl Elab {
             field_types_at: HashMap::new(),
             con_teqs: HashMap::new(),
             class_teqs: HashMap::new(),
+            dict_tys: Vec::new(),
+            dict_ty_at: HashMap::new(),
             inst_type_spans: HashMap::new(),
             givens: Vec::new(),
             wanted: Vec::new(),
@@ -2274,7 +2293,7 @@ impl Elab {
             in_app_head: false,
             poly_use: false,
             proof_goal: None,
-            post_target: None,
+            tail_owes: None,
             admits: Vec::new(),
             app_expected: None,
             alias_covered: false,
@@ -5058,7 +5077,7 @@ impl Elab {
     /// The same, knowing the returned value's type: one already a `Nat`
     /// meets a `Nat` result (#609).
     pub fn oblige_posts_typed(&mut self, cx: &Cx, v: Val, at: Span, ty: Option<&Val>) {
-        let Some(pt) = self.post_target.clone() else { return };
+        let Some(TailOwes::Posts(pt)) = self.tail_owes.clone() else { return };
         let mut env = pt.binders.clone();
         env.push(v.clone());
         let typed_nat = ty.is_some_and(|t| crate::core::is_nat(&self.g, t));
