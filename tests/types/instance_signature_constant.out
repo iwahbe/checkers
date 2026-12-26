@@ -1,0 +1,17 @@
+error[E0225]: `ZERO` depends on itself: `ZERO` → `Bare Int.bare` → `ZERO`
+ --> instance_signature_constant.ck:7:5
+  |
+7 | let ZERO = the Int (bare 0)
+  |     ^^^^
+  |                     ---- uses `instance Bare Int` here
+  = help: a type, signature or constant can't need its own value; break the chain (recursion between function bodies is fine)
+
+error[E0225]: `Other` depends on itself: `Other` → `Bare Bool.bare` → `Other`
+  --> instance_signature_constant.ck:13:6
+   |
+13 | type Other = b~Bool, b == the Bool (bare 0)
+   |      ^^^^^
+   |                                     ---- uses `instance Bare Bool` here
+   = help: a type, signature or constant can't need its own value; break the chain (recursion between function bodies is fine)
+
+instance_signature_constant.ck: 2 errors, 0 warnings

@@ -629,7 +629,8 @@ impl Elab {
                 instance_sig: None,
                 delayed: true,
                 taken: false,
-                ghost_of: None,
+                used_by: None,
+                logic: true,
             };
             self.eq_missing = None;
             self.ctx_missing = None;

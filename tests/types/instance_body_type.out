@@ -1,0 +1,9 @@
+error[E0301]: cannot show that `Bare Int.bare` terminates: no measure found that every recursive call makes smaller
+  --> instance_body_type.ck:10:32
+   |
+10 |         have n~(k~Int, the Int (Bare.bare k) == k)
+   |                                ^^^^^^^^^^^^^ recursive call
+   = note: measures tried, none shown smaller here: `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+instance_body_type.ck: 1 error, 0 warnings
