@@ -6,4 +6,12 @@ error[E0304]: `by_size` and `by_number` call each other, so their measures must 
    = note: `by_size`'s measure, `size t`, is a size
    = help: a size only compares with a size: measure both by a size, or both by a number
 
-measure_kinds.ck: 1 error, 0 warnings
+error[E0304]: `first`, `second` and `third` call each other, so part 2 of their measures must be a size in all that have it, or a number in all
+  --> measure_kinds.ck:40:16
+   |
+40 |     decreasing (n, m)    # error E0304
+   |                ^^^^^^ part 2 is a number
+   = note: part 2 of `second`'s measure, `(n, size t)`, is a size
+   = help: a size only compares with a size: measure both by a size, or both by a number
+
+measure_kinds.ck: 2 errors, 0 warnings
