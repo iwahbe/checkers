@@ -977,6 +977,7 @@ lemma char_step c post acc : c~Char, post~Bytes, acc~List Char
                 have utf8.encode (escape_char c) ++ post == b"\\" ++ (b"u" ++ h)
                 have chars_unicode h c post acc
             _     ->
+                have string.from_char_bytes c
                 have utf8.decode_from_char c b"" post
                 have skip_append (utf8.encode (escape_char c)) post
 
@@ -1099,6 +1100,12 @@ lemma items_size items at tail : items~List Json, at~Nat, tail~Tokens
                         have items_size rest (e + 1) tail
                         have tokens_size x at (More (Located e ValueSeparator) (items_of rest (e + 1) tail))
 
+# A member's tokens, `"k":` and then `inner`, are more than `inner`.
+lemma member_size at k c inner : at~Nat, k~String, c~Nat, inner~Tokens
+    ensures size inner < size (More (Located at (StringToken k)) (More (Located c NameSeparator) inner))
+    proof
+        auto
+
 lemma fields_size fields at tail : fields~List (String, Json), at~Nat, tail~Tokens
     ensures size (fields_of fields at tail) > size tail
     proof
@@ -1107,6 +1114,7 @@ lemma fields_size fields at tail : fields~List (String, Json), at~Nat, tail~Toke
             (k, x) :: rest ->
                 let c = at + len (utf8.encode (quote k))
                 let e = c + 1 + width x
+                have member_size at k c (tokens_of x (c + 1) (fields_after rest e tail))
                 match rest
                     [] -> have tokens_size x (c + 1) (More (Located e EndObject) tail)
                     _  ->
@@ -1263,6 +1271,7 @@ lemma fields_rest k x rest at tail : k~String, x~Json, rest~List (String, Json),
     ensures size more < size (fields_of ((k, x) :: rest) at tail)
     proof
         have tokens_size x (c + 1) (More (Located e ValueSeparator) more)
+        have member_size at k c (tokens_of x (c + 1) (More (Located e ValueSeparator) more))
 
 lemma build_fields k x rest acc at tail top : k~String, x~Json, rest~List (String, Json), acc~Members,
                                               unique (keys (reverse acc ++ ((k, x) :: rest))), at~Nat, tail~Tokens,
