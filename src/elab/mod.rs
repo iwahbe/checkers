@@ -3311,8 +3311,9 @@ struct LinPath {
 /// is a constructor itself being one where it always makes one. So there are
 /// finitely many type arguments, each written one way: a variable (`NONE`, or
 /// `ONE`, a resource) applied to those inputs. A value that differs from the
-/// one the type is inside is taken as unknown. The answer is the least one
-/// that each type's fields agree with, reached in rounds from "no".
+/// one the type is inside is taken as unknown (`UNKNOWN`), and a type read
+/// from it (a class's, from its instance) as a resource. The answer is the
+/// least one that each type's fields agree with, reached in rounds from "no".
 struct LinFix {
     rows: Vec<LinRow>,
     round: usize,
@@ -3323,6 +3324,7 @@ impl LinFix {
     /// Variables above any context's and below those `lin_work` makes.
     const NONE: usize = usize::MAX / 2 - 1;
     const ONE: usize = usize::MAX / 2 - 2;
+    const UNKNOWN: usize = usize::MAX / 2 - 3;
     const KEY: usize = usize::MAX - (1 << 24);
 
     fn row(&self, step: LinStep, args: &[Tm]) -> Option<usize> {
@@ -3582,7 +3584,8 @@ impl Elab {
                 // body, or a type computed from one (`f a`, a class's type
                 // at `a`): it may be a resource (§8.4).
                 Val::Neutral(Head::Var(l), sp) if !sp.iter().any(|e| matches!(e, Elim::Case(..))) => {
-                    if l == LinFix::ONE || self.own_tyvars.contains(&l) {
+                    let read = l == LinFix::UNKNOWN && sp.iter().any(|e| matches!(e, Elim::Field(..)));
+                    if l == LinFix::ONE || read || self.own_tyvars.contains(&l) {
                         return true;
                     }
                     // `f File`: as a type is by its arguments.
@@ -3688,7 +3691,7 @@ impl Elab {
                 if fix.rows[r].step == LinStep::Ty(id) {
                     for (k, a) in fix.rows[r].args.iter().enumerate() {
                         if self.lin_inputs(id, k).is_none() && !tm_eq(a, &key[k]) {
-                            args[k] = Val::var(LinFix::NONE);
+                            args[k] = Val::var(LinFix::UNKNOWN);
                             key[k] = quote(&self.g, LinFix::KEY, &args[k]);
                         }
                     }
