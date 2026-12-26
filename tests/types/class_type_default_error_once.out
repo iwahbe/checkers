@@ -1,0 +1,42 @@
+error[E0202]: expected a type, found a value of type `(a~Type) -> Type`
+ --> tests/types/class_type_default_error_once/tagged.ck:4:16
+  |
+4 |     type Tag = List
+  |                ^^^^
+  = help: after `~` write a type, such as `Nat` or `List String`
+
+error[E0450]: cannot prove `n > 0`, required to write the type `Few 0`
+  --> tests/types/class_type_default_error_once/tagged.ck:11:18
+   |
+11 |     type Count = Few 0
+   |                  ^^^^^ `Few` requires `n > 0`
+   = help: give arguments for which it holds, or require it where the type is written: in the function's preconditions, or in a condition on the enclosing type's parameters
+
+error[E0204]: unknown name `Missing`
+ --> class_type_default_error_once.ck:8:17
+  |
+8 |     type Held = Missing
+  |                 ^^^^^^^ not found
+
+error[E0202]: expected a type, found a value of type `(a~Type) -> Type`
+  --> class_type_default_error_once.ck:12:17
+   |
+12 |     type Held = List
+   |                 ^^^^
+   = help: after `~` write a type, such as `Nat` or `List String`
+
+error[E0284]: no instance of `Ord` for `s`
+  --> class_type_default_error_once.ck:41:17
+   |
+41 |     type Held = Sorted s
+   |                 ^^^^^^ `s` is a type parameter
+   = help: a default is for every type the class allows: add `Ord s` to the class, `class Needing s : Ord s`, or give the type in each instance
+
+error[E0225]: `Reading.Held s` depends on itself
+  --> class_type_default_error_once.ck:59:17
+   |
+59 |     type Same = Reading.Held s
+   |                 ^^^^^^^^^^^^^^
+   = help: an instance's type stands for the type it is given, so this would never end; give the type itself
+
+class_type_default_error_once.ck: 6 errors, 0 warnings

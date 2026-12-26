@@ -17,7 +17,7 @@ instance Encoding Wide
     fn units w
         w.text
 
-# A default that doesn't satisfy them: reported at each instance taking it,
+# A default that doesn't satisfy them: reported at the instance taking it,
 # whose functions the predicates use.
 class Small s
     type Digit = Nat : d~Digit, value s d < 10

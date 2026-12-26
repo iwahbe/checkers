@@ -22,7 +22,8 @@ instance Encoding Ascii
     fn units a
         list.from a.text.bytes
 
-# A default is checked at each instance that takes it.
+# A default's predicate about the class's functions is proved at each
+# instance that takes it.
 class Small s
     type Digit = U8 : d~Digit, value s d < 1000
     fn value s d -> n : s~ghost Type, d~Digit, n~Nat

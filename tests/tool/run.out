@@ -1,16 +1,16 @@
 $ checkers run tests/tool/run.ck
 -- stdout
-[] Some b"1"
+[] Some [49]
 -- stderr
 -- exit 0
 $ checkers run tests/tool/run.ck a --threads 2 b.ck
 -- stdout
-[b"a", b"--threads", b"2", b"b.ck"] Some b"1"
+[[97], [45, 45, 116, 104, 114, 101, 97, 100, 115], [50], [98, 46, 99, 107]] Some [49]
 -- stderr
 -- exit 3
 $ checkers run --threads 2 tests/tool/run.ck
 -- stdout
-[] Some b"2"
+[] Some [50]
 -- stderr
 -- exit 0
 $ checkers run --threads 0 tests/tool/run.ck
@@ -40,7 +40,7 @@ dependencies and update checkers.lock; the file defaults to main.ck.
 -- exit 2
 $ checkers run --release tests/tool/run.ck x
 -- stdout
-[b"x"] Some b"1"
+[[120]] Some [49]
 -- stderr
 -- exit 3
 $ checkers run --release tests/tool/admitted.ck

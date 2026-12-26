@@ -2,9 +2,9 @@
 read: Err TimedOut
 again: Err TimedOut
 then wrote: Ok ()
-the peer read: Ok b"still usable"
+the peer read: Ok [115, 116, 105, 108, 108, 32, 117, 115, 97, 98, 108, 101]
 past the deadline, with bytes there: Err TimedOut
-without it: Ok b"there"
+without it: Ok [116, 104, 101, 114, 101]
 a write the peer doesn't take: Err TimedOut
 -- stderr
 -- exit 0

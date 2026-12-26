@@ -46,19 +46,19 @@ lemma debug_some_string
 
 Where two options conflict, the later one wins. Containers (`List`, `Option`, tuples, …) and `()` have no `Display`: show their parts, or use `debug`.
 
-`debug` writes a value the way it would be written in source, as its type says: a `String` and a `Bytes` are both bytes when the program runs, but one is written `"…"` and the other `b"…"`. A type's own module may replace this with `instance Debug T`; it is then used wherever a `T` is shown, inside other values too:
+`debug` writes a value the way it would be written in source, as its type says: a `String` and a `Bytes` are both bytes when the program runs, but `"hi"` is written `"hi"` and `b"hi"` is written `[104, 105]`. A refinement changes nothing: a `Bytes` is an array of numbers, and is written as any other is. For the `b"…"` text there is `bytes.quote` (`std.bytes`). A type's own module may replace this with `instance Debug T`; it is then used wherever a `T` is shown, inside other values too:
 
 | Value | Written |
 |---|---|
 | a number | in decimal: `-5`, `97` (a `Char` or a byte is a number) |
 | a `String` | quoted, with escapes: `"a\n"` |
-| `Bytes` | `b"…"` |
 | a constructor | its name and fields: `True`, `Some (Ok 1)`, `Point 1 2` |
-| a list, an array | `[1, 2]` |
+| a list, an array, `Bytes` | `[1, 2]` |
 | a tuple, `()` | `(1, "a")`, `()` |
 | a function, an action, a capability | `<function>`, `<action>`, `<Fs>`, … |
 
 ```checkers
+import std.bytes
 import std.string (debug)
 
 lemma debug_nested_constructors
@@ -67,8 +67,10 @@ lemma debug_tuple
     ensures debug (1, "a") == "(1, \"a\")"
 lemma debug_string_quoted
     ensures debug "hi" == "\"hi\""
-lemma debug_bytes_prefixed
-    ensures debug b"hi" == "b\"hi\""
+lemma debug_bytes_as_numbers
+    ensures debug b"hi" == "[104, 105]"
+lemma quote_bytes
+    ensures bytes.quote b"hi\n" == "b\"hi\\n\""
 ```
 
 A false lemma with no parameters shows its values in this derived form, whatever a type's own `Debug` says, so that two different values never look the same there.

@@ -3,7 +3,7 @@ module own_known
 # A value computed by a function of the module being checked is known at
 # compile time once that function is proved, as an imported function's is:
 # `i % SIZE` and `i % size 256` are below 256, so each array is packed one
-# byte per element and shows as bytes, as for `i % 256`. `size` calls a
+# byte per element (tests/array_layout.rs measures it), as for `i % 256`. `size` calls a
 # sealed function, so the prover sees only that it is a `Nat`: the divisor is
 # tested before it is used.
 

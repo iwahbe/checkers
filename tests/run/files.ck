@@ -8,7 +8,7 @@ import std.terminal
 import std.terminal (Term)
 import std.files
 import std.files (Fs, File, IoError)
-import std.string (debug)
+import std.bytes
 
 partial fn print_lines f term -> u : f~File, term~Term, u~Io Unit
     do
@@ -17,7 +17,7 @@ partial fn print_lines f term -> u : f~File, term~Term, u~Io Unit
             Ok None     -> report (files.close f) term
             Ok (Some l) ->
                 do
-                    terminal.print_line ("> " ++ debug l) term
+                    terminal.print_line ("> " ++ bytes.quote l) term
                     print_lines f term
             Err e       ->
                 do
@@ -49,15 +49,15 @@ export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io E
         report (files.write b"whole.tmp" b"bytes!" fs) term
         whole <- files.read b"whole.tmp" fs
         match whole
-            Ok b  -> terminal.print_line (debug b) term
+            Ok b  -> terminal.print_line (bytes.quote b) term
             Err e -> terminal.print_line (files.describe e) term
         let data = files.within b"data" fs
         one <- files.read b"one.txt" data
         match one
-            Ok b  -> terminal.print_line (debug b) term
+            Ok b  -> terminal.print_line (bytes.quote b) term
             Err e -> terminal.print_line (files.describe e) term
         outside <- files.read b"../wc_stdin.in" data
         match outside
-            Ok b  -> terminal.print_line (debug b) term
+            Ok b  -> terminal.print_line (bytes.quote b) term
             Err e -> terminal.print_line (files.describe e) term
         pure Success

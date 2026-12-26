@@ -17,7 +17,7 @@ fn not_utf8() -> &'static OsStr {
 }
 
 /// What the program prints for the arguments `a` and `b\xffc`.
-const PRINTED: &str = "[b\"a\", b\"b\\xffc\"]\n";
+const PRINTED: &str = "[[97], [98, 255, 99]]\n";
 
 /// `program` built with `ckc build`, as `name` in a directory of its own.
 fn built(program: &str, name: &str) -> std::path::PathBuf {

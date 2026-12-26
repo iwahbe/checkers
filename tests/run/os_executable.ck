@@ -4,7 +4,6 @@ module os_executable
 
 import std.system (System, ExitCode, Success)
 import std.io (Io)
-import std.string (debug)
 import std.bytes
 import std.terminal
 import std.env
@@ -17,6 +16,6 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
         exe <- env.executable sys.env
         match exe
-            Some p -> terminal.print_line (debug (bytes.slice p (after_slash p (len p)) (len p))) sys.term
+            Some p -> terminal.print_line (bytes.quote (bytes.slice p (after_slash p (len p)) (len p))) sys.term
             None   -> terminal.print_line "unknown" sys.term
         pure Success

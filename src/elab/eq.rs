@@ -543,6 +543,10 @@ impl Elab {
             },
             Err(bad) => bad,
         };
+        // What is wrong with a type that has an error in it is that error.
+        if self.type_in_error(d.lvl, &d.ty) {
+            return;
+        }
         // The names in scope, only for a message: copying them at every
         // comparison would take time growing with the square of the locals.
         let names = d.names.scope();
@@ -624,6 +628,7 @@ impl Elab {
                 of_type: None,
                 instance_sig: None,
                 delayed: true,
+                taken: false,
                 used_by: None,
                 logic: true,
             };
@@ -768,6 +773,9 @@ impl Elab {
                     }
                 };
                 let Some(bad) = bad else { continue };
+                if self.type_in_error(lvl, &ft) {
+                    continue;
+                }
                 let why = self.bad_why(&names, lvl, &ft, &bad);
                 let why = if why.starts_with("it ") { why.part(3..) } else { why };
                 let field = field_named(&self.g.cons[c.0 as usize].fields[i].0);

@@ -1067,6 +1067,9 @@ fn verify(e: &Elab, user: &str) -> Verified {
     // known instance requiring less): a postcondition failing for the
     // same value returned is the same error, reported once.
     let mut bad_calls: Vec<Span> = Vec::new();
+    // Those whose results' values aren't shown to be of their types: two of
+    // them that say the same of one use (`(t, t)`'s two parts) are one error.
+    let mut bad_results: Vec<usize> = Vec::new();
     let mut post_fails: Vec<(usize, Span)> = Vec::new();
     // A postcondition outside what the prover handles is so for each value
     // returned: one error, listing them (its diagnostic, the obligations).
@@ -1094,6 +1097,16 @@ fn verify(e: &Elab, user: &str) -> Verified {
             outside_posts.push((v.diags.len(), vec![k]));
         }
         if !proved && !matches!((q, &a), (Ok(_), None)) {
+            if matches!(o.kind, ObKind::AtAlias { .. } | ObKind::KnownResult { .. }) {
+                let same = |j: &usize| {
+                    let p = obs[*j];
+                    p.span == o.span && p.module == o.module && p.text == o.text && p.kind == o.kind && p.notes == o.notes
+                };
+                if bad_results.iter().any(same) {
+                    continue;
+                }
+                bad_results.push(k);
+            }
             match &o.kind {
                 ObKind::AtAlias { call: Some(_), .. } | ObKind::KnownResult { .. } => bad_calls.push(o.span),
                 ObKind::Post { at, .. } => post_fails.push((v.diags.len(), *at)),

@@ -6,7 +6,7 @@ Box (Meters 5)
 [Meters 1, Meters 2]
 Hidden (Box 4)
 ["text", "é"]
-b"text"
+[116, 101, 120, 116]
 [1, 2]
 "an int"
 Some "x"

@@ -8,7 +8,7 @@ Point 1 (-2)
 Some (Rect 2 3)
 Ok True
 (1, "x", ())
-b"hi\n"
+[104, 105, 10]
 None
 <function>
 -- stderr

@@ -8,7 +8,7 @@ import std.io (Io)
 import std.terminal
 import std.terminal (Term)
 import std.files
-import std.string (debug)
+import std.bytes
 
 partial fn lines term -> r : term~Term, r~Io Unit
     do
@@ -16,7 +16,7 @@ partial fn lines term -> r : term~Term, r~Io Unit
         match line
             Ok (Some l) ->
                 do
-                    terminal.print_line (debug l) term
+                    terminal.print_line (bytes.quote l) term
                     lines term
             Ok None     -> terminal.print_line "the end" term
             Err e       -> terminal.print_line ("read failed: " ++ files.describe e) term

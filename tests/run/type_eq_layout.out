@@ -1,5 +1,5 @@
 -- stdout
-b"\x01\x02"
-b"\x04\x05"
+[1, 2]
+[4, 5]
 -- stderr
 -- exit 0

@@ -10,6 +10,7 @@ import std.terminal
 import std.terminal (Term)
 import std.net
 import std.net (Conn, Accepted, SocketAddr, LISTEN_DEFAULTS, LOOPBACK_V4)
+import std.bytes
 import std.string
 import std.string (debug, display)
 
@@ -54,11 +55,11 @@ export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io E
                             do
                                 terminal.print_line ("peer: " ++ display peer.ip []) term
                                 (asked, conn) <- read_all conn b""
-                                terminal.print_line ("server read: " ++ debug asked) term
+                                terminal.print_line ("server read: " ++ bytes.quote asked) term
                                 (_, conn) <- net.write (b"you said: " ++ asked) conn
                                 closed <- net.close conn
                                 terminal.print_line ("closed: " ++ debug closed) term
                     answer <- future.join reply
-                    terminal.print_line ("client read: " ++ debug answer) term
+                    terminal.print_line ("client read: " ++ bytes.quote answer) term
                     net.close_listener l
                     pure Success

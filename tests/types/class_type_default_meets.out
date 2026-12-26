@@ -1,0 +1,67 @@
+error[E0284]: no instance of `Ord` for `s`
+ --> tests/types/class_type_default_meets/lib.ck:4:17
+  |
+4 |     type Keys = List s : Ord Keys
+  |                 ^^^^^^ `s` is a type parameter
+  = help: a default is for every type the class allows: add `Ord s` to the class, `class Sorted s : Ord s`, or give the type in each instance
+
+error[E0450]: cannot prove that every `Int` satisfies `n > 0`, as `Positive.Count` requires
+ --> tests/types/class_type_default_meets/lib.ck:8:18
+  |
+8 |     type Count = Int : n~Int, n > 0
+  |                  ^^^ `Count` is `Int` here
+  = note: counterexample: n = 0
+  = help: give `Count` a type whose values all satisfy it
+
+error[E0284]: no instance of `Ord` for `s`
+  --> class_type_default_meets.ck:12:17
+   |
+12 |     type Keys = List s : Ord Keys
+   |                 ^^^^^^ `s` is a type parameter
+   = help: a default is for every type the class allows: add `Ord s` to the class, `class Untaken s : Ord s`, or give the type in each instance
+
+error[E0201]: `Named.Name` must be `Int`, or a refinement of it, but `String` is not
+  --> class_type_default_meets.ck:16:17
+   |
+16 |     type Name = String : n~Int, n > 0
+   |                 ^^^^^^ `Name` is `String` here
+   = help: give `Name` the type `Int`, or a refinement of it
+
+error[E0294]: `Matched s` needs `Seq.Elem Part == Item`, but here `Part` is `List Int`, whose `Seq.Elem` is `Int` and `Item` is `Matched.Item s`
+  --> class_type_default_meets.ck:21:17
+   |
+21 |     type Part = List Int : Seq Part, Seq.Elem Part == Item
+   |                 ^^^^^^^^ the default of `Part`
+   = help: a default is for every type the class allows: give the type in each instance
+
+error[E0284]: no instance of `Ord` for `Opaque`
+  --> class_type_default_meets.ck:50:1
+   |
+50 | instance Cleared Opaque
+   | ^^^^^^^^^^^^^^^^^^^^^^^ needs `Ord Opaque`
+   = help: declare `instance Ord …` for this type, beside the type
+
+error[E0450]: cannot prove that every `Nat` satisfies `value s d < 10`, as `Small.Digit` requires
+  --> class_type_default_meets.ck:54:1
+   |
+54 | instance Small Int
+   | ^^^^^^^^^^^^^^^^^^ `Digit` is `Nat` here
+   = note: counterexample: d = 10
+   = help: give `Digit` a type whose values all satisfy it
+
+error[E0284]: no instance of `Ord` for `Opaque`
+  --> class_type_default_meets.ck:64:5
+   |
+64 |     type Keys = Opaque
+   |     ^^^^^^^^^^^^^^^^^^ needs `Ord Opaque`
+   = help: declare `instance Ord …` for this type, beside the type
+
+error[E0450]: cannot prove that every `Nat` satisfies `n > 0`, as `Positive.Count` requires
+  --> class_type_default_meets.ck:69:5
+   |
+69 |     type Count = Nat
+   |     ^^^^^^^^^^^^^^^^ `Count` is `Nat` here
+   = note: counterexample: n = 0
+   = help: give `Count` a type whose values all satisfy it
+
+class_type_default_meets.ck: 9 errors, 0 warnings

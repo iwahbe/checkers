@@ -2193,7 +2193,7 @@ pub fn tuple_val(g: &Globals, mut parts: Vec<Val>) -> Val {
 // holds a type is read at once: it is a type checking needs (a class's type
 // from its instance's dictionary, `Seq.Elem String` is `Char`).
 
-fn field(g: &Globals, v: Val, c: ConId, i: usize) -> Val {
+pub fn field(g: &Globals, v: Val, c: ConId, i: usize) -> Val {
     match force_meta(g, v) {
         // A string literal's bytes (#170).
         Val::Lit(Lit::Str(s)) if Some(g.cons[c.0 as usize].ty) == g.well_known.string => Val::Lit(Lit::Bytes(Rc::from(s.as_bytes()))),
