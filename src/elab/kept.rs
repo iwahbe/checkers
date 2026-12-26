@@ -234,6 +234,7 @@ impl Persist for Elab {
             type_defaults,
             taken_checks,
             refills,
+            default_names,
             refill_at,
             left_to_instances,
             default_dict,
@@ -471,6 +472,7 @@ impl Persist for Elab {
         type_defaults.put(w);
         taken_checks.put(w);
         refills.put(w);
+        default_names.put(w);
         refill_at.put(w);
         left_to_instances.put(w);
         default_dict.put(w);
@@ -703,6 +705,7 @@ impl Persist for Elab {
         e.type_defaults = Persist::get(r)?;
         e.taken_checks = Persist::get(r)?;
         e.refills = Persist::get(r)?;
+        e.default_names = Persist::get(r)?;
         e.refill_at = Persist::get(r)?;
         e.left_to_instances = Persist::get(r)?;
         e.default_dict = Persist::get(r)?;

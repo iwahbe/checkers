@@ -573,6 +573,118 @@ fn assoc_use(class: &str, params: &[String], name: &str, s: Span) -> Expr {
     e
 }
 
+/// Whether the class gives its type `name` a default.
+fn has_default(members: &[ClassMember], name: &str) -> bool {
+    members.iter().any(|m| matches!(m, ClassMember::Type { name: n, default: Some(_), .. } if n.name == name))
+}
+
+/// The class's types `e` names, and where.
+fn class_types_in(members: &[ClassMember], e: &Expr) -> Vec<(String, Span)> {
+    let names = type_names(members);
+    let out = std::cell::RefCell::new(Vec::<(String, Span)>::new());
+    let see = |n: &str, s: Span| {
+        if names.iter().any(|t| t == n) {
+            out.borrow_mut().push((n.to_string(), s));
+        }
+        None
+    };
+    let none = |_: &str, _: Span| None;
+    let nq = |_: &str, _: &str, _: Span| None;
+    Rewrite { var: &none, con: &see, qualified: &nq, bound: None }.expr(e, &[]);
+    out.into_inner()
+}
+
+/// The class's types, each after those its default names, unless `given`:
+/// one an instance gives has no default there. No default names itself,
+/// through others or not (`circular_defaults`).
+fn types_in_order<'a>(members: &'a [ClassMember], given: &dyn Fn(&str) -> bool) -> Vec<(&'a Ident, Option<&'a Expr>)> {
+    let types: Vec<(&Ident, Option<&Expr>)> = members
+        .iter()
+        .filter_map(|m| match m {
+            ClassMember::Type { name, default, .. } => Some((name, default.as_ref().filter(|_| !given(&name.name)))),
+            _ => None,
+        })
+        .collect();
+    let mut out: Vec<(&Ident, Option<&Expr>)> = Vec::new();
+    // Those still to put out, the next last; again once what it names is out.
+    let mut todo: Vec<(usize, bool)> = (0..types.len()).rev().map(|k| (k, false)).collect();
+    let mut seen = vec![false; types.len()];
+    while let Some((k, ready)) = todo.pop() {
+        if ready {
+            out.push(types[k]);
+        } else if !std::mem::replace(&mut seen[k], true) {
+            todo.push((k, true));
+            let named = types[k].1.map(|d| class_types_in(members, d)).unwrap_or_default();
+            todo.extend(named.iter().rev().filter_map(|(n, _)| types.iter().position(|(t, _)| t.name == *n)).map(|j| (j, false)));
+        }
+    }
+    out
+}
+
+/// The defaults of the class's types that name themselves, through others or
+/// not: each circle once, as the types on it in the order they are named,
+/// from the first declared.
+fn circular_defaults(members: &[ClassMember]) -> Vec<Vec<(String, Span)>> {
+    let named: Vec<(&str, Vec<(String, Span)>)> = members
+        .iter()
+        .filter_map(|m| match m {
+            ClassMember::Type { name, default: Some(d), .. } => Some((name.name.as_str(), class_types_in(members, d))),
+            _ => None,
+        })
+        .collect();
+    let mut on: HashSet<String> = HashSet::new();
+    let mut out = Vec::new();
+    for (start, _) in &named {
+        if on.contains(*start) {
+            continue;
+        }
+        // The shortest way from it back to it: how each was reached.
+        let mut from: HashMap<&str, (&str, Span)> = HashMap::new();
+        let mut todo = std::collections::VecDeque::from([*start]);
+        while let Some(t) = todo.pop_front() {
+            for (n, at) in named.iter().find(|(x, _)| *x == t).into_iter().flat_map(|(_, ns)| ns) {
+                if !from.contains_key(n.as_str()) {
+                    from.insert(n, (t, *at));
+                    todo.push_back(n);
+                }
+            }
+        }
+        if !from.contains_key(start) {
+            continue;
+        }
+        let mut circle = Vec::new();
+        let mut t = *start;
+        loop {
+            let (by, at) = from[t];
+            circle.push((by.to_string(), at));
+            t = by;
+            if t == *start {
+                break;
+            }
+        }
+        circle.reverse();
+        on.extend(circle.iter().map(|(t, _)| t.clone()));
+        out.push(circle);
+    }
+    out
+}
+
+/// The defaults of the class's types, each with the others' it names filled
+/// in (`List Item` with `type Item = Int` is `List Int`). A type without one
+/// is still named: in the class, any instance's.
+fn filled_defaults(members: &[ClassMember]) -> Vec<(String, Expr)> {
+    let mut out: Vec<(String, Expr)> = Vec::new();
+    for (name, default) in types_in_order(members, &|_| false) {
+        let Some(d) = default else { continue };
+        let fill = |n: &str, _: Span| out.iter().find(|(t, _)| t == n).map(|(_, e)| e.clone());
+        let none = |_: &str, _: Span| None;
+        let nq = |_: &str, _: &str, _: Span| None;
+        let filled = Rewrite { var: &none, con: &fill, qualified: &nq, bound: None }.expr(d, &[]);
+        out.push((name.name.clone(), Expr { span: d.span, ..filled }));
+    }
+    out
+}
+
 /// The class's types with a default of their own that a function's
 /// signature names (§9.8): its default is checked at those defaults, and
 /// only an instance taking them takes it.
@@ -585,13 +697,7 @@ fn relied_defaults(members: &[ClassMember], constraints: &[Constraint]) -> Vec<(
         })
         .flatten()
         .collect();
-    members
-        .iter()
-        .filter_map(|m| match m {
-            ClassMember::Type { name, default: Some(d), .. } if named.contains(&name.name) => Some((name.name.clone(), d.clone())),
-            _ => None,
-        })
-        .collect()
+    filled_defaults(members).into_iter().filter(|(n, _)| named.contains(n)).collect()
 }
 
 /// The class's other types with a default of their own that what it asks of
@@ -604,13 +710,7 @@ fn relied_types(members: &[ClassMember], own: &str, constraints: &[Constraint]) 
             Constraint::Typed { ty: e, .. } | Constraint::Pred(e) | Constraint::Named(_, e) => vars_and_cons_in(e),
         })
         .collect();
-    members
-        .iter()
-        .filter_map(|m| match m {
-            ClassMember::Type { name, default: Some(d), .. } if name.name != own && named.contains(&name.name) => Some((name.name.clone(), d.clone())),
-            _ => None,
-        })
-        .collect()
+    filled_defaults(members).into_iter().filter(|(n, _)| n != own && named.contains(n)).collect()
 }
 
 /// What a class asks of its type `own` that names it by value or by type
@@ -1263,7 +1363,7 @@ pub(super) fn pat_binds(p: &Pattern, out: &mut Vec<String>) {
 fn default_text(text: &str, start: u32, e: &Expr, heads: &HashMap<String, String>) -> String {
     fn walk(e: &Expr, arg: bool, heads: &HashMap<String, String>, out: &mut Vec<(Span, String)>) {
         match &e.kind {
-            ExprKind::Var(n) => {
+            ExprKind::Var(n) | ExprKind::Con(n) => {
                 if let Some(h) = heads.get(n) {
                     let simple = !h.contains(char::is_whitespace) || h.starts_with('(') && h.ends_with(')');
                     out.push((e.span, if arg && !simple { format!("({h})") } else { h.clone() }));
@@ -1945,7 +2045,7 @@ impl Elab {
 
     /// Desugar the module's classes and instances (#615). Returns the new
     /// module and where each of its declarations came from.
-    pub fn desugar_classes(&mut self, m: ast::Module) -> (ast::Module, Vec<Origin>) {
+    pub fn desugar_classes(&mut self, mut m: ast::Module) -> (ast::Module, Vec<Origin>) {
         // What another module's instances left is about its declarations.
         self.member_heads.clear();
         self.unmentioned.clear();
@@ -1958,6 +2058,7 @@ impl Elab {
         self.after_type_checks.clear();
         self.wrong_types.clear();
         self.taken_defaults.clear();
+        self.default_names.clear();
         self.type_defaults.clear();
         self.taken_checks.clear();
         self.refills.clear();
@@ -1965,6 +2066,11 @@ impl Elab {
         if !has {
             let origins = vec![Origin::Written; m.decls.len()];
             return (m, origins);
+        }
+        for d in &mut m.decls {
+            if let DeclKind::Class { name, members, .. } = &mut d.kind {
+                self.break_circles(name, members);
+            }
         }
         let mut decls = Vec::new();
         let mut origins = Vec::new();
@@ -2041,6 +2147,52 @@ impl Elab {
         (ast::Module { decls, ..m }, origins)
     }
 
+    /// `ts`, types of a class, listed.
+    fn types_listed(&self, ts: &[String]) -> Text {
+        let mut ts = ts.to_vec();
+        ts.dedup();
+        ts.iter().map(|t| text!("`{}`", self.mark_written(&self.cur, t, true, &[]))).collect::<Vec<_>>().joined(" and ")
+    }
+
+    /// A place for errors in what is asked again of the default at `default`
+    /// for a class's type `own`, taken by an instance giving the types `by`,
+    /// some of `given`: the first of those (`Refill`). None if it gives none.
+    fn refill_for(&mut self, own: &str, by: &[String], given: &[(String, Span)], default: (&str, Span)) -> Option<Span> {
+        let (_, at) = given.iter().find(|(n, _)| by.contains(n))?;
+        let refill = Refill {
+            own: self.mark_written(&self.cur, own, true, &[]),
+            given: self.types_listed(by),
+            default: (default.0.to_string(), default.1),
+        };
+        let at = self.synthetic_span(*at);
+        self.refill_at.insert((self.cur.clone(), at.start), refill);
+        Some(at)
+    }
+
+    /// The defaults of a class's types that name themselves, through others
+    /// or not, stand for no type (E0225): each is an error's from here on.
+    fn break_circles(&mut self, class: &Ident, members: &mut [ClassMember]) {
+        let cur = self.cur.clone();
+        for circle in circular_defaults(members) {
+            let shown: Vec<Text> = circle.iter().map(|(t, _)| self.mark_written(&cur, &format!("{}.{t}", class.name), true, &[])).collect();
+            let names = |k: usize| field_named(&circle[(k + 1) % circle.len()].0);
+            let mut d = Diagnostic::error("E0225", text!("the default of `{}` depends on itself", shown[0]), circle[0].1)
+                .with_label(text!("this names `{}`", names(0)))
+                .with_help(text!("a default stands for the type it is given, so this would never end; write the type itself, or leave the default out"));
+            for (k, (_, at)) in circle.iter().enumerate().skip(1) {
+                d = d.with_secondary(*at, text!("`{}`'s default names `{}`", field_named(&circle[k].0), names(k)));
+            }
+            self.err(d);
+            for m in members.iter_mut() {
+                if let ClassMember::Type { name, default: Some(e), .. } = m {
+                    if circle.iter().any(|(t, _)| *t == name.name) {
+                        e.kind = ExprKind::Error;
+                    }
+                }
+            }
+        }
+    }
+
     /// The declaration checking type `t`, given for a class's type or as the
     /// class's default for it, once, where it is written (§9.8): a function
     /// named `name`, one no program can write, giving the type, with clauses
@@ -2092,6 +2244,24 @@ impl Elab {
             clause = app(clause, var(&p.name, sp));
         }
         let mut fields = Vec::new();
+        // The checks of its types' defaults that name others', and where
+        // those are: they come after.
+        let mut named_checks: Vec<(usize, Span)> = Vec::new();
+        // Each default is shown with those it names filled in (`List Int`).
+        for (_, default) in types_in_order(members, &|_| false) {
+            let Some(d) = default else { continue };
+            let heads: HashMap<String, String> = class_types_in(members, d)
+                .into_iter()
+                .filter_map(|(n, _)| members.iter().find_map(|m| match m {
+                    ClassMember::Type { name, default: Some(d), .. } if name.name == n => Some((n.clone(), self.src_text(d.span))),
+                    _ => None,
+                }))
+                .collect();
+            if !heads.is_empty() {
+                let text = default_text(&self.text_in(&self.cur, d.span), d.span.start, d, &heads);
+                self.text_override.insert((self.cur.clone(), d.span.start, d.span.end), text);
+            }
+        }
         let mut type_fields = Vec::new();
         let mut clause_fields = Vec::new();
         // Its types (#133): in the dictionary, a field of its own; in its
@@ -2214,7 +2384,22 @@ impl Elab {
             match mem {
                 ClassMember::Type { name: t, constraints: tcs, default, .. } => {
                     // Its default, for every type the class allows.
-                    if let Some(dflt) = default {
+                    if let Some(written) = default {
+                        // Those of the class's types it names at their own
+                        // defaults; one without is any instance's.
+                        let filled = filled_defaults(members).into_iter().find(|(n, _)| *n == t.name);
+                        let dflt = &filled.map_or_else(|| written.clone(), |(_, e)| Expr { span: e.span, ..arw.expr(&e, &[]) });
+                        for (n, at) in class_types_in(members, written) {
+                            self.default_names.insert(at);
+                            let of = members.iter().find_map(|m| match m {
+                                ClassMember::Type { name, default: Some(d), .. } if name.name == n => Some(d.span),
+                                _ => None,
+                            });
+                            if let Some(of) = of {
+                                self.type_uses.entry(of).or_default().push(dflt.span);
+                                named_checks.push((decls.len(), of));
+                            }
+                        }
                         self.default_decls.insert(decls.len(), default_key(&self.cur, &name.name, &t.name));
                         let clause = Constraint::Pred(clause.clone());
                         self.type_check(default_fn_name(&name.name, &t.name), dflt, vec![clause.clone()], None, Origin::ClassDefault, decls, origins);
@@ -2230,7 +2415,7 @@ impl Elab {
                                 if n == t.name {
                                     return Some(dflt.clone());
                                 }
-                                let at = relied.iter().find(|(r, _)| r == n).map(|(_, d)| respan(d, s));
+                                let at = relied.iter().find(|(r, _)| r == n).map(|(_, d)| arw.expr(&respan(d, s), &[]));
                                 at.or_else(|| tnames.iter().any(|t| t == n).then(|| assoc_use(&cname, &pnames, n, s)))
                             };
                             let own = Rewrite { var: &none, con: &own, qualified: &nq, bound: None };
@@ -2653,6 +2838,9 @@ impl Elab {
             span: d.span,
         });
         origins.push(Origin::ClassRecord);
+        for (k, of) in named_checks {
+            self.after_type_checks.extend(self.type_checks.iter().filter(|(_, at)| **at == of).map(|(j, _)| (k, *j)));
+        }
         self.pending_classes.push((name.name.clone(), pnames, members.to_vec(), name.span, supers));
     }
 
@@ -2919,6 +3107,22 @@ impl Elab {
     /// The help for a default for a class's type that needs `clause`, of
     /// types `tys`: the class may ask it of its parameters.
     fn default_needs(&self, c: &ClassDef, lvl: usize, tys: &[Val], clause: &Text) -> Text {
+        // One of the class's types without a default, which may have it.
+        if let [t] = tys {
+            // Its dictionary's field, as here it isn't known.
+            let own = match self.force(t) {
+                Val::Neutral(Head::Var(_), sp) => match &sp[..] {
+                    [Elim::Field(con, k)] if self.g.tys[c.tid.0 as usize].ctors.first() == Some(con) => c.types().get(*k).cloned(),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(n) = own {
+                let n = field_named(&n);
+                let class = clause.part(..clause.find(' ').unwrap_or(clause.len()));
+                return text!("a default is for every type the class allows: add the clause `{class} {n}` to `type {n}`, or give the type in each instance");
+            }
+        }
         let params = tys.iter().all(|t| matches!(self.force(t), Val::Neutral(Head::Var(l), sp) if l < lvl && sp.is_empty()));
         let line = self.sources.get(&self.cur).and_then(|f| {
             let from = f.text.get(..c.span.start as usize)?.rfind("class ")?;
@@ -3456,8 +3660,13 @@ impl Elab {
         // Those given here, with where: their predicates are checked (#176).
         let mut given_types: Vec<(String, Expr, Span)> = Vec::new();
         let gives = |t: &str| members.iter().any(|m| matches!(m, InstMember::Type { name, .. } if name.name == t));
-        for cm in &all_members {
-            let ClassMember::Type { name: tn, default, .. } = cm else { continue };
+        let given_at: Vec<(String, Span)> = members.iter().filter_map(|m| if let InstMember::Type { name, span, .. } = m { Some((name.name.clone(), *span)) } else { None }).collect();
+        // Those a default taken fills in that this instance gives in place of
+        // a default of the class's, through others or not (§9.8).
+        let mut filled_by: HashMap<String, Vec<String>> = HashMap::new();
+        // The defaults taken as they are checked again here, for those.
+        let mut again: Vec<(String, Expr, Span)> = Vec::new();
+        for (tn, default) in types_in_order(&all_members, &gives) {
             let given = members.iter().find_map(|m| match m {
                 InstMember::Type { name, ty, span } if name.name == tn.name => Some((ty.clone(), *span)),
                 _ => None,
@@ -3492,14 +3701,42 @@ impl Elab {
                     };
                     // The class's parameters are this instance's types,
                     // and the default is shown with them (`List Int`).
-                    if cparams.iter().any(|p| super::decls::mentions_free(dflt, p)) {
-                        let heads: HashMap<String, String> = cparams.iter().cloned().zip(tys.iter().map(|t| self.src_text(t.span))).collect();
+                    // So are the class's types it names.
+                    let mut named: Vec<String> = class_types_in(&all_members, dflt).into_iter().map(|(n, _)| n).collect();
+                    named.sort();
+                    named.dedup();
+                    if !named.is_empty() || cparams.iter().any(|p| super::decls::mentions_free(dflt, p)) {
+                        let mut heads: HashMap<String, String> = cparams.iter().cloned().zip(tys.iter().map(|t| self.src_text(t.span))).collect();
+                        let put: HashMap<&str, &Expr> = types.iter().filter(|(n, _)| named.contains(n)).map(|(n, t)| (n.as_str(), t)).collect();
+                        heads.extend(put.iter().map(|(n, t)| (n.to_string(), self.src_text(t.span))));
                         let text = default_text(&self.text_in(&module, dflt.span), dflt.span.start, dflt, &heads);
                         let sub = |n: &str, _s: Span| cparams.iter().position(|p| p == n).map(|k| tys[k].clone());
-                        t = Rewrite { var: &sub, con: &|_, _| None, qualified: &|_, _, _| None, bound: None }.expr(&t, &[]);
+                        let fill = |n: &str, _s: Span| put.get(n).map(|t| (*t).clone());
+                        let fill = Rewrite { var: &sub, con: &fill, qualified: &|_, _, _| None, bound: None };
+                        // Those given in place of a default: what the class
+                        // checked at that default is checked again.
+                        let mut by: Vec<String> = named.iter().flat_map(|n| if gives(n) { vec![n.clone()] } else { filled_by.get(n).cloned().unwrap_or_default() }).collect();
+                        by.retain(|n| has_default(&all_members, n));
+                        by.sort_by_key(|n| all_members.iter().position(|m| m.name().name == *n));
+                        by.dedup();
                         let at = self.synthetic_span(if foreign.is_some() { header } else { dflt.span });
+                        if let Some(refill) = self.refill_for(&tn.name, &by, &given_at, (&module, dflt.span)) {
+                            self.text_override.insert((self.cur.clone(), refill.start, refill.end), text.clone());
+                            let once = fill.expr(&respan(dflt, refill), &[]);
+                            again.push((tn.name.clone(), Expr { span: refill, ..once }, at));
+                            filled_by.insert(tn.name.clone(), by);
+                        }
+                        t = fill.expr(&t, &[]);
                         self.text_override.insert((self.cur.clone(), at.start, at.end), text);
+                        // One with an error leaves this one with it.
+                        for t in put.values() {
+                            self.type_uses.entry(t.span).or_default().push(at);
+                            if self.wrong_types.contains(&t.span) {
+                                self.wrong_types.insert(at);
+                            }
+                        }
                         t.span = at;
+                        places.push(at);
                     }
                     self.taken_defaults.extend(places);
                     if self.failed_defaults.contains(&key) {
@@ -3524,12 +3761,23 @@ impl Elab {
             };
             types.push((tn.name.clone(), t));
         }
+        // In the order the class declares them, as its dictionary has them.
+        types.sort_by_key(|(n, _)| all_members.iter().position(|m| m.name().name == *n));
         // Those it gives, each checked once, where it is written; what names
         // them comes after (§9.8).
         let checks = decls.len();
         for (tn, t, _) in &given_types {
             let of = tys.iter().fold(con(key, class.span), |f, t| app(f, t.clone()));
             self.type_check(format!("{text}.{tn}"), t, ctx_preds.clone(), Some(of), Origin::InstType, decls, origins);
+        }
+        // Then the class's defaults with those filled in.
+        for (tn, t, at) in &again {
+            let k = decls.len();
+            let of = tys.iter().fold(con(key, class.span), |f, t| app(f, t.clone()));
+            self.type_check(format!("{text}.{tn}"), t, ctx_preds.clone(), Some(of), Origin::InstType, decls, origins);
+            // What uses it is at the place it has elsewhere.
+            self.type_checks.insert(k, *at);
+            self.after_type_checks.extend((checks..k).map(|j| (k, j)));
         }
         let tsub = |n: &str, _s: Span| types.iter().find(|(t, _)| t == n).map(|(_, e)| e.clone());
         let renamer = |n: &str, s: Span| rename.get(n).map(|g| var(g, s));
@@ -3568,7 +3816,8 @@ impl Elab {
                     // does here is reported at the instance's header.
                     // A default checked at the defaults of the class's types
                     // it names, at an instance giving one of them: not taken.
-                    let relied: Vec<String> = relied_defaults(&all_members, constraints).into_iter().map(|(t, _)| t).filter(|t| gives(t)).collect();
+                    // So is one that such a type fills in.
+                    let relied: Vec<String> = relied_defaults(&all_members, constraints).into_iter().map(|(t, _)| t).filter(|t| gives(t) || filled_by.contains_key(t)).collect();
                     let copy = given.is_none() && default.is_some() && relied.is_empty();
                     let given = given.or_else(|| {
                         let dflt = default.as_ref().filter(|_| relied.is_empty())?;
@@ -3636,8 +3885,10 @@ impl Elab {
                             .with_help(text!("add `fn {fname} {}` and its body", params.iter().map(|p| local_named(&p.name)).collect::<Vec<_>>().joined(" ")));
                         if default.is_some() && !relied.is_empty() {
                             let ts = relied.iter().map(|t| text!("`{}`", self.mark_written(&self.cur, t, true, &[]))).collect::<Vec<_>>().joined(" and ");
-                            let (them, gives) = if relied.len() == 1 { (text!("its default"), text!("gives")) } else { (text!("their defaults"), text!("gives")) };
-                            diag = diag.with_note(text!("the class's `{fname}` is for {them} {ts}, and this instance {gives} {ts}"));
+                            let them = if relied.len() == 1 { text!("its default") } else { text!("their defaults") };
+                            let by: Vec<String> = relied.iter().flat_map(|t| filled_by.get(t).cloned().unwrap_or_else(|| vec![t.clone()])).collect();
+                            let fills = if relied.iter().any(|t| gives(t)) { text!("") } else { text!(", which that default is filled in with") };
+                            diag = diag.with_note(text!("the class's `{fname}` is for {them} {ts}, and this instance gives {}{fills}", self.types_listed(&by)));
                         }
                         self.err(diag);
                         bad = true;
@@ -3902,17 +4153,15 @@ impl Elab {
             // in place of its own default: asked again here.
             if let (None, Some(dflt)) = (own_at, default) {
                 for (part, e) in asked_parts(&tn.name, tcs) {
+                    // Named by it, or filled in by what it names.
                     let named = relied_in(&all_members, &tn.name, e);
-                    let given: Vec<&(String, Expr, Span)> = given_types.iter().filter(|(n, _, _)| named.contains(n)).collect();
-                    let Some((_, _, span)) = given.first() else { continue };
-                    let refill = Refill {
-                        own: self.mark_written(&self.cur, &tn.name, true, &[]),
-                        given: given.iter().map(|(n, _, _)| text!("`{}`", self.mark_written(&self.cur, n, true, &[]))).collect::<Vec<_>>().joined(" and "),
-                        default: (module.clone(), dflt.span),
-                    };
-                    let at = self.synthetic_span(*span);
-                    self.refill_at.insert((self.cur.clone(), at.start), refill);
-                    self.refills.insert(format!("{text}.{}#{part}", tn.name), at);
+                    let mut by: Vec<String> = given_at.iter().map(|(n, _)| n.clone()).filter(|n| named.contains(n)).collect();
+                    by.extend(named.iter().chain([&tn.name]).flat_map(|n| filled_by.get(n).into_iter().flatten().cloned()));
+                    by.sort_by_key(|n| all_members.iter().position(|m| m.name().name == *n));
+                    by.dedup();
+                    if let Some(at) = self.refill_for(&tn.name, &by, &given_at, (&module, dflt.span)) {
+                        self.refills.insert(format!("{text}.{}#{part}", tn.name), at);
+                    }
                 }
             }
             let (Some(binder), preds) = type_preds(tcs) else { continue };
@@ -3971,7 +4220,7 @@ impl Elab {
             }
         }
         // A type's check is the first of its declarations.
-        let after = checks + given_types.len();
+        let after = checks + given_types.len() + again.len();
         let last = decls.len() + usize::from(!bad);
         self.after_type_checks.extend((after..last).flat_map(|k| (checks..after).map(move |j| (k, j))));
         if bad {
@@ -3996,6 +4245,13 @@ impl Elab {
         // given, reported at `type Name = T`; a default's is asked in the class.
         for (tn, _) in type_clauses(&all_members) {
             let given = given_types.iter().find(|(n, _, _)| *n == tn).map(|(_, _, s)| *s);
+            // One it takes with types it gives filled in is asked again.
+            let again = filled_by.get(&tn).and_then(|by| {
+                let ClassMember::Type { default: Some(d), .. } = all_members.iter().find(|m| m.name().name == tn)? else { return None };
+                let module = foreign.clone().unwrap_or_else(|| self.cur.clone());
+                self.refill_for(&tn, by, &given_at, (&module, d.span))
+            });
+            let given = given.or(again);
             let at = given.unwrap_or(header);
             let found = var(if given.is_some() { FIND_DICT } else { FIND_TAKEN_DICT }, at);
             let delayed = Expr { kind: ExprKind::Lambda(vec![ast::Pattern { kind: ast::PatKind::Wild, span: at }], Box::new(found)), span: at };
@@ -4341,7 +4597,8 @@ impl Elab {
                 // Its default, which an instance leaving it out takes.
                 if let Some(dflt) = default {
                     let iface = self.class_type_iface(c.tid, &member.name, super::exposed::Part::Default);
-                    self.in_iface(iface, |el| el.check_exposed_expr(dflt));
+                    let dflt = arw.expr(dflt, &[]);
+                    self.in_iface(iface, |el| el.check_exposed_expr(&dflt));
                 }
                 let (Some(binder), preds) = type_preds(constraints) else { continue };
                 if preds.is_empty() {
@@ -4763,6 +5020,14 @@ impl Elab {
             info.free = true;
             self.transparent.insert(d);
             self.assoc_defs.insert((c.tid, t.clone()), d);
+        }
+        // Those a default names: elaborated with their own filled in, where
+        // they have one.
+        for m in &c.members {
+            let ClassMember::Type { default: Some(e), .. } = m else { continue };
+            for (n, at) in class_types_in(&c.members, e) {
+                self.index_class_type(None, c.tid, self.assoc_defs[&(c.tid, n)], at);
+            }
         }
     }
 
@@ -5328,7 +5593,8 @@ impl Elab {
         let (Some(name), Some(owner)) = (&r.assoc, r.owner) else { return false };
         // A class's default for its type, reading one from the class at its
         // own parameters: each instance taking it would read its own.
-        let own = matches!(t, Tm::Var(_)) && self.type_default(owner, true).is_some_and(|(c, _)| c.tid == r.class);
+        // One it names by itself (`Item`) is filled in there instead.
+        let own = matches!(t, Tm::Var(_)) && !self.default_names.contains(&r.span) && self.type_default(owner, true).is_some_and(|(c, _)| c.tid == r.class);
         let target = match t.head() {
             Tm::Def(d) => d,
             _ if own => &owner,
@@ -5355,10 +5621,16 @@ impl Elab {
             return false;
         }
         let shown: Vec<Text> = r.tys.iter().map(|t| parens(&crate::core::show_marked(&self.g, &r.names.scope(), &quote(&self.g, r.lvl, t)))).collect();
-        self.err(
-            Diagnostic::error("E0225", text!("`{} {}` depends on itself", field_named(name), shown.joined(" ")), r.span)
-                .with_help(text!("an instance's type stands for the type it is given, so this would never end; give the type itself")),
-        );
+        // Another of the class's types: by its name, it is filled in.
+        let other = self.type_default(owner, true).filter(|_| own).and_then(|(c, of)| {
+            let n = name.strip_prefix(&format!("{}.", c.name))?;
+            (n != of).then(|| n.to_string())
+        });
+        let help = match other {
+            Some(n) => text!("write `{}`, the class's type by its own name: each instance's is filled in", self.mark_written(&self.cur, &n, true, &[])),
+            None => text!("an instance's type stands for the type it is given, so this would never end; give the type itself"),
+        };
+        self.err(Diagnostic::error("E0225", text!("`{} {}` depends on itself", field_named(name), shown.joined(" ")), r.span).with_help(help));
         true
     }
 

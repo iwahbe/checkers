@@ -2040,6 +2040,9 @@ pub struct Elab {
     /// (`C T.Name#`) and which of the class's constraints: the place errors
     /// in it are at, one of its own in `refill_at`.
     pub(super) refills: HashMap<String, Span>,
+    /// Where the module's classes' defaults for their types name the class's
+    /// other types by themselves.
+    pub(super) default_names: HashSet<Span>,
     /// By module and synthetic place: a default asked about again, which a
     /// diagnostic there is about (`Elab::finish`).
     pub(super) refill_at: HashMap<(String, u32), classes::Refill>,
@@ -2318,6 +2321,7 @@ impl Elab {
             type_defaults: HashMap::new(),
             taken_checks: HashMap::new(),
             refills: HashMap::new(),
+            default_names: HashSet::new(),
             refill_at: HashMap::new(),
             left_to_instances: HashSet::new(),
             default_dict: None,
