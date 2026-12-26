@@ -1,0 +1,9 @@
+error[E0450]: cannot prove `have n >= 0`
+  --> have_specification.ck:15:18
+   |
+15 |             have n >= 0
+   |                  ^^^^^^ asserted here
+   = note: counterexample: n = -1
+   = help: prove it with a lemma, or add the facts it needs first
+
+have_specification.ck: 1 error, 0 warnings

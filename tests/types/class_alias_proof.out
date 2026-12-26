@@ -1,0 +1,9 @@
+error[E0456]: cannot prove that `(make n)` is a `Nat` (`((make n)) >= 0`)
+  --> class_alias_proof.ck:22:22
+   |
+22 |         have the Nat (make n) == n
+   |                      ^^^^^^^^ `Make` at `Nat` runs `Int`'s instance, and its `make` isn't shown to give a `Nat` here
+   = note: counterexample: n = -1
+   = help: use `Int` here and check the result where a `Nat` is needed; or promise it in a signature of `instance Make Int`'s `make`
+
+class_alias_proof.ck: 1 error, 0 warnings
