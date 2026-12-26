@@ -51,3 +51,25 @@ fn of_files m -> r : m~Files List, r~(Files List, Files List)
 # Fine: an action holds none of what it gives, so an `f File` is none here.
 fn of_actions m -> r : m~Files Io, r~(Files Io, Files Io)
     (m, m)
+
+enum Count f n : f~(Type -> Type), n~Nat
+    Zero
+    OneMore head next : head~f Nat, next~Count f (n + 1)
+
+# Fine: the number grows, and no `List Nat` is a resource.
+fn count m -> r : m~Count List 0, r~(Count List 0, Count List 0)
+    (m, m)
+
+enum Inner t f a : t~((Type -> Type) -> Type -> Type), f~(Type -> Type), a~Type
+    Inner x : x~t (t f) a
+
+enum Tower t a : t~((Type -> Type) -> Type -> Type), a~Type
+    Top
+    Level head next : head~t List a, next~Tower (Inner t) a
+
+fn plain_tower m -> r : m~Tower Twice Nat, r~(Tower Twice Nat, Tower Twice Nat)
+    (m, m)
+
+# E0401: a list of lists of files is one.
+fn of_tower m -> r : m~Tower Twice File, r~(Tower Twice File, Tower Twice File)
+    (m, m)

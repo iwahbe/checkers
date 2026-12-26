@@ -213,7 +213,7 @@ impl Elab {
             let label = text!("hidden here: {which} {is} of `{tname}`");
             d = if module == self.cur { d.with_secondary(sp, label) } else { d.with_secondary_in(module, sp, label) };
         }
-        let before = std::mem::replace(&mut self.cur_fn, Some(u.owner));
+        let before = self.cur_fn.replace(u.owner);
         self.err(d);
         self.cur_fn = before;
     }

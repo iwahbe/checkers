@@ -3277,16 +3277,15 @@ struct LinPath {
 }
 
 /// Is a type a resource that holds itself at ever larger arguments (`Made f a`
-/// holds a `Made (Twice f) a`)? A type is one when a type it holds is, so
-/// all that matters of an argument is when it makes a type a resource: a
-/// type does or doesn't, and a type constructor always does, or does where
-/// one of some of its inputs is one. So there are finitely many arguments,
-/// and each is written one way: a variable (`NONE`, or `ONE`, a resource)
-/// applied to those inputs. The answer is the least one that each type's
-/// fields agree with, reached in rounds from "no".
-///
-/// Values, and constructors of constructors, aren't bounded so: a type that
-/// holds itself at others of those is taken as a resource.
+/// holds a `Made (Twice f) a`)? A type is one when a type it holds is, so all
+/// that matters of a type argument is when it makes a type a resource. A type
+/// does or doesn't. A type constructor always does (given inputs that are
+/// none), or does only where one of some of its inputs is one, an input that
+/// is a constructor itself being one where it always makes one. So there are
+/// finitely many type arguments, each written one way: a variable (`NONE`, or
+/// `ONE`, a resource) applied to those inputs. A value that differs from the
+/// one the type is inside is taken as unknown. The answer is the least one
+/// that each type's fields agree with, reached in rounds from "no".
 struct LinFix {
     rows: Vec<LinRow>,
     round: usize,
@@ -3298,12 +3297,26 @@ impl LinFix {
     const NONE: usize = usize::MAX / 2 - 1;
     const ONE: usize = usize::MAX / 2 - 2;
     const KEY: usize = usize::MAX - (1 << 24);
+
+    fn row(&self, step: LinStep, args: &[Tm]) -> Option<usize> {
+        self.rows.iter().position(|r| r.step == step && r.args.len() == args.len() && r.args.iter().zip(args).all(|(a, b)| tm_eq(a, b)))
+    }
+
+    /// It is linear.
+    fn learn(&mut self, step: LinStep, args: Vec<Tm>) {
+        match self.row(step, &args) {
+            Some(i) if self.rows[i].linear => return,
+            Some(i) => self.rows[i].linear = true,
+            None => self.rows.push(LinRow { step, args, linear: true, round: self.round }),
+        }
+        self.changed = true;
+    }
 }
 
-/// A type at its arguments, as `LinFix` has them; the round it was last
-/// looked into.
+/// What `LinFix` knows of a type at its arguments, or of a stuck `match`
+/// (which has none); the round it was last looked into.
 struct LinRow {
-    ty: TyId,
+    step: LinStep,
     args: Vec<Tm>,
     linear: bool,
     round: usize,
@@ -3535,6 +3548,9 @@ impl Elab {
                 Val::Pi(.., true) => return true,
                 // The type an `own` field hides, read from its value.
                 v @ Val::Neutral(..) if self.reads_own_type(&v) => return true,
+                // A type constructor given to one that is a variable (`t f`):
+                // one where it makes a resource of what is none.
+                Val::Lam(_, _, _, c) => work.push((crate::core::apply_closure(&self.g, &c, Val::var(LinFix::NONE)), path)),
                 // A type variable of an `own` parameter, in its function's
                 // body, or a type computed from one (`f a`, a class's type
                 // at `a`): it may be a resource (§8.4).
@@ -3563,18 +3579,18 @@ impl Elab {
                         // recurses through `futures rest`).
                         let key = &**c as *const CaseTm as usize;
                         if LinPath::has(&path, LinStep::Case(key)) {
-                            // Among types without end, what the `match` it is
-                            // inside gives isn't known to be the same type.
-                            if fix.is_some() {
+                            // What is known of it so far.
+                            if fix.as_deref().is_some_and(|f| f.rows.iter().any(|r| r.linear && r.step == LinStep::Case(key))) {
                                 return true;
                             }
                             continue;
                         }
                         let inner = Some(Rc::new(LinPath { step: LinStep::Case(key), up: path }));
+                        let mut arms = Vec::new();
                         let mut arm = |n: usize, body: &Tm| {
                             let mut e = env.clone();
                             e.extend((0..n).map(|_| fresh()));
-                            work.push((eval(&self.g, &e, body), inner.clone()));
+                            arms.push(eval(&self.g, &e, body));
                         };
                         for (_, n, b) in c.branches.iter() {
                             arm(*n, b);
@@ -3584,6 +3600,14 @@ impl Elab {
                         }
                         if let Some(b) = c.default.as_ref() {
                             arm(0, b);
+                        }
+                        let Some(fix) = fix.as_deref_mut() else {
+                            work.extend(arms.into_iter().map(|t| (t, inner.clone())));
+                            continue;
+                        };
+                        if arms.into_iter().any(|t| self.lin_work(t, inner.clone(), Some(fix))) {
+                            fix.learn(LinStep::Case(key), Vec::new());
+                            return true;
                         }
                     }
                     _ => return true,
@@ -3628,41 +3652,41 @@ impl Elab {
 
     /// One round of `lin_fix` at `id args`.
     fn lin_step(&self, id: TyId, args: &[Val], path: &Option<Rc<LinPath>>, fix: &mut LinFix) -> bool {
-        let args: Vec<Val> = args.iter().enumerate().map(|(k, a)| self.lin_arg(id, k, a, path, fix)).collect();
-        let key: Vec<Tm> = args.iter().map(|a| quote(&self.g, LinFix::KEY, a)).collect();
-        let same = |k: &[Tm]| k.len() == key.len() && k.iter().zip(&key).all(|(a, b)| tm_eq(a, b));
-        let row = match fix.rows.iter().position(|r| r.ty == id && same(&r.args)) {
+        let mut args: Vec<Val> = args.iter().enumerate().map(|(k, a)| self.lin_arg(id, k, a, path, fix)).collect();
+        let mut key: Vec<Tm> = args.iter().map(|a| quote(&self.g, LinFix::KEY, a)).collect();
+        // Inside itself at another value (`Count (n + 1)` in `Count n`).
+        let mut up = path.as_deref();
+        while let Some(p) = up {
+            if let LinStep::Row(r) = p.step {
+                if fix.rows[r].step == LinStep::Ty(id) {
+                    for (k, a) in fix.rows[r].args.iter().enumerate() {
+                        if self.lin_inputs(id, k).is_none() && !tm_eq(a, &key[k]) {
+                            args[k] = Val::var(LinFix::NONE);
+                            key[k] = quote(&self.g, LinFix::KEY, &args[k]);
+                        }
+                    }
+                }
+            }
+            up = p.up.as_deref();
+        }
+        let row = match fix.row(LinStep::Ty(id), &key) {
             Some(i) if fix.rows[i].linear || fix.rows[i].round == fix.round => return fix.rows[i].linear,
             Some(i) => i,
             None => {
-                fix.rows.push(LinRow { ty: id, args: key.clone(), linear: false, round: 0 });
+                fix.rows.push(LinRow { step: LinStep::Ty(id), args: key.clone(), linear: false, round: 0 });
                 fix.rows.len() - 1
             }
         };
         fix.rows[row].round = fix.round;
-        // Inside itself at another value (`Count (n + 1)` in `Count n`), or
-        // at another constructor of constructors: these may be without end.
-        let mut up = path.as_deref();
-        let mut linear = false;
-        while let Some(p) = up {
-            if let LinStep::Row(r) = p.step {
-                let r = &fix.rows[r];
-                linear |= r.ty == id && r.args.iter().zip(&key).enumerate().any(|(k, (a, b))| self.lin_inputs(id, k).is_none() && !tm_eq(a, b));
-            }
-            up = p.up.as_deref();
-        }
-        if !linear {
-            let inner = Some(Rc::new(LinPath { step: LinStep::Row(row), up: path.clone() }));
-            // An earlier field is unknown, and one variable stands for every
-            // unknown: evaluation never takes two of them to be equal. A
-            // type among them is no resource (`x~a` hides one only if it is
-            // `own`, `ty_lin`).
-            let fields = self.fields_at(id, &args, &|| Val::var(LinFix::NONE));
-            linear = fields.into_iter().any(|t| self.lin_work(t, inner.clone(), Some(fix)));
-        }
+        let inner = Some(Rc::new(LinPath { step: LinStep::Row(row), up: path.clone() }));
+        // An earlier field is unknown, and one variable stands for every
+        // unknown: evaluation never takes two of them to be equal. A type
+        // among them is no resource (`x~a` hides one only if it is `own`,
+        // `ty_lin`).
+        let fields = self.fields_at(id, &args, &|| Val::var(LinFix::NONE));
+        let linear = fields.into_iter().any(|t| self.lin_work(t, inner.clone(), Some(fix)));
         if linear {
-            fix.rows[row].linear = true;
-            fix.changed = true;
+            fix.learn(LinStep::Ty(id), key);
         }
         linear
     }
@@ -3670,7 +3694,7 @@ impl Elab {
     /// The argument `a` for parameter `k` of `id`, as `LinFix` sees it.
     fn lin_arg(&self, id: TyId, k: usize, a: &Val, path: &Option<Rc<LinPath>>, fix: &mut LinFix) -> Val {
         let Some(inputs) = self.lin_inputs(id, k) else { return a.clone() };
-        // `a` applied, its input `one` a resource.
+        // `a` applied, its input `one` a resource, or making one.
         let mut at = |one: Option<usize>| {
             let v = inputs.iter().enumerate().fold(a.clone(), |v, (i, (icit, _))| {
                 let x = if Some(i) == one { LinFix::ONE } else { LinFix::NONE };
@@ -3690,18 +3714,13 @@ impl Elab {
     }
 
     /// The inputs of parameter `k` of `id`, if it is a type (none) or a type
-    /// constructor (`f~Type -> Type`), and whether each is a type. None for
-    /// a value, and for a constructor of constructors
-    /// (`(Type -> Type) -> Type`).
+    /// constructor (`f~Type -> Type`), and whether each is a type or a
+    /// constructor. None for a value.
     fn lin_inputs(&self, id: TyId, k: usize) -> Option<Vec<(Icit, bool)>> {
         let mut t = &self.g.tys[id.0 as usize].params.get(k)?.1;
         let mut inputs = Vec::new();
         while let Tm::Pi(_, _, icit, dom, b, _) = t {
-            let ty = matches!(**dom, Tm::Univ(_));
-            if !ty && crate::core::is_type_former(dom) {
-                return None;
-            }
-            inputs.push((*icit, ty));
+            inputs.push((*icit, crate::core::is_type_former(dom)));
             t = b;
         }
         matches!(t, Tm::Univ(_)).then_some(inputs)

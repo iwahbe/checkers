@@ -26,4 +26,11 @@ error[E0401]: `m` holds a resource (`Files (\x0 -> List x0)`), so it must be use
    |             ^
    = help: a resource can't be copied: each operation on it gives back the one to use next, `(x, f) <- op f`
 
-resource_type_grows.ck: 4 errors, 0 warnings
+error[E0401]: `m` holds a resource (`Tower (\x0 -> \x1 -> Twice x0 x1) File`), so it must be used exactly once, but `of_tower` may use it more than once
+  --> resource_type_grows.ck:74:13
+   |
+74 | fn of_tower m -> r : m~Tower Twice File, r~(Tower Twice File, Tower Twice File)
+   |             ^
+   = help: a resource can't be copied: each operation on it gives back the one to use next, `(x, f) <- op f`
+
+resource_type_grows.ck: 5 errors, 0 warnings
