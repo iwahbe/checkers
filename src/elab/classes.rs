@@ -681,7 +681,7 @@ pub struct InstReq {
     /// never known (#146).
     pub fallback: Option<SigInst>,
     /// Where it is asked for, for a check of the instance found through a
-    /// refinement alias (#226).
+    /// refinement alias (#226), in a specification as in a body.
     pub cx: Option<Cx>,
     /// For a type's header's clause (#385): the type.
     pub of_type: Option<TyId>,
@@ -708,6 +708,7 @@ pub struct AliasDict {
     pub cx: Cx,
     pub span: Span,
     pub owner: Option<DefId>,
+    pub in_spec: bool,
     pub class: TyId,
     /// The types it is for, aliases kept, and which one is the alias.
     pub tys: Vec<Val>,
@@ -4783,7 +4784,7 @@ impl Elab {
         // Through a refinement alias, where the instance names the type
         // constructor (`Make Nat` is `Make Int`'s): checked once the
         // module's bodies are (#226).
-        if let (false, Some(cx)) = (req.in_spec, &req.cx) {
+        if let Some(cx) = &req.cx {
             for (k, (p, a)) in inst.pats.iter().zip(&asked).enumerate() {
                 if matches!(p, InstPat::Head(..)) && self.refined_alias(a).is_some() {
                     let meta = match (outer.len(), force_meta(&self.g, req.meta.clone())) {
@@ -4796,6 +4797,7 @@ impl Elab {
                         cx: cx.clone(),
                         span: req.span,
                         owner: req.owner,
+                        in_spec: req.in_spec,
                         class,
                         tys: asked.clone(),
                         pos: k,
@@ -5413,7 +5415,7 @@ impl Elab {
             given,
             assoc: None,
             fallback: self.sig_inst.clone().filter(|f| f.class == tid),
-            cx: (self.in_spec == 0).then(|| cx.clone()),
+            cx: Some(cx.clone()),
             of_type: None,
             instance_sig: self.instance_sig,
             delayed: false,
@@ -6731,8 +6733,9 @@ impl Elab {
         }
         let mut done = HashSet::new();
         let saved_spec = self.in_spec;
-        self.in_spec = 0;
         for ad in dicts {
+            // A specification elaborated twice obliges once (`oblige`).
+            self.in_spec = ad.in_spec as usize;
             let key = (ad.span, ad.class, ad.pos, format!("{:?}", ad.dict), ad.meta);
             if !done.insert(key) {
                 continue;
