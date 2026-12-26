@@ -25,6 +25,7 @@
 
 use super::*;
 use super::decls::{occurs_var, Sel};
+use super::dict_tys::{DictVars, Uses, UsesOf};
 use crate::syntax::ast::{Constraint, DeclKind, Expr, ExprKind};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -131,14 +132,6 @@ struct ParamUses {
     lost: Holds,
 }
 
-/// How a type holds its parameters, as `TyInfo` has it.
-struct Uses {
-    positive: Vec<bool>,
-    phantom: Vec<bool>,
-    links: Vec<(usize, usize, bool)>,
-    fixed: Vec<bool>,
-}
-
 impl<'a> Look<'a> {
     /// The types `tys` alone, nothing learned of any variable.
     fn of(el: &'a Elab, tys: &'a BTreeSet<TyId>, told: &'a Told) -> Self {
@@ -167,13 +160,14 @@ impl<'a> Look<'a> {
                     Tm::Def(d) => {
                         let (positive, _, _) = self.el.def_polarity(*d);
                         let arg = |(k, a): (usize, &Rc<Tm>)| if positive.get(k) == Some(&true) { self.holds(a, under, false) } else { anyhow(a) };
-                        args.into_iter().enumerate().map(arg).max().unwrap_or_default()
+                        args.into_iter().enumerate().map(arg).max().unwrap_or_default().max(self.stuck(*d))
                     }
                     // A type constructor parameter applied (M25) promises
                     // nothing about its argument.
                     _ => args.into_iter().map(|a| anyhow(a)).max().unwrap_or_default().max(self.holds(h, under, false)),
                 }
             }
+            Tm::Def(d) => self.stuck(*d),
             // A type computed by a `match` or an `if` may be any of its arms.
             Tm::Case(s, c) => case_arms(c).map(|(n, b)| self.holds(b, under + n, value)).max().unwrap_or_default().max(anyhow(s)),
             // Any other form promises nothing about what it holds.
@@ -182,25 +176,27 @@ impl<'a> Look<'a> {
     }
 
     fn holds_at(&self, id: TyId, args: &[Tm], under: usize, value: bool) -> Holds {
-        let ti = &self.el.g.tys[id.0 as usize];
+        let uses = self.el.uses(id);
         let mut out = if self.tys.contains(&id) { Holds::Positively } else { Holds::No };
         // A type constructor given as an argument: what takes it may hold
         // values of it at any type, and learn from them.
-        if args.len() < ti.params.len() {
+        if args.len() < self.el.dict_arity(id) {
             let tells = self.told.get(&id).is_some_and(|q| q.iter().any(|h| *h > Holds::No));
-            if tells || !ti.links.is_empty() && args.iter().any(|a| self.mentions(a, under)) {
+            if tells || !uses.links.is_empty() && args.iter().any(|a| self.mentions(a, under)) {
                 return Holds::Anyhow;
             }
         }
         for (k, a) in args.iter().enumerate() {
             let is = |of: &[bool]| of.get(k) == Some(&true);
-            out = out.max(if self.tys.contains(&id) && occurs_ty(a, id) {
+            // One an instance gives may be in its own argument, where that
+            // argument's polarity puts it: nothing but this check reads it.
+            out = out.max(if self.tys.contains(&id) && self.el.dict_ty(id).is_none() && occurs_ty(a, id) {
                 Holds::Anyhow
-            } else if value && is(&ti.phantom) {
+            } else if value && is(uses.phantom) {
                 Look::of(self.el, self.tys, self.told).holds(a, under, value)
-            } else if is(&ti.positive) {
-                self.holds(a, under, value && !is(&ti.fixed))
-            } else if value && !is(&ti.fixed) {
+            } else if is(uses.positive) {
+                self.holds(a, under, value && !is(uses.fixed))
+            } else if value && !is(uses.fixed) {
                 self.taken(a, under)
             } else if self.mentions(a, under) {
                 Holds::Anyhow
@@ -209,6 +205,17 @@ impl<'a> Look<'a> {
             });
         }
         out
+    }
+
+    /// How what a call of `d` gives, left stuck, holds the types looked for
+    /// by what `d` says itself: a type may be in what its function gives
+    /// where an instance gives the call (`type C = steps 3`). Nothing says
+    /// where the call puts them, nor what values of the types it reaches
+    /// tell.
+    fn stuck(&self, d: DefId) -> Holds {
+        let tells = |t: &TyId| self.told.get(t).is_some_and(|q| q.iter().any(|h| *h > Holds::No));
+        let reached = || self.el.tys_reached(d).iter().any(|t| self.tys.contains(t) || tells(t));
+        if self.el.may_give_type(d) && reached() { Holds::Anyhow } else { Holds::No }
     }
 
     /// How a function that takes a `t`, or a type that does, holds what is
@@ -227,6 +234,7 @@ impl<'a> Look<'a> {
         match t {
             Tm::Var(_) => self.var(t, under) > Holds::No,
             Tm::TyCon(x) | Tm::TyConApp(x, _) if self.tys.contains(x) => true,
+            Tm::Def(d) => self.stuck(*d) > Holds::No,
             _ => t.any_sub(|x, n| self.mentions(x, under + n)),
         }
     }
@@ -296,7 +304,7 @@ impl Clue {
                 let held: Vec<Holds> = args.iter().map(|a| look.holds(a, u, false)).collect();
                 let told = look.told.get(id);
                 for (q, a) in args.iter().enumerate() {
-                    let linked = look.el.g.tys[id.0 as usize].links.iter().filter(|l| l.1 == q);
+                    let linked = look.el.uses(*id).links.iter().filter(|l| l.1 == q);
                     let from = linked.map(|(p, _, moved)| through(held.get(*p).copied().unwrap_or_default(), *moved));
                     say(a, from.fold(told.and_then(|t| t.get(q)).copied().unwrap_or_default(), Holds::max));
                 }
@@ -356,7 +364,7 @@ fn teach(t: &Tm, h: Holds, under: usize, vars: &mut [Holds]) -> bool {
 
 /// A type constructor at its arguments: those it holds, then those applied
 /// to it.
-fn type_at(t: &Tm) -> Option<(TyId, Vec<Tm>)> {
+pub(super) fn type_at(t: &Tm) -> Option<(TyId, Vec<Tm>)> {
     let (h, applied) = t.spine_cloned();
     let (id, held): (TyId, &[Tm]) = match h {
         Tm::TyCon(id) => (*id, &[]),
@@ -379,6 +387,19 @@ fn constructor_holder(t: &Tm, me: TyId) -> Option<TyId> {
         found = constructor_holder(x, me);
         found.is_some()
     });
+    found
+}
+
+/// The type constructor that `t` gives `me` to.
+fn holder_of(t: &Tm, me: TyId) -> Option<TyId> {
+    let is_me = |a: &Tm| matches!(a, Tm::TyCon(x) | Tm::TyConApp(x, _) if *x == me);
+    let mut found = type_at(t).filter(|(_, args)| args.iter().any(is_me)).map(|(id, _)| id);
+    if found.is_none() {
+        t.any_sub(|x, _| {
+            found = holder_of(x, me);
+            found.is_some()
+        });
+    }
     found
 }
 
@@ -417,7 +438,11 @@ type TypeInstance = (TyId, Vec<bool>);
 
 impl Elab {
     pub(super) fn phase_positivity(&mut self, m: &ast::Module, ids: &[Option<Sym>]) {
-        let tys: Vec<TyId> = ids.iter().flatten().filter_map(|s| if let Sym::Ty(t) = s { Some(*t) } else { None }).collect();
+        let mut tys: Vec<TyId> = ids.iter().flatten().filter_map(|s| if let Sym::Ty(t) = s { Some(*t) } else { None }).collect();
+        // Each dictionary has its body, so the types instances give are known.
+        let is_inst = |k: &usize| matches!(self.decl_origin.get(*k), Some(super::classes::Origin::InstDict(_)));
+        let insts: Vec<DefId> = (0..ids.len()).filter(is_inst).filter_map(|k| if let Some(Sym::Def(d)) = ids[k] { Some(d) } else { None }).collect();
+        tys.extend(self.add_dict_tys(&insts));
         self.polarity_fixpoint(&tys);
         self.check_polarity_marks(m, ids);
         let arms = self.module_arms(&tys);
@@ -552,7 +577,6 @@ impl Elab {
             if has_ctors {
                 // The fields are over the parameters, then the dictionaries of
                 // the header's class clauses (#385), then the fields.
-                let np = self.g.arity_ty(*tid);
                 for (j, p) in params.iter().enumerate() {
                     let Some(pol) = p.polarity else { continue };
                     if let Some((c, q)) = self.param_equation(*tid, j) {
@@ -576,6 +600,18 @@ impl Elab {
                         );
                         continue;
                     }
+                    // Which types a class gives depends on it.
+                    if self.reads_dict_about(*tid, j) {
+                        let mark = if pol == ast::Polarity::Pos { text!("+") } else { text!("-") };
+                        let x = local_named(&p.name.name);
+                        self.err(
+                            Diagnostic::error("E0359", text!("`{name}` marks `{mark}{x}`, but holds a type that a class gives for `{x}`"), p.name.span)
+                                .with_label(text!("declared `{mark}` here"))
+                                .with_note(text!("an instance may give any type, so `{x}` must match exactly"))
+                                .with_help(text!("remove the mark")),
+                        );
+                        continue;
+                    }
                     let ctors = self.g.tys[tid.0 as usize].ctors.clone();
                     'ctors: for c in ctors {
                         let names: Vec<Name> = self.g.cons[c.0 as usize].fields.iter().map(|f| f.0.clone()).collect();
@@ -593,7 +629,7 @@ impl Elab {
                             break 'ctors;
                         }
                         for ((fname, t), used) in names.iter().zip(&arm.fields).zip(uses) {
-                            let idx = np + names.len() - 1 - j;
+                            let idx = arm.n_vars - 1 - j;
                             let ok = match pol {
                                 ast::Polarity::Pos => used <= Holds::Positively,
                                 ast::Polarity::Neg => self.var_negative(t, idx, true),
@@ -652,14 +688,16 @@ impl Elab {
     fn polarity_fixpoint(&mut self, tys: &[TyId]) {
         let mut arms = Vec::new();
         for t in tys {
-            // Abstract or built in: its declared polarity.
-            if self.g.tys[t.0 as usize].ctors.is_empty() {
-                continue;
+            let np = self.dict_arity(*t);
+            let mut uses = Uses { positive: vec![true; np], phantom: vec![true; np], links: Vec::new(), fixed: vec![false; np] };
+            if self.dict_ty(*t).is_none() {
+                // Abstract or built in: its declared polarity.
+                if self.g.tys[t.0 as usize].ctors.is_empty() {
+                    continue;
+                }
+                (0..self.g.arity_ty(*t)).for_each(|p| uses.fixed[p] = self.param_equation(*t, p).is_some());
             }
-            let np = self.g.arity_ty(*t);
-            let fixed = (0..np).map(|p| self.param_equation(*t, p).is_some()).collect();
-            let ti = &mut self.g.tys[t.0 as usize];
-            (ti.positive, ti.phantom, ti.links, ti.fixed) = (vec![true; np], vec![true; np], Vec::new(), fixed);
+            self.set_uses(*t, uses);
             arms.push((*t, self.type_arms(*t)));
         }
         let mut changed = true;
@@ -667,21 +705,28 @@ impl Elab {
             changed = false;
             for (t, arms) in &arms {
                 let now = self.polarity(*t, arms);
-                let ti = &mut self.g.tys[t.0 as usize];
-                let was = (&ti.positive, &ti.phantom, &ti.links, &ti.fixed);
-                if was != (&now.positive, &now.phantom, &now.links, &now.fixed) {
-                    (ti.positive, ti.phantom, ti.links, ti.fixed) = (now.positive, now.phantom, now.links, now.fixed);
+                let was = self.uses(*t);
+                if (was.positive, was.phantom, was.links, was.fixed) != (&now.positive, &now.phantom, &now.links, &now.fixed) {
+                    self.set_uses(*t, now);
                     changed = true;
                 }
             }
         }
     }
 
+    fn set_uses(&mut self, id: TyId, uses: Uses) {
+        if self.dict_ty(id).is_some() {
+            return self.set_dict_uses(id, uses);
+        }
+        let ti = &mut self.g.tys[id.0 as usize];
+        (ti.positive, ti.phantom, ti.links, ti.fixed) = (uses.positive, uses.phantom, uses.links, uses.fixed);
+    }
+
     /// `TyInfo`'s `positive`, `phantom`, `links` and `fixed` for `tid`, with
     /// constructors `arms`, given those of the types they hold.
     fn polarity(&self, tid: TyId, arms: &[Arm]) -> Uses {
-        let np = self.g.arity_ty(tid);
-        let (mut positive, mut phantom, mut fixed) = (vec![true; np], vec![true; np], self.g.tys[tid.0 as usize].fixed.clone());
+        let np = self.dict_arity(tid);
+        let (mut positive, mut phantom, mut fixed) = (vec![true; np], vec![true; np], self.uses(tid).fixed.to_vec());
         let mut links: BTreeMap<(usize, usize), bool> = BTreeMap::new();
         for arm in arms {
             for p in 0..np {
@@ -736,6 +781,9 @@ impl Elab {
     /// at every place (§9.3), and a constructor's equation fixes the
     /// parameter for its values.
     pub fn param_equation(&self, tid: TyId, p: usize) -> Option<(Option<ConId>, super::tyeq::TyEq)> {
+        if self.dict_ty(tid).is_some() {
+            return None;
+        }
         let np = self.g.arity_ty(tid);
         let mentions = |q: &super::tyeq::TyEq, idx: usize| occurs_var(&q.lhs, idx) || occurs_var(&q.rhs, idx);
         // The header's are over the parameters.
@@ -768,13 +816,17 @@ impl Elab {
                 held.push(by);
                 return Some(held.joined(", and "));
             }
-            let np = self.g.arity_ty(t);
-            let (f, next) = self.g.tys[t.0 as usize].ctors.iter().find_map(|c| {
-                let names = &self.g.cons[c.0 as usize].fields;
-                let n = names.len();
-                self.arm(*c).fields.iter().zip(names.iter()).find_map(|(ft, f)| Some((f.0.clone(), self.fixing(ft, np + n - 1 - p, &seen)?)))
+            let (arm, field, next) = self.type_arms(t).iter().enumerate().find_map(|(k, arm)| {
+                arm.fields.iter().enumerate().find_map(|(i, ft)| Some((k, i, self.fixing(ft, arm.n_vars - 1 - p, &seen)?)))
             })?;
-            held.push(text!("field `{}` of `{}` holds it in {} `{}`", field_named(&f), self.named_ty(t), super::tyeq::article(&self.named_ty(next.0)), self.named_ty(next.0)));
+            let (of, to) = (self.named_held(t), self.named_held(next.0));
+            let within = if self.dict_ty(t).is_some() {
+                text!("`{of}`")
+            } else {
+                let c = self.g.tys[t.0 as usize].ctors[arm];
+                text!("field `{}` of `{of}`", field_named(&self.g.cons[c.0 as usize].fields[field].0))
+            };
+            held.push(text!("{within} holds it in {} `{to}`", super::tyeq::article(&to)));
             seen.push(next);
             at = next;
         }
@@ -784,7 +836,7 @@ impl Elab {
     /// (`var_fixed`), other than those `seen`.
     fn fixing(&self, t: &Tm, idx: usize, seen: &[(TyId, usize)]) -> Option<(TyId, usize)> {
         if let Tm::TyConApp(t2, args) = t {
-            let fixed = &self.g.tys[t2.0 as usize].fixed;
+            let fixed = self.uses(*t2).fixed;
             let here = args.iter().enumerate().find(|(k, a)| fixed.get(*k).copied().unwrap_or(false) && occurs_var(a, idx) && !seen.contains(&(*t2, *k)));
             if let Some((k, _)) = here {
                 return Some((*t2, k));
@@ -802,39 +854,54 @@ impl Elab {
     fn arm(&self, c: ConId) -> Arm {
         let ci = &self.g.cons[c.0 as usize];
         let n = ci.fields.len();
-        let n_params = self.g.arity_ty(ci.ty);
-        let depth = n_params + n;
+        let np = self.g.arity_ty(ci.ty);
+        let vars = self.dict_vars(self.g.tys[ci.ty.0 as usize].params.iter().map(|p| &p.1), n);
+        let depth = np + n;
         let mut clues = Vec::new();
         let mut fields = Vec::new();
         for (i, f) in ci.fields.iter().enumerate() {
             let t = crate::core::rename_free(&f.3, 0, &|j| j + (n - i));
-            self.alias_clues(&t, 0, depth, ClueAt::Field(i), &mut Vec::new(), &mut clues);
-            let t = self.unfold_types(&t, depth, &mut Vec::new());
+            self.alias_clues(&t, 0, &vars, ClueAt::Field(i), &mut Vec::new(), &mut clues);
+            let t = vars.canon(self, &self.unfold_types(&t, depth, &mut Vec::new()), 0);
             self.clues(&t, 0, ClueAt::Field(i), &mut clues);
             fields.push(t);
         }
         // The header's equations are over the parameters.
-        let up = |t: &Tm| crate::core::rename_free(t, 0, &|j| j + n);
+        // An equation may hold a dictionary found after it was read.
+        let solved = |t: &Tm, over: usize| crate::core::zonk_metas(&self.g, over, t);
+        let up = |t: &Tm| crate::core::rename_free(&solved(t, np), 0, &|j| j + n);
         let header = self.ty_teqs.get(&ci.ty).into_iter().flatten().map(|q| (up(&q.lhs), up(&q.rhs), q.span));
-        let own = self.con_teqs.get(&c).into_iter().flatten().map(|q| (q.lhs.clone(), q.rhs.clone(), q.span));
+        let own = self.con_teqs.get(&c).into_iter().flatten().map(|q| (solved(&q.lhs, depth), solved(&q.rhs, depth), q.span));
         for (l, r, span) in header.chain(own) {
             let at = ClueAt::Own(span);
             for t in [&l, &r] {
-                self.alias_clues(t, 0, depth, at, &mut Vec::new(), &mut clues);
+                self.alias_clues(t, 0, &vars, at, &mut Vec::new(), &mut clues);
             }
-            self.equal_clues(&l, &r, 0, depth, at, &mut clues);
+            self.equal_clues(&l, &r, 0, &vars, at, &mut clues);
         }
-        Arm { n_params, n_vars: depth, fields, clues }
+        Arm { n_params: vars.arity(), n_vars: vars.arity() + n, fields, clues }
     }
 
+    /// The constructors of `t`; a type an instance gives has one, with that
+    /// type as its field.
     fn type_arms(&self, t: TyId) -> Vec<Arm> {
-        self.g.tys[t.0 as usize].ctors.iter().map(|c| self.arm(*c)).collect()
+        if self.dict_ty(t).is_none() {
+            return self.g.tys[t.0 as usize].ctors.iter().map(|c| self.arm(*c)).collect();
+        }
+        let Some((vars, fields)) = self.dict_ty_fields(t) else { return Vec::new() };
+        let mut clues = Vec::new();
+        fields.iter().for_each(|f| self.clues(f, 0, ClueAt::Field(0), &mut clues));
+        vec![Arm { n_params: vars.arity(), n_vars: vars.arity(), fields, clues }]
     }
 
-    /// The equation `l == r`, under `under` of `depth` variables, and what a
-    /// value of either side can say.
-    fn equal_clues(&self, l: &Tm, r: &Tm, under: usize, depth: usize, at: ClueAt, out: &mut Vec<Clue>) {
-        let (l, r) = (self.unfold_types(l, depth, &mut Vec::new()), self.unfold_types(r, depth, &mut Vec::new()));
+    /// The equation `l == r`, under `under` binders inside a declaration with
+    /// variables `vars`, and what a value of either side can say.
+    fn equal_clues(&self, l: &Tm, r: &Tm, under: usize, vars: &DictVars, at: ClueAt, out: &mut Vec<Clue>) {
+        // Read from an instance, a class's type is the type it gives, whose
+        // parts are equal to the other's.
+        let depth = under + vars.written();
+        let side = |t: &Tm| vars.canon(self, &self.unfold_types(&self.given_types(t, depth), depth, &mut Vec::new()), under);
+        let (l, r) = (side(l), side(r));
         for t in [&l, &r] {
             self.clues(t, under, at, out);
         }
@@ -847,10 +914,10 @@ impl Elab {
     /// `rep~Rep t`, and `reps~(Unit -> List (Rep t))`.
     fn clues(&self, t: &Tm, under: usize, at: ClueAt, out: &mut Vec<Clue>) {
         if let Some((id, args)) = type_at(t) {
-            let ti = &self.g.tys[id.0 as usize];
             // Of a type of another module only its links count: it can't
             // name a type of this one.
-            if !args.is_empty() && (!ti.links.is_empty() || *ti.module == *self.cur) {
+            let own = self.dict_ty(id).map_or_else(|| *self.g.tys[id.0 as usize].module == *self.cur, |t| t.module == self.cur);
+            if !args.is_empty() && (own || !self.uses(id).links.is_empty()) {
                 out.push(Clue { says: Says::Type(id, args), under, at });
             }
         } else if let (Tm::Def(d), args) = t.spine_cloned() {
@@ -862,38 +929,39 @@ impl Elab {
     }
 
     /// The type equations of the function types in `t`, under `under` of
-    /// `depth` variables, as written: `f~(u~Type -> u -> Int, u == Bad)`.
+    /// a declaration's variables, as written: `f~(u~Type -> u -> Int, u == Bad)`.
     /// They are kept with the alias that stands for the parameter's type
     /// (`alias_teqs`), which `unfold_types` unfolds. `open`: as there.
-    fn alias_clues(&self, t: &Tm, under: usize, depth: usize, at: ClueAt, open: &mut Vec<DefId>, out: &mut Vec<Clue>) {
+    fn alias_clues(&self, t: &Tm, under: usize, vars: &DictVars, at: ClueAt, open: &mut Vec<DefId>, out: &mut Vec<Clue>) {
         if self.alias_teqs.is_empty() {
             return;
         }
+        let depth = under + vars.written();
         if let (Tm::Def(d), args) = t.spine() {
             let env = self.g.id_env(depth);
             let vals: Vec<Val> = args.iter().map(|a| eval(&self.g, &env, a)).collect();
             for q in self.alias_teqs.get(d).into_iter().flatten() {
                 let mut env = vals.clone();
                 env.push(Val::var(depth));
-                let side = |t: &Tm| quote(&self.g, depth + 1, &eval(&self.g, &crate::core::Env::from(env.clone()), t));
-                self.equal_clues(&side(&q.lhs), &side(&q.rhs), under + 1, depth + 1, at, out);
+                let side = |t: &Tm| quote(&self.g, depth + 1, &eval(&self.g, &crate::core::Env::from(env.clone()), &crate::core::zonk_metas(&self.g, env.len(), t)));
+                self.equal_clues(&side(&q.lhs), &side(&q.rhs), under + 1, vars, at, out);
             }
             if self.is_type_fn(*d) {
                 if open.contains(d) {
                     // Its own call's equations at other arguments.
                     if self.def_reaches_alias_teqs(*d) {
-                        let args = args.iter().map(|a| Tm::clone(a)).collect();
+                        let args = args.iter().map(|a| vars.canon(self, a, under)).collect();
                         out.push(Clue { says: Says::Anything(args), under, at });
                     }
                 } else if let Some(body) = &self.g.defs[d.0 as usize].body {
                     let v = args.iter().zip(vals).fold(eval(&self.g, &crate::core::Env::new(), body), |f, (_, a)| crate::core::elim(&self.g, f, crate::core::Elim::App(a, Icit::Expl)));
                     open.push(*d);
-                    self.alias_clues(&quote(&self.g, depth, &v), under, depth, at, open, out);
+                    self.alias_clues(&quote(&self.g, depth, &v), under, vars, at, open, out);
                     open.pop();
                 }
             }
         }
-        parts(t, |x, n| self.alias_clues(x, under + n, depth + n, at, open, out));
+        parts(t, |x, n| self.alias_clues(x, under + n, vars, at, open, out));
     }
 
     /// Is `d` a definition giving a type that is known: not a class's type,
@@ -906,9 +974,54 @@ impl Elab {
     /// Does `d`'s body mention one of `tys`, through the definitions it
     /// mentions?
     fn def_reaches_ty(&self, d: DefId, tys: &BTreeSet<TyId>) -> bool {
+        self.tys_reached(d).iter().any(|t| tys.contains(t))
+    }
+
+    /// The types that `d`'s body mentions, through the definitions it
+    /// mentions, those that instances give among them.
+    fn tys_reached(&self, d: DefId) -> Vec<TyId> {
         let mut named = Vec::new();
-        self.defs_reached(d).into_iter().filter_map(|e| self.g.defs[e.0 as usize].body.as_ref()).for_each(|b| tys_in(b, &mut named));
-        named.iter().any(|t| tys.contains(t))
+        for e in self.defs_reached(d) {
+            self.g.defs[e.0 as usize].body.iter().for_each(|b| tys_in(b, &mut named));
+            named.extend(self.dict_tys_of(e));
+        }
+        named
+    }
+
+    /// Can what `d` gives be a type, or hold one: `mk` with `record Any`
+    /// holding a `t~Type`, not a function giving a number?
+    fn may_give_type(&self, d: DefId) -> bool {
+        let mut result = &self.g.defs[d.0 as usize].ty;
+        while let Tm::Pi(_, _, _, _, b, _) = result {
+            result = b;
+        }
+        self.may_hold_type(result, true, &mut BTreeSet::new(), &mut BTreeSet::new())
+    }
+
+    /// Can a value of type `t` be a type, or hold one? `vars`: one whose type
+    /// is a variable can. Not in a declaration, whose parameters are what
+    /// it is given, looked at where it is.
+    fn may_hold_type(&self, t: &Tm, vars: bool, tys: &mut BTreeSet<TyId>, defs: &mut BTreeSet<DefId>) -> bool {
+        let here = match t {
+            Tm::Univ(_) => true,
+            Tm::Var(_) => vars,
+            Tm::TyCon(x) | Tm::TyConApp(x, _) => tys.insert(*x) && {
+                let ctors = &self.g.tys[x.0 as usize].ctors;
+                ctors.iter().any(|c| self.g.cons[c.0 as usize].fields.iter().any(|f| self.may_hold_type(&f.3, false, tys, defs)))
+            },
+            Tm::Def(d) => defs.insert(*d) && self.g.defs[d.0 as usize].body.as_ref().is_some_and(|b| self.may_hold_type(b, false, tys, defs)),
+            _ => false,
+        };
+        here || t.any_sub(|x, _| self.may_hold_type(x, vars, tys, defs))
+    }
+
+    /// The types `t` mentions, and those the calls left stuck in it reach
+    /// (`Look::stuck`).
+    fn tys_named(&self, t: &Tm, out: &mut Vec<TyId>) {
+        tys_in(t, out);
+        let mut defs = Vec::new();
+        crate::core::defs_in(t, &mut defs);
+        defs.into_iter().filter(|d| self.may_give_type(*d)).for_each(|d| out.extend(self.tys_reached(d)));
     }
 
     fn def_reaches_alias_teqs(&self, d: DefId) -> bool {
@@ -938,7 +1051,7 @@ impl Elab {
     /// type function stuck on a variable is left as it is inside its own
     /// unfolding, so the unfolding ends; the checks take its arguments
     /// where its parameters put them (`def_polarity`).
-    fn unfold_types(&self, t: &Tm, depth: usize, open: &mut Vec<DefId>) -> Tm {
+    pub(super) fn unfold_types(&self, t: &Tm, depth: usize, open: &mut Vec<DefId>) -> Tm {
         if let Some(d) = crate::core::head_def(t) {
             let info = &self.g.defs[d.0 as usize];
             // A class's type is what an instance gives, not known while the
@@ -1027,8 +1140,9 @@ impl Elab {
                     k += 1;
                 }
                 let mut clues = Vec::new();
-                self.alias_clues(&t, 0, n, ClueAt::Field(0), &mut Vec::new(), &mut clues);
-                let t = self.unfold_types(&t, n, &mut Vec::new());
+                let vars = self.written_vars(n);
+                self.alias_clues(&t, 0, &vars, ClueAt::Field(0), &mut Vec::new(), &mut clues);
+                let t = vars.canon(self, &self.unfold_types(&t, n, &mut Vec::new()), 0);
                 self.clues(&t, 0, ClueAt::Field(0), &mut clues);
                 Arm { n_params: n, n_vars: n, fields: vec![t], clues }
             })
@@ -1082,7 +1196,7 @@ impl Elab {
             match t {
                 Tm::Pi(_, _, _, a, b, _) if !occurs_ty(a, me) => go(el, b, me),
                 Tm::TyConApp(t2, args) if *t2 != me => {
-                    let positive = el.g.tys[t2.0 as usize].positive.clone();
+                    let positive = el.uses(*t2).positive;
                     args.iter().enumerate().find_map(|(k, a)| if positive.get(k).copied().unwrap_or(false) { go(el, a, me) } else { occurs_ty(a, me).then_some(None) })
                 }
                 Tm::Case(s, c) if !occurs_ty(s, me) => case_arms(c).find_map(|(_, b)| go(el, b, me)),
@@ -1094,6 +1208,27 @@ impl Elab {
             }
         }
         go(self, t, me).flatten()
+    }
+
+    /// The function whose call, left stuck in `t`, is alone why `me` may not
+    /// be strictly positive in it (`Look::stuck`).
+    fn stuck_holder(&self, t: &Tm, me: TyId) -> Option<DefId> {
+        fn without(el: &Elab, t: &Tm) -> Tm {
+            match t {
+                Tm::Def(d) if el.may_give_type(*d) => Tm::Error,
+                _ => t.map_sub(|x, _| without(el, x)),
+            }
+        }
+        let mut defs = Vec::new();
+        crate::core::defs_in(t, &mut defs);
+        defs.retain(|d| self.may_give_type(*d));
+        // Where only a call's argument is why, the argument is to blame.
+        if defs.is_empty() || self.def_holder(t, me).is_some() || !self.ty_positive(&without(self, t), me) {
+            return None;
+        }
+        // One that gives `me` itself before one that says something of it.
+        let one = BTreeSet::from([me]);
+        defs.iter().find(|d| self.def_reaches_ty(**d, &one)).or(defs.first()).copied()
     }
 
     /// The first definition in `t`, over `depth` variables, that gives a
@@ -1147,11 +1282,11 @@ impl Elab {
             let to = |from: &TyId| {
                 let mut named = Vec::new();
                 for arm in &arms[from] {
-                    arm.fields.iter().for_each(|t| tys_in(t, &mut named));
+                    arm.fields.iter().for_each(|t| self.tys_named(t, &mut named));
                     for c in arm.clues.iter().filter(|_| clues) {
                         // What the others name is part of a field or an equation.
                         if let Says::Equal(a, b) = &c.says {
-                            [a, b].into_iter().for_each(|t| tys_in(t, &mut named));
+                            [a, b].into_iter().for_each(|t| self.tys_named(t, &mut named));
                         }
                     }
                 }
@@ -1175,7 +1310,7 @@ impl Elab {
     /// What a value of each type of `group` tells of its arguments, as to
     /// `tys`, some of the group: the least fixpoint over their constructors.
     fn told(&self, group: &BTreeSet<TyId>, tys: &BTreeSet<TyId>, arms: &HashMap<TyId, Vec<Arm>>) -> Told {
-        let mut told: Told = group.iter().map(|t| (*t, vec![Holds::No; self.g.arity_ty(*t)])).collect();
+        let mut told: Told = group.iter().map(|t| (*t, vec![Holds::No; self.dict_arity(*t)])).collect();
         let mut changed = true;
         while changed {
             changed = false;
@@ -1187,7 +1322,7 @@ impl Elab {
                 }
                 // Several values say more together (`polarity`).
                 let direct = now.clone();
-                for (p, q, moved) in &self.g.tys[t.0 as usize].links {
+                for (p, q, moved) in self.uses(*t).links {
                     now[*q] = now[*q].max(through(direct[*p], *moved));
                 }
                 if now != told[t] {
@@ -1239,6 +1374,16 @@ impl Elab {
                 self.err(diag);
             }
         }
+        for (d, id) in m.decls.iter().zip(ids) {
+            let Some(Sym::Def(inst)) = id else { continue };
+            for f in failures.iter().filter(|f| f.shown) {
+                if self.dict_ty(f.ty).is_none_or(|t| t.inst != *inst) {
+                    continue;
+                }
+                let diag = self.dict_ty_error(d, f, arms);
+                self.err(diag);
+            }
+        }
         rejected
     }
 
@@ -1281,7 +1426,9 @@ impl Elab {
         for ty in tys {
             // The type itself first, then the others in order.
             let mut mes: Vec<TyId> = tys.iter().copied().collect();
-            mes.sort_by_key(|x| (x != ty, *x));
+            // An instance's types all together only if none alone says it.
+            let all = |x: &TyId| self.dict_ty(*x).is_some_and(|t| t.read.is_none());
+            mes.sort_by_key(|x| (x != ty, all(x), *x));
             for (con, arm) in arms[ty].iter().enumerate() {
                 let (learned, fields) = self.failing(arm, tys, &told);
                 if fields.is_empty() && learned.lost.is_none() {
@@ -1340,6 +1487,9 @@ impl Elab {
     /// a clause that ends a sentence: the equation of the constructor that
     /// says the most of it, else of any that relates it to another.
     fn told_by(&self, id: TyId, q: usize, me: TyId, arms: &HashMap<TyId, Vec<Arm>>, groups: &TypeGroups) -> Option<Text> {
+        if self.dict_ty(id).is_some() {
+            return Some(text!("the types that `instance {}` gives say so", self.named_inst(id)));
+        }
         let direct = groups.related.iter().find(|g| g.contains(&id)).and_then(|group| {
             let tys = BTreeSet::from([me]);
             let told = self.told(group, &tys, arms);
@@ -1358,7 +1508,7 @@ impl Elab {
     fn positivity_error(&self, d: &ast::Decl, f: &Failure, arms: &HashMap<TyId, Vec<Arm>>, groups: &TypeGroups) -> Diagnostic {
         let (tid, me) = (f.ty, f.me);
         let arm = &arms[&tid][f.con];
-        let (name, holder) = (self.named_ty(me), self.named_ty(tid));
+        let (name, holder) = (self.named_held(me), self.named_ty(tid));
         let c = self.g.tys[tid.0 as usize].ctors[f.con];
         let con = self.named_con(c);
         let fields = &self.g.cons[c.0 as usize].fields;
@@ -1383,7 +1533,6 @@ impl Elab {
             }
         };
         let (fname, _, _, ty) = &fields[fi];
-        let t = &arm.fields[fi];
         // Where the field's type is written, and in it what puts `me` where
         // it isn't strictly positive.
         let at = written(fi).map_or(d.span, |e| self.positivity_blame(e, me, &decl_locals(d)));
@@ -1392,7 +1541,7 @@ impl Elab {
         if let Some((v, clue)) = why {
             let diag = Diagnostic::error("E0354", text!("`{name}` occurs in a negative position in {field}"), at).with_help(help);
             let np = arm.n_params;
-            let var = local_named(if v < np { &self.g.tys[tid.0 as usize].params[v].0 } else { &fields[v - np].0 });
+            let var = if v < np { self.named_param(tid, v) } else { local_named(&fields[v - np].0) };
             return match &arm.clues[clue] {
                 Clue { at: ClueAt::Field(k), says, .. } => {
                     let by = field_named(&fields[*k].0);
@@ -1415,11 +1564,29 @@ impl Elab {
                 }
             };
         }
-        let occurs = |by: Text| Diagnostic::error("E0354", text!("`{name}` occurs in {field} as {by}, which may use it in a negative position"), at);
-        let diag = if let Some(a) = self.assoc_holder(t, me) {
-            occurs(text!("the argument of `{a}`, a type each instance gives"))
-                .with_help(text!("a recursive type can't hold a class's type at itself: the instance's type isn't known while `{name}` is checked; write that type in the field"))
-        } else if let Some(f) = self.param_holder(t, me, &self.g.tys[tid.0 as usize].params, n) {
+        let diag = self.negative_place(arm, fi, me, tid, &field, at, help);
+        // A definition in the field's type gives a type that fails.
+        match self.hiding_def(ty, self.g.arity_ty(tid) + fi, me) {
+            Some(h) => diag.with_note(text!("field `{fname}`'s type is checked with `{}` unfolded to its definition", self.named_def(h))),
+            None => diag,
+        }
+    }
+
+    /// The error for `me` not being strictly positive in field `fi` of `arm`,
+    /// a constructor of `of`, as written: what puts it where it isn't. `place`
+    /// names the field, `at` is where it is written.
+    #[allow(clippy::too_many_arguments)]
+    fn negative_place(&self, arm: &Arm, fi: usize, me: TyId, of: TyId, place: &Text, at: Span, help: Text) -> Diagnostic {
+        let name = self.named_held(me);
+        let t = &arm.fields[fi];
+        let params = self.dict_ty(of).is_none().then(|| &self.g.tys[of.0 as usize].params);
+        let occurs = |by: Text| Diagnostic::error("E0354", text!("`{name}` occurs in {place} as {by}, which may use it in a negative position"), at);
+        if let Some(f) = self.stuck_holder(t, me) {
+            let f = self.named_def(f);
+            Diagnostic::error("E0354", text!("`{name}` may occur in a negative position in {place}, in what `{f}` gives"), at)
+                .with_note(text!("`{f}` isn't unfolded to its end, so nothing says where in what it gives a type is"))
+                .with_help(text!("give a type without `{f}`, or make the type a parameter of `{f}`, which may be where it is strictly positive"))
+        } else if let Some(f) = params.and_then(|params| self.param_holder(t, me, params, arm.n_vars - params.len())) {
             occurs(text!("an argument of `{f}`, a parameter"))
                 .with_help(text!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `{}`; `{f}` could be any type constructor, so nothing is known of how it uses its argument", self.prelude_named("List")))
         } else if let Some(f) = self.def_holder(t, me) {
@@ -1430,32 +1597,66 @@ impl Elab {
             match self.unmarked_holder(t, me) {
                 // As a type constructor, `\t -> Rep t`.
                 None if constructor_holder(t, me).is_some() => {
-                    let hname = self.named_ty(constructor_holder(t, me).unwrap());
-                    Diagnostic::error("E0354", text!("`{name}` occurs in {field} as a type constructor given to `{hname}`, which may use it at any type"), at)
-                        .with_help(text!("nothing says which types `{hname}` uses `{name}` at, nor where; write in {field} what `{hname}` holds, with `{name}` in it"))
+                    let hname = self.named_held(constructor_holder(t, me).unwrap());
+                    Diagnostic::error("E0354", text!("`{name}` occurs in {place} as a type constructor given to `{hname}`, which may use it at any type"), at)
+                        .with_help(text!("nothing says which types `{hname}` uses `{name}` at, nor where; write in {place} what `{hname}` holds, with `{name}` in it"))
                 }
                 // Inside a type constructor that doesn't promise positivity.
                 Some(h) => {
-                    let hi = &self.g.tys[h.0 as usize];
-                    let hname = self.named_ty(h);
+                    let hname = self.named_held(h);
                     let diag = occurs(text!("an argument of `{hname}`"));
-                    if !hi.is_abstract {
+                    if self.dict_ty(h).is_some() || !self.g.tys[h.0 as usize].is_abstract {
                         diag.with_help(text!("a recursive type may appear only where it is strictly positive; `{hname}` uses that parameter to the left of an `->`"))
+                    } else if self.dict_ty(me).is_some() {
+                        diag.with_note(text!("`{hname}` is abstract, so nothing says where it uses its class's type"))
                     } else {
                         let diag = diag.with_note(text!("a recursive type may appear only directly or in a parameter marked `+`, and `{hname}`'s parameter has no mark"));
-                        if self.can_change(&hi.module) {
+                        if self.can_change(&self.g.tys[h.0 as usize].module) {
                             diag.with_help(text!("`{hname}`'s module can mark it `+` if `{hname}` only holds values of it"))
                         } else {
                             diag
                         }
                     }
                 }
-                None => Diagnostic::error("E0354", text!("`{name}` occurs in a negative position in {field}"), at).with_help(help),
+                None => Diagnostic::error("E0354", text!("`{name}` occurs in a negative position in {place}"), at).with_help(help),
             }
+        }
+    }
+
+    /// The error for `f`, of a type that the instance `d` declares gives.
+    fn dict_ty_error(&self, d: &ast::Decl, f: &Failure, arms: &HashMap<TyId, Vec<Arm>>) -> Diagnostic {
+        let me = f.me;
+        let (name, this) = (self.named_held(me), self.named_held(f.ty));
+        let arm = &arms[&f.ty][f.con];
+        let read = self.dict_ty(f.ty).and_then(|t| t.read).unwrap_or(0);
+        let default = self.default_given(f.ty);
+        // What holds it, where the instance's type names that: a type at its
+        // instance's dictionary.
+        let holder = arm.fields.iter().find_map(|t| holder_of(t, me)).filter(|h| self.dict_ty(*h).is_none());
+        let shown = if self.dict_ty(me).is_some() { holder.unwrap_or(me) } else { me };
+        let given = super::order::types_given(d).into_iter().nth(read).filter(|_| default.is_none());
+        let at = given.map_or(d.span, |e| self.positivity_blame(e, shown, &[]));
+        let help = if me == f.ty {
+            text!("a type may not hold itself to the left of an `->`; this would make the logic inconsistent")
+        } else {
+            text!("`{name}` holds `{this}`, so it may not appear to the left of `->` in it; this would make the logic inconsistent")
         };
-        // A definition in the field's type gives a type that fails.
-        match self.hiding_def(ty, arm.n_params + fi, me) {
-            Some(h) => diag.with_note(text!("field `{fname}`'s type is checked with `{}` unfolded to its definition", self.named_def(h))),
+        let place = if me == f.ty { text!("itself") } else { text!("`{this}`") };
+        let diag = match f.what {
+            Fails::Field(fi, None) => self.negative_place(arm, fi, me, f.ty, &place, at, help),
+            Fails::Field(_, Some(_)) => Diagnostic::error("E0354", text!("`{name}` occurs in a negative position in {place}"), at)
+                .with_note(text!("`{this}` can say that a type in it is one that holds `{name}`"))
+                .with_help(help),
+            Fails::Lost(_) => Diagnostic::error("E0354", text!("`{name}` may occur in a negative position in {place}, which can say that a type is one that holds `{name}`"), at)
+                .with_note(text!("that type isn't a parameter or a field, so nothing says where its values are used"))
+                .with_help(help),
+        };
+        let diag = match default {
+            Some(own) => diag.with_label(text!("the class's default for `{own}` gives it")),
+            None => diag,
+        };
+        match holder.filter(|_| shown != me) {
+            Some(h) => diag.with_note(text!("a `{}` may hold a `{name}`", self.named_ty(h))),
             None => diag,
         }
     }
@@ -1468,7 +1669,7 @@ impl Elab {
         match t {
             Tm::Pi(_, _, _, a, b, _) => self.var_fixed(a, idx) || self.var_fixed(b, idx + 1),
             Tm::TyConApp(t2, args) => {
-                let fixed = &self.g.tys[t2.0 as usize].fixed;
+                let fixed = self.uses(*t2).fixed;
                 args.iter().enumerate().any(|(k, a)| held(a, fixed.get(k).copied().unwrap_or(false)))
             }
             Tm::App(..) => {
@@ -1491,8 +1692,7 @@ impl Elab {
             Tm::Var(i) => !pos || *i != idx,
             Tm::Pi(_, _, _, a, b, _) => self.var_negative(a, idx, !pos) && self.var_negative(b, idx + 1, pos),
             Tm::TyConApp(t2, args) => {
-                let ti = &self.g.tys[t2.0 as usize];
-                let (positive, negative) = (ti.positive.clone(), ti.negative.clone());
+                let UsesOf { positive, negative, .. } = self.uses(*t2);
                 args.iter().enumerate().all(|(k, a)| {
                     if positive.get(k).copied().unwrap_or(false) {
                         self.var_negative(a, idx, pos)
@@ -1549,29 +1749,16 @@ impl Elab {
         go(t, me, 0, params, params.len() + field)
     }
 
-    /// A class's type (#133) at a type holding `me`: `Display.Options` in
-    /// `List (Display.Options Tree)`.
-    fn assoc_holder(&self, t: &Tm, me: TyId) -> Option<Text> {
-        if let (Tm::Def(d), args) = t.spine() {
-            if self.g.assoc_def(*d).is_some_and(|(_, _, n)| args.iter().take(n).any(|a| occurs_ty(a, me))) {
-                return Some(self.named_def(*d));
-            }
-        }
-        let mut found = None;
-        t.any_sub(|x, _| {
-            found = self.assoc_holder(x, me);
-            found.is_some()
-        });
-        found
-    }
-
     /// The type constructor that holds `me` in a parameter not known to be
     /// strictly positive, if that (rather than an `->`) is why `t` fails.
     fn unmarked_holder(&self, t: &Tm, me: TyId) -> Option<TyId> {
         match t {
             Tm::TyConApp(t2, args) if *t2 != me => {
-                let positive = self.g.tys[t2.0 as usize].positive.clone();
-                args.iter().enumerate().find_map(|(k, a)| {
+                let positive = self.uses(*t2).positive;
+                // One of a dictionary's types before all of them.
+                let all = |a: &Tm| type_at(a).and_then(|(x, _)| self.dict_ty(x)).is_some_and(|t| t.read.is_none());
+                let (last, first): (Vec<_>, Vec<_>) = args.iter().enumerate().partition(|(_, a)| all(a));
+                first.into_iter().chain(last).find_map(|(k, a)| {
                     if positive.get(k).copied().unwrap_or(false) {
                         self.unmarked_holder(a, me)
                     } else if occurs_ty(a, me) {

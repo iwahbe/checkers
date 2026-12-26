@@ -407,7 +407,7 @@ fn ordered_by(group: &[Node], nodes: &[Node], edges: &HashMap<Node, HashSet<Node
 /// The types an instance gives for its class's types, in the order the
 /// class declares them: the first arguments of its dictionary `d`'s
 /// constructor (`desugar_instance`).
-fn types_given(d: &ast::Decl) -> Vec<&Expr> {
+pub fn types_given(d: &ast::Decl) -> Vec<&Expr> {
     dict_args(d).into_iter().take_while(|a| matches!(a.kind, ExprKind::Refine(_))).collect()
 }
 
