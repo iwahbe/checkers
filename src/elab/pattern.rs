@@ -1246,6 +1246,11 @@ impl Elab {
                 });
                 lvls.push(l);
             }
+            // The types an `own` field hides may be resources in the arm
+            // (§8.4), as an `own` parameter's are in its function's body.
+            let own_before = self.own_tyvars.len();
+            let hidden: Vec<usize> = (0..fields.len()).filter(|k| self.own_type_field(c, *k)).map(|k| lvls[k]).collect();
+            self.own_tyvars.extend(hidden);
             let explicit: Vec<usize> =
                 fields.iter().zip(&lvls).filter(|(f, _)| f.2 == Icit::Expl).map(|(_, l)| *l).collect();
             let mut rs = Vec::new();
@@ -1472,6 +1477,7 @@ impl Elab {
             arms.push(self.leaves_from(leaves));
             cx.known_as.truncate(known);
             self.givens.truncate(givens_before);
+            self.own_tyvars.truncate(own_before);
             for (l, ty, refined) in retyped {
                 cx.local_mut(l).ty = ty;
                 cx.local_mut(l).refined = refined;
