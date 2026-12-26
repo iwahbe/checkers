@@ -81,7 +81,7 @@ impl Elab {
     /// `note_rec_call`, its arguments' values known.
     pub(super) fn note_rec_call_at(&mut self, cx: &Cx, caller: DefId, callee: DefId, args: Vec<Val>, span: Span, via: Option<Text>) {
         let name = self.named_def(caller);
-        let at = self.keep_obligation(cx, span, ObKind::Measure { func: name, measure: Text::new(), via }, Text::new(), Val::Error);
+        let at = self.keep_obligation(cx, span, ObKind::Measure { func: name, measure: Text::new(), via, uneven: None }, Text::new(), Val::Error);
         self.rec_calls.push(NotedCall { caller, callee, args, at });
     }
 
@@ -1048,7 +1048,7 @@ impl Elab {
             if metas.iter().all(|m| m.partial || m.decreasing) {
                 // `decreasing` measures are proof obligations at each call in the group (§5.3).
                 let total: Vec<DefId> = members.iter().zip(&metas).filter(|(_, m)| !m.partial).map(|(d, _)| *d).collect();
-                v.errors.extend(self.measure_lengths(&total));
+                v.errors.extend(self.measure_kinds(&total));
                 v.measured.push(total.clone());
                 // A recursive use that isn't a full call can't have its measure checked.
                 for c in calls.iter().filter(|c| total.contains(&c.caller) && members.contains(&c.callee)) {
@@ -1311,58 +1311,51 @@ impl Elab {
 }
 
 impl Elab {
-    /// A group that calls each other shares one measure, so its written
-    /// measures must have the same number of parts (§5.3), each a number in
-    /// all or a size in all: E0304 at the first, in the source, that
-    /// differs from the first.
-    fn measure_lengths(&self, group: &[DefId]) -> Option<Diagnostic> {
-        let mut measured: Vec<(DefId, usize, Text, Span)> = group
+    /// A group that calls each other shares one measure, so each part of its
+    /// written measures must be a number in all that have it or a size in
+    /// all (§5.3): E0304 at the first, in the source, with a part that
+    /// differs from an earlier one's.
+    fn measure_kinds(&self, group: &[DefId]) -> Option<Diagnostic> {
+        let mut measured: Vec<(DefId, &[bool], Text, Span)> = group
             .iter()
-            .filter_map(|d| self.specs.get(d)?.measure.as_ref().map(|(c, t, sp)| (*d, c.len(), t.clone(), *sp)))
+            .filter_map(|d| {
+                let s = self.specs.get(d)?;
+                s.measure.as_ref().map(|(_, t, sp)| (*d, &s.sized[..], t.clone(), *sp))
+            })
             .collect();
         measured.sort_by_key(|m| m.3.start);
-        let first = measured.first()?.clone();
-        let kinds = |d: DefId| self.specs.get(&d).map(|s| s.sized.clone()).unwrap_or_default();
-        let odd = measured.iter().find(|m| kinds(m.0) != kinds(first.0))?.clone();
-        let meta = |d: DefId| self.fn_meta.get(&d).cloned().unwrap_or_default();
+        // Each part's kind, from the first measure that has it.
+        let mut firsts: Vec<usize> = Vec::new();
+        let (first, odd, k) = measured.iter().enumerate().find_map(|(j, m)| {
+            let k = (0..firsts.len().min(m.1.len())).find(|&k| measured[firsts[k]].1[k] != m.1[k]);
+            firsts.resize(firsts.len().max(m.1.len()), j);
+            k.map(|k| (&measured[firsts[k]], m, k))
+        })?;
         let names: Vec<Text> = measured.iter().map(|m| text!("`{}`", self.named_def(m.0))).collect();
         let names = match names.split_last() {
             Some((last, rest)) if !rest.is_empty() => text!("{} and {last}", rest.joined(", ")),
             _ => names.joined(""),
         };
-        let verb = if measured.iter().all(|m| !meta(m.0).is_fn) { text!("use") } else { text!("call") };
-        let parts = |k: usize| if k == 1 { text!("1 part") } else { text!("{k} parts") };
-        // As long, but a size against a number.
-        if first.1 == odd.1 {
-            let (a, b) = (kinds(first.0), kinds(odd.0));
-            let k = a.iter().zip(&b).position(|(x, y)| x != y)?;
-            let what = |sized: bool| if sized { text!("a size") } else { text!("a number") };
-            let whose = |m: &(DefId, usize, Text, Span), sized: bool| {
-                if m.1 == 1 { text!("`{}`'s measure, `{}`, is {}", self.named_def(m.0), m.2, what(sized)) } else { text!("part {} of `{}`'s measure, `{}`, is {}", k + 1, self.named_def(m.0), m.2, what(sized)) }
-            };
-            return Some(
-                Diagnostic::error("E0304", text!("{names} {verb} each other, so their measures must both be sizes or both be numbers"), odd.3)
-                    .with_label(if odd.1 == 1 { what(b[k]) } else { text!("part {} is {}", k + 1, what(b[k])) })
-                    .with_note(whose(&first, a[k]))
-                    .with_help(text!("a size only compares with a size: measure both by a size, or both by a number")),
-            );
-        }
-        // The shorter measure, padded with zeros to the longer's length.
-        let (short, long) = if first.1 < odd.1 { (&first, &odd) } else { (&odd, &first) };
-        let inner = match short.2.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
-            Some(_) if short.1 > 1 => short.2.part(1..short.2.len() - 1),
-            _ => short.2.clone(),
+        let is_fn = |d: DefId| self.fn_meta.get(&d).is_some_and(|m| m.is_fn);
+        let verb = if measured.iter().all(|m| !is_fn(m.0)) { text!("use") } else { text!("call") };
+        let what = |sized: bool| if sized { text!("a size") } else { text!("a number") };
+        let whose = if first.1.len() == 1 {
+            text!("`{}`'s measure, `{}`, is {}", self.named_def(first.0), first.2, what(first.1[k]))
+        } else {
+            text!("part {} of `{}`'s measure, `{}`, is {}", k + 1, self.named_def(first.0), first.2, what(first.1[k]))
         };
-        let padded = text!("({inner}{})", vec![text!(", 0"); long.1 - short.1].joined(""));
+        let must = if measured.iter().any(|m| m.1.len() > 1) {
+            text!("part {} of their measures must be a size in all that have it, or a number in all", k + 1)
+        } else if measured.len() == 2 {
+            text!("their measures must both be sizes or both be numbers")
+        } else {
+            text!("their measures must all be sizes or all be numbers")
+        };
         Some(
-            Diagnostic::error("E0304", text!("{names} {verb} each other, so their measures must have the same number of parts"), odd.3)
-                .with_label(parts(odd.1))
-                .with_note(text!("`{}`'s measure, `{}`, has {}", self.named_def(first.0), first.2, parts(first.1)))
-                .with_help(text!(
-                    "give `{}`'s measure {} too, such as `decreasing {padded}`",
-                    self.named_def(short.0),
-                    parts(long.1)
-                )),
+            Diagnostic::error("E0304", text!("{names} {verb} each other, so {must}"), odd.3)
+                .with_label(if odd.1.len() == 1 { what(odd.1[k]) } else { text!("part {} is {}", k + 1, what(odd.1[k])) })
+                .with_note(whose)
+                .with_help(text!("a size only compares with a size: measure both by a size, or both by a number")),
         )
     }
 
