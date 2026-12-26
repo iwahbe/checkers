@@ -213,7 +213,7 @@ impl Persist for Elab {
             do_line_calls,
             own_later,
             own_tyvars,
-            con_uses,
+            resource_uses,
             fn_result,
             lam_doms,
             resources_to_show,
@@ -457,7 +457,7 @@ impl Persist for Elab {
         do_line_calls.put(w);
         own_later.put(w);
         own_tyvars.put(w);
-        con_uses.put(w);
+        resource_uses.put(w);
         fn_result.put(w);
         lam_doms.put(w);
         resources_to_show.put(w);
@@ -696,7 +696,7 @@ impl Persist for Elab {
         e.do_line_calls = Persist::get(r)?;
         e.own_later = Persist::get(r)?;
         e.own_tyvars = Persist::get(r)?;
-        e.con_uses = Persist::get(r)?;
+        e.resource_uses = Persist::get(r)?;
         e.fn_result = Persist::get(r)?;
         e.lam_doms = Persist::get(r)?;
         e.resources_to_show = Persist::get(r)?;
@@ -850,6 +850,8 @@ persist_enum!(tyeq::WantedKind {
 persist_struct!(tyeq::AliasTeq { lhs, rhs, text, ty, params, shown });
 persist_struct!(tyeq::TypeTeq { tid, args, q });
 persist_struct!(hidden::ConUse { con, cx, args, spans, span, owner, givens, own_tyvars });
+persist_struct!(hidden::CownUse { cx, ty, made, actor, span, owner, givens, own_tyvars });
+persist_enum!(hidden::ResourceUse { Con(a), Cown(a) });
 persist_struct!(join::JoinBranch { ty, cx, tm, span });
 persist_struct!(reach::Origin { ty, con, field });
 persist_enum!(eq::Bad { NoEq(a), Unsure(a), Unknown(a, b), Var(a) });

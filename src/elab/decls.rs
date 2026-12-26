@@ -3292,7 +3292,7 @@ impl Elab {
                         checked.then(|| TailOwes::Posts(PostTarget { posts, func: fname, binders: sig.cx.env.to_vec(), result: sig.result_name.clone(), invariants: Vec::new() }));
                     let _ = decreasing;
                     self.own_tyvars = self.own_tyvars(&sig);
-                    self.con_uses.clear();
+                    self.resource_uses.clear();
                     self.fn_result = true;
                     let bt = self.check_block(&mut sig.cx, body, &rty, true);
                     self.fn_result = false;

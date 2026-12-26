@@ -2048,8 +2048,9 @@ pub struct Elab {
     /// parameters: each may be a resource there (§8.4).
     pub own_tyvars: Vec<usize>,
     /// Constructors used in the declaration being checked that hide a type
-    /// parameter, asked once its types are known (`check_hidden`).
-    pub con_uses: Vec<hidden::ConUse>,
+    /// parameter, and cowns, asked once its types are known
+    /// (`check_hidden`).
+    pub resource_uses: Vec<hidden::ResourceUse>,
     /// Checking a function's body, outside the lambdas and behaviours in
     /// it: an expression in a tail position there is its result.
     pub fn_result: bool,
@@ -2382,7 +2383,7 @@ impl Elab {
             do_line_calls: None,
             own_later: None,
             own_tyvars: Vec::new(),
-            con_uses: Vec::new(),
+            resource_uses: Vec::new(),
             fn_result: false,
             lam_doms: None,
             resources_to_show: Vec::new(),
@@ -2585,7 +2586,7 @@ impl Elab {
                 self.with_errors.len(),
                 self.late_refinements.len(),
                 self.pending_uses.len(),
-                self.con_uses.len(),
+                self.resource_uses.len(),
             ],
         }
     }
@@ -2594,8 +2595,8 @@ impl Elab {
     /// diagnostics, obligations or requests behind. (The unknowns it solved
     /// stay solved: elaborating the same text again solves them the same way.)
     pub fn rollback(&mut self, m: &Mark) {
-        let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, class_call_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed, with_errors, late, uses, con_uses] = m.lens;
-        self.con_uses.truncate(con_uses);
+        let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, class_call_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed, with_errors, late, uses, resource_uses] = m.lens;
+        self.resource_uses.truncate(resource_uses);
         self.index.truncate(index);
         self.diags.truncate(diags);
         self.with_errors.truncate(with_errors);
