@@ -582,6 +582,14 @@ impl Elab {
         if named && !head && !poly {
             self.want_use_teqs(cx, &t, e.span);
         }
+        // So with the conditions of a constructor's type (#136), a
+        // polymorphic value's too: they are asked for any type argument.
+        if named && !head {
+            if let (Tm::Con(c), args) = t.spine() {
+                let args: Vec<Rc<Tm>> = args.into_iter().cloned().collect();
+                self.con_ty_conds(cx, *c, &args, e.span, &[]);
+            }
+        }
         (t, ty)
     }
 
@@ -1672,7 +1680,8 @@ impl Elab {
             Some(ity) => (ity, true),
             None => (ty, false),
         };
-        self.call_obligations(cx, &t, e.span, head.span, typed);
+        let spans: Vec<Span> = args.iter().map(|a| a.span).collect();
+        self.call_obligations(cx, &t, e.span, head.span, &spans, typed);
         // A partial application (#578).
         let ty = self.refined_fn_type(cx, &t, ty);
         let ty = self.partial_once(cx, &t, applied, ty);
@@ -2111,8 +2120,71 @@ impl Elab {
         self.oblige_ty_conds(&inner, d.span, d.tid, env);
     }
 
+    /// The conditions on its type's parameters (#136) where constructor `c`
+    /// is used, whatever its arity, as a value or partly applied too: it
+    /// builds a value of the type at the parameters `args` begins with,
+    /// which no one need have written (`V (neg ())`, whose `n` is the
+    /// `Tag n` it is given). `spans`: its explicit arguments, one of which
+    /// may be what decides the parameters a condition is about.
+    ///
+    /// Where the type is written too, its conditions are asked there:
+    /// `drop_known_conds` leaves these out once the types are known.
+    fn con_ty_conds(&mut self, cx: &Cx, c: ConId, args: &[Rc<Tm>], span: Span, spans: &[Span]) {
+        let tid = self.g.cons[c.0 as usize].ty;
+        let np = self.g.arity_ty(tid);
+        if args.len() < np {
+            return;
+        }
+        // The first argument whose type mentions one of parameters `about`.
+        let decides = |e: &Self, about: &[usize]| {
+            let fields = e.g.cons[c.0 as usize].fields.iter().enumerate().filter(|(_, f)| f.2 == Icit::Expl);
+            fields
+                .zip(spans)
+                .find(|((i, f), _)| {
+                    let mut used = Vec::new();
+                    super::free_levels_pub(&f.3, np + i, 0, &mut used);
+                    used.iter().any(|l| about.contains(l))
+                })
+                .map_or(span, |(_, at)| *at)
+        };
+        self.con_params_fit(cx, c, args, decides);
+        let Some(conds) = self.ty_conds.get(&tid).cloned() else { return };
+        let env: Vec<Val> = args[..np].iter().map(|a| self.eval(cx, a)).collect();
+        let ty = self.named_ty(tid);
+        for p in &conds {
+            if let Some((k, _)) = p.alias {
+                if self.nat_pred_holds(cx, p, &env[k]) {
+                    continue;
+                }
+            }
+            let mut about = Vec::new();
+            super::free_levels_pub(&p.tm, np, 0, &mut about);
+            about.sort_unstable();
+            about.dedup();
+            let at = decides(self, &about);
+            let goal = self.inst_pred(p, env.clone());
+            let made = self.obligations.len();
+            self.oblige_noted(cx, at, ObKind::BuiltParams { ty: ty.clone() }, p.text.clone(), goal, super::refine::inherited(&p.text, &p.via, &self.g));
+            if let Some(o) = self.obligations.get_mut(made) {
+                o.built = Some(Box::new(Built { ty: tid, args: env.clone(), about }));
+            }
+        }
+    }
+
+    /// The arguments of type `tid`'s application, in the order it takes
+    /// them, as its header's parameters are stored: its dictionaries last.
+    fn ty_args_stored(&self, tid: TyId, args: &[Rc<Tm>]) -> Vec<Rc<Tm>> {
+        let order = self.g.ty_order(tid);
+        let mut out: Vec<Rc<Tm>> = args.to_vec();
+        for (a, k) in args.iter().zip(&order) {
+            out[*k] = a.clone();
+        }
+        out
+    }
+
     /// Preconditions of a call and invariants of a constructor application (§7.1).
-    fn call_obligations(&mut self, cx: &Cx, t: &Tm, span: Span, head_span: Span, typed: bool) {
+    /// `spans`: its explicit arguments, as written.
+    fn call_obligations(&mut self, cx: &Cx, t: &Tm, span: Span, head_span: Span, spans: &[Span], typed: bool) {
         self.spec_calls(cx, t, span);
         let (h, args) = t.spine();
         let args: Vec<Rc<Tm>> = args.into_iter().cloned().collect();
@@ -2168,9 +2240,18 @@ impl Elab {
                 self.pre_obligations(cx, *d, &name, &args, t, span);
             }
             Tm::TyCon(tid) => {
+                // Partly applied (`Two 3` for a `Int -> Type`): its
+                // conditions about the arguments given, the others in its
+                // type (`refined_fn_type`).
+                if args.len() < self.g.arity_ty(*tid) {
+                    let name = self.named_ty(*tid);
+                    self.partial_pre_obligations(cx, h, &name, &args, span);
+                    return;
+                }
+                let args = self.ty_args_stored(*tid, &args);
                 // Its type equations (#209), outside a signature (which
                 // asks them of its result's type only).
-                if !self.sig_types && args.len() >= self.g.tys[tid.0 as usize].params.len() {
+                if !self.sig_types {
                     if let Some(teqs) = self.ty_teqs.get(tid).cloned() {
                         let env: Vec<Val> = args.iter().map(|a| self.eval(cx, a)).collect();
                         for q in teqs {
@@ -2180,7 +2261,7 @@ impl Elab {
                 }
                 // Wherever a type is applied, its conditions on its
                 // parameters must hold (#136).
-                if !self.ty_conds.contains_key(tid) || args.len() < self.g.tys[tid.0 as usize].params.len() {
+                if !self.ty_conds.contains_key(tid) {
                     return;
                 }
                 let env: Vec<Val> = args.iter().map(|a| self.eval(cx, a)).collect();
@@ -2192,6 +2273,7 @@ impl Elab {
             }
             Tm::Con(c) => {
                 self.want_con_teqs(cx, *c, &args, span);
+                self.con_ty_conds(cx, *c, &args, span, spans);
                 let Some(invs) = self.con_invs.get(c).cloned() else { return };
                 let name = self.named_con(*c);
                 // Partially applied: its invariants are its preconditions
@@ -2235,8 +2317,10 @@ impl Elab {
         let Some((n, preds)) = self.value_spec(h) else { return };
         let given = args.len();
         let total = n + 1;
+        let written = self.src_marked(cx, span, true);
         let kind = || match h {
             Tm::Con(_) => ObKind::Invariant { con: name.clone() },
+            Tm::TyCon(_) => ObKind::TypeParams { ty: name.clone(), written: written.clone() },
             _ => ObKind::Pre { callee: name.clone() },
         };
         let now = preds.iter().filter(|p| !p.is_post && !mentions_level_from(&p.tm, total, given, 0));

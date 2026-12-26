@@ -1,0 +1,58 @@
+error[E0450]: cannot prove `n >= 0`, required to build a `V -1`
+  --> type_condition_built.ck:16:15
+   |
+16 |     let v = V t
+   |               ^ `V` requires `n >= 0`, and here `n` is `-1`
+   = help: give arguments for which it holds, or make it true first, e.g. with an `if` or a precondition of this function
+
+error[E0450]: cannot prove `n > 0`, required to build an `E 0`
+  --> type_condition_built.ck:20:15
+   |
+20 |     match One t
+   |               ^ `E` requires `n > 0`, and here `n` is `0`
+   = help: give arguments for which it holds, or make it true first, e.g. with an `if` or a precondition of this function
+
+warning[W022]: this arm never runs
+  --> type_condition_built.ck:22:9
+   |
+22 |         None1 -> 0
+   |         ^^^^^ no value that can reach this `match` matches it
+   = help: remove it: a `match` needs no arm for a case that can't occur
+
+error[E0450]: cannot prove `n >= 0`, required to build a `V n`
+  --> type_condition_built.ck:25:8
+   |
+25 |     (V t).tag.x
+   |        ^ `V` requires `n >= 0`
+   = note: counterexample: n = -1
+   = help: give arguments for which it holds, or make it true first, e.g. with an `if` or a precondition of this function
+
+error[E0450]: cannot prove `n >= 0`, required to build a `V -1`
+  --> type_condition_built.ck:28:19
+   |
+28 |     len (list.map V ts)
+   |                   ^ `V` requires `n >= 0`, and here `n` is `-1`
+   = help: give arguments for which it holds, or make it true first, e.g. with an `if` or a precondition of this function
+
+error[E0450]: cannot prove `n > 0`, required to write the type `(E 0)`
+  --> type_condition_built.ck:31:15
+   |
+31 |     match the (E 0) None1
+   |               ^^^^^ `E` requires `n > 0`
+   = help: give arguments for which it holds, or require it where the type is written: in the function's preconditions, or in a condition on the enclosing type's parameters
+
+warning[W022]: this arm never runs
+  --> type_condition_built.ck:32:9
+   |
+32 |         One t -> t.x
+   |         ^^^^^ no value that can reach this `match` matches it
+   = help: remove it: a `match` needs no arm for a case that can't occur
+
+error[E0450]: cannot prove `n >= 0`, required to build a `V -1`
+  --> type_condition_built.ck:47:26
+   |
+47 |         have positive (V t)
+   |                          ^ `V` requires `n >= 0`, and here `n` is `-1`
+   = help: give arguments for which it holds, or make it true first, e.g. with an `if` or a precondition of this function
+
+type_condition_built.ck: 6 errors, 2 warnings

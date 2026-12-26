@@ -770,6 +770,8 @@ persist_enum!(ObKind {
     Post { func, at },
     Invariant { con },
     TypeParams { ty, written },
+    BuiltParams { ty },
+    BuiltInside { ty, want },
     CownInvariant { alias },
     Refined { alias, value },
     Weaken { role, value, sub, sup, callee, exact },
@@ -798,10 +800,11 @@ persist_struct!(ObLocals { env, locals });
 persist_struct!(Fact { lvl, v, by });
 persist_enum!(By { Scope, Have });
 persist_struct!(ObFacts { shared, from, to, more });
-persist_struct!(Obligation { module, span, kind, text, ctx, facts, goal, by_size, only_if_nat, owner, notes, labels, reps, fresh, post_types, free });
+persist_struct!(Obligation { module, span, kind, text, ctx, facts, goal, by_size, built, only_if_nat, owner, notes, labels, reps, fresh, post_types, free });
 persist_struct!(FreeFacts { copies, at });
 persist_struct!(ObCx { env, locals, facts, goal_vars });
-persist_struct!(KeptOb { cx, givens, reps, module, owner, span, kind, text, goal, by_size, only_if_nat, facts, notes, labels, proved });
+persist_struct!(Built { ty, args, about });
+persist_struct!(KeptOb { cx, givens, reps, module, owner, span, kind, text, goal, by_size, built, only_if_nat, facts, notes, labels, proved });
 persist_struct!(ArithResult { result, operands, lvl, op, left, right, left_ty, right_ty, cx, span, givens, owner, site });
 persist_struct!(Pred { tm, text, span, is_post, alias, via });
 persist_struct!(Spec { preds, n_binders, n_implicit, lets, ensures, measure, sized, late, elems, inner, teqs, ty_teqs, binder_names });
@@ -815,7 +818,8 @@ persist_struct!(OnceLift { k, span, given, cx, lost, dest, fn_result, at });
 
 persist_struct!(refine::Chain { names, at });
 persist_struct!(refine::LateRefinement { cx, expected, found, span, check, arg_of, givens, owner });
-persist_enum!(refine::LateCheck { Top { own, tm }, Parts });
+persist_enum!(refine::LateCheck { Top { own, tm }, Parts, Inferred { v, asked } });
+persist_struct!(inferred::Asked { span, kind, built });
 persist_struct!(tyeq::TyEq { lhs, rhs, text, span });
 persist_struct!(tyeq::ClassTeq { on, sides });
 persist_struct!(tyeq::Given { a, b, text, dict });

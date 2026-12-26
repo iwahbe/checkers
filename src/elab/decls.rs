@@ -1863,11 +1863,13 @@ impl Elab {
                 typings.push((k, t.clone(), k, span));
             }
             typings.extend(self.ty_param_typings.remove(tid).unwrap_or_default());
-            for (k, t, at, span) in typings {
-                for (fact, text, _, via) in self.alias_facts(&cx, at, &t, Val::var(k)) {
+            for (j, (k, t, at, span)) in typings.into_iter().enumerate() {
+                for (fact, text, alias, via) in self.alias_facts(&cx, at, &t, Val::var(k)) {
                     let tm = quote(&self.g, cx.lvl(), &fact);
                     cx.assume(fact);
-                    preds.push(Pred { tm, text, span, is_post: false, alias: None, via });
+                    // Its first typing's is in its type already.
+                    let alias = (j < ptys.len()).then_some((k, alias));
+                    preds.push(Pred { tm, text, span, is_post: false, alias, via });
                 }
             }
             for c in cs {
@@ -4364,6 +4366,7 @@ impl Elab {
         // instances build is known (#225).
         if checks {
             self.class_call_obligations();
+            self.drop_known_conds();
             self.alias_dict_obligations();
             self.distinct_cown_obligations();
             self.settled_metas = self.g.metas.borrow().len();
