@@ -12,7 +12,7 @@ import std.parse (Parsable, Token, consumed, suffix, suffix_refl, suffix_size, t
 
 # Text: immutable bytes that are valid UTF-8. A string is stored as its
 # bytes, so `s.bytes` costs nothing. The prover sees it as its characters, and
-# `s.bytes` as a function of them (§7.3).
+# `s.bytes` as a function of them.
 export record String
     bytes~Bytes, valid_utf8 bytes
 
