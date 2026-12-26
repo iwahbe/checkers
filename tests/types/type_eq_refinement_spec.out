@@ -1,0 +1,17 @@
+error[E0240]: this `match` does not cover `IsPos`
+  --> type_eq_refinement_spec.ck:19:13
+   |
+19 |     ensures match e                             # error E0240: `IsPos`
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not exhaustive
+   = note: counterexample: e = IsPos, x = 1
+   = help: add an arm `IsPos -> …`, or a catch-all `_ -> …`
+
+error[E0240]: this `match` does not cover `Some IsNat`
+  --> type_eq_refinement_spec.ck:23:13
+   |
+23 |     ensures match e                             # error E0240: `Some IsNat`
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not exhaustive
+   = note: counterexample: e = Some IsNat, x = 1
+   = help: add an arm `Some IsNat -> …`, or a catch-all `_ -> …`
+
+type_eq_refinement_spec.ck: 2 errors, 0 warnings

@@ -86,7 +86,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0248` | a `match` on a type other than a list that takes it apart both with `[]` or `::` and with its constructors |
 | `E0260` | a lemma with no parameters is false: running it gave `False` |
 | `E0261` | a lemma with no parameters stopped with a run-time error while running |
-| `E0262` | a refinement gained through a type argument of an existing value (`List Int` as `List Nat`) |
+| `E0262` | a value inside a type would have to be of a class's type of its own (`List Int` as `List (Encoding.Unit s)`) |
 | `E0263` | `==` or `!=` on values that may not compare: functions, values that may contain them, a type without `Eq` |
 | `E0273` | an operation that fails when it runs, its values known when compiling (possible only in a program that relies on an `admit`) |
 | `E0280` | an instance of something that isn't a class |

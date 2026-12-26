@@ -1,0 +1,37 @@
+error[E0450]: cannot prove that every `Int` is a `Nat`
+  --> type_eq_refinement_always.ck:35:5
+   |
+35 |     Refl                                        # error E0450
+   |     ^^^^ `Refl` builds an `Is Nat Nat`, but an `Is Int Nat` is expected here
+   = note: two types are equal only if every value of each is a value of the other: a `Nat` needs `n >= 0`
+   = note: counterexample: n = -1
+
+error[E0450]: cannot prove that every `Nat` is a `Digit`
+  --> type_eq_refinement_always.ck:38:5
+   |
+38 |     Refl                                        # error E0450
+   |     ^^^^ `Refl` builds an `Is Nat Nat`, but an `Is Digit Nat` is expected here
+   = note: two types are equal only if every value of each is a value of the other: a `Digit` needs `n < 10`
+   = note: counterexample: n = 10
+
+error[E0450]: cannot prove that every `Int` is a `Nat`
+  --> type_eq_refinement_always.ck:41:5
+   |
+41 |     c                                           # error E0450
+   |     ^ `c` holds `Int` values where exactly `Nat` values are expected
+   = note: `Int` and `Nat` must match exactly here: the type is used both as input and as output
+   = note: it needs `n >= 0`
+   = note: counterexample: n = -1
+   = help: give the value the type `Cell Nat` where it is built
+
+error[E0450]: cannot prove that every `Nat` is a `Digit`
+  --> type_eq_refinement_always.ck:44:5
+   |
+44 |     c                                           # error E0450
+   |     ^ `c` holds `Digit` values where exactly `Nat` values are expected
+   = note: `Digit` and `Nat` must match exactly here: the type is used both as input and as output
+   = note: it needs `n < 10`
+   = note: counterexample: n = 10
+   = help: give the value the type `Cell Nat` where it is built
+
+type_eq_refinement_always.ck: 4 errors, 0 warnings

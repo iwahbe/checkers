@@ -648,9 +648,7 @@ impl Refill {
     pub fn told(&self, d: &mut Diagnostic) {
         let own = &self.own;
         d.label = Some(text!("the class's default for `{own}` doesn't fit {} as given here", self.given));
-        let help = d.help.replace(text!("give `{own}` too: add `type {own} = …` with a type that fits"));
-        // Two types that differ in a refinement: the help says which.
-        d.notes.extend(help.filter(|_| d.code == "E0294"));
+        d.help = Some(text!("give `{own}` too: add `type {own} = …` with a type that fits"));
         d.secondary.push(crate::diag::Label { module: Some(self.default.0.clone()), span: self.default.1, text: text!("the class's default for `{own}`"), file: None });
     }
 }
@@ -4515,7 +4513,7 @@ impl Elab {
     /// proved at this check, `lemma`. A default's is proved in the class
     /// (`lemma` its key), unless it depends on the class's functions: that
     /// is left to each instance taking the default, which proves only that.
-    fn asked_here(&mut self, cx: &Cx, lemma: &str, part: &str, goal: &Val) -> bool {
+    fn asked_here(&mut self, lvl: usize, lemma: &str, part: &str, goal: &Val) -> bool {
         if let Some((key, _)) = self.taken_checks.get(lemma) {
             // A base type's own refinement, by its place among them.
             let base = part.split(' ').next().unwrap_or_default();
@@ -4525,13 +4523,13 @@ impl Elab {
             return self.left_to_instances.contains(&(key.clone(), part.to_string()));
         }
         let Some(dict) = self.default_dict.filter(|_| lemma.ends_with(MEETS)) else { return true };
-        let goal = zonk_metas(&self.g, cx.lvl(), &quote(&self.g, cx.lvl(), goal));
+        let goal = zonk_metas(&self.g, lvl, &quote(&self.g, lvl, goal));
         // One about the class's functions doesn't fit the default's values:
         // those take any instance's type.
         fn unfit(t: &Tm) -> bool {
             matches!(t, Tm::Error) || t.any_sub(|x, _| unfit(x))
         }
-        if unfit(&goal) || has_meta(&goal) || self.reads_function(&goal, cx.lvl(), dict) {
+        if unfit(&goal) || has_meta(&goal) || self.reads_function(&goal, lvl, dict) {
             self.left_to_instances.insert((lemma.trim_end_matches(MEETS).to_string(), part.to_string()));
             return false;
         }
@@ -4646,9 +4644,9 @@ impl Elab {
                     continue;
                 };
                 let goal = self.eval(cx, &p.tm);
-                if self.asked_here(cx, &lemma, &part, &goal) {
+                if self.asked_here(cx.lvl(), &lemma, &part, &goal) {
                     let cur = self.cur.clone();
-                    let kind = ObKind::ClassType { name: self.class_type_named(&cur, &full).0, given: self.mark_written(&cur, &given, true, &[]) };
+                    let kind = ObKind::ClassType { name: self.class_type_named(&cur, &full).0, given: self.mark_written(&cur, &given, true, &[]), base: None };
                     let text = self.text_marked(cx, cx.lvl(), &p.text, false, &[]);
                     self.oblige(cx, asked.span, kind, text, goal, None);
                 }
@@ -4680,11 +4678,19 @@ impl Elab {
         let (name, short) = self.class_type_named(&self.cur.clone(), &full);
         let given = self.show_val(cx, &cx.locals[l].ty);
         // Its values must be the base's: a refinement inside it (`List U8`)
-        // may not be dropped (`List Int`).
-        let fits = unify(&self.g, cx.lvl(), &base, &t).is_ok() && (!own || self.refined_mismatch(cx, &base, &t, span).is_none());
+        // must hold of every value there.
+        let shown = self.show_written(cx, &base);
+        let kind = ObKind::ClassType { name: name.clone(), given: given.clone(), base: Some(shown) };
+        let refill = self.refill_of(lemma, "base0");
+        let before = self.obligations.len();
+        let fits = unify(&self.g, cx.lvl(), &base, &t).is_ok() && (!own || self.refined_implies_inside(cx, &base, &t, refill.unwrap_or(span), kind).is_none());
+        for o in self.obligations.split_off(before) {
+            if self.asked_here(o.cx.lvl(), lemma, "base0 inside", &o.goal) {
+                self.obligations.push(o);
+            }
+        }
         if !fits {
             // A default's is the class's error, reported there.
-            let refill = self.refill_of(lemma, "base0");
             if own && (refill.is_some() || !self.taken_checks.contains_key(lemma)) {
                 let b = self.show_written(cx, &base);
                 let d = Diagnostic::error("E0201", text!("`{name}` must be `{b}`, or a refinement of it, but `{given}` is not"), refill.unwrap_or(span))
@@ -4708,9 +4714,9 @@ impl Elab {
                 env.push(Val::var(l));
                 let goal = self.inst_pred(&c.pred, env);
                 let part = format!("base{n} {}", crate::core::plain(&c.pred.text));
-                if self.asked_here(cx, lemma, &part, &goal) {
+                if self.asked_here(cx.lvl(), lemma, &part, &goal) {
                     let at = self.refill_of(lemma, &format!("base{n}")).unwrap_or(span);
-                    self.oblige_noted(cx, at, ObKind::ClassType { name: name.clone(), given: given.clone() }, text, goal, notes);
+                    self.oblige_noted(cx, at, ObKind::ClassType { name: name.clone(), given: given.clone(), base: None }, text, goal, notes);
                 }
             }
         }
@@ -6302,8 +6308,8 @@ impl Elab {
             cx.assume(v);
         }
         // Each of the instance's type equations follows from the class's
-        // (§9.3: a precondition), modulo them: the prover never sees one.
-        self.inst_teqs_implied(sig, &csig, &env, &ienv, rlvl, &class, &member, &declared);
+        // (§9.3: a precondition), modulo them.
+        self.inst_teqs_implied(&cx, sig, &csig, &env, &ienv, rlvl, &class, &member, &declared);
         // Each of the instance's preconditions follows from the class's.
         for p in pres(sig) {
             let goal = self.inst_pred(&p, ienv.clone());
@@ -6360,7 +6366,7 @@ impl Elab {
     /// then the result; `ienv`, the instance's binders as the class's;
     /// `lvl`, their number.
     #[allow(clippy::too_many_arguments)]
-    fn inst_teqs_implied(&mut self, sig: &super::decls::Sig, csig: &super::decls::Sig, env: &[Val], ienv: &[Val], lvl: usize, class: &Text, member: &Text, declared: &(String, Span)) {
+    fn inst_teqs_implied(&mut self, cx: &Cx, sig: &super::decls::Sig, csig: &super::decls::Sig, env: &[Val], ienv: &[Val], lvl: usize, class: &Text, member: &Text, declared: &(String, Span)) {
         if sig.teqs.is_empty() {
             return;
         }
@@ -6379,11 +6385,9 @@ impl Elab {
         }
         for q in &sig.teqs {
             let (l, r) = (iat(self, &q.lhs), iat(self, &q.rhs));
-            if self.exact(lvl + 1, &l, &r) {
-                continue;
-            }
-            let (a, b) = (self.rep_deep_in(&givens, lvl + 1, &l), self.rep_deep_in(&givens, lvl + 1, &r));
-            if self.exact(lvl + 1, &a, &b) {
+            let (a, b) = if unify(&self.g, lvl + 1, &l, &r).is_ok() { (l, r) } else { (self.rep_deep_in(&givens, lvl + 1, &l), self.rep_deep_in(&givens, lvl + 1, &r)) };
+            let why = text!("`{member}` requires `{}`, which class `{class}` doesn't", q.text);
+            if unify(&self.g, lvl + 1, &a, &b).is_ok() && self.equal_given(cx, &givens, &a, &b, q.span, why) {
                 continue;
             }
             self.err(
@@ -6397,10 +6401,9 @@ impl Elab {
 }
 
 impl Elab {
-    /// E0371 for a refinement inside an instance's signature's type that
-    /// its class's type doesn't imply, and no proof could give: it would be
-    /// gained (an unrefined type where the class's is refined, or the
-    /// reverse for a parameter). `at`: the parameter (`pre`) or result, its
+    /// E0371 for a place inside an instance's signature's type that would
+    /// have to be a class's type of its own (#360), which no proof could
+    /// give. `at`: the parameter (`pre`) or result, its
     /// type in the instance and in the class.
     #[allow(clippy::too_many_arguments)]
     fn inside_gained(&mut self, g: &super::refine::Gained, at: &(Text, Text, Text), pre: bool, class: &Text, member: &Text, span: Span, declared: &(String, Span)) {
@@ -6423,7 +6426,7 @@ impl Elab {
             Diagnostic::error("E0371", msg, span)
                 .with_label(text!("`{mine}` here, `{theirs}` in the class"))
                 .with_secondary_in(declared.0.clone(), declared.1, text!("declared in class `{class}`"))
-                .with_note(text!("{why}: a refinement inside a type is never gained from an existing value"))
+                .with_note(why)
                 .with_help(help),
         );
     }
@@ -6941,17 +6944,25 @@ impl Elab {
                     // The instance's signature gives it a type that implies
                     // the class's at the alias (#579): `List Nat`, `Tree Small`,
                     // `(x~Int -> y~Int, y >= 0)` for `Int -> Nat`.
-                    if let (Some(t), Some(i)) = (&t, &inst) {
-                        let n = self.obligations.len();
-                        if self.refined_implies(&cx, t, i, span, kind(None, inside, whole.clone())) {
-                            continue;
-                        }
-                        self.obligations.truncate(n);
+                    // Without one, the class's type at the alias's base.
+                    let n = self.obligations.len();
+                    let implied = match (&t, inst.as_ref().or(b.as_ref())) {
+                        (Some(t), Some(i)) => self.refined_implies(&cx, t, i, span, kind(None, inside, whole.clone())),
+                        _ => false,
+                    };
+                    if implied && each.is_none() {
+                        continue;
                     }
-                    // A list: `list.all` of its elements, from what the
-                    // prover knows of it (the instance's postconditions).
+                    let asked = self.obligations.split_off(n);
+                    // A list: that, or `list.all` of its elements, from what
+                    // the prover knows of it (the instance's postconditions).
                     if let Some((gs, text)) = each {
+                        let every = if implied { self.every_value(cx.lvl(), &asked) } else { None };
                         for g in gs {
+                            let g = match &every {
+                                Some(e) => self.if_tm(e.clone(), self.bool_lit(true), g),
+                                None => g,
+                            };
                             let goal = self.eval(&cx, &g);
                             self.oblige(&cx, span, kind(None, inside, whole.clone()), text.clone(), goal, None);
                         }
@@ -6980,6 +6991,26 @@ impl Elab {
             }
         }
         self.cur_fn = saved;
+    }
+
+    /// What the obligations `obs` say together, over the first `lvl` of their
+    /// locals: each for every value of its other locals' types. What the
+    /// facts among those say is left out, so it may ask more than they do.
+    fn every_value(&self, lvl: usize, obs: &[KeptOb]) -> Option<Tm> {
+        let mut all: Option<Tm> = None;
+        for o in obs {
+            let mut body = quote(&self.g, o.cx.lvl(), &o.goal);
+            for l in (lvl..o.cx.lvl()).rev() {
+                let x = &o.cx.locals[l];
+                body = Tm::Pi(x.name.clone(), Mult::Many, Icit::Expl, Rc::new(quote(&self.g, l, &x.ty)), Rc::new(body), false);
+            }
+            let one = Tm::PrimApp(Prim::Forall(crate::core::Bound::new(&self.cur, Vec::new())), vec![body], crate::core::Pos::NONE);
+            all = Some(match all {
+                None => one,
+                Some(a) => self.if_tm(a, one, self.bool_lit(false)),
+            });
+        }
+        all
     }
 
     /// The places in `t` where it has a refinement alias that `b`, the same

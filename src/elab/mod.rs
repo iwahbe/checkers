@@ -768,6 +768,10 @@ pub enum ObKind {
     /// of `sub`, the predicates of `sup` hold. `exact`: in an invariant
     /// place, where the two must match, compared both ways.
     Weaken { role: WeakenRole, value: Text, sub: Text, sup: Text, callee: Option<Text>, exact: Option<Box<Exact>> },
+    /// A wanted type equation's two sides have different refinements at a
+    /// place (§9.3): for any value of `sub`, the predicates of `sup` hold.
+    /// `why`: what needs the equation, and its sides here.
+    TypeEq { why: Text, sub: Text, sup: Text },
     /// A `when`'s cowns differ (§8.5): two of them as written. `held`: the
     /// first's binder, where both are written the same. `caller`: the
     /// function, where both are its parameters. `unlike`: their types, as
@@ -784,8 +788,9 @@ pub enum ObKind {
     Lemma { name: Text },
     /// A predicate on a class's type, for every value of the type an
     /// instance gives it (#176): the class's type (`Encoding.Unit`) and the
-    /// type given (`Nat`).
-    ClassType { name: Text, given: Text },
+    /// type given (`Nat`). `base`: or on a value inside it, where the
+    /// class's type has a base type (`List U8`) that has one there.
+    ClassType { name: Text, given: Text, base: Option<Text> },
     /// An instance's function with a signature of its own (#225): a
     /// precondition of it that the class's don't imply (`pre`), or a
     /// postcondition of the class's that the instance's don't imply. The
@@ -857,6 +862,13 @@ pub enum ProbeKind {
     Then,
     /// An `if`'s `else` branch, at its condition.
     Else,
+    /// A `match` arm whose constructor's type equations may contradict the
+    /// value's type by their refinements (§5.2), at its pattern: by those
+    /// and the facts before it alone. What it says is its `ob`'s text.
+    Types,
+    /// A body whose type equations may contradict each other by their
+    /// refinements (§9.3). What it says is its `ob`'s text.
+    Body,
 }
 
 /// A branch to report if its facts contradict each other (W022).
@@ -879,6 +891,9 @@ pub enum WeakenRole {
     Param,
     /// A function's result: it may return less than is promised.
     Result,
+    /// The values a type marked `-` takes (`Sink Small` as `Sink Nat`): it
+    /// is given more than it accepts.
+    Taken,
 }
 
 /// Two refinements in an invariant place (§7.5): each must imply the
@@ -1428,8 +1443,9 @@ pub struct OnceLift {
 }
 
 /// For each parameter of a definition, whether it is strictly positive,
-/// and whether it occurs only negatively (`def_polarity`).
-pub type ParamPolarity = (Vec<bool>, Vec<bool>);
+/// whether it occurs only negatively, and whether a type it gives fixes it
+/// (`TyInfo::fixed`) (`def_polarity`).
+pub type ParamPolarity = (Vec<bool>, Vec<bool>, Vec<bool>);
 
 pub struct Elab {
     pub g: Globals,
@@ -4261,8 +4277,11 @@ impl Elab {
 
     /// Record `facts in cx ⊢ goal`.
     pub fn oblige(&mut self, cx: &Cx, span: Span, kind: ObKind, text: Text, goal: Val, only_if_nat: Option<Val>) {
-        if !self.spec_skips(span, &kind, &text) {
-            let o = KeptOb { only_if_nat, ..self.obligation(cx, span, kind, text, goal) };
+        if self.spec_skips(span, &kind) {
+            return;
+        }
+        let o = KeptOb { only_if_nat, ..self.obligation(cx, span, kind, text, goal) };
+        if self.in_spec == 0 || !self.asked_since(0, &o) {
             self.obligations.push(o);
         }
     }
@@ -4276,8 +4295,11 @@ impl Elab {
     /// `oblige_noted`, with labelled places of the module.
     #[allow(clippy::too_many_arguments)]
     pub fn oblige_labelled(&mut self, cx: &Cx, span: Span, kind: ObKind, text: Text, goal: Val, from: refine::Inherited, labels: Vec<(Span, Text)>) {
-        if !self.spec_skips(span, &kind, &text) {
-            let o = self.obligation(cx, span, kind, text, goal);
+        if self.spec_skips(span, &kind) {
+            return;
+        }
+        let o = self.obligation(cx, span, kind, text, goal);
+        if self.in_spec == 0 || !self.asked_since(0, &o) {
             let cur = self.cur.clone();
             let mut labels: Vec<(String, Span, Text)> = labels.into_iter().map(|(at, t)| (cur.clone(), at, t)).collect();
             labels.extend(from.label);
@@ -4286,21 +4308,61 @@ impl Elab {
     }
 
     /// In a specification a callee's precondition, a type's conditions, a
-    /// constructor's invariant, a refined type argument and the obligations
-    /// of operations that can fail (`Nat` subtraction, division, indexing)
-    /// are checked: a spec mustn't speak of a value no program computes
+    /// constructor's invariant, a refinement of a value or inside its type, a
+    /// type equation's refinements and the obligations of operations that can fail (`Nat`
+    /// subtraction, division, indexing) are checked: a spec mustn't speak of a value no program computes
     /// (M17, §7.1). A specification elaborated twice (a
-    /// lemma's `ensures`) obliges once; each of several conditions at one
-    /// place is its own obligation.
-    fn spec_skips(&self, span: Span, kind: &ObKind, text: &Text) -> bool {
+    /// lemma's `ensures`) obliges once (`asked_since`); each of several
+    /// conditions at one place is its own obligation.
+    fn spec_skips(&self, span: Span, kind: &ObKind) -> bool {
         // A class's default for its type, at an instance taking it: proved
         // in the class.
         if self.taken_defaults.contains(&span) && !matches!(kind, ObKind::ClassType { .. }) && !matches!(self.declaring, Some(Sym::Def(d)) if self.type_default(d, true).is_some()) {
             return true;
         }
         self.in_spec > 0
-            && (!matches!(kind, ObKind::Pre { .. } | ObKind::TypeParams { .. } | ObKind::Invariant { .. } | ObKind::Refined { .. } | ObKind::NatSub | ObKind::Div | ObKind::Index)
-                || self.obligations.iter().any(|o| o.span == span && o.module == self.cur && o.kind == *kind && o.text == *text))
+            && !matches!(
+                kind,
+                ObKind::Pre { .. }
+                    | ObKind::TypeParams { .. }
+                    | ObKind::Invariant { .. }
+                    | ObKind::Refined { .. }
+                    | ObKind::Weaken { .. }
+                    | ObKind::TypeEq { .. }
+                    | ObKind::NatSub
+                    | ObKind::Div
+                    | ObKind::Index
+            )
+    }
+
+    /// Whether an obligation made since the first `from` is `n`: of the same
+    /// goal, where the same is known. Two at one place may read the same and
+    /// differ (a pair of functions whose parameters have different types).
+    pub(super) fn asked_since(&self, from: usize, n: &KeptOb) -> bool {
+        let same = |lvl: usize, a: &Val, b: &Val| tm_eq(&quote(&self.g, lvl, a), &quote(&self.g, lvl, b));
+        let lvl = n.cx.lvl();
+        let equations = |a: &[tyeq::Given], b: &[tyeq::Given]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(lvl, &a.a, &b.a) && same(lvl, &a.b, &b.b));
+        self.obligations[from..].iter().any(|o| {
+            o.span == n.span
+                && o.module == n.module
+                && o.kind == n.kind
+                && o.text == n.text
+                && o.cx.lvl() == lvl
+                && o.cx.facts.len() == n.cx.facts.len()
+                && o.reps.len() == n.reps.len()
+                && same(lvl, &o.goal, &n.goal)
+                && equations(&o.givens, &n.givens)
+                && o.reps.iter().zip(&n.reps).all(|(a, b)| same(lvl, &a.0, &b.0) && same(lvl, &a.1, &b.1))
+                && o.cx.locals.iter().zip(n.cx.locals.iter()).enumerate().all(|(l, (a, b))| {
+                    same(l, &a.ty, &b.ty)
+                        && match (&a.refined, &b.refined) {
+                            (Some(a), Some(b)) => same(lvl, a, b),
+                            (a, b) => a.is_none() && b.is_none(),
+                        }
+                        && same(lvl, &o.cx.env[l], &n.cx.env[l])
+                })
+                && o.cx.facts.iter().zip(n.cx.facts.iter()).all(|(a, b)| a.lvl == b.lvl && a.by == b.by && same(lvl, &a.v, &b.v))
+        })
     }
 
     /// A call in a typing (`r~Box (grow 1 k)`) may rely on every condition
@@ -4486,10 +4548,11 @@ impl Elab {
         self.root.as_deref() == Some(self.cur.as_str()) || !self.stdlib_mode && self.package_of(&self.cur) == "."
     }
 
-    /// Whether branches here are asked about (#633 d): the program's own
-    /// code, outside specifications, written by its author.
-    pub fn probing(&self, span: Span) -> bool {
-        self.in_spec == 0 && !self.loaded_std() && self.completing.is_none() && span.start < SYNTHETIC && span.end > span.start
+    /// Whether a branch here is asked about (#633 d): the program's own
+    /// code, written by its author; in a specification a `match`'s arms, as
+    /// in a body, but not an `if`'s branches.
+    fn probing(&self, span: Span, kind: ProbeKind) -> bool {
+        (self.in_spec == 0 || matches!(kind, ProbeKind::Arm | ProbeKind::Types)) && !self.loaded_std() && self.completing.is_none() && span.start < SYNTHETIC && span.end > span.start
     }
 
     /// Ask, in the proofs phase, whether the conditions in `cx`'s facts can
@@ -4512,13 +4575,24 @@ impl Elab {
 
     /// Ask, in the proofs phase, whether the branch entered here can run.
     pub fn probe(&mut self, cx: &Cx, span: Span, kind: ProbeKind, region: Span, before: usize) {
-        if !self.probing(span) || cx.facts.is_empty() || !self.may_contradict(cx, before) {
+        if !self.probing(span, kind) || cx.facts.is_empty() || !self.may_contradict(cx, before) {
             return;
         }
         let f = self.false_val();
         // An `if`'s condition, as its warning quotes it.
         let text = if matches!(kind, ProbeKind::Then | ProbeKind::Else) { self.src_marked(cx, span, false) } else { Text::new() };
         let ob = self.obligation(cx, span, ObKind::Have, text, f);
+        self.probes.push(Probe { ob, kind, region, before });
+    }
+
+    /// Ask, in the proofs phase, whether the type equations assumed here can
+    /// hold (`ProbeKind::Types`, `Body`); if not, `says` is the warning.
+    pub fn probe_teqs(&mut self, cx: &Cx, span: Span, kind: ProbeKind, region: Span, before: usize, says: Text) {
+        if !self.probing(span, kind) {
+            return;
+        }
+        let f = self.false_val();
+        let ob = self.obligation(cx, span, ObKind::Have, says, f);
         self.probes.push(Probe { ob, kind, region, before });
     }
 
@@ -5201,7 +5275,7 @@ impl Elab {
     /// where the literal is.
     fn literal_refined(&mut self, d: &Deferred, cx: &Cx, value: &Tm) {
         let saved = std::mem::replace(&mut self.givens, d.givens.clone());
-        if let Some((alias, args)) = self.refined_alias(&d.ty) {
+        if let Some((alias, args)) = self.refined_seen(&d.ty) {
             let owner = std::mem::replace(&mut self.cur_fn, d.owner);
             let v = self.eval(cx, value);
             self.refined_obligation(cx, alias, args, v, d.span);
@@ -5215,7 +5289,7 @@ impl Elab {
         // A use made the result a refinement alias (`let xs = [1 - 1]`, then
         // `xs` as a `List Pos`): every value of its range must be one.
         let saved = std::mem::replace(&mut self.givens, a.givens.clone());
-        if let Some((alias, args)) = self.refined_alias(&a.result) {
+        if let Some((alias, args)) = self.refined_seen(&a.result) {
             let owner = std::mem::replace(&mut self.cur_fn, a.owner);
             let mut cx = a.cx.clone();
             let l = cx.lvl();

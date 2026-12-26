@@ -8,7 +8,7 @@ error[E0294]: `Split String` needs `Seq.Elem Part == Item`, but here `Part` is `
    |     ^^^^^^^^^^^^^^^^ the class's default for `Part` doesn't fit `Item` as given here
    = help: give `Part` too: add `type Part = …` with a type that fits
 
-error[E0294]: `Split ()` needs `Seq.Elem Part == Item`, but here `Part` is `List Int`, whose `Seq.Elem` is `Int` and `Item` is `Nat`
+error[E0450]: cannot prove that every `Int` is a `Nat`
   --> class_type_default_at_defaults.ck:28:5
    |
 10 |     type Part = List Int : Seq Part, Seq.Elem Part == Item
@@ -16,7 +16,8 @@ error[E0294]: `Split ()` needs `Seq.Elem Part == Item`, but here `Part` is `List
 ...
 28 |     type Item = Nat
    |     ^^^^^^^^^^^^^^^ the class's default for `Part` doesn't fit `Item` as given here
-   = note: `Nat` and `Int` are different types: an `Int` needn't satisfy `n >= 0`
+   = note: two types are equal only if every value of each is a value of the other: a `Nat` needs `n >= 0`
+   = note: counterexample: n = -1
    = help: give `Part` too: add `type Part = …` with a type that fits
 
 error[E0294]: `Wrong s` needs `Seq.Elem Part == Item`, but here `Part` is `List Int`, whose `Seq.Elem` is `Int` and `Item` is `Bool`
