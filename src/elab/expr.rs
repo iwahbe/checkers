@@ -1676,6 +1676,10 @@ impl Elab {
             let spans: Vec<Span> = args.iter().map(|a| a.span).collect();
             self.note_con_use(cx, *c, &given, &spans, e.span);
         }
+        if let (Tm::Def(d), given) = t.spine() {
+            let given: Vec<Rc<Tm>> = given.into_iter().cloned().collect();
+            self.note_new_cown(cx, *d, &given, e.span);
+        }
         // A partial application (#578).
         let ty = self.refined_fn_type(cx, &t, ty);
         let ty = self.partial_once(cx, &t, applied, ty);
@@ -4844,6 +4848,9 @@ impl Elab {
             tys.push(inner);
         }
         self.oblige_distinct_cowns(cx, w, &cowns, &tys);
+        for ((_, c), ty) in w.binds.iter().zip(&tys) {
+            self.note_cown(cx, quote(&self.g, cx.lvl(), ty), None, false, c.span);
+        }
         let start = cx.lvl();
         // The contents' refinements (a cown invariant, §8.5): facts on entry;
         // the body is an action giving contents of the cowns' types, so
