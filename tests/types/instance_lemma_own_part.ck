@@ -13,12 +13,12 @@ class Size t
 instance Size Tree
     fn count x
         match x
-            Leaf -> 1
+            Leaf     -> 1
             Node l r -> count l + count r
     lemma positive x
         proof
             match x
-                Leaf -> auto
+                Leaf     -> auto
                 Node l r ->
                     have Size.positive l
                     have Size.positive r
