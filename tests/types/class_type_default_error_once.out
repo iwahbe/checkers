@@ -37,6 +37,6 @@ error[E0225]: `Reading.Held s` depends on itself
    |
 59 |     type Same = Reading.Held s
    |                 ^^^^^^^^^^^^^^
-   = help: an instance's type stands for the type it is given, so this would never end; give the type itself
+   = help: write `Held`, the class's type by its own name: each instance's is filled in
 
 class_type_default_error_once.ck: 6 errors, 0 warnings
