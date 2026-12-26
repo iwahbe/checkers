@@ -62,7 +62,9 @@ import std.collection.list
 import term (Term, Context, Axiom, Def, Sort, Head, App, Prim, Eq, Num, Add, Sub, Neg, Mul, Lt, Le, Gt, Ge)
 import term (Connective, ConstOf, NotOf, AndOf, OrOf, ImpliesOf, IteOf, IffOf)
 import term (Sig, Con, Is, Sel, Data, SeqUnit, SeqConcat, Ite, Fun)
+import term
 import model (Model, Value, ArrayElem, Integer, Truth, Constructed)
+import model
 
 # ── Refutations ──────────────────────────────────────────────────────────────
 

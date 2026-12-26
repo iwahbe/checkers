@@ -33,6 +33,7 @@ import std.string
 import std.bytes
 import std.collection.list
 import smtlib (Shape, Group)
+import smtlib
 import term
 import models
 import reply

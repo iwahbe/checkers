@@ -59,7 +59,9 @@ import std.parse (Parsable)
 import std.decimal
 import std.decimal (Decimal, Places)
 import smtlib (Query, Opt, Numeral)
+import smtlib
 import reply (Answer, Valid, Unknown)
+import reply
 import term
 
 let USAGE = "usage: main compare [--z3 PROGRAM] [--baseline FILE] [--changed FILE] [--save FILE] DIR"
