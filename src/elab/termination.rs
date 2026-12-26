@@ -165,8 +165,20 @@ impl Elab {
         // checked where it is written.
         let mut seen: HashSet<(u64, String)> = tops.iter().map(|top| (0, format!("{:?}", cx.quote_held(&self.g, top)))).collect();
         let who = self.conditions_owner(&who);
-        let mut todo: Vec<(Cx, u64, Val)> = tops.into_iter().map(|top| (cx.clone(), 0, top)).collect();
-        while let Some((mut cx, path, v)) = todo.pop() {
+        // With each, the functions whose signatures it is in: one that needs
+        // itself (through an instance, `check_needs` reports it) is not
+        // followed again, at other arguments each time.
+        let mut todo: Vec<(Cx, u64, Val, Vec<DefId>)> = tops.into_iter().map(|top| (cx.clone(), 0, top, Vec::new())).collect();
+        while let Some((mut cx, path, v, mut within)) = todo.pop() {
+            if let Val::Neutral(Head::Def(d), _) = &v {
+                // A class's function's is its instance's own too, below.
+                if self.specs.contains_key(d) && !self.is_class_member(*d) {
+                    if within.contains(d) {
+                        continue;
+                    }
+                    within.push(*d);
+                }
+            }
             // A call's postcondition speaks of the call itself, its result:
             // it and the applications in it are where they are written.
             let mut inner = Vec::new();
@@ -246,11 +258,11 @@ impl Elab {
                     if known {
                         if let Some(d) = direct.and_then(|(_, d)| d) {
                             let v = self.eval(&cx, &d);
-                            todo.push((cx.clone(), path, v));
+                            todo.push((cx.clone(), path, v, within.clone()));
                         }
                         if self.has_conditions(shown_head) {
                             let v = self.eval(&cx, &app);
-                            todo.push((cx, path, v));
+                            todo.push((cx, path, v, within.clone()));
                         }
                     }
                 }

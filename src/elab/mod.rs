@@ -1655,6 +1655,8 @@ pub struct Elab {
     pub ty_cond_defer: Option<Vec<DeferredCond>>,
     /// Elaborating a signature's types (`ty_cond_defer` is then set too).
     pub sig_types: bool,
+    /// The class whose dictionary's fields' types are being elaborated.
+    pub holder: Option<classes::Holder>,
     /// Refinement aliases' predicates, over the alias's parameters then its binder.
     pub alias_preds: HashMap<DefId, Vec<Pred>>,
     /// Functions' bounds from their signatures, for `Globals::bounds` once
@@ -2238,6 +2240,7 @@ impl Elab {
             ty_param_typings: HashMap::new(),
             ty_cond_defer: None,
             sig_types: false,
+            holder: None,
             ty_teqs: HashMap::new(),
             alias_preds: HashMap::new(),
             bounds: HashMap::new(),
@@ -4564,9 +4567,13 @@ impl Elab {
 
     // ── obligations (§7.1) ──────────────────────────────────────────────────
 
-    /// Record `facts in cx ⊢ goal`.
+    /// Record `facts in cx ⊢ goal`, in a specification as in a body
+    /// (§7.1): what isn't asked there, the prover would take to hold. A
+    /// specification elaborated twice (a lemma's `ensures`) obliges once
+    /// (`asked_since`); each of several conditions at one place is its own
+    /// obligation.
     pub fn oblige(&mut self, cx: &Cx, span: Span, kind: ObKind, text: Text, goal: Val, only_if_nat: Option<Val>) {
-        if self.spec_skips(span, &kind) {
+        if self.proved_in_class(span, &kind) {
             return;
         }
         let o = KeptOb { only_if_nat, ..self.obligation(cx, span, kind, text, goal) };
@@ -4584,7 +4591,7 @@ impl Elab {
     /// `oblige_noted`, with labelled places of the module.
     #[allow(clippy::too_many_arguments)]
     pub fn oblige_labelled(&mut self, cx: &Cx, span: Span, kind: ObKind, text: Text, goal: Val, from: refine::Inherited, labels: Vec<(Span, Text)>) {
-        if self.spec_skips(span, &kind) {
+        if self.proved_in_class(span, &kind) {
             return;
         }
         let o = self.obligation(cx, span, kind, text, goal);
@@ -4596,32 +4603,10 @@ impl Elab {
         }
     }
 
-    /// In a specification a callee's precondition, a type's conditions, a
-    /// constructor's invariant, a refinement of a value or inside its type, a
-    /// type equation's refinements and the obligations of operations that can fail (`Nat`
-    /// subtraction, division, indexing) are checked: a spec mustn't speak of a value no program computes
-    /// (M17, §7.1). A specification elaborated twice (a
-    /// lemma's `ensures`) obliges once (`asked_since`); each of several
-    /// conditions at one place is its own obligation.
-    fn spec_skips(&self, span: Span, kind: &ObKind) -> bool {
-        // A class's default for its type, at an instance taking it: proved
-        // in the class.
-        if self.taken_defaults.contains(&span) && !matches!(kind, ObKind::ClassType { .. }) && !matches!(self.declaring, Some(Sym::Def(d)) if self.type_default(d, true).is_some()) {
-            return true;
-        }
-        self.in_spec > 0
-            && !matches!(
-                kind,
-                ObKind::Pre { .. }
-                    | ObKind::TypeParams { .. }
-                    | ObKind::Invariant { .. }
-                    | ObKind::Refined { .. }
-                    | ObKind::Weaken { .. }
-                    | ObKind::TypeEq { .. }
-                    | ObKind::NatSub
-                    | ObKind::Div
-                    | ObKind::Index
-            )
+    /// Whether an obligation at `span` is proved in the class: in a class's
+    /// default for its type, at an instance taking it.
+    fn proved_in_class(&self, span: Span, kind: &ObKind) -> bool {
+        self.taken_defaults.contains(&span) && !matches!(kind, ObKind::ClassType { .. }) && !matches!(self.declaring, Some(Sym::Def(d)) if self.type_default(d, true).is_some())
     }
 
     /// Whether an obligation made since the first `from` is `n`: of the same
@@ -4669,7 +4654,14 @@ impl Elab {
     /// it. A condition with calls depends on what its calls rely on, so a
     /// typing's calls may not rely on a condition with calls that reaches
     /// the typing back, directly or through other conditions.
-    pub fn rely_on_conditions(&mut self, from: usize, typings: &[(Span, Option<usize>)], conds: &[(Span, Tm, Option<usize>)], cx: &Cx) {
+    ///
+    /// What waits for its class's dictionary, or for a type, has its
+    /// obligations made later (`class_call_obligations`,
+    /// `alias_dict_obligations`, `retry_refinements`): the contexts kept for
+    /// them get the facts, and a region with any counts as one with
+    /// obligations.
+    pub fn rely_on_conditions(&mut self, from: &Mark, typings: &[(Span, Option<usize>)], conds: &[(Span, Tm, Option<usize>)], cx: &Cx) {
+        let [_index, _diags, _deferred, _arith, _calls, from, _probes, _vacuities, _refs, _observed, _wanted, _insts, _dict_insts, _class_call_insts, _elem_conds, pres, calls, dicts, _value_uses, local_calls, _ty_cond, _postponed, _with_errors, late, ..] = from.lens;
         let total = cx.lvl();
         let nt = typings.len();
         let within = |span: Span, at: Span| at.start <= span.start && span.end <= at.end;
@@ -4696,12 +4688,28 @@ impl Elab {
                 (0..r - nt).collect()
             }
         };
+        // Most dictionaries are known by now: one found otherwise than
+        // through a refinement alias asks nothing.
+        if !self.inst_reqs.is_empty() {
+            self.solve_instances(false);
+        }
+        let waiting: Vec<Span> = (self.pending_class_pres[pres..].iter().map(|p| p.span))
+            .chain(self.alias_dicts[dicts..].iter().map(|a| a.span))
+            .chain(self.late_refinements[late..].iter().map(|r| r.span))
+            .chain(self.inst_reqs.iter().filter(|r| r.cx.is_some()).map(|r| r.span))
+            .collect();
+        let asks: Vec<bool> = (0..nt + conds.len())
+            .map(|r| {
+                let at = if r < nt { typings[r].0 } else { conds[r - nt].0 };
+                !obligations[r].is_empty() || waiting.iter().any(|s| within(*s, at))
+            })
+            .collect();
         let edges: Vec<Vec<usize>> = (0..nt + conds.len())
             .map(|r| {
-                if obligations[r].is_empty() {
+                if !asks[r] {
                     return Vec::new();
                 }
-                let mut out: Vec<usize> = uses(r).into_iter().map(region).filter(|&q| !obligations[q].is_empty()).collect();
+                let mut out: Vec<usize> = uses(r).into_iter().map(region).filter(|&q| asks[q]).collect();
                 out.sort_unstable();
                 out.dedup();
                 out
@@ -4729,17 +4737,29 @@ impl Elab {
                 (self.eval(cx, tm), used.iter().max().map_or(0, |l| l + 1), region(c))
             })
             .collect();
-        for (t, (_, base)) in typings.iter().enumerate() {
+        for (t, (at, base)) in typings.iter().enumerate() {
             let Some(base) = *base else { continue };
             let facts: Vec<(Val, usize)> = conds
                 .iter()
-                .filter(|(_, needs, r)| *r != t && *needs <= base && (obligations[*r].is_empty() || !reaches(*r, t)))
+                .filter(|(_, needs, r)| *r != t && *needs <= base && (!asks[*r] || !reaches(*r, t)))
                 .map(|(v, needs, _)| (self.rep_deep(total, v), *needs))
                 .collect();
             for &i in &obligations[t] {
                 // Over the locals in scope where the typing was elaborated.
                 let n = self.obligations[i].cx.lvl();
                 self.obligations[i].facts.extend(facts.iter().filter(|(_, needs)| *needs <= n).map(|(v, _)| v.clone()));
+            }
+            let kept = (self.pending_class_pres[pres..].iter_mut().map(|p| (p.span, &mut p.cx)))
+                .chain(self.class_calls[calls..].iter_mut().map(|p| (p.span, &mut p.cx)))
+                .chain(self.class_local_calls[local_calls..].iter_mut().map(|(_, p)| (p.span, &mut p.cx)))
+                .chain(self.alias_dicts[dicts..].iter_mut().map(|a| (a.span, &mut a.cx)))
+                .chain(self.late_refinements[late..].iter_mut().map(|r| (r.span, &mut r.cx)))
+                .chain(self.inst_reqs.iter_mut().filter_map(|r| r.cx.as_mut().map(|cx| (r.span, cx))));
+            for (_, cx) in kept.filter(|(s, _)| within(*s, *at)) {
+                let n = cx.lvl();
+                for (v, _) in facts.iter().filter(|(_, needs)| *needs <= n) {
+                    cx.assume(v.clone());
+                }
             }
         }
     }

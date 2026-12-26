@@ -661,6 +661,10 @@ impl Elab {
         match (a, b) {
             (Val::TyCon(t1, x1), Val::TyCon(t2, x2)) => t1 == t2 && x1.len() == x2.len() && x1.iter().zip(x2.iter()).all(|(x, y)| self.same_type(x, y)),
             (Val::Univ(u1), Val::Univ(u2)) => u1 == u2,
+            // A value a type is given (`Vec 3 a`), or what makes a clause's
+            // dictionary (`d.$super#0 ()`).
+            (Val::Con(c1, x1), Val::Con(c2, x2)) => c1 == c2 && x1.len() == x2.len() && x1.iter().zip(x2.iter()).all(|(x, y)| self.same_type(x, y)),
+            (Val::Lit(l1), Val::Lit(l2)) => l1 == l2,
             (Val::Neutral(h1, s1), Val::Neutral(h2, s2)) => self.same_neutral(h1, s1, h2, s2),
             _ => false,
         }

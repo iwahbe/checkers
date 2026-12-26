@@ -87,6 +87,7 @@ impl Persist for Elab {
             ty_param_typings,
             ty_cond_defer,
             sig_types,
+            holder,
             alias_preds,
             bounds,
             known_cache,
@@ -325,6 +326,7 @@ impl Persist for Elab {
         ty_param_typings.put(w);
         ty_cond_defer.put(w);
         sig_types.put(w);
+        holder.put(w);
         alias_preds.put(w);
         bounds.put(w);
         known_cache.put(w);
@@ -569,6 +571,7 @@ impl Persist for Elab {
         e.ty_param_typings = Persist::get(r)?;
         e.ty_cond_defer = Persist::get(r)?;
         e.sig_types = Persist::get(r)?;
+        e.holder = Persist::get(r)?;
         e.alias_preds = Persist::get(r)?;
         e.bounds = Persist::get(r)?;
         e.known_cache = Persist::get(r)?;
@@ -861,7 +864,7 @@ persist_enum!(exposed::Part { Signature, Pre, Post, Statement, Fields, Invariant
 persist_struct!(classes::ClassDef { module, name, params, members, tid, span, clauses, supers });
 persist_struct!(classes::InstRefine { class, member, result, constraints, declared });
 persist_struct!(classes::DefaultCopy { key, inst, class, module, at, header, name, hidden });
-persist_struct!(classes::AliasDict { meta, cx, span, owner, class, tys, pos, dict, members });
+persist_struct!(classes::AliasDict { meta, cx, span, owner, in_spec, class, tys, pos, dict, members });
 persist_struct!(classes::SigInst { class, heads });
 persist_struct!(classes::PendingInst { class, class_name, heads, head_names, vars, context, span, text, members });
 persist_enum!(classes::Origin { Written, ClassRecord, ClassMethod, ClassLemma, ClassDefault, InstType, InstDict(a), InstMember(a), ClassLeftOut });
@@ -869,6 +872,7 @@ persist_struct!(classes::InstInfo { class, def, module, span, n_vars, pats, cont
 persist_enum!(classes::InstPat { Head(a, b), Var(a) });
 persist_struct!(classes::Refill { own, given, default });
 persist_struct!(classes::TypeDefault { key, class, name, span, value, bases, preds, relied });
+persist_struct!(classes::Holder { class, fields });
 persist_struct!(classes::InstReq {
     meta,
     class,
@@ -881,6 +885,7 @@ persist_struct!(classes::InstReq {
     in_spec,
     ghost,
     given,
+    holder,
     assoc,
     fallback,
     cx,
