@@ -32,9 +32,9 @@ pub enum Node {
     /// Never in a group of `Plan`.
     TypeDicts(usize),
     /// The types the instance whose dictionary is declaration `k` gives for
-    /// its class's types (`type Elem = Bool`): known before what may read
-    /// them from the dictionary, whose own body comes after every member's
-    /// signature.
+    /// its class's types (`type Elem = Bool`), and the instances its class's
+    /// clauses bring: known before what may read them from the dictionary,
+    /// whose own body comes after every member's signature.
     Types(usize),
 }
 
@@ -228,7 +228,8 @@ pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(Strin
     // A function or lemma may use an instance (#615), except a builtin,
     // whose body is in the runtime: the prelude's `valid_utf8`, which
     // `String`'s field uses, comes before `String`'s own instances (#170).
-    // A dictionary's own needs are its body's.
+    // A dictionary's own needs are its body's; the instances its class's
+    // clauses bring are found with its types.
     let builtin = |k: usize| matches!(&m.decls[k].kind, DeclKind::Fn { body, .. } if super::decls::is_builtin(body));
     let is_dict: HashSet<usize> = dicts.iter().map(|(d, _)| *d).collect();
     let uses_dicts = |k: usize| has_body(k) && !is_dict.contains(&k) && !is_type_check(k) && !builtin(k);
@@ -266,6 +267,9 @@ pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(Strin
             edges.entry(Node::Head(k)).or_default().insert(Node::Dicts(None));
             edges.entry(Node::Body(k)).or_default().insert(Node::Dicts(None));
         }
+        for &(d, _) in dicts {
+            edges.entry(Node::Types(d)).or_default().insert(Node::Dicts(None));
+        }
     }
     // The module's class: only from what reaches it, through what it needs
     // (its functions, a clause, a type mentioning it). Reaching a class
@@ -296,7 +300,7 @@ pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(Strin
         let mut targets: Vec<usize> = local.iter().chain(&at_types).copied().collect();
         targets.sort_unstable();
         targets.dedup();
-        let users: Vec<Node> = (0..m.decls.len()).filter(|k| uses_dicts(*k)).flat_map(|k| [Node::Head(k), Node::Body(k)]).collect();
+        let users: Vec<Node> = (0..m.decls.len()).filter(|k| uses_dicts(*k)).flat_map(|k| [Node::Head(k), Node::Body(k)]).chain(dicts.iter().map(|(d, _)| Node::Types(*d))).collect();
         let reached = reaching(&users, &through, &targets);
         for (n, ks) in users.iter().zip(reached) {
             let e = edges.entry(*n).or_default();
@@ -403,7 +407,14 @@ fn ordered_by(group: &[Node], nodes: &[Node], edges: &HashMap<Node, HashSet<Node
 /// The types an instance gives for its class's types, in the order the
 /// class declares them: the first arguments of its dictionary `d`'s
 /// constructor (`desugar_instance`).
-pub fn types_given(d: &ast::Decl) -> Vec<&Expr> {
+fn types_given(d: &ast::Decl) -> Vec<&Expr> {
+    dict_args(d).into_iter().take_while(|a| matches!(a.kind, ExprKind::Refine(_))).collect()
+}
+
+/// The arguments of an instance's dictionary `d`'s constructor: its types,
+/// then its clauses' dictionaries, each a function that makes it, then its
+/// functions, each by its name.
+pub fn dict_args(d: &ast::Decl) -> Vec<&Expr> {
     let DeclKind::Fn { body, .. } = &d.kind else { return Vec::new() };
     let mut args = Vec::new();
     let mut f = &body.result;
@@ -412,7 +423,7 @@ pub fn types_given(d: &ast::Decl) -> Vec<&Expr> {
         f = g;
     }
     args.reverse();
-    args.into_iter().take_while(|a| matches!(a.kind, ExprKind::Refine(_))).collect()
+    args
 }
 
 /// The module's types an instance's dictionary `d` is at: those its type
