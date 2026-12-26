@@ -2050,7 +2050,7 @@ impl Elab {
     /// refinement alias's binder has.
     fn rely_on_typings(
         &mut self,
-        from: usize,
+        from: &super::Mark,
         cs: &[Constraint],
         cx: &Cx,
         preds: &[Pred],
@@ -2087,7 +2087,7 @@ impl Elab {
 
     fn elab_fields(&mut self, tid: TyId, cid: ConId, con: (&Ident, Span), names: &[&Ident], cs: &[Constraint], extra_preds: &[&Expr]) {
         self.g.fuel.set(DEFAULT_FUEL);
-        let obligations_from = self.obligations.len();
+        let made_from = self.mark();
         let mut cx = self.bind_type_params(tid);
         // Its type equations hold in its fields (#209).
         let env = cx.env.clone();
@@ -2255,7 +2255,7 @@ impl Elab {
         // The fields' types' calls, from the invariants (§7.1).
         let base = |n: &str, first: bool| cx.lookup(n).filter(|_| declared.contains(n)).map(|l| if first { l } else { total });
         let named = |k: usize| Some(cx.locals[k].name.to_string());
-        self.rely_on_typings(obligations_from, cs, &cx, &preds, &base, &named);
+        self.rely_on_typings(&made_from, cs, &cx, &preds, &base, &named);
         // Whether the invariants can all hold, with the type's conditions
         // (E0457).
         let mut all = cx.clone();
@@ -3488,7 +3488,7 @@ impl Elab {
         // precondition known, wherever it is written (#136).
         let saved_defer = self.ty_cond_defer.replace(Vec::new());
         let saved_sig_types = std::mem::replace(&mut self.sig_types, true);
-        let obligations_from = self.obligations.len();
+        let made_from = self.mark();
         let mut cx = Cx::default();
         let mut binders = Vec::new();
         let mut declared: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
@@ -3780,7 +3780,7 @@ impl Elab {
         // parameter; the others with every parameter in scope.
         let base = |n: &str, first: bool| cx.lookup(n).map(|l| if !first || late_at.contains(&l) { nb } else { l });
         let named = |k: usize| if k < nb { Some(binders[k].0.to_string()) } else { result.map(|r| r.name.clone()) };
-        self.rely_on_typings(obligations_from, cs, &cx, &preds, &base, &named);
+        self.rely_on_typings(&made_from, cs, &cx, &preds, &base, &named);
         // A precondition never mentions the result, which the body doesn't
         // bind; an unknown left open in one, elaborated with the result in
         // scope, is made not to depend on it, as a function type's
