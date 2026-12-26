@@ -3047,6 +3047,11 @@ fn checked_model<'a>(e: &Elab, o: &Obligation, q: &smt::Query, by: &smt::Shown, 
             Some(m) => model = m,
             None => return (None, none(&model)),
         }
+        // Nor may it break what the axioms say, as what a call in a body
+        // promises: Z3 answers that for one value where it gave up on all.
+        if matches!(ask(&pinned(&with_limit(&model_text(q, false), QUICK_RLIMIT), &model)), Answer::Unsat) {
+            return (None, none(&model));
+        }
     }
     let mut asked = None;
     if q.foralls || q.elements {

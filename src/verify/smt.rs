@@ -628,6 +628,9 @@ struct PostUse {
     /// callee's parameters; and that environment.
     types: Vec<Tm>,
     caller: Vec<Ent>,
+    /// `types` with the type arguments put in without refinements, `Array
+    /// Int` for `Array U32` (`wide_types`).
+    wide: Option<Vec<Tm>>,
     /// Where the callee has a `forall` precondition and a body the solver
     /// sees: what the calls in its body give where this call is reached,
     /// its `reached_fn` (the name, and applied to the arguments).
@@ -6296,9 +6299,10 @@ impl<'a> Builder<'a> {
     /// An element of a sequence built of others is an element of one of
     /// them, by where the index falls: of `a ++ b`, one of `a`'s or one of
     /// `b`'s; of a slice, the source's at the slice's offset. Valid facts
-    /// about `(seq.nth s i)`, so Z3 needn't solve the word equation its sequence theory makes of that
-    /// element, whose cost depends on the order of its case splits (and so
-    /// on how symbols are spelled). Through nested parts too.
+    /// about `(seq.nth s i)`, so Z3 needn't solve the word equation its
+    /// sequence theory makes of that element, whose cost depends on the order
+    /// of its case splits (and so on how symbols are spelled). Through nested
+    /// parts too.
     fn index_parts(&mut self, s: &str, i: &str) {
         let Some(part) = self.parts.get(s).cloned() else { return };
         if !self.fact_seen.insert(format!("part-index {s} {i}")) {
@@ -7052,8 +7056,8 @@ impl<'a> Builder<'a> {
     /// A callee's postcondition's `forall`, assumed of the call (#1107): a
     /// fact of every value of its variables' types, which Z3 uses wherever
     /// the query reads the call's result as the statement does (`reads`).
-    /// `true`, nothing given, where a variable's type says something the prover can't state:
-    /// the fact would be of values it needn't hold of.
+    /// `true`, nothing given, where a variable's type says something the
+    /// prover can't state: the fact would be of values it needn't hold of.
     fn promised(&mut self, env: &[Ent], pi: &Tm) -> Tx<(String, Sort)> {
         let nothing = Ok(("true".to_string(), Sort::Bool));
         let Some(Ent::Term(call, _)) = self.promise.and_then(|k| env.get(k)).cloned() else { return nothing };
@@ -8222,7 +8226,7 @@ impl<'a> Builder<'a> {
                     if (has_post || nat) && !self.post_gathered(&app) {
                         post_env.push(Ent::Term(app.clone(), rs.clone()));
                         let path = self.path.clone();
-                        self.gather_post(&app, PostUse { def: d, env: post_env, nat, parts: Vec::new(), path, types: self.arg_types(env.len(), &info_ty, args), caller: env.to_vec(), reached: None, tys: closed_tys.clone(), free: Vec::new(), extra: Vec::new(), given: self.in_given });
+                        self.gather_post(&app, PostUse { def: d, env: post_env, nat, parts: Vec::new(), path, types: self.arg_types(env.len(), &info_ty, args), caller: env.to_vec(), wide: None, reached: None, tys: closed_tys.clone(), free: Vec::new(), extra: Vec::new(), given: self.in_given });
                     }
                 }
                 return Ok((app, rs));
@@ -8253,7 +8257,7 @@ impl<'a> Builder<'a> {
                     if (has_post || !parts.is_empty()) && !self.post_gathered(&app) {
                         post_env.push(Ent::Term(app.clone(), rs.clone()));
                         let path = self.path.clone();
-                        self.gather_post(&app, PostUse { def: d, env: post_env, nat: false, parts, path, types: self.arg_types(env.len(), &info_ty, args), caller: env.to_vec(), reached: None, tys: closed_tys.clone(), free: Vec::new(), extra: Vec::new(), given: self.in_given });
+                        self.gather_post(&app, PostUse { def: d, env: post_env, nat: false, parts, path, types: self.arg_types(env.len(), &info_ty, args), caller: env.to_vec(), wide: None, reached: None, tys: closed_tys.clone(), free: Vec::new(), extra: Vec::new(), given: self.in_given });
                     }
                 }
                 return Ok((app, rs));
@@ -8324,9 +8328,11 @@ impl<'a> Builder<'a> {
                 (f, at)
             });
             if (has_post || nat || reached.is_some() || !parts.is_empty() || self.measured(d)) && !self.post_gathered(&app) {
+                // One given descriptors is a function of its own at each.
+                let wide = if inst.descs.is_empty() && inst.tables.is_empty() { self.wide_types(env.len(), &info_ty, args) } else { None };
                 post_env.push(Ent::Term(app.clone(), rs.clone()));
                 let path = self.path.clone();
-                self.gather_post(&app, PostUse { def: d, env: post_env, nat, parts, path, types: self.arg_types(env.len(), &info_ty, args), caller: env.to_vec(), reached, tys: closed_tys.clone(), free: Vec::new(), extra: Vec::new(), given: self.in_given });
+                self.gather_post(&app, PostUse { def: d, env: post_env, nat, parts, path, types: self.arg_types(env.len(), &info_ty, args), caller: env.to_vec(), wide, reached, tys: closed_tys.clone(), free: Vec::new(), extra: Vec::new(), given: self.in_given });
             }
         }
         Ok((app, rs))
@@ -10313,13 +10319,30 @@ impl<'a> Builder<'a> {
     /// guard holds: the postconditions, a `Nat` result, what its type says,
     /// and what the calls in its body give (`reached_fn`).
     fn post_goals(&mut self, p: &PostUse) -> Vec<String> {
-        let spec = self.e.specs.get(&p.def).cloned().unwrap_or_default();
         let mut goals = Vec::new();
         if p.nat {
             if let Some(Ent::Term(r, _)) = p.env.last() {
                 goals.push(format!("(>= {r} 0)"));
             }
         }
+        goals.extend(self.posts_said(p));
+        goals.extend(p.parts.iter().cloned());
+        if let Some((_, at)) = &p.reached {
+            goals.push(at.clone());
+        }
+        // The arguments of a call that is reached are of their types: its
+        // equation holds there (`domain`), so Z3 needn't work it out from
+        // what it knows of each part to unfold the call.
+        if self.measured(p.def) {
+            goals.extend(self.type_domain(&p.env, &p.caller, &p.types).into_iter().flatten());
+        }
+        goals
+    }
+
+    /// The postconditions of the call `p`.
+    fn posts_said(&mut self, p: &PostUse) -> Vec<String> {
+        let spec = self.e.specs.get(&p.def).cloned().unwrap_or_default();
+        let mut goals = Vec::new();
         for pred in spec.preds.iter().filter(|x| x.is_post) {
             // At other types, one that mentions none of them says the same.
             if !p.free.is_empty() && !p.free.iter().any(|(m, _)| self.has_unknown(&pred.tm, *m)) {
@@ -10334,16 +10357,6 @@ impl<'a> Builder<'a> {
                     goals.push(t);
                 }
             }
-        }
-        goals.extend(p.parts.iter().cloned());
-        if let Some((_, at)) = &p.reached {
-            goals.push(at.clone());
-        }
-        // The arguments of a call that is reached are of their types: its
-        // equation holds there (`domain`), so Z3 needn't work it out from
-        // what it knows of each part to unfold the call.
-        if self.measured(p.def) {
-            goals.extend(self.type_domain(&p.env, &p.caller, &p.types).into_iter().flatten());
         }
         goals
     }
@@ -10514,12 +10527,15 @@ impl<'a> Builder<'a> {
             });
             let body = match (by_args, reached) {
                 (Some(b), _) => b,
-                (None, Some((mut guard, mut goals))) if !goals.is_empty() => {
-                    dedup(&mut guard);
-                    dedup(&mut goals);
-                    implies(&guard, if goals.len() == 1 { goals.remove(0) } else { format!("(and {})", goals.join(" ")) })
-                }
-                _ => continue,
+                (None, Some((guard, goals))) => match implied(guard, goals) {
+                    Some(b) => b,
+                    None => continue,
+                },
+                (None, None) => continue,
+            };
+            let body = match if self.forall_pre(p.def) { None } else { self.wide_implication(&p) } {
+                Some(wide) => format!("(and {body} {wide})"),
+                None => body,
             };
             let axiom = if params.is_empty() { body } else { format!("(forall ({}) (! {body} :pattern ({app})))", binds.join(" ")) };
             self.body_axioms.insert(format!("{}#post{k}", name.trim_matches('|')), axiom);
@@ -10535,14 +10551,25 @@ impl<'a> Builder<'a> {
     fn post_implication(&mut self, p: &PostUse) -> Option<String> {
         let mut pres = self.arg_domains(&p.env[..p.env.len() - 1], &p.caller, &p.types)?;
         pres.extend(self.post_guard(p)?);
-        let mut goals = self.post_goals(p);
-        dedup(&mut pres);
-        dedup(&mut goals);
-        if goals.is_empty() {
+        let goals = self.post_goals(p);
+        implied(pres, goals)
+    }
+
+    /// The postconditions of a gathered call where its arguments are of its
+    /// parameters' types but for the type arguments' refinements
+    /// (`wide_types`): that the result of `array.set` at `Array U32` is as
+    /// long as the array is true of any array. The query may not know the
+    /// array to be of `U32`, given as bytes or in a list of them. `None` where
+    /// those types ask the same of the arguments.
+    fn wide_implication(&mut self, p: &PostUse) -> Option<String> {
+        let env = &p.env[..p.env.len() - 1];
+        let mut pres = self.arg_domains(env, &p.caller, p.wide.as_ref()?)?;
+        if self.arg_domains(env, &p.caller, &p.types)? == pres {
             return None;
         }
-        let goal = if goals.len() == 1 { goals.pop().unwrap_or_default() } else { format!("(and {})", goals.join(" ")) };
-        Some(implies(&pres, goal))
+        pres.extend(self.post_guard(p)?);
+        let goals = self.posts_said(p);
+        implied(pres, goals)
     }
 
     /// The postconditions of the calls in the body of a lambda of the query
@@ -10562,12 +10589,15 @@ impl<'a> Builder<'a> {
             let Some(Ent::Term(app, _)) = p.env.last().cloned() else { continue };
             let mentions = |t: &str| names.iter().any(|n| t.contains(n.as_str()));
             if !mentions(&app) {
-                // Of no parameter: a fact, whatever the parameters' values
-                // it is reached at. It holds at its arguments, reached or
-                // not.
-                let mut p = p;
-                p.path.retain(|c| !mentions(c));
-                let Some(body) = self.post_implication(&p) else { continue };
+                // Of no parameter: a fact, where some parameters' values
+                // reach it. Z3 finds the values itself: no term of them
+                // names the call.
+                let Some(mut body) = self.post_implication(&p) else { continue };
+                if mentions(&body) {
+                    let binds: Vec<String> =
+                        names.iter().zip(sorts).filter(|(n, _)| body.contains(n.as_str())).map(|(n, s)| format!("({n} {})", s.render(self.e))).collect();
+                    body = format!("(forall ({}) {body})", binds.join(" "));
+                }
                 let axiom = name_binders(&body, mark);
                 if self.fact_seen.insert(axiom.clone()) {
                     self.asserts.push(axiom);
@@ -10633,7 +10663,28 @@ impl<'a> Builder<'a> {
         self.param_types(n, ty, &args)
     }
 
+    /// `arg_types`, each type argument without refinements. A postcondition
+    /// is proved for every type, so it holds at these too, where the call is
+    /// the same one. `None` where it may not be (a dictionary or a type
+    /// equation is of the types), and for a parameter that is a function,
+    /// which may take only refined values.
+    fn wide_types<'t>(&self, n: usize, ty: &Tm, args: impl IntoIterator<Item = &'t (Tm, Mult)>) -> Option<Vec<Tm>> {
+        let g = &self.e.g;
+        let args: Vec<Option<&Tm>> = args.into_iter().map(|a| Some(&a.0)).collect();
+        let types = self.param_types_by(n, ty, &args, &|a| self.e.unrefined(&a));
+        let fixed = |(k, t): (usize, &Tm)| {
+            let vars = (0..n + k).map(Val::var).collect::<crate::core::Env>();
+            self.is_dict_ty(t) || self.is_eq_dict_ty(t) || matches!(force(g, eval(g, &vars, t)), Val::Pi(..))
+        };
+        (!types.iter().enumerate().any(fixed)).then_some(types)
+    }
+
     fn param_types(&self, n: usize, ty: &Tm, args: &[Option<&Tm>]) -> Vec<Tm> {
+        self.param_types_by(n, ty, args, &|a| a)
+    }
+
+    /// `param_types`, each type argument put in as `by` gives it.
+    fn param_types_by(&self, n: usize, ty: &Tm, args: &[Option<&Tm>], by: &dyn Fn(Val) -> Val) -> Vec<Tm> {
         let g = &self.e.g;
         let vars = (0..n).map(Val::var).collect::<crate::core::Env>();
         let mut v = eval(g, &crate::core::Env::new(), ty);
@@ -10642,7 +10693,7 @@ impl<'a> Builder<'a> {
             let Val::Pi(_, _, _, dom, c, _) = force(g, v) else { break };
             let dom = quote(g, n + k, &dom);
             let at = match a {
-                Some(a) if self.is_type(&dom) || self.is_kind(&dom) => eval(g, &vars, a),
+                Some(a) if self.is_type(&dom) || self.is_kind(&dom) => by(eval(g, &vars, a)),
                 _ => Val::var(n + k),
             };
             out.push(dom);
@@ -10685,7 +10736,6 @@ impl<'a> Builder<'a> {
 
     fn assume_posts(&mut self) {
         let mut rounds = 0;
-        let mut given = Vec::new();
         while !self.posts.is_empty() && rounds < super::free::POST_ROUNDS {
             rounds += 1;
             let posts = std::mem::take(&mut self.posts);
@@ -10702,37 +10752,7 @@ impl<'a> Builder<'a> {
                     self.path = pres;
                     let goals = self.post_goals(&p);
                     self.reached_facts(goals);
-                    given.push((self.path.clone(), p));
                 }
-                self.path.clear();
-            }
-        }
-        self.widened(given);
-    }
-
-    /// That an array the query knows to be of one element type is of
-    /// another a call takes it at (bytes given for an `Array U32`), which
-    /// what the calls in the callee's body promise asks of it
-    /// (`body_post_axioms`). It is where the call is reached (each of
-    /// `calls` with that), as is checked there.
-    fn widened(&mut self, calls: Vec<(Vec<String>, PostUse)>) {
-        // Each array, and the types it is known to be of.
-        let mut known: HashMap<String, HashSet<String>> = HashMap::new();
-        for (p, x) in self.asserts.iter().filter_map(|t| membership(t)) {
-            known.entry(x.to_string()).or_default().insert(p.to_string());
-        }
-        for (path, p) in calls {
-            let env = &p.env[..p.env.len() - 1];
-            for (k, dom) in p.types.iter().enumerate() {
-                let Some(Ent::Term(a, s @ Sort::Seq(_))) = env.get(k) else { continue };
-                if !known.contains_key(a) {
-                    continue;
-                }
-                let at: Vec<Ent> = p.caller.iter().chain(&env[..k]).cloned().collect();
-                let mut facts = self.value_terms(&at, dom, a, s);
-                facts.retain(|t| membership(t).is_some_and(|(p, x)| x == a && !known[a].contains(p)));
-                self.path.clone_from(&path);
-                self.reached_facts(facts);
                 self.path.clear();
             }
         }
@@ -12192,19 +12212,16 @@ impl Conn {
     }
 }
 
-/// The type's predicate and the value of a fact that the value is of the
-/// type, under any condition: `(=> c (|in-#Array| xs))`.
-fn membership(fact: &str) -> Option<(&str, &str)> {
-    let i = fact.rfind("(|in-#")?;
-    let close = if i == 0 {
-        ")"
-    } else if fact.starts_with("(=> ") {
-        "))"
-    } else {
-        return None;
+/// `goals` where `pres` hold. `None` if there are none.
+fn implied(mut pres: Vec<String>, mut goals: Vec<String>) -> Option<String> {
+    dedup(&mut pres);
+    dedup(&mut goals);
+    let goal = match goals.len() {
+        0 => return None,
+        1 => goals.remove(0),
+        _ => format!("(and {})", goals.join(" ")),
     };
-    let (p, x) = fact[i + 1..].split_once("| ")?;
-    Some((p, x.strip_suffix(close)?))
+    Some(implies(&pres, goal))
 }
 
 /// The number of variables of a `forall`'s Π.
