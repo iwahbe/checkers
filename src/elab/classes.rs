@@ -886,11 +886,12 @@ pub struct InstReq {
     /// In an instance's dictionary, for a clause on the class's default for
     /// a type: found missing in the class, where it is reported.
     pub taken: bool,
-    /// In a proof or a type, or another use never compiled: the definition
-    /// whose use asks for it (`f` in `f x`), if any. Such a use builds no
-    /// dictionary; it relies on the instance's lemmas only where that
-    /// definition does (§9.8).
-    pub ghost_of: Option<DefId>,
+    /// The definition whose use asks for it (`f` in `f x`), if any.
+    pub used_by: Option<DefId>,
+    /// In a proof or a type, or another use never compiled: such a use
+    /// builds no dictionary; it uses the instance's functions `used_by`
+    /// does, and relies on its lemmas only where that does (§9.8).
+    pub logic: bool,
 }
 
 /// A dictionary found through a refinement alias (#226): the instance of
@@ -5328,7 +5329,7 @@ impl Elab {
             self.inst_member_of.insert(*d, def);
             // Using the dictionary may rely on the lemmas (termination, #615).
             if self.def_class.get(d) == Some(&"lemma") {
-                self.calls.push(CallRec { caller: def, callee: *d, args: Vec::new(), same: Vec::new(), span: p.span, conds: Vec::new(), through: None });
+                self.calls.push(CallRec { caller: def, callee: *d, args: Vec::new(), same: Vec::new(), span: p.span, conds: Vec::new(), through: None, used: Vec::new(), code: true });
             }
         }
         if let (true, t, Some(f)) = (is_debug, key, members.get("debug")) {
@@ -5545,7 +5546,10 @@ impl Elab {
         let mut env = args.clone();
         for (c, vs) in &inst.context {
             let ctys: Vec<Val> = vs.iter().map(|v| args[*v].clone()).collect();
-            let d = match self.find_dict(req, *c, &ctys, outer) {
+            self.dict_for.push(inst.def);
+            let found = self.find_dict(req, *c, &ctys, outer);
+            self.dict_for.pop();
+            let d = match found {
                 Ok(d) => d,
                 Err(e) => {
                     // The innermost missing one is what to report.
@@ -5563,7 +5567,10 @@ impl Elab {
         // the same way, at the types asked for.
         for ty in self.inst_implied.get(&inst.def).cloned().unwrap_or_default() {
             let Val::TyCon(c, ctys) = self.force(&eval(&self.g, &crate::core::Env::from(env.clone()), &ty)) else { return Err(NoDict::None) };
-            let d = self.find_dict(req, c, &ctys, outer)?;
+            self.dict_for.push(inst.def);
+            let found = self.find_dict(req, c, &ctys, outer);
+            self.dict_for.pop();
+            let d = found?;
             env.push(eval(&self.g, &lvl_env, &d));
             t = Tm::App(Rc::new(t), Rc::new(d), Icit::Impl, Mult::Many, crate::core::Pos::NONE);
         }
@@ -5607,12 +5614,13 @@ impl Elab {
             }
         }
         // Using an instance of this module: a call, for termination (#615).
-        if inst.module == self.cur && !req.in_spec && !req.delayed {
-            if let Some(caller) = req.owner {
-                if let Some(d) = req.ghost_of {
-                    self.ghost_dict_uses.insert((caller, req.span), d);
-                }
-                self.calls.push(CallRec { caller, callee: inst.def, args: Vec::new(), same: Vec::new(), span: req.span, conds: Vec::new(), through: None });
+        // A signature's uses have no caller, and those in the types an
+        // instance gives aren't its functions': they are checked where it is
+        // used (`spec_calls`), and for needing itself (`check_needs`).
+        if inst.module == self.cur && !req.delayed {
+            if let Some(caller) = req.owner.filter(|c| !(req.logic && self.dict_defs.contains(c))) {
+                let used = req.used_by.into_iter().chain(self.dict_for.iter().copied()).collect();
+                self.calls.push(CallRec { caller, callee: inst.def, args: Vec::new(), same: Vec::new(), span: req.span, conds: Vec::new(), through: None, used, code: !req.logic || req.used_by.is_none() });
             }
         }
         Ok(t)
@@ -6230,7 +6238,8 @@ impl Elab {
             instance_sig: self.instance_sig,
             delayed: false,
             taken: false,
-            ghost_of: None,
+            used_by: None,
+            logic: self.in_spec > 0 || self.in_proof > 0 || self.in_erased > 0 || self.in_have > 0,
         });
     }
 }
@@ -6285,7 +6294,8 @@ impl Elab {
                         instance_sig: self.instance_sig,
                         delayed: true,
                         taken: false,
-                        ghost_of: None,
+                        used_by: None,
+                        logic: true,
                     };
                     if let Ok(dict) = self.find_dict(&req, class, std::slice::from_ref(known), &mut Vec::new()) {
                         out.push((eval(&self.g, &env, &dict), eval(&self.g, &env, &read), text.clone()));

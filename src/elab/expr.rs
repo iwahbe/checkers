@@ -54,10 +54,9 @@ impl Elab {
                         Tm::Con(c) => Some(self.g.cons[c.0 as usize].ty),
                         _ => None,
                     };
-                    // Never compiled: what it is asked for (§9.8).
-                    let logic = self.in_spec > 0 || self.in_proof > 0 || self.in_erased > 0 || self.in_have > 0;
-                    if let (true, true, Tm::Def(d)) = (logic, self.inst_reqs.len() > asked, t.head()) {
-                        self.inst_reqs[asked].ghost_of = Some(*d);
+                    // What it is asked for (§9.8).
+                    if let (true, Tm::Def(d)) = (self.inst_reqs.len() > asked, t.head()) {
+                        self.inst_reqs[asked].used_by = Some(*d);
                     }
                     if let (true, Some(tid)) = (self.inst_reqs.len() > asked, of_type) {
                         if self.g.tys[tid.0 as usize].dicts > 0 {
@@ -1059,7 +1058,7 @@ impl Elab {
             Some(e) => (vec![Some(e.p)], e.cond.map(|c| (0, c)).into_iter().collect()),
             None => (vec![], vec![]),
         };
-        self.calls.push(CallRec { caller, callee: d, args, same: Vec::new(), span, conds, through: None });
+        self.calls.push(CallRec { caller, callee: d, args, same: Vec::new(), span, conds, through: None, used: Vec::new(), code: true });
     }
 
     /// The declaration `s`, used at `span` by a name for it, whichever that
@@ -2117,7 +2116,7 @@ impl Elab {
 
     /// Preconditions of a call and invariants of a constructor application (§7.1).
     fn call_obligations(&mut self, cx: &Cx, t: &Tm, span: Span, head_span: Span, typed: bool) {
-        self.spec_calls(cx, t, span);
+        self.spec_calls(cx, t, span, head_span);
         let (h, args) = t.spine();
         let args: Vec<Rc<Tm>> = args.into_iter().cloned().collect();
         match h {

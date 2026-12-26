@@ -249,7 +249,8 @@ impl Elab {
         for d in self.module_fns.clone() {
             self.settle_type_fn(d);
         }
-        self.check_termination();
+        let told = self.check_needs();
+        self.check_termination(&told);
         self.settle_default_copies();
         // A transparent function's private helpers are visible to the prover
         // too, or its body would say nothing (#537): close the set over calls.
@@ -4376,6 +4377,7 @@ impl Elab {
         // Once every body in the module is checked, every dictionary its
         // instances build is known (#225).
         if checks {
+            self.pending_spec_calls();
             self.class_call_obligations();
             self.alias_dict_obligations();
             self.distinct_cown_obligations();
