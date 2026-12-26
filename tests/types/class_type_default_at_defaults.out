@@ -1,0 +1,61 @@
+error[E0294]: `Split String` needs `Seq.Elem Part == Item`, but here `Part` is `List Int`, whose `Seq.Elem` is `Int` and `Item` is `Bool`
+  --> class_type_default_at_defaults.ck:23:5
+   |
+10 |     type Part = List Int : Seq Part, Seq.Elem Part == Item
+   |                 -------- the class's default for `Part`
+...
+23 |     type Item = Bool
+   |     ^^^^^^^^^^^^^^^^ the class's default for `Part` doesn't fit `Item` as given here
+   = help: give `Part` too: add `type Part = …` with a type that fits
+
+error[E0450]: cannot prove that every `Int` is a `Nat`
+  --> class_type_default_at_defaults.ck:28:5
+   |
+10 |     type Part = List Int : Seq Part, Seq.Elem Part == Item
+   |                 -------- the class's default for `Part`
+...
+28 |     type Item = Nat
+   |     ^^^^^^^^^^^^^^^ the class's default for `Part` doesn't fit `Item` as given here
+   = note: two types are equal only if every value of each is a value of the other: a `Nat` needs `n >= 0`
+   = note: counterexample: n = -1
+   = help: give `Part` too: add `type Part = …` with a type that fits
+
+error[E0294]: `Wrong s` needs `Seq.Elem Part == Item`, but here `Part` is `List Int`, whose `Seq.Elem` is `Int` and `Item` is `Bool`
+  --> class_type_default_at_defaults.ck:43:17
+   |
+43 |     type Part = List Int : Seq Part, Seq.Elem Part == Item
+   |                 ^^^^^^^^ the default of `Part`
+   = help: a default is for every type the class allows: give the type in each instance
+
+error[E0201]: `Based.Part` must be `List String`, or a refinement of it, but `List Int` is not
+  --> class_type_default_at_defaults.ck:62:5
+   |
+58 |     type Part = List Int : p~List Item
+   |                 -------- the class's default for `Part`
+...
+62 |     type Item = String
+   |     ^^^^^^^^^^^^^^^^^^ the class's default for `Part` doesn't fit `Item` as given here
+   = help: give `Part` too: add `type Part = …` with a type that fits
+
+error[E0450]: cannot prove that every `Nat` satisfies `n >= limit Item`, as `Kept.Part` requires
+  --> class_type_default_at_defaults.ck:67:5
+   |
+67 |     type Item = Bool
+   |     ^^^^^^^^^^^^^^^^ the class's default for `Part` doesn't fit `Item` as given here
+  ::: tests/types/class_type_default_at_defaults/lib.ck:16:17
+   |
+16 |     type Part = Nat : n~Nat, n >= limit Item
+   |                 --- the class's default for `Part`
+   = note: facts in scope: `(limit Bool) == 5`
+   = note: `Limit Bool.limit` is sealed in `class_type_default_at_defaults.lib`: here the prover knows only its postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`
+   = help: give `Part` too: add `type Part = …` with a type that fits
+
+error[E0450]: cannot prove that every `Nat` satisfies `tiny n`, as `Late.Few` requires
+  --> class_type_default_at_defaults.ck:77:16
+   |
+77 |     type Few = Nat : n~Int, tiny n
+   |                ^^^ `Few` is `Nat` here
+   = note: counterexample: n = 5
+   = help: give `Few` a type whose values all satisfy it
+
+class_type_default_at_defaults.ck: 6 errors, 0 warnings

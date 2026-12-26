@@ -2038,6 +2038,38 @@ pub struct Elab {
     pub instances: HashMap<(TyId, classes::HeadKey), Vec<classes::InstInfo>>,
     /// Dictionaries to find once types are known.
     pub inst_reqs: Vec<classes::InstReq>,
+    /// The module's declarations checking a class's type, one an instance
+    /// gives or a class's default, where it is written (§9.8), its place.
+    pub(super) type_checks: HashMap<usize, Span>,
+    /// By its place, the other places a default is put at: each instance's
+    /// taking it, with the instance's types in it.
+    pub(super) type_uses: HashMap<Span, Vec<Span>>,
+    /// Declarations that come after such a check: the first after the second.
+    pub(super) after_type_checks: Vec<(usize, usize)>,
+    /// The places of those with an error, reported by their check: what is
+    /// there is an error's type (§12).
+    pub(super) wrong_types: HashSet<Span>,
+    /// The places in the defaults for its class's types an instance takes:
+    /// what they need is proved in the class, for every type it allows.
+    pub(super) taken_defaults: HashSet<Span>,
+    /// What the class asks of a type's default, by the declaration checking
+    /// it (`classes::TypeDefault`).
+    pub(super) type_defaults: HashMap<usize, classes::TypeDefault>,
+    /// The checks at an instance of the values of a default it takes: the
+    /// default's key and which check.
+    pub(super) taken_checks: HashMap<String, (String, String)>,
+    /// What an instance asks again of a default it takes, by its type
+    /// (`C T.Name#`) and which of the class's constraints: the place errors
+    /// in it are at, one of its own in `refill_at`.
+    pub(super) refills: HashMap<String, Span>,
+    /// By module and synthetic place: a default asked about again, which a
+    /// diagnostic there is about (`Elab::finish`).
+    pub(super) refill_at: HashMap<(String, u32), classes::Refill>,
+    /// What a class asks of a default's values that depends on the class's
+    /// functions, proved at each instance: the default's key, which check.
+    pub(super) left_to_instances: HashSet<(String, String)>,
+    /// While a default is checked: the level of its class's dictionary.
+    pub(super) default_dict: Option<usize>,
     /// While a signature's implied clauses are looked for (#385): each
     /// dictionary a type's header asks for where the type is written.
     pub type_dict_reqs: Option<Vec<classes::InstReq>>,
@@ -2301,6 +2333,17 @@ impl Elab {
             inst_member_of: HashMap::new(),
             instances: HashMap::new(),
             inst_reqs: Vec::new(),
+            type_checks: HashMap::new(),
+            type_uses: HashMap::new(),
+            after_type_checks: Vec::new(),
+            wrong_types: HashSet::new(),
+            taken_defaults: HashSet::new(),
+            type_defaults: HashMap::new(),
+            taken_checks: HashMap::new(),
+            refills: HashMap::new(),
+            refill_at: HashMap::new(),
+            left_to_instances: HashSet::new(),
+            default_dict: None,
             type_dict_reqs: None,
             forall_ok: 0,
             cur_hyps: Vec::new(),
@@ -4245,7 +4288,7 @@ impl Elab {
 
     /// Record `facts in cx ⊢ goal`.
     pub fn oblige(&mut self, cx: &Cx, span: Span, kind: ObKind, text: Text, goal: Val, only_if_nat: Option<Val>) {
-        if self.spec_skips(&kind) {
+        if self.spec_skips(span, &kind) {
             return;
         }
         let o = KeptOb { only_if_nat, ..self.obligation(cx, span, kind, text, goal) };
@@ -4263,7 +4306,7 @@ impl Elab {
     /// `oblige_noted`, with labelled places of the module.
     #[allow(clippy::too_many_arguments)]
     pub fn oblige_labelled(&mut self, cx: &Cx, span: Span, kind: ObKind, text: Text, goal: Val, from: refine::Inherited, labels: Vec<(Span, Text)>) {
-        if self.spec_skips(&kind) {
+        if self.spec_skips(span, &kind) {
             return;
         }
         let o = self.obligation(cx, span, kind, text, goal);
@@ -4282,7 +4325,12 @@ impl Elab {
     /// (M17, §7.1). A specification elaborated twice (a
     /// lemma's `ensures`) obliges once (`asked_since`); each of several
     /// conditions at one place is its own obligation.
-    fn spec_skips(&self, kind: &ObKind) -> bool {
+    fn spec_skips(&self, span: Span, kind: &ObKind) -> bool {
+        // A class's default for its type, at an instance taking it: proved
+        // in the class.
+        if self.taken_defaults.contains(&span) && !matches!(kind, ObKind::ClassType { .. }) && !matches!(self.declaring, Some(Sym::Def(d)) if self.type_default(d, true).is_some()) {
+            return true;
+        }
         self.in_spec > 0
             && !matches!(
                 kind,

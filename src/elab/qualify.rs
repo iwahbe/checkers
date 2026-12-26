@@ -436,6 +436,9 @@ impl Elab {
     /// text as `module` refers to them (`name_globals`). Every diagnostic
     /// is filed through this.
     pub fn finish(&self, module: &str, d: &mut Diagnostic) {
+        if let Some(r) = self.refill_at.get(&(module.to_string(), d.span.start)) {
+            r.told(d);
+        }
         d.span = self.real_span(module, d.span);
         self.resolve_written(module, d);
         // Names first: telling two of one name apart may add labels.

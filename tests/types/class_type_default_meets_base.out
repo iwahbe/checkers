@@ -1,0 +1,10 @@
+error[E0450]: cannot prove that every `U8` satisfies `u < (limit Int)`, as `Limited.Unit` requires
+  --> class_type_default_meets_base.ck:15:1
+   |
+15 | instance Limited Int
+   | ^^^^^^^^^^^^^^^^^^^^ `Unit` is `U8` here
+   = note: facts in scope: `u < 256`, `(limit Int) == 3`
+   = note: counterexample: u = 3
+   = help: give `Unit` a type whose values all satisfy it
+
+class_type_default_meets_base.ck: 1 error, 0 warnings

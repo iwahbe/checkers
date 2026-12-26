@@ -136,6 +136,12 @@ impl Elab {
             .default_copies
             .iter()
             .filter_map(|(k, c)| default_of.get(c.key.as_str()).map(|j| (*k, *j)))
+            // What it proves of a default's values is what its class's check
+            // leaves to it.
+            .chain(m.decls.iter().enumerate().filter_map(|(k, d)| {
+                let (key, _) = self.taken_checks.get(&decl_name(d)?.name)?;
+                self.type_defaults.iter().find(|(_, t)| t.key == *key).map(|(j, _)| (k, *j))
+            }))
             .collect();
         // Each instance's members, with its dictionary.
         let dict_of: HashMap<usize, usize> = self.decl_origin.iter().enumerate().filter_map(|(k, o)| if let super::classes::Origin::InstDict(ix) = o { Some((*ix, k)) } else { None }).collect();
@@ -145,7 +151,12 @@ impl Elab {
             .enumerate()
             .filter_map(|(k, o)| if let super::classes::Origin::InstMember(ix) = o { dict_of.get(ix).map(|d| (k, *d)) } else { None })
             .collect();
-        let plan = super::order::plan(m, &dicts, &classes, &after, &members);
+        let types = super::order::ClassTypes {
+            typed: &self.after_type_checks,
+            asked: self.type_defaults.iter().map(|(k, t)| (*k, t.bases.iter().chain(&t.preds).chain(t.relied.iter().map(|(_, e)| e)).collect())).collect(),
+            checks: self.type_checks.keys().copied().collect(),
+        };
+        let plan = super::order::plan(m, &dicts, &classes, &after, &members, &types);
         for chain in &plan.cycles {
             let name = |k: usize| {
                 let plain = decl_name(&m.decls[k]).map(|n| n.name.clone()).unwrap_or_default();
@@ -198,7 +209,10 @@ impl Elab {
                 },
                 super::order::Node::Body(k) => {
                     let one: HashMap<usize, Sig> = sigs.remove(&k).map(|s| (k, s)).into_iter().collect();
+                    let (errors, diags) = (self.with_errors.len(), self.diags.len());
                     self.phase_bodies(m, &mask, one, false);
+                    let failed = self.with_errors.len() > errors || self.diags[diags..].iter().any(|(_, d)| d.is_error());
+                    self.class_type_checked(k, failed);
                     // A type function, proved, computes types to completion.
                     if let Some(Sym::Def(d)) = ids[k] {
                         self.settle_type_fn(d);
@@ -1666,6 +1680,9 @@ impl Elab {
     /// type constructor too (`Option`, a parameter `f~ghost (Type ->
     /// Type)`): a side of a type equation (#209). With its kind.
     pub fn elab_type_former(&mut self, cx: &mut Cx, e: &Expr, former: bool) -> (Tm, Val) {
+        if self.wrong_class_type(e) {
+            return (Tm::Error, Val::Error);
+        }
         // A tuple after `~` is a tuple type: each component is a type.
         if let ExprKind::Tuple(items) = &e.kind {
             let parts = items.iter().map(|it| self.elab_type(cx, it)).collect();
@@ -3925,7 +3942,7 @@ impl Elab {
             let Some(Sym::Def(did)) = id else { continue };
             self.g.fuel.set(DEFAULT_FUEL);
             self.sig_inst = self.sig_inst_of(k);
-            self.instance_sig = matches!(self.decl_origin.get(k), Some(super::classes::Origin::InstMember(_) | super::classes::Origin::InstDict(_))).then_some(*did);
+            self.instance_sig = matches!(self.decl_origin.get(k), Some(super::classes::Origin::InstMember(_) | super::classes::Origin::InstType | super::classes::Origin::InstDict(_))).then_some(*did);
             self.inst_fn_sig = matches!(self.decl_origin.get(k), Some(super::classes::Origin::InstMember(_)));
             // An instance's function whose signature doesn't have the
             // class's shape (#225): the class's type.
@@ -4218,6 +4235,10 @@ impl Elab {
                     self.fn_result = false;
                     self.post_target = None;
                     self.solve_deferred();
+                    if let Some(asked) = self.type_defaults.get(&k).cloned() {
+                        let t = self.eval(&sig.cx, &bt);
+                        self.check_type_default(&mut sig.cx.clone(), &asked, t);
+                    }
                     self.own_tyvars.clear();
                     for (f, name, span, cx, ty) in std::mem::take(&mut self.resources_to_show) {
                         let shown = self.show_resource(&cx, &ty);
@@ -4227,11 +4248,14 @@ impl Elab {
                     // Dictionaries found after the body was checked (#615).
                     let full = crate::core::zonk_metas(&self.g, 0, &Self::lam_of(&sig.binders, bt));
                     // How often each variable is used isn't known where one
-                    // name is two.
-                    if !self.twice_in.contains(did) {
+                    // name is two; a class's type's check is no code.
+                    let is_type_check = self.type_checks.contains_key(&k) || self.type_defaults.contains_key(&k);
+                    if !self.twice_in.contains(did) && !is_type_check {
                         crate::usage::check_fn(self, *did, &full);
                     }
-                    self.g.defs[did.0 as usize].body = Some(full);
+                    // Nothing uses it: what is kept of it is its errors and
+                    // obligations.
+                    self.g.defs[did.0 as usize].body = (!is_type_check).then_some(full);
                     self.cur_fn = None;
                     // A class's default (#338): what its check in the class
                     // reports, a copy at an instance would repeat.
@@ -4251,6 +4275,11 @@ impl Elab {
                     self.cur_fn = Some(*did);
                     self.module_fns.push(*did);
                     self.assume_pres(&mut sig);
+                    // A default's value's predicate, proved in the class.
+                    if self.taken_checks.get(&name.name).is_some_and(|c| c.1 != "base" && !self.left_to_instances.contains(c)) {
+                        self.cur_fn = None;
+                        continue;
+                    }
                     // A class's type's base type at an instance (#360).
                     if let Some((bases, x, own)) = self.class_type_bases_at.get(&name.name).cloned() {
                         if !self.class_type_base_holds(&sig.cx, &name.name, &bases, &x, own, ensures.span) || own {
@@ -4364,7 +4393,7 @@ impl Elab {
             }
             self.g.fuel.set(DEFAULT_FUEL);
             self.sig_inst = self.sig_inst_of(k);
-            self.instance_sig = matches!(self.decl_origin.get(k), Some(super::classes::Origin::InstMember(_) | super::classes::Origin::InstDict(_))).then_some(*did);
+            self.instance_sig = matches!(self.decl_origin.get(k), Some(super::classes::Origin::InstMember(_) | super::classes::Origin::InstType | super::classes::Origin::InstDict(_))).then_some(*did);
             self.inst_fn_sig = matches!(self.decl_origin.get(k), Some(super::classes::Origin::InstMember(_)));
             let mut cx = sig.cx.clone();
             // Its type equations hold in its statement, as in its proof (#209).

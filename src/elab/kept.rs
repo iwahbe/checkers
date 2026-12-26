@@ -227,6 +227,17 @@ impl Persist for Elab {
             inst_member_of,
             instances,
             inst_reqs,
+            type_checks,
+            type_uses,
+            after_type_checks,
+            wrong_types,
+            taken_defaults,
+            type_defaults,
+            taken_checks,
+            refills,
+            refill_at,
+            left_to_instances,
+            default_dict,
             type_dict_reqs,
             forall_ok,
             cur_hyps,
@@ -454,6 +465,17 @@ impl Persist for Elab {
         inst_member_of.put(w);
         instances.put(w);
         inst_reqs.put(w);
+        type_checks.put(w);
+        type_uses.put(w);
+        after_type_checks.put(w);
+        wrong_types.put(w);
+        taken_defaults.put(w);
+        type_defaults.put(w);
+        taken_checks.put(w);
+        refills.put(w);
+        refill_at.put(w);
+        left_to_instances.put(w);
+        default_dict.put(w);
         type_dict_reqs.put(w);
         forall_ok.put(w);
         cur_hyps.put(w);
@@ -676,6 +698,17 @@ impl Persist for Elab {
         e.inst_member_of = Persist::get(r)?;
         e.instances = Persist::get(r)?;
         e.inst_reqs = Persist::get(r)?;
+        e.type_checks = Persist::get(r)?;
+        e.type_uses = Persist::get(r)?;
+        e.after_type_checks = Persist::get(r)?;
+        e.wrong_types = Persist::get(r)?;
+        e.taken_defaults = Persist::get(r)?;
+        e.type_defaults = Persist::get(r)?;
+        e.taken_checks = Persist::get(r)?;
+        e.refills = Persist::get(r)?;
+        e.refill_at = Persist::get(r)?;
+        e.left_to_instances = Persist::get(r)?;
+        e.default_dict = Persist::get(r)?;
         e.type_dict_reqs = Persist::get(r)?;
         e.forall_ok = Persist::get(r)?;
         e.cur_hyps = Persist::get(r)?;
@@ -817,9 +850,11 @@ persist_struct!(classes::DefaultCopy { key, inst, class, module, at, header, nam
 persist_struct!(classes::AliasDict { meta, cx, span, owner, class, tys, pos, dict, members });
 persist_struct!(classes::SigInst { class, heads });
 persist_struct!(classes::PendingInst { class, class_name, heads, head_names, vars, context, span, text, members });
-persist_enum!(classes::Origin { Written, ClassRecord, ClassMethod, ClassLemma, ClassDefault, InstDict(a), InstMember(a), ClassLeftOut });
+persist_enum!(classes::Origin { Written, ClassRecord, ClassMethod, ClassLemma, ClassDefault, InstType, InstDict(a), InstMember(a), ClassLeftOut });
 persist_struct!(classes::InstInfo { class, def, module, span, n_vars, pats, context, members, text });
 persist_enum!(classes::InstPat { Head(a, b), Var(a) });
+persist_struct!(classes::Refill { own, given, default });
+persist_struct!(classes::TypeDefault { key, class, name, span, value, bases, preds, relied });
 persist_struct!(classes::InstReq {
     meta,
     class,
@@ -838,6 +873,7 @@ persist_struct!(classes::InstReq {
     of_type,
     instance_sig,
     delayed,
+    taken,
     ghost_of
 });
 

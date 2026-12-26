@@ -1,0 +1,21 @@
+error[E0202]: expected a type, found a value of type `(a1~Type) -> Type`
+  --> class_type_error_once.ck:10:17
+   |
+10 |     type Held = List
+   |                 ^^^^
+   = help: after `~` write a type, such as `Nat` or `List String`
+
+error[E0204]: unknown name `Missing`
+  --> class_type_error_once.ck:15:22
+   |
+15 |     type Held = List Missing
+   |                      ^^^^^^^ not found
+
+error[E0202]: expected a type, found a value of type `(a1~Type) -> Type`
+  --> class_type_error_once.ck:21:17
+   |
+21 |     type Held = Box
+   |                 ^^^
+   = help: after `~` write a type, such as `Nat` or `List String`
+
+class_type_error_once.ck: 3 errors, 0 warnings

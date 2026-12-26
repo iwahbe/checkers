@@ -1130,8 +1130,13 @@ impl Elab {
         if let Some(infos) = self.class_teqs.get(&c).cloned() {
             let owner = self.cur_fn;
             let dname = owner.map(|d| self.g.defs[d.0 as usize].name.to_string()).unwrap_or_default();
-            let (header, spans) = self.inst_type_spans.get(&dname).cloned().unwrap_or((span, Vec::new()));
-            let inst = owner.map(|d| self.named_def(d)).unwrap_or_default();
+            let (_, spans) = self.inst_type_spans.get(&dname).cloned().unwrap_or((span, Vec::new()));
+            // Or the check of a class's default for one of its types.
+            let default = owner.and_then(|d| self.type_default(d, false)).map(|(_, name)| name.to_string());
+            let inst = match &default {
+                Some(_) => self.show_val(cx, &Val::TyCon(tid, env[..np].to_vec().into())),
+                None => owner.map(|d| self.named_def(d)).unwrap_or_default(),
+            };
             let teqs = self.con_teqs.get(&c).cloned().unwrap_or_default();
             let home = self.g.tys[tid.0 as usize].module.clone();
             for (q, info) in teqs.iter().zip(&infos) {
@@ -1148,9 +1153,17 @@ impl Elab {
                     }
                 }
                 let on = field_named(&info.on);
+                let refill = self.refills.get(&format!("{dname}.{}#{}", info.on, super::classes::equation_part(q.span))).copied();
                 let (at, label) = match spans.iter().find(|(n, _)| *n == info.on) {
                     Some((_, s)) => (*s, text!("`{on}` is given here")),
-                    None => (header, text!("`{on}` is the class's default here")),
+                    None if default.as_ref() == Some(&info.on) => (span, text!("the default of `{on}`")),
+                    // A default taken, with a type the instance gives.
+                    None => match refill {
+                        Some(at) => (at, Text::new()),
+                        // The class's to meet: a default the instance takes,
+                        // or a type an instance gives.
+                        None => continue,
+                    },
                 };
                 self.wanted.push(Wanted {
                     lvl: cx.lvl(),
@@ -1410,6 +1423,15 @@ impl Elab {
         [a, b].iter().any(|v| has_meta(&crate::core::zonk_metas(&self.g, lvl, &quote(&self.g, lvl, &force(&self.g, (*v).clone())))))
     }
 
+    /// A class's type `v` as the instance it is read at gives it, or as
+    /// written where that isn't known.
+    fn given_type(&self, v: &Val) -> Val {
+        crate::core::class_type_at(&self.g, v).unwrap_or_else(|| {
+            let known = self.force(v);
+            if self.g.reads_type_field(&known) { v.clone() } else { known }
+        })
+    }
+
     fn show_at(&self, w: &Wanted, v: &Val) -> Text {
         let t = crate::core::zonk_metas(&self.g, w.lvl, &quote(&self.g, w.lvl, v));
         crate::core::show_marked(&self.g, &w.names.scope(), &t)
@@ -1447,6 +1469,9 @@ impl Elab {
                     let head = written.strip_suffix(&*text!(" {}", local_named(n)))?;
                     (!head.contains(' ')).then(|| written.part(..head.len()))
                 };
+                // The types reached, as the instances found since give them.
+                let through: Vec<(&Text, Val)> = through.iter().map(|(written, at)| (written, self.given_type(at))).collect();
+                let through = &through;
                 for (n, v) in types {
                     let mut part = text!("`{}` is `{}`", local_named(n), self.show_at(w, v));
                     for (written, at) in through {
@@ -1462,8 +1487,12 @@ impl Elab {
                         parts.push(text!("`{written}` is `{}`", self.show_at(w, at)));
                     }
                 }
-                Diagnostic::error("E0294", text!("`{inst}` needs `{}`, but here {}", w.text, parts.joined(" and ")), w.span)
-                    .with_label(label.clone())
+                let d = Diagnostic::error("E0294", text!("`{inst}` needs `{}`, but here {}", w.text, parts.joined(" and ")), w.span)
+                    .with_label(label.clone());
+                match w.owner.and_then(|o| self.type_default(o, false)) {
+                    Some(_) => d.with_help(text!("a default is for every type the class allows: give the type in each instance")),
+                    None => d,
+                }
             }
             WantedKind::Passed { value, taken_by, param, assumed } => {
                 let caller = match taken_by {

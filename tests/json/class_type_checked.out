@@ -1,0 +1,32 @@
+{"kind":"done","phase":"types"}
+{"kind":"name","path":"$ROOT/tests/json/class_type_checked.ck","start":[5,7],"end":[5,11],"class":"function","def":{"path":"$ROOT/tests/json/class_type_checked.ck","start":[5,7],"end":[5,11]},"type_def":null,"renamable":true,"hover":"fn held x -> h : x~s, h~Held","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/class_type_checked.ck","start":[3,6],"end":[3,12],"class":"type","def":{"path":"$ROOT/tests/json/class_type_checked.ck","start":[3,6],"end":[3,12]},"type_def":{"path":"$ROOT/tests/json/class_type_checked.ck","start":[3,6],"end":[3,12]},"renamable":true,"hover":"class Holder s","doc":"Each name in a class's types is given once, and nothing not written there."}
+{"kind":"name","path":"$ROOT/tests/json/class_type_checked.ck","start":[4,9],"end":[4,13],"class":"field","def":{"path":"$ROOT/tests/json/class_type_checked.ck","start":[4,9],"end":[4,13]},"type_def":null,"renamable":true,"hover":"type Held = (s, Bool)  (field of `Holder`)","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/class_type_checked.ck","start":[9,7],"end":[9,11],"class":"function","def":{"path":"$ROOT/tests/json/class_type_checked.ck","start":[9,7],"end":[9,11]},"type_def":null,"renamable":true,"hover":"fn held x","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/class_type_checked.ck","start":[5,23],"end":[5,24],"class":"variable","def":null,"type_def":null,"renamable":true,"hover":"s : Type","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/class_type_checked.ck","start":[4,17],"end":[4,18],"class":"variable","def":null,"type_def":null,"renamable":true,"hover":"s : Type","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/class_type_checked.ck","start":[4,20],"end":[4,24],"class":"type","def":{"path":"$ROOT/stdlib/core.ck","start":[15,12],"end":[15,16]},"type_def":{"path":"$ROOT/stdlib/core.ck","start":[15,12],"end":[15,16]},"renamable":false,"hover":"export enum Bool","doc":"`False` or `True`."}
+{"kind":"name","path":"$ROOT/tests/json/class_type_checked.ck","start":[7,9],"end":[7,15],"class":"type","def":{"path":"$ROOT/tests/json/class_type_checked.ck","start":[3,6],"end":[3,12]},"type_def":{"path":"$ROOT/tests/json/class_type_checked.ck","start":[3,6],"end":[3,12]},"renamable":true,"hover":"class Holder s","doc":"Each name in a class's types is given once, and nothing not written there."}
+{"kind":"name","path":"$ROOT/tests/json/class_type_checked.ck","start":[7,17],"end":[7,21],"class":"type","def":{"path":"$ROOT/stdlib/collection/list.ck","start":[9,12],"end":[9,16]},"type_def":{"path":"$ROOT/stdlib/collection/list.ck","start":[9,12],"end":[9,16]},"renamable":false,"hover":"export enum List a : a~Type","doc":"An immutable singly linked list: `[]` or `x :: xs`."}
+{"kind":"name","path":"$ROOT/tests/json/class_type_checked.ck","start":[7,22],"end":[7,23],"class":"variable","def":null,"type_def":null,"renamable":true,"hover":"a : _","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/class_type_checked.ck","start":[8,16],"end":[8,22],"class":"type","def":{"path":"$ROOT/stdlib/core.ck","start":[23,12],"end":[23,18]},"type_def":{"path":"$ROOT/stdlib/core.ck","start":[23,12],"end":[23,18]},"renamable":false,"hover":"export enum Option a : a~Type","doc":"A value of type `a`, or nothing."}
+{"kind":"name","path":"$ROOT/tests/json/class_type_checked.ck","start":[8,23],"end":[8,24],"class":"variable","def":null,"type_def":null,"renamable":true,"hover":"a : Type","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/class_type_checked.ck","start":[5,12],"end":[5,13],"class":"parameter","def":{"path":"$ROOT/tests/json/class_type_checked.ck","start":[5,12],"end":[5,13]},"type_def":null,"renamable":true,"hover":"x : s","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/class_type_checked.ck","start":[5,28],"end":[5,32],"class":"type","def":{"path":"$ROOT/tests/json/class_type_checked.ck","start":[3,6],"end":[3,12]},"type_def":{"path":"$ROOT/tests/json/class_type_checked.ck","start":[3,6],"end":[3,12]},"renamable":true,"hover":"class Holder s","doc":"Each name in a class's types is given once, and nothing not written there."}
+{"kind":"name","path":"$ROOT/tests/json/class_type_checked.ck","start":[5,17],"end":[5,18],"class":"variable","def":{"path":"$ROOT/tests/json/class_type_checked.ck","start":[5,17],"end":[5,18]},"type_def":null,"renamable":true,"hover":"h : Holder.Held s","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/class_type_checked.ck","start":[5,21],"end":[5,22],"class":"parameter","def":{"path":"$ROOT/tests/json/class_type_checked.ck","start":[5,12],"end":[5,13]},"type_def":null,"renamable":true,"hover":"x : s","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/class_type_checked.ck","start":[5,26],"end":[5,27],"class":"variable","def":{"path":"$ROOT/tests/json/class_type_checked.ck","start":[5,17],"end":[5,18]},"type_def":null,"renamable":true,"hover":"h : Holder.Held s","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/class_type_checked.ck","start":[9,12],"end":[9,13],"class":"parameter","def":{"path":"$ROOT/tests/json/class_type_checked.ck","start":[9,12],"end":[9,13]},"type_def":{"path":"$ROOT/stdlib/collection/list.ck","start":[9,12],"end":[9,16]},"renamable":true,"hover":"x : List a","doc":null}
+{"kind":"name","path":"$ROOT/tests/json/class_type_checked.ck","start":[10,8],"end":[10,12],"class":"constructor","def":{"path":"$ROOT/stdlib/core.ck","start":[24,4],"end":[24,8]},"type_def":{"path":"$ROOT/stdlib/core.ck","start":[23,12],"end":[23,18]},"renamable":false,"hover":"None  (of `Option`)","doc":null}
+{"kind":"token","path":"$ROOT/tests/json/class_type_checked.ck","start":[0,0],"end":[0,6],"class":"keyword"}
+{"kind":"token","path":"$ROOT/tests/json/class_type_checked.ck","start":[2,0],"end":[2,76],"class":"comment"}
+{"kind":"token","path":"$ROOT/tests/json/class_type_checked.ck","start":[3,0],"end":[3,5],"class":"keyword"}
+{"kind":"token","path":"$ROOT/tests/json/class_type_checked.ck","start":[4,4],"end":[4,8],"class":"keyword"}
+{"kind":"token","path":"$ROOT/tests/json/class_type_checked.ck","start":[5,4],"end":[5,6],"class":"keyword"}
+{"kind":"token","path":"$ROOT/tests/json/class_type_checked.ck","start":[7,0],"end":[7,8],"class":"keyword"}
+{"kind":"token","path":"$ROOT/tests/json/class_type_checked.ck","start":[8,4],"end":[8,8],"class":"keyword"}
+{"kind":"token","path":"$ROOT/tests/json/class_type_checked.ck","start":[9,4],"end":[9,6],"class":"keyword"}
+{"kind":"done","phase":"index"}
+{"kind":"done","phase":"lemmas"}
+{"kind":"done","phase":"proofs"}
+-- exit 0

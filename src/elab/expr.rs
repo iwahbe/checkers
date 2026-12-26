@@ -98,6 +98,9 @@ impl Elab {
     }
 
     pub fn check(&mut self, cx: &mut Cx, e: &Expr, expected: &Val, tail: bool) -> Tm {
+        if self.wrong_class_type(e) {
+            return Tm::Error;
+        }
         // `f x $ y` is `f x y`, checked as the application is.
         if let ExprKind::Binary(Op::Dollar, l, r) = &e.kind {
             let app = mk(ExprKind::App(l.clone(), r.clone()), e.span);
@@ -164,13 +167,14 @@ impl Elab {
         let exp = self.force(expected);
         // An instance's dictionary's field for a clause on one of its
         // class's types (#176): found as an implicit argument is.
-        if matches!(&e.kind, ExprKind::Var(n) if n == super::classes::FIND_DICT) {
+        if matches!(&e.kind, ExprKind::Var(n) if n == super::classes::FIND_DICT || n == super::classes::FIND_TAKEN_DICT) {
             let mt = self.fresh_meta(cx);
             let mv = self.eval(cx, &mt);
             let before = self.inst_reqs.len();
             self.note_dict(cx, &mv, &exp, e.span);
             if let Some(r) = self.inst_reqs.get_mut(before) {
                 r.delayed = true;
+                r.taken = matches!(&e.kind, ExprKind::Var(n) if n == super::classes::FIND_TAKEN_DICT);
             }
             return mt;
         }
@@ -551,6 +555,9 @@ impl Elab {
     }
 
     pub fn infer(&mut self, cx: &mut Cx, e: &Expr) -> (Tm, Val) {
+        if self.wrong_class_type(e) {
+            return (Tm::Error, Val::Error);
+        }
         if let ExprKind::Var(n) = &e.kind {
             if let Some(r) = self.default_ref(n) {
                 return self.infer(cx, &r);

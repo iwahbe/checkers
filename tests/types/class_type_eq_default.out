@@ -1,7 +1,8 @@
-error[E0294]: `Bundle Bool` needs `Bundle.Item Part == Item`, but here `Part` is `List Int`, whose `Bundle.Item` is `Int` and `Item` is `Bool`
-  --> class_type_eq_default.ck:16:1
-   |
-16 | instance Bundle Bool
-   | ^^^^^^^^^^^^^^^^^^^^ `Part` is the class's default here
+error[E0294]: `Bundle s` needs `Bundle.Item Part == Item`, but here `Part` is `List Int`, whose `Bundle.Item` is `Int` and `Item` is `Bundle.Item s`
+ --> class_type_eq_default.ck:7:17
+  |
+7 |     type Part = List Int : Bundle Part, Bundle.Item Part == Item
+  |                 ^^^^^^^^ the default of `Part`
+  = help: a default is for every type the class allows: give the type in each instance
 
 class_type_eq_default.ck: 1 error, 0 warnings
