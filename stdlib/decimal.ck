@@ -330,6 +330,7 @@ lemma unsigned_magnitude a e neg post : a~Nat, e~Int, neg~Bool, post~Bytes,
             have integer_part v post neg
             have fraction_other post v neg
             have exponent_end post v 0 neg
+            have signed_times neg a (math.pow 10 e)
             have scaled ((if neg then 0 - a else a) * math.pow 10 e) 0 == scaled (if neg then 0 - v else v) 0
             have scaled_pow (if neg then 0 - a else a) 0 e
         else
@@ -353,6 +354,12 @@ lemma unsigned_magnitude a e neg post : a~Nat, e~Int, neg~Bool, post~Bytes,
                 have fraction_other rest a neg
                 have exponent_written a e neg post
                 have unsigned ((magnitude a e).bytes ++ post) neg == Ok (number a e neg, post)
+
+# A number's sign can be given before or after it is multiplied.
+lemma signed_times neg a b : neg~Bool, a~Int, b~Int
+    ensures (if neg then 0 - a else a) * b == (if neg then 0 - a * b else a * b)
+    proof
+        auto
 
 # `scaled (m × 10^k) e` is `scaled m (e + k)`.
 lemma scaled_pow m e k : m~Int, e~Int, k~Nat
