@@ -84,6 +84,10 @@ enum Some r : r~(Type -> Type)
 enum E
     MkE s : s~Some RepE                                     # error E0354
 
+# or a type constructor applied.
+enum Applied
+    MkApplied f a x : f~(Type -> Type), a~Type, x~(f a -> Nat), f a == Applied  # error E0354
+
 # A parameter that such an equation relates to another type has no mark.
 export abstract record Marked +a : a~Type                   # error E0359
     f~(t~Type -> (t -> Nat), t == a)

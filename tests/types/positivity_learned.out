@@ -85,12 +85,20 @@ error[E0354]: `E` may occur in a negative position in constructor `MkE`: field `
    = note: that type isn't a parameter or a field, so nothing says where its values are used
    = help: say it of a type that is a parameter of `E` or a field of `MkE`
 
-error[E0359]: `Marked` marks `+a`, but an equation in constructor `Marked` relates `a` to a type that isn't a parameter or a field
-  --> positivity_learned.ck:88:32
+error[E0354]: `Applied` may occur in a negative position in constructor `MkApplied`: `f a == Applied` can say that a type is one that holds `Applied`
+  --> positivity_learned.ck:89:65
    |
-88 | export abstract record Marked +a : a~Type                   # error E0359
+89 |     MkApplied f a x : f~(Type -> Type), a~Type, x~(f a -> Nat), f a == Applied  # error E0354
+   |                                                                 ^^^^^^^^^^^^^^
+   = note: that type isn't a parameter or a field, so nothing says where its values are used
+   = help: say it of a type that is a parameter of `Applied` or a field of `MkApplied`
+
+error[E0359]: `Marked` marks `+a`, but an equation in constructor `Marked` relates `a` to a type that isn't a parameter or a field
+  --> positivity_learned.ck:92:32
+   |
+92 | export abstract record Marked +a : a~Type                   # error E0359
    |                                ^ declared `+` here
    = note: nothing says where that type's values are used, so `a` must match exactly
    = help: remove the mark
 
-positivity_learned.ck: 12 errors, 0 warnings
+positivity_learned.ck: 13 errors, 0 warnings
