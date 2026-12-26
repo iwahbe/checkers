@@ -1007,6 +1007,9 @@ lemma chars_escape ys c after acc : ys~Bytes, c~Char, after~Bytes, acc~List Char
             Ok _  -> auto
             Err _ -> auto
 
+lemma join_first s parts : s~String, parts~List String
+    ensures string.join "" (s :: parts) == s ++ string.join "" parts
+
 # Induction over the characters; the recursive `have` is the induction hypothesis.
 lemma chars_render cs acc post : cs~List Char, acc~List Char, post~Bytes
     ensures chars (utf8.encode (escaped cs ++ "\"") ++ post) acc == Ok (string.from_chars (reverse acc ++ cs), post)
@@ -1014,6 +1017,7 @@ lemma chars_render cs acc post : cs~List Char, acc~List Char, post~Bytes
         match cs
             []        -> have list.append_nil (reverse acc)
             c :: rest ->
+                have join_first (escape_char c) (map escape_char rest)
                 have escaped cs == escape_char c ++ escaped rest
                 have char_step c (utf8.encode (escaped rest ++ "\"") ++ post) acc
                 have chars_render rest (c :: acc) post

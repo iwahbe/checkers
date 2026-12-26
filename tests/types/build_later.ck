@@ -29,3 +29,7 @@ fn matched -> n : n~Int
 fn both -> r : r~(Bytes, List Int)
     let xs = [1, 2]
     (xs, xs)
+
+fn indexed -> n : n~Int
+    let xs = [1, 2]
+    xs[0]
