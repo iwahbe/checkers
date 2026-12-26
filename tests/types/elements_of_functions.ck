@@ -11,5 +11,7 @@ fn all_positive fs -> r : fs~List (Int -> Int), r~Bool
 fn at_zero fs -> r : fs~List (Int -> Int), r~List Int
     list.map (\f -> f 0) fs
 
-check all_positive [\x -> x + 1, \x -> x * 2 + 1]
-check at_zero [\x -> x + 1] == [1]
+lemma all_positive_functions
+    ensures all_positive [\x -> x + 1, \x -> x * 2 + 1]
+lemma at_zero_applies
+    ensures at_zero [\x -> x + 1] == [1]

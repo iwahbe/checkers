@@ -13,7 +13,7 @@
 //! The count is over the code that is compiled, after inlining and
 //! folding, so it is exact: a definition inlined everywhere, or never
 //! compiled, calls nothing. It needs the whole program, so code compiled
-//! to run when compiling (`check`s, staging, known values), which is added
+//! to run when compiling (closed lemmas, staging, known values), which is added
 //! to as compilation goes on, is left as it is.
 //!
 //! The body put in keeps its own variables (renamed past the caller's) and

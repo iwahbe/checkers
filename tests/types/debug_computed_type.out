@@ -1,0 +1,37 @@
+error[E0260]: lemma `applied` is false
+  --> debug_computed_type.ck:31:13
+   |
+31 |     ensures at "a" == at "b"
+   |             ^^^^^^^^^^^^^^^^ evaluates to `False`
+   = note: left side:  `At ["a"] 1`
+   = note: right side: `At ["b"] 1`
+
+error[E0260]: lemma `applied_to_a_value` is false
+  --> debug_computed_type.ck:34:13
+   |
+34 |     ensures by_value "a" == by_value "b"
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluates to `False`
+   = note: left side:  `ByValue "a" c'c'`
+   = note: right side: `ByValue "b" c'c'`
+
+error[E0260]: lemma `given` is false
+  --> debug_computed_type.ck:37:13
+   |
+37 |     ensures [picked "a"] == [picked "b"]
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluates to `False`
+   = note: left side:  `["a"]`
+   = note: right side: `["b"]`
+
+error[E0293]: `debug` shows values of type `a`, so `a` must be known when the program is compiled
+  --> debug_computed_type.ck:48:5
+   |
+48 |     debug a                                     # error E0293
+   |     ^^^^^ `a` is `Any` here, and the type of `Any`'s field `x` is computed from `t`, which isn't kept when the program runs
+
+error[E0293]: `debug` shows values of type `a`, so `a` must be known when the program is compiled
+  --> debug_computed_type.ck:51:5
+   |
+51 |     debug a                                     # error E0293
+   |     ^^^^^ `a` is `Hidden` here, and the type of `Hidden`'s field `x` is computed from `t`, which isn't kept when the program runs
+
+debug_computed_type.ck: 5 errors, 0 warnings

@@ -9,9 +9,13 @@ module euf_checks
 
 import std.collection.list
 import smtlib (Query)
+import smtlib
 import term (Term, Context, App, Prim, Eq)
+import term
 import cert (Refutation, Step, Fact, NotGoal, Resolve)
+import cert
 import euf (Egraph, Given)
+import euf
 
 fn query src -> q : src~Bytes, q~Option Query
     match smtlib.parse src
@@ -100,34 +104,49 @@ fn euf facts goal -> src : facts~Bytes, goal~Bytes, src~Bytes
     EUF ++ facts ++ b"(assert (not " ++ goal ++ b"))(check-sat)"
 
 # Transitivity, and symmetry where a fact is the other way round.
-check proved (euf b"(assert (= a b))(assert (= b c))" b"(= a c)")
-check proved (euf b"(assert (= b a))(assert (= c b))" b"(= a c)")
-check proved (euf b"(assert (= a b))(assert (= c d))(assert (= b c))" b"(= d a)")
+lemma proved_transitivity
+    ensures proved (euf b"(assert (= a b))(assert (= b c))" b"(= a c)")
+lemma proved_symmetry
+    ensures proved (euf b"(assert (= b a))(assert (= c b))" b"(= a c)")
+lemma proved_longer_chain
+    ensures proved (euf b"(assert (= a b))(assert (= c d))(assert (= b c))" b"(= d a)")
 # Reflexivity.
-check proved (euf b"" b"(= a a)")
+lemma proved_reflexivity
+    ensures proved (euf b"" b"(= a a)")
 # The goal is a fact.
-check proved (euf b"(assert (= a b))" b"(= a b)")
+lemma proved_goal_is_fact
+    ensures proved (euf b"(assert (= a b))" b"(= a b)")
 # Congruence under a function of two arguments.
-check proved (euf b"(assert (= a b))" b"(= (f a c) (f b c))")
-check proved (euf b"(assert (= a b))(assert (= c d))" b"(= (f a c) (f b d))")
+lemma proved_congruence_one_argument
+    ensures proved (euf b"(assert (= a b))" b"(= (f a c) (f b c))")
+lemma proved_congruence_two_arguments
+    ensures proved (euf b"(assert (= a b))(assert (= c d))" b"(= (f a c) (f b d))")
 # Nested: `a = b` gives `g a = g b`, then `f (g a) a = f (g b) b`.
-check proved (euf b"(assert (= a b))" b"(= (f (g a) a) (f (g b) b))")
+lemma proved_nested_congruence
+    ensures proved (euf b"(assert (= a b))" b"(= (f (g a) a) (f (g b) b))")
 # Congruence found as classes merge: `g a = c`, `g b = d`, `a = b` give
 # `c = d`.
-check proved (euf b"(assert (= (g a) c))(assert (= (g b) d))(assert (= a b))" b"(= c d)")
+lemma proved_congruence_as_classes_merge
+    ensures proved (euf b"(assert (= (g a) c))(assert (= (g b) d))(assert (= a b))" b"(= c d)")
 # Through a constructor.
-check proved b"(set-logic ALL)(declare-sort U 0)(declare-datatypes ((P 0)) (((mk (fst U) (snd U)))))(declare-const a U)(declare-const b U)(declare-const c U)(assert (= a b))(assert (not (= (mk a c) (mk b c))))(check-sat)"
+lemma proved_through_constructor
+    ensures proved b"(set-logic ALL)(declare-sort U 0)(declare-datatypes ((P 0)) (((mk (fst U) (snd U)))))(declare-const a U)(declare-const b U)(declare-const c U)(assert (= a b))(assert (not (= (mk a c) (mk b c))))(check-sat)"
 # Satisfiable: no explanation.
-check not (found (euf b"(assert (= a b))" b"(= a c)"))
-check not (found (euf b"(assert (= a b))" b"(= (f a c) (f c b))"))
+lemma not_found_unrelated_goal
+    ensures not (found (euf b"(assert (= a b))" b"(= a c)"))
+lemma not_found_swapped_arguments
+    ensures not (found (euf b"(assert (= a b))" b"(= (f a c) (f c b))"))
 # Closure finishes within its fuel.
-check closed (euf b"(assert (= (g a) c))(assert (= (g b) d))(assert (= a b))(assert (= c (f c d)))" b"(= c d)")
+lemma closed_within_fuel
+    ensures closed (euf b"(assert (= (g a) c))(assert (= (g b) d))(assert (= a b))(assert (= c (f c d)))" b"(= c d)")
 # A longer chain, with a congruence inside each link: `g` applied five
 # times on both sides.
-check proved (euf b"(assert (= a b))" b"(= (g (g (g (g (g a))))) (g (g (g (g (g b))))))")
+lemma proved_five_nested_links
+    ensures proved (euf b"(assert (= a b))" b"(= (g (g (g (g (g a))))) (g (g (g (g (g b))))))")
 # Congruence on the facts' own terms makes `c = d`, and from it
 # `(f c d) = (f d c)`.
-check proved (euf b"(assert (= c (g a)))(assert (= d (g b)))(assert (= b a))" b"(= (f c d) (f d c))")
+lemma proved_congruence_on_facts_terms
+    ensures proved (euf b"(assert (= c (g a)))(assert (= d (g b)))(assert (= b a))" b"(= (f c d) (f d c))")
 
 # Out of fuel: explaining a chain of three links with fuel 2 stops short.
 # The explanation says so, and the refutation built from it is refused.
@@ -140,12 +159,16 @@ fn short_of src fuel -> r : src~Bytes, fuel~Nat, r~(Bool, Bool)
         None   -> (True, True)
 
 let THREE = euf b"(assert (= a b))(assert (= b c))(assert (= c d))" b"(= a d)"
-check short_of THREE 2 == (False, False)
+lemma short_of_fuel_refused
+    ensures short_of THREE 2 == (False, False)
 # With enough fuel, the same goal: complete, and accepted.
-check short_of THREE 100 == (True, True)
+lemma short_of_enough_fuel_accepted
+    ensures short_of THREE 100 == (True, True)
 # Inside a congruence: fuel for the chain but not for the arguments.
-check short_of (euf b"(assert (= a b))" b"(= (g (g a)) (g (g b)))") 3 == (False, False)
-check short_of (euf b"(assert (= a b))" b"(= (g (g a)) (g (g b)))") 100 == (True, True)
+lemma short_of_fuel_inside_congruence
+    ensures short_of (euf b"(assert (= a b))" b"(= (g (g a)) (g (g b)))") 3 == (False, False)
+lemma short_of_congruence_enough_fuel
+    ensures short_of (euf b"(assert (= a b))" b"(= (g (g a)) (g (g b)))") 100 == (True, True)
 
 # Within one explanation, a pair is explained once. `c1 = g c0 c0`,
 # `c2 = g c1 c1`, ..., and the same for `d`, with `c0 = d0`: explaining
@@ -169,13 +192,19 @@ fn accepted_within src work -> r : src~Bytes, work~Nat, r~Bool
                 None   -> False
         None   -> False
 
-check proved DOUBLED
-check steps_of DOUBLED WORK == Some (16, False)
+lemma proved_doubled
+    ensures proved DOUBLED
+lemma steps_of_doubled_linear
+    ensures steps_of DOUBLED WORK == Some (16, False)
 # Twice as deep, twice the steps: linear in the depth.
 let DOUBLED_8 = b"(set-logic ALL)(declare-sort U 0)(declare-fun g (U U) U)(declare-const c0 U)(declare-const d0 U)(declare-const c1 U)(declare-const d1 U)(declare-const c2 U)(declare-const d2 U)(declare-const c3 U)(declare-const d3 U)(declare-const c4 U)(declare-const d4 U)(declare-const c5 U)(declare-const d5 U)(declare-const c6 U)(declare-const d6 U)(declare-const c7 U)(declare-const d7 U)(declare-const c8 U)(declare-const d8 U)(assert (= c0 d0))(assert (= c1 (g c0 c0)))(assert (= d1 (g d0 d0)))(assert (= c2 (g c1 c1)))(assert (= d2 (g d1 d1)))(assert (= c3 (g c2 c2)))(assert (= d3 (g d2 d2)))(assert (= c4 (g c3 c3)))(assert (= d4 (g d3 d3)))(assert (= c5 (g c4 c4)))(assert (= d5 (g d4 d4)))(assert (= c6 (g c5 c5)))(assert (= d6 (g d5 d5)))(assert (= c7 (g c6 c6)))(assert (= d7 (g d6 d6)))(assert (= c8 (g c7 c7)))(assert (= d8 (g d7 d7)))(assert (not (= c8 d8)))(check-sat)"
 
-check steps_of DOUBLED_8 WORK == Some (32, False)
+lemma steps_of_doubled_deeper_linear
+    ensures steps_of DOUBLED_8 WORK == Some (32, False)
 # With too little work, it stops: `NoWork`, and the refutation is refused.
-check steps_of DOUBLED 10 == Some (4, True)
-check not (accepted_within DOUBLED 10)
-check accepted_within DOUBLED WORK
+lemma steps_of_little_work_stops
+    ensures steps_of DOUBLED 10 == Some (4, True)
+lemma accepted_within_little_work_refused
+    ensures not (accepted_within DOUBLED 10)
+lemma accepted_within_enough_work
+    ensures accepted_within DOUBLED WORK

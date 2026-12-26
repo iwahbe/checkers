@@ -1,10 +1,11 @@
 # decimal.ck — exact decimal numbers.
 module std.decimal
 
-import std.core (Bool, Int, Nat, Option, Result, not, size)
+import std.core (Bool, True, False, Int, Nat, Option, Some, None, Result, Ok, Err, not, size)
 import std.seq (Seq, len)
 import std.collection.list (List)
 import std.collection.array (Bytes)
+import std.string
 import std.string (String)
 import std.collection.array
 import std.char
@@ -34,8 +35,10 @@ export fn of_int n -> d : n~Int, d~Decimal
 export fn scaled m e -> d : m~Int, e~Int, d~Decimal
     __builtin
 
-check mantissa (scaled 1250 (-3)) == 125 and exponent (scaled 1250 (-3)) == -2
-check mantissa (scaled 0 7) == 0 and exponent (scaled 0 7) == 0 and exponent (scaled (-1) 30) == 30
+lemma scaled_strips_zeros
+    ensures mantissa (scaled 1250 (-3)) == 125 and exponent (scaled 1250 (-3)) == -2
+lemma scaled_zero_and_exponent
+    ensures mantissa (scaled 0 7) == 0 and exponent (scaled 0 7) == 0 and exponent (scaled (-1) 30) == 30
 
 # `d` with exactly `places` digits after the point (and no point for 0),
 # rounded half away from zero, never with an exponent: `2.345` with 2 is
@@ -69,7 +72,8 @@ fn decimal_options os plus places -> r : os~List DecimalOption, plus~Bool, place
                 Plus     -> decimal_options rest True places
                 Places n -> decimal_options rest plus (Some n)
 
-check display (of_int (-3)) [Places 2] == "-3.00" and display (of_int 7) [Plus] == "+7"
+lemma display_places_and_sign
+    ensures display (of_int (-3)) [Places 2] == "-3.00" and display (of_int 7) [Plus] == "+7"
 
 # ── Writing numbers ──────────────────────────────────────────────────────────
 
@@ -120,10 +124,14 @@ fn digit d -> s : d~Nat, d < 10, s~String, len s.bytes == 1, s.bytes[0] == '0' +
     else
         if d == 5 then "5" else if d == 6 then "6" else if d == 7 then "7" else if d == 8 then "8" else "9"
 
-check places 5 3 == "005" and places 1234 4 == "1234" and places 0 2 == "00"
-check render (scaled 125 (-1)) == "12.5" and render (scaled (-1) (-3)) == "-0.001" and render (scaled 1 30) == "1e30"
-check render (scaled 1 21) == "1000000000000000000000" and render (scaled 1 (-7)) == "0.0000001" and render (scaled 1 (-8)) == "1e-8"
-check render (scaled 0 5) == "0" and render (scaled (-15) (-10)) == "-15e-10"
+lemma places_pads_zeros
+    ensures places 5 3 == "005" and places 1234 4 == "1234" and places 0 2 == "00"
+lemma render_point_or_exponent
+    ensures render (scaled 125 (-1)) == "12.5" and render (scaled (-1) (-3)) == "-0.001" and render (scaled 1 30) == "1e30"
+lemma render_exponent_threshold
+    ensures render (scaled 1 21) == "1000000000000000000000" and render (scaled 1 (-7)) == "0.0000001" and render (scaled 1 (-8)) == "1e-8"
+lemma render_zero_and_negative
+    ensures render (scaled 0 5) == "0" and render (scaled (-15) (-10)) == "-15e-10"
 
 # ── Reading numbers ──────────────────────────────────────────────────────────
 
@@ -322,6 +330,7 @@ lemma unsigned_magnitude a e neg post : a~Nat, e~Int, neg~Bool, post~Bytes,
             have integer_part v post neg
             have fraction_other post v neg
             have exponent_end post v 0 neg
+            have signed_times neg a (math.pow 10 e)
             have scaled ((if neg then 0 - a else a) * math.pow 10 e) 0 == scaled (if neg then 0 - v else v) 0
             have scaled_pow (if neg then 0 - a else a) 0 e
         else
@@ -345,6 +354,12 @@ lemma unsigned_magnitude a e neg post : a~Nat, e~Int, neg~Bool, post~Bytes,
                 have fraction_other rest a neg
                 have exponent_written a e neg post
                 have unsigned ((magnitude a e).bytes ++ post) neg == Ok (number a e neg, post)
+
+# A number's sign can be given before or after it is multiplied.
+lemma signed_times neg a b : neg~Bool, a~Int, b~Int
+    ensures (if neg then 0 - a else a) * b == (if neg then 0 - a * b else a * b)
+    proof
+        auto
 
 # `scaled (m × 10^k) e` is `scaled m (e + k)`.
 lemma scaled_pow m e k : m~Int, e~Int, k~Nat
@@ -387,22 +402,19 @@ lemma digits_places r f m n post : r~Nat, f~Nat, r < math.pow 10 f, m~Int, n~Nat
         decreasing f
         if f > 0
             let p = math.pow 10 (f - 1)
-            let c = (digit (r / p)).bytes
+            let d = r / p
+            have quotient_nat r p
+            have d < 10
             let w = (places (r % p) (f - 1)).bytes
-            have (places r f).bytes ++ post == c ++ w ++ post
-            have array.uncons_slice (c ++ w ++ post)
-            have array.slice_append c (w ++ post) b""
-            have (c ++ w ++ post)[0] == '0' + r / p
-            have array.slice (c ++ w ++ post) 1 (len (c ++ w ++ post)) == w ++ post
-            # One step at a time: the arithmetic apart, then equalities.
-            let k = m * 10 + r / p
-            have digits (c ++ w ++ post) m n == digits (w ++ post) k (n + 1)
+            have (places r f).bytes ++ post == (digit d).bytes ++ (w ++ post)
+            let k = m * 10 + d
+            have digits_digit d (w ++ post) m n
             have digits ((places r f).bytes ++ post) m n == digits (w ++ post) k (n + 1)
-            have digits_places (r % p) (f - 1) k (n + 1) post
             have math.pow 10 f == 10 * p
-            have (r / p) * p + r % p == r
-            have k * p + r % p == m * math.pow 10 f + r
-            have digits (w ++ post) k (n + 1) == Digits (m * math.pow 10 f + r) (n + f) post
+            have places_value m r p (math.pow 10 f)
+            have digits_places (r % p) (f - 1) k (n + 1) post
+            let v = m * math.pow 10 f + r
+            have digits_same (digits (w ++ post) k (n + 1)) (k * p + r % p) v (n + 1 + (f - 1)) (n + f) post
         else
             have (places r f).bytes ++ post == post
             have m * math.pow 10 f + r == m
@@ -410,6 +422,35 @@ lemma digits_places r f m n post : r~Nat, f~Nat, r < math.pow 10 f, m~Int, n~Nat
                 have array.uncons_slice post
             else
                 auto
+
+# `digits` reads one digit `digit d` writes, and goes on after it.
+lemma digits_digit d xs m n : d~Nat, d < 10, xs~Bytes, m~Int, n~Nat
+    ensures digits ((digit d).bytes ++ xs) m n == digits xs (m * 10 + d) (n + 1)
+    proof
+        let c = (digit d).bytes
+        have array.uncons_slice (c ++ xs)
+        have head_append c xs
+        have array.slice_append c xs b""
+
+# `Digits` with equal parts are equal.
+lemma digits_same x a b i j rest : x~Digits Bytes, a~Int, b~Int, i~Nat, j~Nat, rest~Bytes, x == Digits a i rest, a == b,
+                                   i == j
+    ensures x == Digits b j rest
+    proof
+        auto
+
+# The first byte of `a ++ b` is the first of `a`.
+lemma head_append a b : a~Bytes, b~Bytes, len a > 0
+    ensures (a ++ b)[0] == a[0]
+    proof
+        auto
+
+# `m` followed by the digits of `r`, in two steps: the first digit `r / p`,
+# then the rest `r % p`, where `q` is `10 × p`.
+lemma places_value m r p q : m~Int, r~Nat, p~Nat, p > 0, q~Int, q == 10 * p
+    ensures (m * 10 + r / p) * p + r % p == m * q + r
+    proof
+        auto
 
 # `fraction` at anything but a point.
 lemma fraction_other xs q neg : xs~Bytes, q~Int, neg~Bool, len xs == 0 or xs[0] != '.'

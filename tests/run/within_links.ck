@@ -4,9 +4,11 @@ module within_links
 # inside its directory, relative or absolute, and refuses one whose
 # resolution leaves it, for every operation on paths.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
+import std.files
 import std.files (Fs, IoError)
 import std.string (debug)
 import std.string

@@ -9,8 +9,9 @@
 
 module format
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.collection.list (reverse)
 import std.char
@@ -87,9 +88,12 @@ export fn fmt s -> f : s~String, valid (string.bytes s) 0,
 fn greet name age -> s : name~String, age~Int, s~String
     fmt "{} is {n} years old" name age
 
-check greet "Ada" 36 == "Ada is 36 years old"
-check fmt "{n} + {n} = {n}" 1 2 3 == "1 + 2 = 3"
-check fmt "no placeholders" == "no placeholders"
+lemma greet_fills_sentence
+    ensures greet "Ada" 36 == "Ada is 36 years old"
+lemma fmt_fills_placeholders
+    ensures fmt "{n} + {n} = {n}" 1 2 3 == "1 + 2 = 3"
+lemma fmt_without_placeholders
+    ensures fmt "no placeholders" == "no placeholders"
 
 export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do

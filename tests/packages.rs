@@ -100,7 +100,7 @@ const COUNT_1_1: &str = "module count\n\nexport fn double n -> m : n~Nat, m~Nat,
 
 const SHARED: &str = "module text.greet\n\nimport util.count\nimport std.string (format)\n\nexport fn greeting name n -> s : name~String, n~Nat, s~String\n    format\"hello, {name} {count.double n}\"\n\nexport fn at_least n -> m : n~Nat, m~Nat, m >= n\n    n + 1\n";
 
-const MAIN: &str = "module main\n\nimport std.system (System, ExitCode)\nimport std.io (Io)\nimport std.terminal\nimport shared.text.greet\n\nexport fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode\n    let System { term } = sys\n    do\n        terminal.print_line (greet.greeting \"you\" 2) term\n        pure Success\n";
+const MAIN: &str = "module main\n\nimport std.system (System, ExitCode, Success)\nimport std.io (Io)\nimport std.terminal\nimport shared.text.greet\n\nexport fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode\n    let System { term } = sys\n    do\n        terminal.print_line (greet.greeting \"you\" 2) term\n        pure Success\n";
 
 fn manifest(name: &str, deps: &[String]) -> String {
     format!(
@@ -301,7 +301,7 @@ fn another_packages_private_names_get_a_note() {
     w.write("lib/twice.ck", "module twice\n\nimport shape\n\nexport fn twice n -> m : n~Nat, m~Nat\n    shape.secret (n + n)\n");
     w.write(
         "prog/p.ck",
-        "module p\n\nimport lib.shape (Size)\nimport lib.shape\nimport lib.twice\n\nfn made_up -> s : s~Size\n    Measured 3\n\ncheck shape.secret 1 == 1\n",
+        "module p\n\nimport lib.shape (Size)\nimport lib.shape\nimport lib.twice\n\nfn made_up -> s : s~Size\n    Measured 3\n\nlemma secret_one\n    ensures shape.secret 1 == 1\n",
     );
     let out = ckc(&w, "prog", &["check", "--package", "lib=../lib", "--uses", ".=lib", "p.ck"]);
     assert_eq!(out.status.code(), Some(1));
@@ -309,7 +309,7 @@ fn another_packages_private_names_get_a_note() {
         text(&out.stderr),
         "error[E0206]: module `lib.shape` has no export named `secret`\n --> <lib>/twice.ck:6:11\n  |\n6 |     shape.secret (n + n)\n  |           ^^^^^^\n  = help: `lib.shape` keeps `secret` private; mark it `internal` there to use it here\n\n\
          error[E0204]: unknown name `Measured`\n --> p.ck:8:5\n  |\n8 |     Measured 3\n  |     ^^^^^^^^ not found\n  = note: `Size` is abstract: its values come only from `lib.shape`'s functions\n\n\
-         error[E0206]: module `lib.shape` has no export named `secret`\n  --> p.ck:10:13\n   |\n10 | check shape.secret 1 == 1\n   |             ^^^^^^\n   = note: `secret` is private to `lib.shape`\n\n\
+         error[E0206]: module `lib.shape` has no export named `secret`\n  --> p.ck:11:19\n   |\n11 |     ensures shape.secret 1 == 1\n   |                   ^^^^^^\n   = note: `secret` is private to `lib.shape`\n\n\
          p.ck: 3 errors, 0 warnings\n"
     );
 }
@@ -328,21 +328,21 @@ fn internal_declarations_stay_in_their_package() {
     );
     w.write(
         "lib/area.ck",
-        "module area\n\nimport shape (twice, Size)\nimport shape as s\n\nexport fn area n -> m : n~Nat, m~Nat\n    let z = Size n\n    twice z.n\n\ncheck s.twice 2 == 4\n",
+        "module area\n\nimport shape (twice, Size)\nimport shape as s\n\nexport fn area n -> m : n~Nat, m~Nat\n    let z = Size n\n    twice z.n\n\nlemma twice_two\n    ensures s.twice 2 == 4\n",
     );
     w.write(
         "prog/p.ck",
-        "module p\n\nimport lib.shape (twice)\nimport lib.shape\nimport lib.area\n\ncheck shape.twice 1 == 2\ncheck shape.Size 1 == shape.Size 1\ncheck area.area 1 == 2\n\nlemma quadrupled n : n~Nat\n    ensures shape.quad n == 4 * n\n\nlemma sixfold n : n~Nat\n    ensures shape.six n == 6 * n\n",
+        "module p\n\nimport lib.shape (twice)\nimport lib.shape\nimport lib.area\n\nlemma twice_one\n    ensures shape.twice 1 == 2\nlemma sizes_equal\n    ensures shape.Size 1 == shape.Size 1\nlemma area_one\n    ensures area.area 1 == 2\n\nlemma quadrupled n : n~Nat\n    ensures shape.quad n == 4 * n\n\nlemma sixfold n : n~Nat\n    ensures shape.six n == 6 * n\n",
     );
     let out = ckc(&w, "prog", &["check", "--package", "lib=../lib", "--uses", ".=lib", "p.ck"]);
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         text(&out.stderr),
         "error[E0221]: module `lib.shape` has no export named `twice`\n --> p.ck:3:19\n  |\n3 | import lib.shape (twice)\n  |                   ^^^^^\n  = note: `twice` is internal to `lib`\n\n\
-         error[E0206]: module `lib.shape` has no export named `twice`\n --> p.ck:7:13\n  |\n7 | check shape.twice 1 == 2\n  |             ^^^^^\n  = note: `twice` is internal to `lib`\n\n\
-         error[E0206]: module `lib.shape` has no export named `Size`\n --> p.ck:8:13\n  |\n8 | check shape.Size 1 == shape.Size 1\n  |             ^^^^\n  = note: `Size` is internal to `lib`\n\n\
-         error[E0206]: module `lib.shape` has no export named `Size`\n --> p.ck:8:29\n  |\n8 | check shape.Size 1 == shape.Size 1\n  |                             ^^^^\n  = note: `Size` is internal to `lib`\n\n\
-         error[E0450]: cannot prove lemma `quadrupled`\n  --> p.ck:12:13\n   |\n12 |     ensures shape.quad n == 4 * n\n   |             ^^^^^^^^^^^^^^^^^^^^^ `shape.quad n == 4 * n`\n   = note: counterexample: n = 0\n   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs\n\n\
+         error[E0206]: module `lib.shape` has no export named `twice`\n --> p.ck:8:19\n  |\n8 |     ensures shape.twice 1 == 2\n  |                   ^^^^^\n  = note: `twice` is internal to `lib`\n\n\
+         error[E0206]: module `lib.shape` has no export named `Size`\n  --> p.ck:10:19\n   |\n10 |     ensures shape.Size 1 == shape.Size 1\n   |                   ^^^^\n   = note: `Size` is internal to `lib`\n\n\
+         error[E0206]: module `lib.shape` has no export named `Size`\n  --> p.ck:10:35\n   |\n10 |     ensures shape.Size 1 == shape.Size 1\n   |                                   ^^^^\n   = note: `Size` is internal to `lib`\n\n\
+         error[E0450]: cannot prove lemma `quadrupled`\n  --> p.ck:15:13\n   |\n15 |     ensures shape.quad n == 4 * n\n   |             ^^^^^^^^^^^^^^^^^^^^^ `shape.quad n == 4 * n`\n   = note: counterexample: n = 0\n   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs\n\n\
          p.ck: 5 errors, 0 warnings\n"
     );
 }
@@ -385,14 +385,14 @@ fn internal_declarations_reexported() {
     w.write("lib/api.ck", "module api\n\nexport import shape (twice, grow, Radius)\n");
     w.write(
         "prog/p.ck",
-        "module p\n\nimport lib.api (twice)\nimport lib.api\nimport lib.shape\n\ncheck twice 2 == api.twice 2\ncheck api.grow (api.Radius 1) == api.Radius 2\ncheck shape.twice 1 == 2\n\nlemma doubled n : n~Nat\n    ensures twice n == n + n\n\nfn wrong -> n : n~Nat\n    api.grow\n",
+        "module p\n\nimport lib.api (twice)\nimport lib.api\nimport lib.shape\n\nlemma twice_through_api\n    ensures twice 2 == api.twice 2\nlemma grow_through_api\n    ensures api.grow (api.Radius 1) == api.Radius 2\nlemma twice_one\n    ensures shape.twice 1 == 2\n\nlemma doubled n : n~Nat\n    ensures twice n == n + n\n\nfn wrong -> n : n~Nat\n    api.grow\n",
     );
     let out = ckc(&w, "prog", &["check", "--package", "lib=../lib", "--uses", ".=lib", "p.ck"]);
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         text(&out.stderr),
-        "error[E0206]: module `lib.shape` has no export named `twice`\n --> p.ck:9:13\n  |\n9 | check shape.twice 1 == 2\n  |             ^^^^^\n  = note: `twice` is internal to `lib`\n\n\
-         error[E0201]: type mismatch: expected `Nat`, found `(r~api.Radius) -> api.Radius`\n  --> p.ck:15:5\n   |\n15 |     api.grow\n   |     ^^^^^^^^ this expression has type `(r~api.Radius) -> api.Radius`\n\n\
+        "error[E0206]: module `lib.shape` has no export named `twice`\n  --> p.ck:12:19\n   |\n12 |     ensures shape.twice 1 == 2\n   |                   ^^^^^\n   = note: `twice` is internal to `lib`\n\n\
+         error[E0201]: type mismatch: expected `Nat`, found `(r~api.Radius) -> api.Radius`\n  --> p.ck:18:5\n   |\n18 |     api.grow\n   |     ^^^^^^^^ this expression has type `(r~api.Radius) -> api.Radius`\n\n\
          p.ck: 2 errors, 0 warnings\n"
     );
 }
@@ -487,7 +487,7 @@ fn a_runtime_error_names_the_function_the_program_called() {
     // the first also calls `first` on an array where it holds.
     let program = |elems: &str, call: &str| {
         format!(
-            "module p\n\nimport std.system (System, ExitCode)\nimport std.io (Io)\nimport std.terminal\nimport std.string (debug)\nimport std.collection.array\nimport lib.pick\n\n\
+            "module p\n\nimport std.system (System, ExitCode, Success)\nimport std.io (Io)\nimport std.terminal\nimport std.string (debug)\nimport std.collection.array\nimport lib.pick\n\n\
              lemma assumed xs : xs~Array Int\n    ensures len xs > 5\n    proof\n        admit\n\n\
              export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode\n    let xs = array.from {elems}\n    have assumed xs\n    do\n        terminal.print_line (debug ({call})) sys.term\n        pure Success\n"
         )
@@ -527,8 +527,8 @@ fn another_packages_unmarked_parameter_gets_no_help() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         text(&out.stderr),
-        "error[E0262]: type mismatch: expected `Cell Int`, found `Cell Nat`\n --> <lib>/cell.ck:7:5\n  |\n7 |     c\n  |     ^ this expression has type `Cell Nat`\n  = note: `Cell`'s parameter has no polarity mark, so `Nat` and `Int` must match exactly\n  = help: if `Cell` only holds values of its parameter, its module can mark it `+`\n\n\
-         error[E0262]: type mismatch: expected `Cell Int`, found `Cell Nat`\n --> p.ck:6:5\n  |\n6 |     c\n  |     ^ this expression has type `Cell Nat`\n  = note: `Cell`'s parameter has no polarity mark, so `Nat` and `Int` must match exactly\n\n\
+        "error[E0450]: cannot prove that every `Int` is a `Nat`\n --> <lib>/cell.ck:7:5\n  |\n7 |     c\n  |     ^ `c` holds `Nat` values where exactly `Int` values are expected\n  = note: `Cell`'s parameter has no polarity mark, so `Nat` and `Int` must match exactly\n  = note: it needs `n >= 0`\n  = note: counterexample: n = -1\n  = help: if `Cell` only holds values of its parameter, its module can mark it `+`\n\n\
+         error[E0450]: cannot prove that every `Int` is a `Nat`\n --> p.ck:6:5\n  |\n6 |     c\n  |     ^ `c` holds `Nat` values where exactly `Int` values are expected\n  = note: `Cell`'s parameter has no polarity mark, so `Nat` and `Int` must match exactly\n  = note: it needs `n >= 0`\n  = note: counterexample: n = -1\n\n\
          p.ck: 2 errors, 0 warnings\n"
     );
 }

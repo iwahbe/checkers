@@ -2,8 +2,8 @@ error[E0366]: this isn't `main`'s signature
  --> main_without_do.ck:9:11
   |
 9 | export fn main args sys -> code : args~List Bytes, sys~System, code~ExitCode
-  |           ^^^^ `code` is `ExitCode`, not `Io ExitCode`
-  = note: `main` is `fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode`; a type left out is that one
+  |           ^^^^ `code` is `ExitCode`, not `std.io.Io ExitCode`
+  = note: `main` is `fn main args sys -> code : args~List Bytes, sys~System, code~std.io.Io ExitCode`; a type left out is that one
 
 error[E0215]: this line produces a `std.io.Io Unit`, which would be thrown away
   --> main_without_do.ck:10:5

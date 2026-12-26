@@ -17,5 +17,7 @@ instance Pick Int
 fn picked n -> r : n~Int, r~Int, r == n
     pick 0 n True
 
-check pick 1 5 True == 5
-check twice 1 2 3 == 6
+lemma pick_gives_second
+    ensures pick 1 5 True == 5
+lemma twice_adds_third
+    ensures twice 1 2 3 == 6

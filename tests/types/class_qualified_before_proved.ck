@@ -1,12 +1,13 @@
 module class_qualified_before_proved
 
 # A class's function named by its class (`C.f`) above the class, in a
-# constant, a `check`, a type's refinement and another instance's function:
+# constant, a lemma, a type's refinement and another instance's function:
 # known by its signature there, as below the class.
 
 let FIVE = Make.make 5 + 0
 
-check Make.make 5 == 5
+lemma make_before_class
+    ensures Make.make 5 == 5
 
 type Small = n~Int, n < Make.make 9
 

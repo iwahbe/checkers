@@ -3,7 +3,7 @@ module class_type_default
 # A class's type whose default uses the class's parameter, at run time:
 # values of it made and shown in generic code, at each instance's type.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.collection.array

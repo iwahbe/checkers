@@ -4,6 +4,7 @@ module when_same_cown_unknown
 # what the cown holds: naming one cown twice, or by two names, is an error.
 
 import std.io (Io)
+import std.cown
 import std.cown (Cown, Sched)
 
 fn twice sched -> r : sched~Sched, r~Io Unit

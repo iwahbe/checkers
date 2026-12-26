@@ -1,0 +1,16 @@
+-- stdout
+To (End (Compose [[1]]))
+At ["a"]
+At (Wrap "a")
+Beside (Two 1 "a") 2
+Beside [Some "a"] 2
+Beside (Two "a" 1) 2
+Beside (Two "a" "b") 2
+Beside ["a"] 2
+ByValue "a" 1
+ByField True "a"
+ByNumber (One "a")
+Chosen True ["a"]
+Elems ["a"] (Some "a")
+-- stderr
+-- exit 0

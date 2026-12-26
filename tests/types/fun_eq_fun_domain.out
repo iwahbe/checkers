@@ -13,11 +13,19 @@ error[E0450]: cannot prove lemma `differ_above`
    = note: counterexample: n = 0
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
+warning[W022]: this condition is always true
+  --> fun_eq_fun_domain.ck:33:8
+   |
+33 |     if k 0 >= 0 then 0 else 1
+   |        ^^^^^^^^ `k 0 >= 0` can't be false here
+   = help: remove the `if`, keeping its first branch
+
 error[E0450]: cannot prove lemma `differ_pair`
   --> fun_eq_fun_domain.ck:42:13
    |
 42 |     ensures probe_pair != zero_pair
    |             ^^^^^^^^^^^^^^^^^^^^^^^ `probe_pair != zero_pair`
+   = note: Z3 gave up (unknown)
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
-fun_eq_fun_domain.ck: 3 errors, 0 warnings
+fun_eq_fun_domain.ck: 3 errors, 1 warning

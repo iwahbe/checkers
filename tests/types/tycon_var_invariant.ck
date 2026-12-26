@@ -8,16 +8,16 @@ type Even = n~Int, n % 2 == 0
 type Odd = n~Int, n % 2 == 1
 
 fn weaken c -> d : c~m Even, d~m Int
-    c                                           # error E0262
+    c                                           # error E0450
 
 fn gain c -> d : c~m Int, d~m Even
-    c                                           # error E0262
+    c                                           # error E0450
 
 fn second c -> d : c~m Int Even, d~m Int Int
-    c                                           # error E0262
+    c                                           # error E0450
 
 fn deep c -> d : c~List (m Even), d~List (m Int)
-    c                                           # error E0262
+    c                                           # error E0450
 
 fn same c -> d : c~m Even, d~m Even
     c

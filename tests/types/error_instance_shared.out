@@ -1,0 +1,15 @@
+error[E0204]: unknown name `missing`
+  --> error_instance_shared.ck:11:9
+   |
+11 |         missing
+   |         ^^^^^^^ not found
+
+error[E0260]: lemma `neither` is false
+  --> error_instance_shared.ck:24:13
+   |
+24 |     ensures 1 == 2
+   |             ^^^^^^ evaluates to `False`
+   = note: left side:  `1`
+   = note: right side: `2`
+
+error_instance_shared.ck: 2 errors, 0 warnings

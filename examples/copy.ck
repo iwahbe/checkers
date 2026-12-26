@@ -4,9 +4,11 @@
 
 module copy
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
+import std.files
 import std.files (Fs, File, IoError)
 import std.string
 
@@ -78,14 +80,5 @@ partial fn copy_blocks src input dst output -> r : src~Bytes, input~File, dst~By
 
 fn fail path e term -> code : path~Bytes, e~IoError, term~Term, code~Io ExitCode
     do
-        eprint_bytes (b"copy: " ++ path ++ b": " ++ string.bytes (files.describe e)) term
+        terminal.ewrite_bytes (b"copy: " ++ path ++ b": " ++ string.bytes (files.describe e) ++ b"\n") term
         pure (Failure 1)
-
-# Write `msg` and a newline to standard error: a path in it as its bytes,
-# whatever they are.
-fn eprint_bytes msg term -> r : msg~Bytes, term~Term, r~Io Unit
-    do
-        out <- terminal.stderr term
-        (_, out) <- files.write_bytes (msg ++ b"\n") out
-        files.close out
-        pure ()

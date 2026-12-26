@@ -46,12 +46,16 @@ import std.collection.array
 import std.collection.list
 import term (Term, Context, ConstOf, NotOf, AndOf, OrOf, Var, App, Let, Lam, All, Axiom)
 import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq, Data, Select, SeqLen, SeqNth, SeqUnit, SeqConcat, Div, Mod, Neg, Ite)
+import term
 import cdcl (Satisfied, Unsatisfiable, Exhausted, Failed, Derived)
+import cdcl
 import model (Model)
-import cert (Refutation, Step, Fact, NotGoal, Structure, Resolve, Lit, Cong, SelCon, IsCon, Distinct, Inject, Shape)
+import model
+import cert (Refutation, Step, Symm, Fact, NotGoal, Structure, Resolve, Lit, Cong, SelCon, IsCon, Distinct, Inject, Shape)
 import cert (Linear, EqLe, EqGe, Split, LenNonneg, LenUnit, LenConcat, DivMod, ModNonneg, ModBelow, ModNonnegBy, ModBelowPos, ModBelowNeg,
              MulNonneg, MulNonpos, MulMixed, MulMixedRev, MulAtLeastRight, MulAtLeastLeft,
              IteThen, IteElse, NthUnit, NthLeft, Define)
+import cert
 import euf
 import lia
 
@@ -584,8 +588,9 @@ fn hash_nats ns h -> r : ns~List Nat, h~Nat, r~Nat
 # Two `Linear` steps of the same lengths, `x <= 0` and `y <= 0` each with
 # the multiplier 1, hash apart, into different buckets of a table of 64:
 # the hash reads the literals, not only how many there are.
-check step_hash (Linear [Lit True (App (Prim term.Le) [App (Fun 0) [], App (Num 0) []])] [1]) % 64
-      != step_hash (Linear [Lit True (App (Prim term.Le) [App (Fun 1) [], App (Num 0) []])] [1]) % 64
+lemma step_hash_reads_literals
+    ensures step_hash (Linear [Lit True (App (Prim term.Le) [App (Fun 0) [], App (Num 0) []])] [1]) % 64
+            != step_hash (Linear [Lit True (App (Prim term.Le) [App (Fun 1) [], App (Num 0) []])] [1]) % 64
 
 # The steps of `steps` that aren't in `known` or before them in `steps`, in
 # order, and `known` with them added, within `budget`: for each step, its
@@ -1008,6 +1013,7 @@ fn walked sig t entries budget -> r : sig~term.Sig, t~Term, entries~List Entry, 
                 Shaped mine.sort [] parts.left False
             else
                 let e = Entry t (is_bool mine.sort) bools (n + 4) (clause_work s n lets)
+                have exact_cons sig e parts.entries
                 Shaped mine.sort (e :: parts.entries) (parts.left - here - mine.cost) True
 
 # Whether each entry of `es` says exactly whether `term.sort_of` gives
@@ -1019,6 +1025,13 @@ fn exact sig es -> r : sig~term.Sig, es~List Entry, r~Bool
             e.bool == is_bool (sort_at sig e.term)
                 and e.parts_bool == list.all is_bool (list.map (sort_at sig) (cert.parts (term.structure e.term)))
                 and exact sig rest
+
+# An entry that says exactly whether its term and its parts are `Bool`s,
+# before entries that do.
+lemma exact_cons sig e es : sig~term.Sig, e~Entry, es~List Entry, exact sig es,
+                            e.bool == is_bool (sort_at sig e.term),
+                            e.parts_bool == list.all is_bool (list.map (sort_at sig) (cert.parts (term.structure e.term)))
+    ensures exact sig (e :: es)
 
 # `true` and `false` are `Bool`s.
 lemma constant_sort sig t : sig~term.Sig, t~Term
@@ -4457,13 +4470,16 @@ let LE_X = Lit True (App (Prim term.Le) [CX, App (Num 0) []])
 
 # A multiplier costs what an operation on it costs (`term.number_cost`):
 # 10^40 takes three words, 9, against 1 for 1.
-check step_size (Linear [LE_X] [10000000000000000000000000000000000000000]) == step_size (Linear [LE_X] [1]) + 8
+lemma step_size_of_large_multiplier
+    ensures step_size (Linear [LE_X] [10000000000000000000000000000000000000000]) == step_size (Linear [LE_X] [1]) + 8
 # Making a `Linear` step's clause: a unit, its literal's size (3), the
 # multipliers' (9 for 10^40, 1 for 1) and `cert.farkas`'s check (25
 # against 9: `x <= 0` made, 4, a unit, and its one term, of size 1,
 # multiplied and collected, `1 + 1 + 2 c`, with `c` 9 against 1).
-check step_cost term.empty CX (Linear [LE_X] [10000000000000000000000000000000000000000]) == 1 + 3 + 9 + 25
-check step_cost term.empty CX (Linear [LE_X] [1]) == 1 + 3 + 1 + 9
+lemma step_cost_of_large_multiplier
+    ensures step_cost term.empty CX (Linear [LE_X] [10000000000000000000000000000000000000000]) == 1 + 3 + 9 + 25
+lemma step_cost_of_unit_multiplier
+    ensures step_cost term.empty CX (Linear [LE_X] [1]) == 1 + 3 + 1 + 9
 
 # A `let` as a leaf of the e-graph: `(let ((a x)) a)` and the like.
 fn leaf k -> t : k~Nat, t~Term
@@ -4480,10 +4496,14 @@ fn added_all ts -> g : ts~List Term, g~euf.Egraph
     g
 let TWO_UNDER = App (Fun 9) [leaf 4, leaf 5]
 
-check term.size (leaf 4) == 4
-check adding_cost THREE_LEAVES [TWO_UNDER] == 9 + 8 * 5
-check lookup_cost THREE_LEAVES [TWO_UNDER] == 9 + 8 * 3
-check adding_cost THREE_LEAVES [CX] == 1
+lemma let_leaf_size
+    ensures term.size (leaf 4) == 4
+lemma adding_cost_compares_new_leaves
+    ensures adding_cost THREE_LEAVES [TWO_UNDER] == 9 + 8 * 5
+lemma lookup_cost_compares_existing_leaves
+    ensures lookup_cost THREE_LEAVES [TWO_UNDER] == 9 + 8 * 3
+lemma adding_cost_without_leaves
+    ensures adding_cost THREE_LEAVES [CX] == 1
 
 # Telling new steps from known ones (`fresh_of`): a step's size, a unit,
 # and the sizes of the steps in its bucket. `(<= x y)` twice: the second is
@@ -4493,11 +4513,15 @@ check adding_cost THREE_LEAVES [CX] == 1
 # again (the table's weight and its own).
 let STEP = EqLe CX CY
 
-check (fresh_of [STEP, STEP] (steps_for 1) [] 1000).left == 1000 - (2 * step_size STEP + 1) - (step_size STEP + 1)
-check step_size STEP == 3
-check (fresh_of [EqLe CX CY, EqGe CX CY, Split CX CY] (steps_for 1) [] 1000).left
-      == 1000 - 3 * (3 + 1) - (3 + 2 * 3) - 3 * 3
-check list.map (\s -> step_hash s % 2) [EqLe CX CY, EqGe CX CY, Split CX CY] == [0, 0, 0]
+lemma fresh_of_compares_repeated_step
+    ensures (fresh_of [STEP, STEP] (steps_for 1) [] 1000).left == 1000 - (2 * step_size STEP + 1) - (step_size STEP + 1)
+lemma step_size_of_eq_le
+    ensures step_size STEP == 3
+lemma fresh_of_grows_table
+    ensures (fresh_of [EqLe CX CY, EqGe CX CY, Split CX CY] (steps_for 1) [] 1000).left
+            == 1000 - 3 * (3 + 1) - (3 + 2 * 3) - 3 * 3
+lemma step_hash_same_bucket
+    ensures list.map (\s -> step_hash s % 2) [EqLe CX CY, EqGe CX CY, Split CX CY] == [0, 0, 0]
 
 # On a concatenation nested `n` deep, of size `3 n + 1`, the every-round
 # pass (`sequences`) makes the steps at the `seq.len` alone, `LenNonneg`
@@ -4513,12 +4537,18 @@ fn nest n -> t : n~Nat, t~Term
 
 let DEEP = App (Prim SeqLen) [nest 1000]
 
-check term.size (nest 1000) == 3001
-check (sequences [DEEP] [] [] (atoms_for 0) 100000).left == 100000 - (1 + 3001 + 2)
-check (sequences [DEEP, DEEP] [] [] (atoms_for 0) 100000).left == 100000 - (1 + 3001 + 2) - (1 + 3001 + (1 + 3001))
-check len (sequences [DEEP, DEEP] [] [] (atoms_for 0) 100000).measured == 1
-check len (sequences [DEEP, App (Prim SeqLen) [nest 999]] [] [] (atoms_for 0) 100000).steps == 4
-check (sequences [DEEP] [] [] (atoms_for 0) 100000).steps == top_steps (nest 1000)
+lemma nest_size
+    ensures term.size (nest 1000) == 3001
+lemma sequences_charges_deep_len
+    ensures (sequences [DEEP] [] [] (atoms_for 0) 100000).left == 100000 - (1 + 3001 + 2)
+lemma sequences_charges_repeated_len
+    ensures (sequences [DEEP, DEEP] [] [] (atoms_for 0) 100000).left == 100000 - (1 + 3001 + 2) - (1 + 3001 + (1 + 3001))
+lemma sequences_measures_once
+    ensures len (sequences [DEEP, DEEP] [] [] (atoms_for 0) 100000).measured == 1
+lemma sequences_steps_at_two_lens
+    ensures len (sequences [DEEP, App (Prim SeqLen) [nest 999]] [] [] (atoms_for 0) 100000).steps == 4
+lemma sequences_steps_at_len_alone
+    ensures (sequences [DEEP] [] [] (atoms_for 0) 100000).steps == top_steps (nest 1000)
 
 # The `seq.nth` terms the walk meets, each once, in a table
 # (`index_term`): the first in a table of one bucket costs its size to
@@ -4530,21 +4560,31 @@ let NTH_B = App (Prim SeqNth) [CY, App (Num 0) []]
 let NTH_FIRST = index_term (atoms_for 0) NTH_A (term.size NTH_A)
 let NTH_SECOND = index_term NTH_FIRST.indexed NTH_B (term.size NTH_B)
 
-check NTH_FIRST.indexed.terms == [NTH_A] and NTH_FIRST.cost == term.size NTH_A
-check NTH_SECOND.indexed.terms == [NTH_B, NTH_A] and len NTH_SECOND.indexed.buckets == 4
-check NTH_SECOND.cost == term.size NTH_B + term.size NTH_B + (1 + 4)
-check (index_term NTH_SECOND.indexed NTH_A (term.size NTH_A)).indexed.count == 2
-check (index_term NTH_SECOND.indexed NTH_A (term.size NTH_A)).cost
-      == term.size NTH_A * (1 + len NTH_SECOND.indexed.buckets[hash NTH_A 3 % len NTH_SECOND.indexed.buckets])
+lemma index_term_first_term
+    ensures NTH_FIRST.indexed.terms == [NTH_A] and NTH_FIRST.cost == term.size NTH_A
+lemma index_term_grows_to_four
+    ensures NTH_SECOND.indexed.terms == [NTH_B, NTH_A] and len NTH_SECOND.indexed.buckets == 4
+lemma index_term_second_cost
+    ensures NTH_SECOND.cost == term.size NTH_B + term.size NTH_B + (1 + 4)
+lemma index_term_finds_term_again
+    ensures (index_term NTH_SECOND.indexed NTH_A (term.size NTH_A)).indexed.count == 2
+lemma index_term_cost_of_found_term
+    ensures (index_term NTH_SECOND.indexed NTH_A (term.size NTH_A)).cost
+            == term.size NTH_A * (1 + len NTH_SECOND.indexed.buckets[hash NTH_A 3 % len NTH_SECOND.indexed.buckets])
 # In the walk, a `seq.nth` costs a unit and `index_term`'s charge.
-check (sequences [NTH_A] [] [] (atoms_for 0) 1000).left == 1000 - (1 + term.size NTH_A)
-check (sequences [NTH_A, NTH_B, NTH_A] [] [] (atoms_for 0) 1000).indexed.terms == [NTH_B, NTH_A]
+lemma sequences_charges_nth
+    ensures (sequences [NTH_A] [] [] (atoms_for 0) 1000).left == 1000 - (1 + term.size NTH_A)
+lemma sequences_indexes_nth_once
+    ensures (sequences [NTH_A, NTH_B, NTH_A] [] [] (atoms_for 0) 1000).indexed.terms == [NTH_B, NTH_A]
 
 let NESTED = in_classes WITH_S euf.empty [(nest 1000, 3001)] [] [] [] 100000
 
-check NESTED.done and NESTED.complete
-check NESTED.steps == drop 1 (top_steps (nest 1000))
-check NESTED.left == 100000 - adding_sized euf.empty (nest 1000) 3001 - (1 + 1)
+lemma in_classes_nest_done
+    ensures NESTED.done and NESTED.complete
+lemma in_classes_nest_step_alone
+    ensures NESTED.steps == drop 1 (top_steps (nest 1000))
+lemma in_classes_nest_charges
+    ensures NESTED.left == 100000 - adding_sized euf.empty (nest 1000) 3001 - (1 + 1)
 
 # The gate on a nest 100 deep whose levels are all measured, as the rounds
 # leave it: each level, the unit and `x` in a class of its own. A step at
@@ -4562,17 +4602,22 @@ fn levels n -> r : n~Nat, r~List (Term, Nat)
 
 let ALL_LEVELS = in_classes WITH_S euf.empty ((App (Prim SeqUnit) [CX], 2) :: levels 100) [] [] [] 10000000
 
-check ALL_LEVELS.done and ALL_LEVELS.complete
-check len ALL_LEVELS.steps == 101
-check ALL_LEVELS.left == 10000000 - 20607
+lemma in_classes_all_levels_done
+    ensures ALL_LEVELS.done and ALL_LEVELS.complete
+lemma in_classes_step_per_level
+    ensures len ALL_LEVELS.steps == 101
+lemma in_classes_all_levels_charges
+    ensures ALL_LEVELS.left == 10000000 - 20607
 
 # The every-round pass makes no step at a part: its walk of
 # `(seq.len (nest 3))` makes `LenNonneg` and `LenConcat` there, and
 # measures the nest alone.
 let SHALLOW = sequences_of (array.from [App (Prim SeqLen) [nest 3]]) (Walk True 0 None [] (atoms_for 0)) 1000
 
-check SHALLOW.steps == top_steps (nest 3)
-check SHALLOW.lengths.measured == [(nest 3, 10)]
+lemma sequences_of_no_step_at_part
+    ensures SHALLOW.steps == top_steps (nest 3)
+lemma sequences_of_measures_nest_alone
+    ensures SHALLOW.lengths.measured == [(nest 3, 10)]
 
 # A sequence measured before makes no step in `sequences` again: the
 # lengths of every part of a nest 100 deep, measured once, make none the
@@ -4581,7 +4626,8 @@ fn part_lengths n -> r : n~Nat, r~List Term
     decreasing n
     if n == 0 then [App (Prim SeqLen) [CX]] else App (Prim SeqLen) [nest (n - 1)] :: App (Prim SeqLen) [App (Prim SeqUnit) [CX]] :: part_lengths (n - 1)
 
-check (sequences (part_lengths 100) [] (sequences (part_lengths 100) [] [] (atoms_for 0) 10000000).measured (atoms_for 0) 10000000).steps == []
+lemma sequences_measured_before_no_step
+    ensures (sequences (part_lengths 100) [] (sequences (part_lengths 100) [] [] (atoms_for 0) 10000000).measured (atoms_for 0) 10000000).steps == []
 
 # A walk off (the first round's atoms have no `seq.len`) has walked
 # nothing and makes no step. A new step's clause with a `seq.len` turns
@@ -4596,26 +4642,39 @@ let LEN_CONG = Input [Lit True (cert.eq LEN_X LEN_Y)] (Cong (Prim SeqLen) [CX] [
 let PLAIN = Input [Lit True (cert.eq CX CY)] (Cong (Fun 7) [CX] [CY])
 let ON = turned OFF [LEN_CONG] 1000
 
-check (sequences_of (array.from [DEEP]) OFF 100000).steps == []
-check ON.done and ON.lengths.active and ON.left == 1000 - 5
-check (turned OFF [PLAIN] 1000).done and not (turned OFF [PLAIN] 1000).lengths.active and (turned OFF [PLAIN] 1000).left == 1000 - 3
-check (turned (Walk True 0 None [] (atoms_for 0)) [LEN_CONG] 1000).left == 1000
-check not (turned OFF [LEN_CONG] 4).done
+lemma walk_off_makes_no_step
+    ensures (sequences_of (array.from [DEEP]) OFF 100000).steps == []
+lemma turned_on_by_len_clause
+    ensures ON.done and ON.lengths.active and ON.left == 1000 - 5
+lemma turned_stays_off_without_len
+    ensures (turned OFF [PLAIN] 1000).done and not (turned OFF [PLAIN] 1000).lengths.active and (turned OFF [PLAIN] 1000).left == 1000 - 3
+lemma turned_on_walk_uncharged
+    ensures (turned (Walk True 0 None [] (atoms_for 0)) [LEN_CONG] 1000).left == 1000
+lemma turned_runs_out
+    ensures not (turned OFF [LEN_CONG] 4).done
 # A `seq.nth` turns the walk on too (`starts_walk`), a `seq.len`'s
 # sequence alone not.
-check starts_walk NTH_A and starts_walk LEN_X and not (starts_walk CX)
-check (turned OFF [Input [Lit True (App (Prim term.Le) [NTH_A, App (Num 0) []])] (cert.Fact 0)] 1000).lengths.active
-check (sequences_of (array.from [cert.eq LEN_X LEN_Y]) ON.lengths 1000).steps == [LenNonneg CX, LenNonneg CY]
+lemma starts_walk_on_nth_not_seq
+    ensures starts_walk NTH_A and starts_walk LEN_X and not (starts_walk CX)
+lemma turned_on_by_nth
+    ensures (turned OFF [Input [Lit True (App (Prim term.Le) [NTH_A, App (Num 0) []])] (cert.Fact 0)] 1000).lengths.active
+lemma turned_on_measures_from_first_atom
+    ensures (sequences_of (array.from [cert.eq LEN_X LEN_Y]) ON.lengths 1000).steps == [LenNonneg CX, LenNonneg CY]
 
 # The carried walk is checked: the atom at `walked - 1` must be the last
 # walked, else the round answers `Unsupported` (`Unexpected`).
 let WALKED = Walk True 2 (Some CY) [] (atoms_for 0)
 
-check still_first (array.from [CX, CY, CX]) WALKED
-check not (still_first (array.from [CY, CX]) WALKED)
-check not (still_first (array.from [CY]) WALKED)
-check (sequences_of (array.from [CY, CX]) WALKED 1000).unexpected != None
-check (sequences_of (array.from [CX, CY, CX]) WALKED 1000).unexpected == None
+lemma still_first_with_last_walked
+    ensures still_first (array.from [CX, CY, CX]) WALKED
+lemma still_first_rejects_moved_atom
+    ensures not (still_first (array.from [CY, CX]) WALKED)
+lemma still_first_rejects_short_atoms
+    ensures not (still_first (array.from [CY]) WALKED)
+lemma sequences_of_flags_changed_atoms
+    ensures (sequences_of (array.from [CY, CX]) WALKED 1000).unexpected != None
+lemma sequences_of_accepts_same_atoms
+    ensures (sequences_of (array.from [CX, CY, CX]) WALKED 1000).unexpected == None
 
 # Through `rounds`: a walk said to have walked an atom the first round
 # doesn't have answers `Unsupported` there, where the walk that has
@@ -4625,9 +4684,11 @@ let WITH_S = match term.context [term.DeclareFun (term.FunDecl b"s" [] (term.Seq
     Err _ -> term.empty
 let S_NONNEG = App (Prim term.Le) [App (Num 0) [], App (Prim SeqLen) [App (Fun 0) []]]
 
-check verdict (solve_from (prepare WITH_S) S_NONNEG (Limits 100000) (Walk True 0 None [] (atoms_for 0))).answer == Proved
-check verdict (solve_from (prepare WITH_S) S_NONNEG (Limits 100000) WALKED).answer
-      == GaveUp (Unsupported "the atoms the length pass walked changed between rounds")
+lemma rounds_fresh_walk_proves
+    ensures verdict (solve_from (prepare WITH_S) S_NONNEG (Limits 100000) (Walk True 0 None [] (atoms_for 0))).answer == Proved
+lemma rounds_stale_walk_unsupported
+    ensures verdict (solve_from (prepare WITH_S) S_NONNEG (Limits 100000) WALKED).answer
+            == GaveUp (Unsupported "the atoms the length pass walked changed between rounds")
 
 # The switch in `again`: with the walk off and a new step whose clause has
 # a `seq.len` (`(= (seq.len s) (seq.len t))`, a congruence), the next
@@ -4639,7 +4700,8 @@ let WITH_ST = match term.context [term.DeclareFun (term.FunDecl b"s" [] (term.Se
 let LEN_STEP = Cong (Prim SeqLen) [App (Fun 0) []] [App (Fun 1) []]
 let SWITCHED = again (prepare WITH_ST) (App (Boolean False) []) (Limits 100000) [] (atoms_for 0) base_for [] (steps_for 0) [] OFF [LEN_STEP] 100000 100000 1 []
 
-check SWITCHED.rounds == 4
+lemma again_switches_walk_on
+    ensures SWITCHED.rounds == 4
 
 # The gate's `ite` steps (`term_steps`): at `(ite (not (> n 10)) n 10)`,
 # `IteThen` and `IteElse`, then the structure clauses of the condition, a
@@ -4655,8 +4717,9 @@ let NOT_ABOVE = App (Prim term.Not) [ABOVE]
 let CLAMP = App (Prim Ite) [NOT_ABOVE, N, App (Num 10) []]
 let CLAMPED = App (Prim term.Le) [CLAMP, App (Num 10) []]
 
-check (term_steps WITH_N (array.from [CLAMPED]) 1000).steps
-      == [IteThen CLAMP, IteElse CLAMP, cert.Structure NOT_ABOVE 0, cert.Structure NOT_ABOVE 1]
+lemma term_steps_ite_and_condition
+    ensures (term_steps WITH_N (array.from [CLAMPED]) 1000).steps
+            == [IteThen CLAMP, IteElse CLAMP, cert.Structure NOT_ABOVE 0, cert.Structure NOT_ABOVE 1]
 let ONE = term_steps WITH_N (array.from [CLAMPED]) 1000
 
 # Charged 63: a unit for the atom and nine for the terms walked
@@ -4668,34 +4731,41 @@ let ONE = term_steps WITH_N (array.from [CLAMPED]) 1000
 # the `not`'s sort from its part's (`term.apply_cost`); and three for
 # making its clauses, a unit per `cert.structure_clause` asked
 # (`clause_work`); pinned, so that dropping any of them shows.
-check ONE.done and term.sort_cost (term.signature WITH_N) [] ABOVE == 8 and ONE.left == 937
-check not (term_steps WITH_N (array.from [CLAMPED]) 10).done
+lemma term_steps_ite_charges
+    ensures ONE.done and term.sort_cost (term.signature WITH_N) [] ABOVE == 8 and ONE.left == 937
+lemma term_steps_ite_runs_out
+    ensures not (term_steps WITH_N (array.from [CLAMPED]) 10).done
 let BOOL_ITE = term_steps WITH_N (array.from [App (Prim Ite) [ABOVE, ABOVE, NOT_ABOVE]]) 1000
 
-check BOOL_ITE.done and BOOL_ITE.steps == []
+lemma term_steps_bool_ite_none
+    ensures BOOL_ITE.done and BOOL_ITE.steps == []
 # A condition that is an `and`: its structure clauses, three for two parts.
 let BOTH = App (Prim term.And) [ABOVE, App (Prim term.Gt) [N, App (Num 20) []]]
 let CLAMP_BOTH = App (Prim Ite) [BOTH, N, App (Num 10) []]
 
-check (term_steps WITH_N (array.from [App (Prim term.Le) [CLAMP_BOTH, App (Num 10) []]]) 1000).steps
-      == [IteThen CLAMP_BOTH, IteElse CLAMP_BOTH, cert.Structure BOTH 0, cert.Structure BOTH 1, cert.Structure BOTH 2]
+lemma term_steps_and_condition
+    ensures (term_steps WITH_N (array.from [App (Prim term.Le) [CLAMP_BOTH, App (Num 10) []]]) 1000).steps
+            == [IteThen CLAMP_BOTH, IteElse CLAMP_BOTH, cert.Structure BOTH 0, cert.Structure BOTH 1, cert.Structure BOTH 2]
 # An `ite` inside another's condition: the walk goes through the
 # condition, so both get their steps, the outer first.
 let INNER = App (Prim Ite) [ABOVE, N, App (Num 5) []]
 let OUTER = App (Prim Ite) [App (Prim term.Gt) [INNER, App (Num 10) []], N, App (Num 10) []]
 
-check (term_steps WITH_N (array.from [App (Prim term.Le) [OUTER, App (Num 10) []]]) 1000).steps
-      == [IteThen OUTER, IteElse OUTER, IteThen INNER, IteElse INNER]
+lemma term_steps_nested_ite
+    ensures (term_steps WITH_N (array.from [App (Prim term.Le) [OUTER, App (Num 10) []]]) 1000).steps
+            == [IteThen OUTER, IteElse OUTER, IteThen INNER, IteElse INNER]
 # The same `ite` in two atoms: its steps twice, as the walk meets it, and
 # its condition's structure clauses twice (`expand` keeps no record of the
 # connectives it has expanded); `fresh_of` keeps one of each.
-check (term_steps WITH_N (array.from [CLAMPED, App (Prim term.Ge) [CLAMP, App (Num 0) []]]) 1000).steps
-      == [IteThen CLAMP, IteElse CLAMP, IteThen CLAMP, IteElse CLAMP, cert.Structure NOT_ABOVE 0, cert.Structure NOT_ABOVE 1,
-          cert.Structure NOT_ABOVE 0, cert.Structure NOT_ABOVE 1]
+lemma term_steps_same_ite_twice
+    ensures (term_steps WITH_N (array.from [CLAMPED, App (Prim term.Ge) [CLAMP, App (Num 0) []]]) 1000).steps
+            == [IteThen CLAMP, IteElse CLAMP, IteThen CLAMP, IteElse CLAMP, cert.Structure NOT_ABOVE 0, cert.Structure NOT_ABOVE 1,
+                cert.Structure NOT_ABOVE 0, cert.Structure NOT_ABOVE 1]
 # Under a `lambda` the walk doesn't look: no step.
 let UNDER = App (Prim term.Select) [Lam b"y" term.Int (App (Prim Ite) [App (Prim term.Gt) [Var 0, App (Num 0) []], Var 0, App (Num 0) []]), N]
 
-check (term_steps WITH_N (array.from [App (Prim term.Ge) [UNDER, App (Num 0) []]]) 1000).steps == []
+lemma term_steps_not_under_lambda
+    ensures (term_steps WITH_N (array.from [App (Prim term.Ge) [UNDER, App (Num 0) []]]) 1000).steps == []
 # Through `solve`: with `n >= 0`, the clamp is at most 10, by a
 # refutation `cert.checks` accepts (`Proved` is given only then). Without
 # the condition's structure clauses it is `Incomplete`: `(not (> n 10))`
@@ -4705,7 +4775,8 @@ let N_NONNEG = match term.context [term.DeclareFun (term.FunDecl b"n" [] term.In
     Ok c  -> c
     Err _ -> term.empty
 
-check verdict (solve_from (prepare N_NONNEG) CLAMPED (Limits 100000) (Walk True 0 None [] (atoms_for 0))).answer == Proved
+lemma solve_proves_clamp
+    ensures verdict (solve_from (prepare N_NONNEG) CLAMPED (Limits 100000) (Walk True 0 None [] (atoms_for 0))).answer == Proved
 
 # A condition `gather` expanded already, the fact `(not (> n 10))`: the
 # gate makes its structure clauses again, and the round adds them again,
@@ -4720,9 +4791,12 @@ let N_CAPPED = match term.context [term.DeclareFun (term.FunDecl b"n" [] term.In
     Err _ -> term.empty
 let GATHERED = list.map (\i -> i.step) (gather N_CAPPED CLAMPED 1000).inputs
 
-check contains GATHERED (cert.Structure NOT_ABOVE 0) and contains GATHERED (cert.Structure NOT_ABOVE 1)
-check contains (term_steps N_CAPPED (array.from [CLAMPED]) 1000).steps (cert.Structure NOT_ABOVE 0)
-check verdict (solve_from (prepare N_CAPPED) CLAMPED (Limits 100000) (Walk True 0 None [] (atoms_for 0))).answer == Proved
+lemma gather_expands_condition
+    ensures contains GATHERED (cert.Structure NOT_ABOVE 0) and contains GATHERED (cert.Structure NOT_ABOVE 1)
+lemma term_steps_expands_condition_again
+    ensures contains (term_steps N_CAPPED (array.from [CLAMPED]) 1000).steps (cert.Structure NOT_ABOVE 0)
+lemma solve_proves_capped_clamp
+    ensures verdict (solve_from (prepare N_CAPPED) CLAMPED (Limits 100000) (Walk True 0 None [] (atoms_for 0))).answer == Proved
 
 # A connective two facts share, `(or p q)`, the second fact's part: its
 # structure clauses twice, once from each fact, as `expand` walks each
@@ -4734,10 +4808,12 @@ let WITH_PQR = match term.context [term.DeclareFun (term.FunDecl b"p" [] term.Bo
 let P_OR_Q = App (Prim term.Or) [App (Fun 0) [], App (Fun 1) []]
 let BOTH_FACTS = App (Prim term.And) [P_OR_Q, App (Fun 2) []]
 
-check list.map (\i -> i.step) (gather WITH_PQR (App (Fun 2) []) 1000).inputs
-      == [cert.Fact 0, cert.Fact 1, NotGoal, Structure P_OR_Q 0, Structure P_OR_Q 1, Structure P_OR_Q 2, Structure BOTH_FACTS 0,
-          Structure BOTH_FACTS 1, Structure BOTH_FACTS 2, Structure P_OR_Q 0, Structure P_OR_Q 1, Structure P_OR_Q 2]
-check verdict (solve_from (prepare WITH_PQR) (App (Fun 2) []) (Limits 100000) (Walk True 0 None [] (atoms_for 0))).answer == Proved
+lemma gather_shared_connective_twice
+    ensures list.map (\i -> i.step) (gather WITH_PQR (App (Fun 2) []) 1000).inputs
+            == [cert.Fact 0, cert.Fact 1, NotGoal, Structure P_OR_Q 0, Structure P_OR_Q 1, Structure P_OR_Q 2, Structure BOTH_FACTS 0,
+                Structure BOTH_FACTS 1, Structure BOTH_FACTS 2, Structure P_OR_Q 0, Structure P_OR_Q 1, Structure P_OR_Q 2]
+lemma solve_proves_shared_connective
+    ensures verdict (solve_from (prepare WITH_PQR) (App (Fun 2) []) (Limits 100000) (Walk True 0 None [] (atoms_for 0))).answer == Proved
 
 # A connective that isn't a `Bool` gets no clauses, nor does one with a
 # part that isn't: a one-part `and` has `term.structure`'s shape of a
@@ -4749,22 +4825,27 @@ let Q = App (Fun 1) []
 let FACTS_PQR = [cert.Fact 0, cert.Fact 1, Structure P_OR_Q 0, Structure P_OR_Q 1, Structure P_OR_Q 2, Structure BOTH_FACTS 0,
                  Structure BOTH_FACTS 1, Structure BOTH_FACTS 2, Structure P_OR_Q 0, Structure P_OR_Q 1, Structure P_OR_Q 2]
 
-check list.map (\i -> i.step) (gather WITH_PQR (App (Prim term.And) [P]) 1000).inputs == FACTS_PQR
-check list.map (\i -> i.step) (gather WITH_PQR (App (Prim term.Or) [App (Prim term.And) [P], Q]) 1000).inputs == FACTS_PQR
+lemma gather_one_part_and_no_clauses
+    ensures list.map (\i -> i.step) (gather WITH_PQR (App (Prim term.And) [P]) 1000).inputs == FACTS_PQR
+lemma gather_or_of_one_part_and
+    ensures list.map (\i -> i.step) (gather WITH_PQR (App (Prim term.Or) [App (Prim term.And) [P], Q]) 1000).inputs == FACTS_PQR
 
 # A connective under a `let`: its parts are `Let binds part`, atoms
 # here, and its sort is `term.sorted`'s of the whole term.
 let LET_AND = Let [(b"a", P)] (App (Prim term.And) [Var 0, Q])
 
-check list.map (\i -> i.step) (expand WITH_PQR [LET_AND] 1000).inputs
-      == [Structure LET_AND 0, Structure LET_AND 1, Structure LET_AND 2]
+lemma expand_connective_under_let
+    ensures list.map (\i -> i.step) (expand WITH_PQR [LET_AND] 1000).inputs
+            == [Structure LET_AND 0, Structure LET_AND 1, Structure LET_AND 2]
 # Charged 61, of which `term.sorted`'s cost of the whole term, 11, for its
 # sort, and 21 for its clauses (`clause_work`): four calls of
 # `cert.structure_clause`, each finding `term.structure` again under the
 # `let` (three each, `term.under` mapping the two parts), and five for
 # the parts listed and dropped.
-check term.sort_cost (term.signature WITH_PQR) [] LET_AND == 11 and clause_work (term.structure LET_AND) 2 1 == 21
-check (expand WITH_PQR [LET_AND] 1000).left == 939
+lemma let_and_sort_and_clause_work
+    ensures term.sort_cost (term.signature WITH_PQR) [] LET_AND == 11 and clause_work (term.structure LET_AND) 2 1 == 21
+lemma expand_let_and_charges
+    ensures (expand WITH_PQR [LET_AND] 1000).left == 939
 
 # A wide `and`, of 100 parts: making its clauses takes about 100^2 / 2
 # steps (`cert.structure_clause` drops `i` parts to reach part `i`), and
@@ -4777,10 +4858,14 @@ fn copies n t -> r : n~Nat, t~Term, r~List Term
 
 let WIDE = App (Prim term.And) (copies 100 P)
 
-check clause_work (term.structure WIDE) 100 0 == 5252
-check (expand WITH_PQR [WIDE] 100000).done and (expand WITH_PQR [WIDE] 100000).left == 100000 - 5955
-check not (expand WITH_PQR [WIDE] 5954).done
-check not (expand WITH_PQR [WIDE] 2000).done
+lemma clause_work_wide_and
+    ensures clause_work (term.structure WIDE) 100 0 == 5252
+lemma expand_wide_and_charges
+    ensures (expand WITH_PQR [WIDE] 100000).done and (expand WITH_PQR [WIDE] 100000).left == 100000 - 5955
+lemma expand_wide_and_one_short
+    ensures not (expand WITH_PQR [WIDE] 5954).done
+lemma expand_wide_and_clause_budget
+    ensures not (expand WITH_PQR [WIDE] 2000).done
 
 # A `Bool` `ite` as a function's argument gets no step, and stays opaque
 # to the e-graph: `(f (ite p true true))` and `(f true)` aren't joined.
@@ -4790,13 +4875,17 @@ let WITH_FP = match term.context [term.DeclareFun (term.FunDecl b"f" [term.Bool]
 let TRUE = App (Boolean True) []
 let F_ITE = App (Prim term.Eq) [App (Fun 0) [App (Prim Ite) [App (Fun 1) [], TRUE, TRUE]], App (Fun 0) [TRUE]]
 
-check verdict (solve_from (prepare WITH_FP) F_ITE (Limits 100000) (Walk True 0 None [] (atoms_for 0))).answer == GaveUp Incomplete
+lemma solve_bool_ite_argument_opaque
+    ensures verdict (solve_from (prepare WITH_FP) F_ITE (Limits 100000) (Walk True 0 None [] (atoms_for 0))).answer == GaveUp Incomplete
 
 # How the gate ends: the closure out of fuel first (`complete` false, and
 # `done` with it), then the work out, else on with the steps.
-check ended (ClassSteps [] 5 False False) == Some (Unsupported "the e-graph's closure ran out of fuel adding a measured sequence or a `seq.nth` term")
-check ended (ClassSteps [] 0 False True) == Some OutOfWork
-check ended (ClassSteps [LenUnit CX] 7 True True) == None
+lemma ended_closure_out_of_fuel
+    ensures ended (ClassSteps [] 5 False False) == Some (Unsupported "the e-graph's closure ran out of fuel adding a measured sequence or a `seq.nth` term")
+lemma ended_out_of_work
+    ensures ended (ClassSteps [] 0 False True) == Some OutOfWork
+lemma ended_goes_on
+    ensures ended (ClassSteps [LenUnit CX] 7 True True) == None
 
 # Each class once: `CX` and `CY` in one class, both measured; the
 # second is found among the classes looked in (`roots`), adding it and
@@ -4809,15 +4898,19 @@ fn cx_cy_merged -> g : g~euf.Egraph
 
 let MERGED = cx_cy_merged
 
-check (in_classes WITH_S MERGED [(CY, 1), (CX, 1)] [] [] [] 1000).left == 1000 - (1 + 2) - (1 + 1)
-check adding_sized THREE_LEAVES TWO_UNDER (term.size TWO_UNDER) == adding_cost THREE_LEAVES [TWO_UNDER]
+lemma in_classes_merged_class_once
+    ensures (in_classes WITH_S MERGED [(CY, 1), (CX, 1)] [] [] [] 1000).left == 1000 - (1 + 2) - (1 + 1)
+lemma adding_sized_is_adding_cost
+    ensures adding_sized THREE_LEAVES TWO_UNDER (term.size TWO_UNDER) == adding_cost THREE_LEAVES [TWO_UNDER]
 
 # A measured `let` leaf: adding it compares it with every leaf there is
 # (`adding_cost`); its class of one makes no step.
 let LET_ALONE = in_classes WITH_S THREE_LEAVES [(leaf 4, 4)] [] [] [] 1000
 
-check LET_ALONE.steps == [] and LET_ALONE.done
-check LET_ALONE.left == 1000 - adding_cost THREE_LEAVES [leaf 4] - 1
+lemma in_classes_let_alone_no_step
+    ensures LET_ALONE.steps == [] and LET_ALONE.done
+lemma in_classes_let_alone_charges
+    ensures LET_ALONE.left == 1000 - adding_cost THREE_LEAVES [leaf 4] - 1
 
 # The same leaf in one class with a concatenation, as after `(= (let …)
 # (seq.++ x y))`: the step at the concatenation.
@@ -4827,7 +4920,8 @@ fn let_with_concat -> g : g~euf.Egraph
         a :: b :: _ -> euf.merge two a b (euf.Given (cert.eq (leaf 4) (App (Prim SeqConcat) [CX, CY])))
         _           -> two
 
-check (in_classes WITH_S let_with_concat [(leaf 4, 4)] [] [] [] 1000).steps == [LenConcat [CX, CY]]
+lemma in_classes_let_with_concat_step
+    ensures (in_classes WITH_S let_with_concat [(leaf 4, 4)] [] [] [] 1000).steps == [LenConcat [CX, CY]]
 
 # The element pass: `(seq.nth x 0)`, only among the atoms' terms
 # (`indexed`, as inside a comparison), is added to the e-graph, where `x`'s
@@ -4847,19 +4941,23 @@ fn unit_and_concat -> g : g~euf.Egraph
 let UNIT_AND_CONCAT = unit_and_concat
 let ELEMENTS = in_classes WITH_S UNIT_AND_CONCAT [] [NTH_X] [] [] 1000
 
-check ELEMENTS.done and ELEMENTS.complete
-check len ELEMENTS.steps == 2 and contains ELEMENTS.steps (NthUnit CY)
-      and contains ELEMENTS.steps (NthLeft [CY, CX] (App (Num 0) []))
+lemma elements_done
+    ensures ELEMENTS.done and ELEMENTS.complete
+lemma elements_unit_and_left_steps
+    ensures len ELEMENTS.steps == 2 and contains ELEMENTS.steps (NthUnit CY)
+            and contains ELEMENTS.steps (NthLeft [CY, CX] (App (Num 0) []))
 # Charged: adding `(seq.nth x 0)` (`adding_cost`); at it, the one node the
 # element pass looks at, a unit, one per member of `x`'s class (3) and of
 # `0`'s (1), and one per step (2); and `bool_structure`'s unit per step,
 # with finding `NthUnit`'s equality's sort (`NthLeft` names none).
-check ELEMENTS.left
-      == 1000 - adding_cost UNIT_AND_CONCAT [NTH_X] - (1 + 3 + 1 + 2)
-         - (1 + term.sort_cost (term.signature WITH_S) [] (App (Prim SeqNth) [App (Prim SeqUnit) [CY], App (Num 0) []])) - 1
+lemma elements_charges
+    ensures ELEMENTS.left
+            == 1000 - adding_cost UNIT_AND_CONCAT [NTH_X] - (1 + 3 + 1 + 2)
+               - (1 + term.sort_cost (term.signature WITH_S) [] (App (Prim SeqNth) [App (Prim SeqUnit) [CY], App (Num 0) []])) - 1
 # Without the index's 0, no `NthUnit`; past the work, `OutOfWork`.
-check (in_classes WITH_S UNIT_AND_CONCAT [] [App (Prim SeqNth) [CX, App (Num 1) []]] [] [] 1000).steps
-      == [NthLeft [CY, CX] (App (Num 1) [])]
+lemma elements_no_unit_past_index_zero
+    ensures (in_classes WITH_S UNIT_AND_CONCAT [] [App (Prim SeqNth) [CX, App (Num 1) []]] [] [] 1000).steps
+            == [NthLeft [CY, CX] (App (Num 1) [])]
 # The budgets below what it needs at which it isn't done, none of them:
 # running out at any point is `OutOfWork`.
 fn elements_short b top -> r : b~Nat, top~Nat, b <= top, r~List Nat
@@ -4870,7 +4968,8 @@ fn elements_short b top -> r : b~Nat, top~Nat, b <= top, r~List Nat
     else
         []
 
-check elements_short 0 (1000 - ELEMENTS.left) == []
+lemma elements_short_budget_never_done
+    ensures elements_short 0 (1000 - ELEMENTS.left) == []
 
 # The numbering kept (`number_all`): the inputs numbered in two calls, the
 # first from a table of one bucket, give the clauses one call gives. The
@@ -4883,11 +4982,16 @@ let IN_Y = Input [LE_Y, LE_X] (Fact 1)
 let FIRST = number_all term.empty (atoms_for 0) [IN_X] [] 1000
 let SECOND = number_all term.empty FIRST.atoms [IN_Y] FIRST.backwards 1000
 
-check len (atoms_for 0).buckets == 1
-check FIRST.left == 1000 - (2 + 4) and len FIRST.atoms.buckets == 4
-check SECOND.left == 1000 - 2 and SECOND.atoms.count == 2
-check SECOND.backwards == (numbered_clauses term.empty [IN_X, IN_Y] 1000).backwards
-check SECOND.backwards == [[2, 0], [0, 2]]
+lemma atoms_for_zero_one_bucket
+    ensures len (atoms_for 0).buckets == 1
+lemma number_all_first_grows_table
+    ensures FIRST.left == 1000 - (2 + 4) and len FIRST.atoms.buckets == 4
+lemma number_all_second_fits
+    ensures SECOND.left == 1000 - 2 and SECOND.atoms.count == 2
+lemma number_all_two_calls_as_one
+    ensures SECOND.backwards == (numbered_clauses term.empty [IN_X, IN_Y] 1000).backwards
+lemma number_all_second_clauses
+    ensures SECOND.backwards == [[2, 0], [0, 2]]
 
 # A table with atoms grows: three new atoms after `FIRST`'s two, five in
 # four buckets, so it grows to sixteen first, charged the three literals,
@@ -4900,20 +5004,28 @@ let LE_3 = Lit True (App (Prim term.Le) [CX, App (Num 3) []])
 let IN_3 = Input [LE_1, LE_2, LE_3] (Fact 2)
 let GROWN = number_all term.empty FIRST.atoms [IN_3] FIRST.backwards 1000
 
-check GROWN.done and GROWN.left == 1000 - (3 + 2 + 16) and len GROWN.atoms.buckets == 16
-check list.map (\l -> (atom_number term.empty GROWN.atoms l.atom 1000).number) [LE_X, LE_Y, LE_1, LE_2, LE_3] == [0, 1, 2, 3, 4]
-check (atom_number term.empty GROWN.atoms LE_X.atom 1000).atoms.count == 5
-check GROWN.backwards == (numbered_clauses term.empty [IN_X, IN_3] 1000).backwards
-check (number_all term.empty FIRST.atoms [IN_3] FIRST.backwards (3 + 2 + 16)).done
-check not (number_all term.empty FIRST.atoms [IN_3] FIRST.backwards (3 + 2 + 15)).done
+lemma number_all_grows_to_sixteen
+    ensures GROWN.done and GROWN.left == 1000 - (3 + 2 + 16) and len GROWN.atoms.buckets == 16
+lemma number_all_keeps_atom_numbers
+    ensures list.map (\l -> (atom_number term.empty GROWN.atoms l.atom 1000).number) [LE_X, LE_Y, LE_1, LE_2, LE_3] == [0, 1, 2, 3, 4]
+lemma atom_number_finds_known_atom
+    ensures (atom_number term.empty GROWN.atoms LE_X.atom 1000).atoms.count == 5
+lemma number_all_grown_as_one_call
+    ensures GROWN.backwards == (numbered_clauses term.empty [IN_X, IN_3] 1000).backwards
+lemma number_all_exact_budget
+    ensures (number_all term.empty FIRST.atoms [IN_3] FIRST.backwards (3 + 2 + 16)).done
+lemma number_all_one_short_at_growth
+    ensures not (number_all term.empty FIRST.atoms [IN_3] FIRST.backwards (3 + 2 + 15)).done
 
 # An equality's sort is found when it is numbered, and only then: an atom
 # in two inputs is charged it once.
 let EQ_XY = Lit True (cert.eq CX CY)
 let TWICE = number_all term.empty (atoms_for 2) [Input [EQ_XY] (Fact 0), Input [EQ_XY] (Fact 1)] [] 1000
 
-check sorting term.empty (cert.eq CX CY) >= 1
-check TWICE.left == 1000 - 2 - sorting term.empty (cert.eq CX CY) and TWICE.atoms.sorts == [None]
+lemma sorting_charges_equality
+    ensures sorting term.empty (cert.eq CX CY) >= 1
+lemma number_all_sorts_atom_once
+    ensures TWICE.left == 1000 - 2 - sorting term.empty (cert.eq CX CY) and TWICE.atoms.sorts == [None]
 
 # The sorts kept, by kind: `Int`, `Bool`, and a datatype's, under a
 # context with a datatype `D` and a constant `x` of it; `None` for an
@@ -4926,27 +5038,36 @@ let EQ_BOOL = cert.eq (App (Boolean True) []) (App (Boolean False) [])
 let EQ_D = cert.eq (App (Fun 0) []) (App (Fun 0) [])
 let KINDS = number_all WITH_D (atoms_for 4) [Input [Lit True EQ_INT, Lit True EQ_BOOL, Lit True EQ_D, LE_X] (Fact 0)] [] 1000
 
-check KINDS.done and KINDS.atoms.sorts == [None, Some (term.Data 0 []), Some term.Bool, Some term.Int]
-check kept WITH_D KINDS.atoms
+lemma number_all_keeps_sorts_by_kind
+    ensures KINDS.done and KINDS.atoms.sorts == [None, Some (term.Data 0 []), Some term.Bool, Some term.Int]
+lemma kinds_kept
+    ensures kept WITH_D KINDS.atoms
 
 # Reading an equality charges its sides only if they are `Int`s.
-check reading_atom EQ_INT None == 2
-check reading_atom EQ_INT (Some term.Int) == 2 + term.size (App (Num 1) []) + term.size (App (Num 2) []) + lia.made_sum (App (Num 1) []) + lia.made_sum (App (Num 2) [])
-check reading_atom EQ_INT (Some term.Int) > 2
+lemma reading_atom_without_sort
+    ensures reading_atom EQ_INT None == 2
+lemma reading_atom_int_sides
+    ensures reading_atom EQ_INT (Some term.Int) == 2 + term.size (App (Num 1) []) + term.size (App (Num 2) []) + lia.made_sum (App (Num 1) []) + lia.made_sum (App (Num 2) [])
+lemma reading_atom_int_charges_more
+    ensures reading_atom EQ_INT (Some term.Int) > 2
 
 # A known equality atom costs its literal's unit and nothing more, in a
 # later `number_all` too.
 let AGAIN = number_all term.empty TWICE.atoms [Input [EQ_XY] (Fact 2)] TWICE.backwards 1000
 
-check AGAIN.left == 1000 - 1 and AGAIN.atoms.count == 1
+lemma number_all_known_equality_unit
+    ensures AGAIN.left == 1000 - 1 and AGAIN.atoms.count == 1
 
 # Growing keeps the sorts.
-check (rehash KINDS.atoms 64).sorts == KINDS.atoms.sorts
+lemma rehash_keeps_sorts
+    ensures (rehash KINDS.atoms 64).sorts == KINDS.atoms.sorts
 
 # Running out exactly at the sort: one unit less than the literal and the
 # sort, and numbering stops.
-check (number_all term.empty (atoms_for 1) [Input [EQ_XY] (Fact 0)] [] (1 + sorting term.empty (cert.eq CX CY))).done
-check not (number_all term.empty (atoms_for 1) [Input [EQ_XY] (Fact 0)] [] (sorting term.empty (cert.eq CX CY))).done
+lemma number_all_exact_at_sort
+    ensures (number_all term.empty (atoms_for 1) [Input [EQ_XY] (Fact 0)] [] (1 + sorting term.empty (cert.eq CX CY))).done
+lemma number_all_out_at_sort
+    ensures not (number_all term.empty (atoms_for 1) [Input [EQ_XY] (Fact 0)] [] (sorting term.empty (cert.eq CX CY))).done
 
 # The atoms' terms in the e-graph (`based_on`): an equality's sides (a
 # `Bool` equality's too), not a comparison's, each term once (`x` of
@@ -4959,41 +5080,54 @@ fn base_of c base ts ss budget -> r : c~Context, base~Base, ts~List Term, ss~Lis
         Extended base 0 False
 
 let BASE = base_of WITH_D base_for KINDS.atoms.terms KINDS.atoms.sorts 1000
-check BASE.done and BASE.base.count == 4 and euf.size BASE.base.graph == 5
-check BASE.base.sides == [Neither, Pair 4 4, Pair 2 3, Pair 0 1]
-check BASE.left
-      == 1000 - adding_cost euf.empty [App (Num 1) [], App (Num 2) []] - adding_cost euf.empty [App (Boolean True) [], App (Boolean False) []]
-         - adding_cost euf.empty [App (Fun 0) [], App (Fun 0) []]
+lemma based_on_adds_sides
+    ensures BASE.done and BASE.base.count == 4 and euf.size BASE.base.graph == 5
+lemma based_on_sides
+    ensures BASE.base.sides == [Neither, Pair 4 4, Pair 2 3, Pair 0 1]
+lemma based_on_charges
+    ensures BASE.left
+            == 1000 - adding_cost euf.empty [App (Num 1) [], App (Num 2) []] - adding_cost euf.empty [App (Boolean True) [], App (Boolean False) []]
+               - adding_cost euf.empty [App (Fun 0) [], App (Fun 0) []]
 # The next round: the atoms already there cost nothing, a new one its
 # terms, and its sides that are there keep their numbers.
-check (base_of WITH_D BASE.base KINDS.atoms.terms KINDS.atoms.sorts 1000).left == 1000
+lemma based_on_known_atoms_free
+    ensures (base_of WITH_D BASE.base KINDS.atoms.terms KINDS.atoms.sorts 1000).left == 1000
 let EQ_13 = cert.eq (App (Num 1) []) (App (Num 3) [])
 let NEXT = base_of WITH_D BASE.base (EQ_13 :: KINDS.atoms.terms) (Some term.Int :: KINDS.atoms.sorts) 1000
-check NEXT.done and NEXT.base.sides == Pair 0 5 :: BASE.base.sides and euf.size NEXT.base.graph == 6
-check NEXT.left == 1000 - adding_cost BASE.base.graph [App (Num 1) [], App (Num 3) []]
+lemma based_on_new_atom_keeps_numbers
+    ensures NEXT.done and NEXT.base.sides == Pair 0 5 :: BASE.base.sides and euf.size NEXT.base.graph == 6
+lemma based_on_new_atom_charges
+    ensures NEXT.left == 1000 - adding_cost BASE.base.graph [App (Num 1) [], App (Num 3) []]
 # A round's merges stay out of the base the next round starts from.
-check euf.equal (merged BASE.base.graph [(0, 1, EQ_INT)]) 0 1 and not (euf.equal BASE.base.graph 0 1)
+lemma merges_stay_out_of_base
+    ensures euf.equal (merged BASE.base.graph [(0, 1, EQ_INT)]) 0 1 and not (euf.equal BASE.base.graph 0 1)
 # Running out exactly at an atom's terms.
-check (base_of WITH_D base_for [EQ_INT] [Some term.Int] (adding_cost euf.empty [App (Num 1) [], App (Num 2) []])).done
-check not (base_of WITH_D base_for [EQ_INT] [Some term.Int] (adding_cost euf.empty [App (Num 1) [], App (Num 2) []] - 1)).done
+lemma based_on_exact_budget
+    ensures (base_of WITH_D base_for [EQ_INT] [Some term.Int] (adding_cost euf.empty [App (Num 1) [], App (Num 2) []])).done
+lemma based_on_one_short
+    ensures not (base_of WITH_D base_for [EQ_INT] [Some term.Int] (adding_cost euf.empty [App (Num 1) [], App (Num 2) []] - 1)).done
 # A side that isn't a term of the e-graph ends the check (`Stray`), and
 # isn't merged.
 let STRAY_ATOMS = array.from [EQ_INT]
 let STRAY_SIDES = array.from [Pair 5 6]
-check len STRAY_SIDES == len STRAY_ATOMS
-      and (equality WITH_D STRAY_ATOMS euf.empty STRAY_SIDES (array.from [True]) [] (Walk True 0 None [] (atoms_for 0)) 1000).found == Stray
+lemma equality_stray_side
+    ensures len STRAY_SIDES == len STRAY_ATOMS
+            and (equality WITH_D STRAY_ATOMS euf.empty STRAY_SIDES (array.from [True]) [] (Walk True 0 None [] (atoms_for 0)) 1000).found == Stray
 # The same through an equality assigned false, whose sides aren't merged
 # but compared.
-check len STRAY_SIDES == len STRAY_ATOMS
-      and (equality WITH_D STRAY_ATOMS euf.empty STRAY_SIDES (array.from [False]) [] (Walk True 0 None [] (atoms_for 0)) 1000).found == Stray
+lemma equality_stray_side_assigned_false
+    ensures len STRAY_SIDES == len STRAY_ATOMS
+            and (equality WITH_D STRAY_ATOMS euf.empty STRAY_SIDES (array.from [False]) [] (Walk True 0 None [] (atoms_for 0)) 1000).found == Stray
 # A predicate (`p`, a `Bool` constant) is added as itself (`Single`).
 let WITH_P = match term.context [term.DeclareFun (term.FunDecl b"p" [] term.Bool term.Constant)]
     Ok c  -> c
     Err _ -> term.empty
 let HOLDS = App (Fun 0) []
 let PREDICATE = base_of WITH_P base_for [HOLDS] [None] 1000
-check is_predicate HOLDS and PREDICATE.done and PREDICATE.base.sides == [Single 0]
-check PREDICATE.left == 1000 - adding_cost euf.empty [HOLDS]
+lemma based_on_predicate_single
+    ensures is_predicate HOLDS and PREDICATE.done and PREDICATE.base.sides == [Single 0]
+lemma based_on_predicate_charges
+    ensures PREDICATE.left == 1000 - adding_cost euf.empty [HOLDS]
 
 # Every conflict of a pass becomes steps (`conflicts_steps`), in `lia`'s
 # order: `y <= 0`, `x - y <= 0`, `x <= 0` and `x >= 1` give two, each its
@@ -5004,10 +5138,11 @@ let TWO_WAYS_FOUND = (lia.refute TWO_WAYS 10000).found
 let TWO_WAYS_STEPS = match TWO_WAYS_FOUND
     Conflict first more -> (conflicts_steps euf.empty (list.map (\l -> (l, Assigned)) TWO_WAYS) first more 10000).steps
     _                   -> []
-check TWO_WAYS_STEPS
-      == [Linear [Lit True (App (Prim term.Le) [CX, App (Num 0) []]), Lit True (App (Prim term.Ge) [CX, App (Num 1) []])] [1, 1],
-          Linear [Lit True (App (Prim term.Le) [CY, App (Num 0) []]), Lit True (App (Prim term.Le) [App (Prim term.Sub) [CX, CY], App (Num 0) []]),
-                  Lit True (App (Prim term.Ge) [CX, App (Num 1) []])] [1, 1, 1]]
+lemma conflicts_steps_two_linear
+    ensures TWO_WAYS_STEPS
+            == [Linear [Lit True (App (Prim term.Le) [CX, App (Num 0) []]), Lit True (App (Prim term.Ge) [CX, App (Num 1) []])] [1, 1],
+                Linear [Lit True (App (Prim term.Le) [CY, App (Num 0) []]), Lit True (App (Prim term.Le) [App (Prim term.Sub) [CX, CY], App (Num 0) []]),
+                        Lit True (App (Prim term.Ge) [CX, App (Num 1) []])] [1, 1, 1]]
 # Literals that aren't atoms: an `Implied` one's step comes before the
 # `Linear` step; a `Class` one with no explanation (two terms the e-graph
 # never put in one class) in the second conflict ends the check, as it
@@ -5027,9 +5162,11 @@ let FIRST_LINEAR = Linear [Lit True (App (Prim term.Le) [CX, App (Num 0) []]), L
 let SECOND_LINEAR = Linear [Lit True (App (Prim term.Le) [CY, App (Num 0) []]),
                             Lit True (App (Prim term.Le) [App (Prim term.Sub) [CX, CY], App (Num 0) []]),
                             Lit True (App (Prim term.Ge) [CX, App (Num 1) []])] [1, 1, 1]
-check (two_ways_with (Implied (EqLe CX CY)) 10000).steps == [FIRST_LINEAR, EqLe CX CY, SECOND_LINEAR]
-check (two_ways_with (Class 0 1 (EqLe CX CY)) 10000).steps == []
-    and (two_ways_with (Class 0 1 (EqLe CX CY)) 10000).stop == Some (Unsupported "two terms the e-graph put in one class have no explanation")
+lemma conflicts_steps_implied_first
+    ensures (two_ways_with (Implied (EqLe CX CY)) 10000).steps == [FIRST_LINEAR, EqLe CX CY, SECOND_LINEAR]
+lemma conflicts_steps_unexplained_class
+    ensures (two_ways_with (Class 0 1 (EqLe CX CY)) 10000).steps == []
+          and (two_ways_with (Class 0 1 (EqLe CX CY)) 10000).stop == Some (Unsupported "two terms the e-graph put in one class have no explanation")
 # The charges: each conflict as `conflict_steps` charges it, and the
 # second also its matching (`origins` again: a unit per literal given and
 # their sizes). Running out at the second conflict keeps the first's
@@ -5043,21 +5180,28 @@ let SECOND_WORK = match TWO_WAYS_FOUND
     Conflict _ [second] -> 10000 - (conflict_steps euf.empty ASSIGNED second.lits second.ks 10000).left
     _                   -> 0
 let MATCHING = len ASSIGNED + sizes_of ASSIGNED
-check MATCHING == 18 and FIRST_WORK > 0 and SECOND_WORK > 0
-check (two_ways_with Assigned 10000).steps == [FIRST_LINEAR, SECOND_LINEAR]
-      and (two_ways_with Assigned 10000).left == 10000 - FIRST_WORK - MATCHING - SECOND_WORK
-check (two_ways_with Assigned FIRST_WORK).steps == [FIRST_LINEAR] and (two_ways_with Assigned FIRST_WORK).stop == None
-check (two_ways_with Assigned (FIRST_WORK + MATCHING - 1)).steps == [FIRST_LINEAR]
-      and (two_ways_with Assigned (FIRST_WORK + MATCHING - 1)).left == MATCHING - 1
-check (two_ways_with Assigned (FIRST_WORK + MATCHING + 1)).steps == [FIRST_LINEAR]
-      and (two_ways_with Assigned (FIRST_WORK + MATCHING + 1)).left == 0
-check (two_ways_with Assigned (FIRST_WORK - 1)).stop == Some OutOfWork
+lemma two_ways_work_positive
+    ensures MATCHING == 18 and FIRST_WORK > 0 and SECOND_WORK > 0
+lemma conflicts_steps_charges
+    ensures (two_ways_with Assigned 10000).steps == [FIRST_LINEAR, SECOND_LINEAR]
+            and (two_ways_with Assigned 10000).left == 10000 - FIRST_WORK - MATCHING - SECOND_WORK
+lemma conflicts_steps_first_only
+    ensures (two_ways_with Assigned FIRST_WORK).steps == [FIRST_LINEAR] and (two_ways_with Assigned FIRST_WORK).stop == None
+lemma conflicts_steps_short_of_matching
+    ensures (two_ways_with Assigned (FIRST_WORK + MATCHING - 1)).steps == [FIRST_LINEAR]
+            and (two_ways_with Assigned (FIRST_WORK + MATCHING - 1)).left == MATCHING - 1
+lemma conflicts_steps_out_in_second
+    ensures (two_ways_with Assigned (FIRST_WORK + MATCHING + 1)).steps == [FIRST_LINEAR]
+            and (two_ways_with Assigned (FIRST_WORK + MATCHING + 1)).left == 0
+lemma conflicts_steps_out_in_first
+    ensures (two_ways_with Assigned (FIRST_WORK - 1)).stop == Some OutOfWork
 # Three conflicts, the second running out: the first's steps, and the
 # third isn't tried.
 let THREE = match TWO_WAYS_FOUND
     Conflict first [second] -> two_ways_more Assigned [second, first] (FIRST_WORK + MATCHING + 1)
     _                       -> Shared [] None 1
-check THREE.steps == [FIRST_LINEAR] and THREE.stop == None and THREE.left == 0
+lemma conflicts_steps_third_not_tried
+    ensures THREE.steps == [FIRST_LINEAR] and THREE.stop == None and THREE.left == 0
 
 # Root literals first (`root_first`, #1024): `x <= 0` alone has no
 # conflict, so the pass on all three runs with the work left, after
@@ -5074,30 +5218,41 @@ let RN_TWO = renumbered [R_LE, R_GE] (array.repeat 2 None) 0 [] 0 0
 fn spent ns n budget -> r : ns~List lia.Numbered, n~Nat, budget~Nat, r~Nat
     budget - (lia.refute_numbered ns n budget).left
 let ROOT_FEASIBLE = root_first [R_LE] RN_THREE [] 3 0 2 10000
-check ROOT_FEASIBLE.searched.found == (lia.refute_numbered [R_LE, R_GE, R_OTHER] 2 10000).found and not ROOT_FEASIBLE.root
-      and ROOT_FEASIBLE.searched.left == 10000 - 4 - 3 - spent [R_LE] 1 10000 - spent [R_LE, R_GE, R_OTHER] 2 10000
+lemma root_first_feasible_then_all
+    ensures ROOT_FEASIBLE.searched.found == (lia.refute_numbered [R_LE, R_GE, R_OTHER] 2 10000).found and not ROOT_FEASIBLE.root
+            and ROOT_FEASIBLE.searched.left == 10000 - 4 - 3 - spent [R_LE] 1 10000 - spent [R_LE, R_GE, R_OTHER] 2 10000
 let ROOT_CONFLICT = root_first [R_LE, R_GE] RN_THREE [] 3 0 2 10000
-check ROOT_CONFLICT.root and ROOT_CONFLICT.searched.found == (lia.refute_numbered [R_LE, R_GE] 1 10000).found
-      and ROOT_CONFLICT.searched.left == 10000 - 5 - 4 - spent [R_LE, R_GE] 1 10000
+lemma root_first_conflict_final
+    ensures ROOT_CONFLICT.root and ROOT_CONFLICT.searched.found == (lia.refute_numbered [R_LE, R_GE] 1 10000).found
+            and ROOT_CONFLICT.searched.left == 10000 - 5 - 4 - spent [R_LE, R_GE] 1 10000
 # No root literals, or all of them: the one pass, with no root pass's
 # charges (counting only when there are some).
-check root_first [] RN_TWO [] 2 0 1 10000 == Tried (lia.refute_numbered [R_LE, R_GE] 1 10000) False
-check not (root_first [R_LE, R_GE] RN_TWO [] 2 0 1 10000).root
-      and (root_first [R_LE, R_GE] RN_TWO [] 2 0 1 10000).searched.left + 4 == (lia.refute_numbered [R_LE, R_GE] 1 10000).left
+lemma root_first_without_roots
+    ensures root_first [] RN_TWO [] 2 0 1 10000 == Tried (lia.refute_numbered [R_LE, R_GE] 1 10000) False
+lemma root_first_all_roots
+    ensures not (root_first [R_LE, R_GE] RN_TWO [] 2 0 1 10000).root
+            and (root_first [R_LE, R_GE] RN_TWO [] 2 0 1 10000).searched.left + 4 == (lia.refute_numbered [R_LE, R_GE] 1 10000).left
 # Running out: before counting (3 of its 4), before numbering (6 of the
 # 7), and inside the root pass (one unit short of its work). A root
 # pass that runs out is final: the pass on all three never runs.
-check root_first [R_LE] RN_THREE [] 3 0 2 3 == Tried (lia.Searched lia.NoWork 0) False
-check root_first [R_LE] RN_THREE [] 3 0 2 6 == Tried (lia.Searched lia.NoWork 0) False
-check (root_first [R_LE] RN_THREE [] 3 0 2 (7 + spent [R_LE] 1 10000 - 1)).searched.found == lia.NoWork
-      and (root_first [R_LE] RN_THREE [] 3 0 2 (7 + spent [R_LE] 1 10000 - 1)).root
+lemma root_first_out_before_counting
+    ensures root_first [R_LE] RN_THREE [] 3 0 2 3 == Tried (lia.Searched lia.NoWork 0) False
+lemma root_first_out_before_numbering
+    ensures root_first [R_LE] RN_THREE [] 3 0 2 6 == Tried (lia.Searched lia.NoWork 0) False
+lemma root_first_out_in_root_pass
+    ensures (root_first [R_LE] RN_THREE [] 3 0 2 (7 + spent [R_LE] 1 10000 - 1)).searched.found == lia.NoWork
+            and (root_first [R_LE] RN_THREE [] 3 0 2 (7 + spent [R_LE] 1 10000 - 1)).root
 # The atoms of the unit clauses (`units_of`), in round 1 only
 # (`rooting`): charged the atoms and the clauses (4 and 3), and nothing in
 # another round.
-check list.from (units_of [[1], [2, 5], [4]] (array.repeat 4 False)) == [True, False, True, False]
-check rooting 1 [[1], [2, 5], [4]] 4 100 == Rooting (Some (units_of [[1], [2, 5], [4]] (array.repeat 4 False))) 93 True
-check rooting 1 [[1], [2, 5], [4]] 4 6 == Rooting None 0 False
-check rooting 2 [[1], [2, 5], [4]] 4 6 == Rooting None 6 True
+lemma units_of_marks_unit_atoms
+    ensures list.from (units_of [[1], [2, 5], [4]] (array.repeat 4 False)) == [True, False, True, False]
+lemma rooting_first_round
+    ensures rooting 1 [[1], [2, 5], [4]] 4 100 == Rooting (Some (units_of [[1], [2, 5], [4]] (array.repeat 4 False))) 93 True
+lemma rooting_out_of_work
+    ensures rooting 1 [[1], [2, 5], [4]] 4 6 == Rooting None 0 False
+lemma rooting_later_round_free
+    ensures rooting 2 [[1], [2, 5], [4]] 4 6 == Rooting None 6 True
 # A literal given twice, as an atom the search assigned and as the `EqGe`
 # of a root equality. Matched with every literal given (`origins` takes
 # the first equal one), the conflict's steps are its `Linear` alone, with
@@ -5107,12 +5262,17 @@ check rooting 2 [[1], [2, 5], [4]] 4 6 == Rooting None 6 True
 let SHARED = Lit True (App (Prim term.Ge) [CX, CY])
 let SHARED_ENTRIES = [LiaLit SHARED Assigned False, LiaLit SHARED (Implied (EqGe CX CY)) True]
 let SHARED_LITS = [(SHARED, Assigned), (SHARED, Implied (EqGe CX CY))]
-check matched True SHARED_ENTRIES SHARED_LITS 10 == Matched [(SHARED, Implied (EqGe CX CY))] 8 True
-check matched True SHARED_ENTRIES SHARED_LITS 1 == Matched [] 0 False
-check matched False SHARED_ENTRIES SHARED_LITS 1 == Matched SHARED_LITS 1 True
-check (conflict_steps euf.empty SHARED_LITS [SHARED] [1] 1000).steps == [Linear [SHARED] [1]]
-check (conflict_steps euf.empty (matched True SHARED_ENTRIES SHARED_LITS 1000).lits [SHARED] [1] 1000).steps
-      == [EqGe CX CY, Linear [SHARED] [1]]
+lemma matched_roots_implied
+    ensures matched True SHARED_ENTRIES SHARED_LITS 10 == Matched [(SHARED, Implied (EqGe CX CY))] 8 True
+lemma matched_out_of_work
+    ensures matched True SHARED_ENTRIES SHARED_LITS 1 == Matched [] 0 False
+lemma matched_all_lits
+    ensures matched False SHARED_ENTRIES SHARED_LITS 1 == Matched SHARED_LITS 1 True
+lemma conflict_steps_linear_alone
+    ensures (conflict_steps euf.empty SHARED_LITS [SHARED] [1] 1000).steps == [Linear [SHARED] [1]]
+lemma conflict_steps_root_eq_ge_first
+    ensures (conflict_steps euf.empty (matched True SHARED_ENTRIES SHARED_LITS 1000).lits [SHARED] [1] 1000).steps
+            == [EqGe CX CY, Linear [SHARED] [1]]
 
 # ── Arithmetic on what changed first (#996) ──────────────────────────────────
 
@@ -5151,48 +5311,69 @@ fn plain ls budget -> r : ls~List Lit, budget~Nat, r~lia.Searched
 let SUBSET = [le_n CZ 0, ge_n CZ 0, le_n CX 0, ge_n CX 1]
 let NEW_X = [False, False, True, False]
 let SUBSET_CHARGES = 10 + 9 + 4 + 6
-check made_for SUBSET NEW_X == MadeFor (Renumbered (made_for SUBSET []).all.numbered 2 4 4) NEW_X 4 1
-check first_with SUBSET NEW_X 10000 == plain [le_n CX 0, ge_n CX 1] (10000 - SUBSET_CHARGES)
-check match (first_with SUBSET NEW_X 10000).found
-    Conflict first [] -> first.lits == [le_n CX 0, ge_n CX 1]
-    _                 -> False
+lemma made_for_subset
+    ensures made_for SUBSET NEW_X == MadeFor (Renumbered (made_for SUBSET []).all.numbered 2 4 4) NEW_X 4 1
+lemma first_with_subset_charges
+    ensures first_with SUBSET NEW_X 10000 == plain [le_n CX 0, ge_n CX 1] (10000 - SUBSET_CHARGES)
+lemma first_with_subset_conflict
+    ensures match (first_with SUBSET NEW_X 10000).found
+        Conflict first [] -> first.lits == [le_n CX 0, ge_n CX 1]
+        _                 -> False
 let SUBSET_WORK = 10000 - SUBSET_CHARGES - (plain [le_n CX 0, ge_n CX 1] (10000 - SUBSET_CHARGES)).left
-check SUBSET_WORK > 0
+lemma subset_work_positive
+    ensures SUBSET_WORK > 0
 # Running out of work at each charge, and in the pass on the subset.
-check first_with SUBSET NEW_X (10 - 1) == lia.Searched lia.NoWork 0
-check first_with SUBSET NEW_X (10 + 9 - 1) == lia.Searched lia.NoWork 0
-check first_with SUBSET NEW_X (10 + 9 + 4 - 1) == lia.Searched lia.NoWork 0
-check first_with SUBSET NEW_X (SUBSET_CHARGES - 1) == lia.Searched lia.NoWork 0
-check first_with SUBSET NEW_X (SUBSET_CHARGES + SUBSET_WORK - 1) == lia.Searched lia.NoWork 0
-check (first_with SUBSET NEW_X (SUBSET_CHARGES + SUBSET_WORK)).found != lia.NoWork
+lemma first_with_out_at_table
+    ensures first_with SUBSET NEW_X (10 - 1) == lia.Searched lia.NoWork 0
+lemma first_with_out_at_pass
+    ensures first_with SUBSET NEW_X (10 + 9 - 1) == lia.Searched lia.NoWork 0
+lemma first_with_out_at_picking
+    ensures first_with SUBSET NEW_X (10 + 9 + 4 - 1) == lia.Searched lia.NoWork 0
+lemma first_with_out_at_numbering
+    ensures first_with SUBSET NEW_X (SUBSET_CHARGES - 1) == lia.Searched lia.NoWork 0
+lemma first_with_out_in_subset_pass
+    ensures first_with SUBSET NEW_X (SUBSET_CHARGES + SUBSET_WORK - 1) == lia.Searched lia.NoWork 0
+lemma first_with_subset_exact_budget
+    ensures (first_with SUBSET NEW_X (SUBSET_CHARGES + SUBSET_WORK)).found != lia.NoWork
 
 # `x <= 0` new, `x >= 0`, `z <= 0` and `z >= 1` not: the subset has no
 # conflict (`Feasible`), so all four are searched with the work left, and
 # their conflict is `z`'s.
 let APART = [le_n CZ 0, ge_n CZ 1, le_n CX 0, ge_n CX 0]
 let APART_FIRST = plain [le_n CX 0, ge_n CX 0] (10000 - SUBSET_CHARGES)
-check APART_FIRST.found == lia.Feasible
-check first_with APART NEW_X 10000 == plain APART APART_FIRST.left
-check match (first_with APART NEW_X 10000).found
-    Conflict first [] -> first.lits == [le_n CZ 0, ge_n CZ 1]
-    _                 -> False
+lemma apart_subset_feasible
+    ensures APART_FIRST.found == lia.Feasible
+lemma first_with_apart_searches_all
+    ensures first_with APART NEW_X 10000 == plain APART APART_FIRST.left
+lemma first_with_apart_conflict
+    ensures match (first_with APART NEW_X 10000).found
+        Conflict first [] -> first.lits == [le_n CZ 0, ge_n CZ 1]
+        _                 -> False
 let APART_WORK = 10000 - (plain APART 10000).left
-check first_with APART NEW_X (10000 - APART_FIRST.left + APART_WORK - 1) == lia.Searched lia.NoWork 0
-check (first_with APART NEW_X (10000 - APART_FIRST.left + APART_WORK)).found != lia.NoWork
+lemma first_with_apart_out_of_work
+    ensures first_with APART NEW_X (10000 - APART_FIRST.left + APART_WORK - 1) == lia.Searched lia.NoWork 0
+lemma first_with_apart_exact_budget
+    ensures (first_with APART NEW_X (10000 - APART_FIRST.left + APART_WORK)).found != lia.NoWork
 
 # None new, or all: no first pass, and nothing more charged.
-check first_with SUBSET [] 10000 == plain SUBSET 10000
-check first_with SUBSET [False, False, False, False] 10000 == plain SUBSET 10000
-check first_with SUBSET [True, True, True, True] 10000 == plain SUBSET 10000
+lemma first_with_no_flags
+    ensures first_with SUBSET [] 10000 == plain SUBSET 10000
+lemma first_with_none_new
+    ensures first_with SUBSET [False, False, False, False] 10000 == plain SUBSET 10000
+lemma first_with_all_new
+    ensures first_with SUBSET [True, True, True, True] 10000 == plain SUBSET 10000
 # All of them reached from `x <= 0`, through `x - y <= 0`: no first pass,
 # after the table and marking (2 + 3 + 4), two passes, the second marking
 # nothing new (2 (1 + 3 + 4)), and picking (3). The work runs out in the
 # second pass, and in picking.
 let CHAIN = [le_n CX 0, X_LE_Y, ge_n CY 1]
 let CHAIN_CHARGES = 9 + 16 + 3
-check first_with CHAIN [True] 10000 == plain CHAIN (10000 - CHAIN_CHARGES)
-check first_with CHAIN [True] (9 + 16 - 1) == lia.Searched lia.NoWork 0
-check first_with CHAIN [True] (CHAIN_CHARGES - 1) == lia.Searched lia.NoWork 0
+lemma first_with_chain_charges
+    ensures first_with CHAIN [True] 10000 == plain CHAIN (10000 - CHAIN_CHARGES)
+lemma first_with_chain_out_in_pass
+    ensures first_with CHAIN [True] (9 + 16 - 1) == lia.Searched lia.NoWork 0
+lemma first_with_chain_out_at_picking
+    ensures first_with CHAIN [True] (CHAIN_CHARGES - 1) == lia.Searched lia.NoWork 0
 
 # `arithmetic` gives each literal's code, and tells those in `prev` from
 # the new ones: `x <= 0` false is atom 0's `1`, `z <= 0` true atom 1's
@@ -5202,10 +5383,14 @@ let TWO_ATOMS = array.from [(le_n CX 0).atom, (le_n CZ 0).atom]
 let TWO_SORTS = array.from [None, None]
 fn arith_after prev budget -> r : prev~List Nat, budget~Nat, r~Arith
     arithmetic prev 2 [] 0 euf.empty TWO_ATOMS TWO_SORTS (array.from [False, True]) budget
-check (arith_after [] 10000).codes == [2, 1] and (arith_after [1] 10000).codes == [2, 1]
-check (arith_after [1, 2] 10000).left + 2 == (arith_after [] 10000).left
-check (arith_after [1] 10000).left < (arith_after [1, 2] 10000).left
-check (arith_after [] 10000).stop == None and (arith_after [1] 10000).stop == None
+lemma arith_after_codes
+    ensures (arith_after [] 10000).codes == [2, 1] and (arith_after [1] 10000).codes == [2, 1]
+lemma arith_after_marks_prev
+    ensures (arith_after [1, 2] 10000).left + 2 == (arith_after [] 10000).left
+lemma arith_after_first_pass_charged
+    ensures (arith_after [1] 10000).left < (arith_after [1, 2] 10000).left
+lemma arith_after_no_stop
+    ensures (arith_after [] 10000).stop == None and (arith_after [1] 10000).stop == None
 
 # The codes carried from round to round (`rounds`' `prev`). With `f`,
 # `x`, `y`, `z`, the facts `x = y`, `f x = f y or x <= 0` and `z <= 0`: the
@@ -5248,15 +5433,20 @@ fn carried prev -> r : prev~List Nat, r~Outcome WITH_F NO_GOAL CARRYING
 
 let F_MADE = gather WITH_F NO_GOAL 100000
 let F_ATOMS = number_all WITH_F (atoms_for (lits_in F_MADE.inputs 0)) F_MADE.inputs [] 100000
-check (atom_number WITH_F F_ATOMS.atoms (App (Prim term.Le) [App (Fun 3) [], App (Num 0) []]) 1000).number == 2
-check (carried []).rounds == 2 and verdict (carried []).answer == GaveUp Incomplete
-check (carried []).work == (solve (prepare WITH_F) NO_GOAL CARRYING).work
-check (carried [4, 5]).rounds == 2 and (carried [4, 5]).work > (carried []).work
+lemma atom_number_of_z_le
+    ensures (atom_number WITH_F F_ATOMS.atoms (App (Prim term.Le) [App (Fun 3) [], App (Num 0) []]) 1000).number == 2
+lemma carried_rounds_incomplete
+    ensures (carried []).rounds == 2 and verdict (carried []).answer == GaveUp Incomplete
+lemma carried_without_prev_as_solve
+    ensures (carried []).work == (solve (prepare WITH_F) NO_GOAL CARRYING).work
+lemma carried_old_code_more_work
+    ensures (carried [4, 5]).rounds == 2 and (carried [4, 5]).work > (carried []).work
 # Codes no atom has (`2 v + 1` at most, `v` below the atoms' count) are
 # charged a unit each to mark, and are no literal's: given before the first
 # round, they reach the second's pass, as `prev` passes through the first.
 let FAR = [1000, 1001, 1002]
-check (carried FAR).work == (carried []).work + 3
+lemma carried_far_codes_charged
+    ensures (carried FAR).work == (carried []).work + 3
 
 # After a round with an arithmetic pass, the next is given that pass's
 # codes (`Arith`'s `codes`), not `prev`: codes given before the first round
@@ -5271,8 +5461,10 @@ let WITH_X = match term.context [term.DeclareFun (term.FunDecl b"x" [] term.Int 
                                                                   App (Prim term.Le) [App (Fun 1) [], App (Num 0) []]]) None]
     Ok c  -> c
     Err _ -> term.empty
-check (carried_in WITH_X NO_GOAL []).rounds == 3 and verdict (carried_in WITH_X NO_GOAL []).answer == Proved
-check (carried_in WITH_X NO_GOAL FAR).work == (carried_in WITH_X NO_GOAL []).work + 3
+lemma carried_in_proves_in_three
+    ensures (carried_in WITH_X NO_GOAL []).rounds == 3 and verdict (carried_in WITH_X NO_GOAL []).answer == Proved
+lemma carried_in_far_codes_first_round_only
+    ensures (carried_in WITH_X NO_GOAL FAR).work == (carried_in WITH_X NO_GOAL []).work + 3
 # The same after a round whose pass finds nothing and whose `div` and
 # `mod` steps are new (`term_steps`): `x mod 2` is 0 or 1, proved in a
 # later round.
@@ -5281,8 +5473,10 @@ let PARITY = App (Prim term.Or) [cert.eq MOD_X (App (Num 0) []), cert.eq MOD_X (
 let ONLY_X = match term.context [term.DeclareFun (term.FunDecl b"x" [] term.Int term.Constant)]
     Ok c  -> c
     Err _ -> term.empty
-check verdict (carried_in ONLY_X PARITY []).answer == Proved and (carried_in ONLY_X PARITY []).rounds >= 2
-check (carried_in ONLY_X PARITY FAR).work == (carried_in ONLY_X PARITY []).work + 3
+lemma carried_in_proves_parity
+    ensures verdict (carried_in ONLY_X PARITY []).answer == Proved and (carried_in ONLY_X PARITY []).rounds >= 2
+lemma carried_in_parity_far_codes
+    ensures (carried_in ONLY_X PARITY FAR).work == (carried_in ONLY_X PARITY []).work + 3
 
 # By a term (`y`, not a numeral): a `mod` gives the three steps of its
 # bounds, a `div` none. Charged 15: the walk's 6 (a unit for the atom,
@@ -5297,12 +5491,17 @@ let MOD_XY = App (Prim term.Mod) [App (Fun 0) [], App (Fun 1) []]
 let BY_Y = [ModNonnegBy (App (Fun 0) []) (App (Fun 1) []), ModBelowPos (App (Fun 0) []) (App (Fun 1) []),
             ModBelowNeg (App (Fun 0) []) (App (Fun 1) [])]
 
-check (term_steps X_Y (array.from [cert.eq DIV_XY (App (Num 3) [])]) 1000).steps == []
-check (term_steps X_Y (array.from [cert.eq MOD_XY (App (Num 3) [])]) 1000).steps == BY_Y
-check (term_steps X_Y (array.from [cert.eq MOD_XY (App (Num 3) [])]) 1000).left == 1000 - 15
-check not (term_steps X_Y (array.from [cert.eq MOD_XY (App (Num 3) [])]) 14).done
-check (term_steps X_Y (array.from [cert.eq (App (Prim term.Mod) [App (Fun 0) [], App (Num 0) []]) (App (Num 3) [])]) 1000).steps
-      == []
+lemma term_steps_div_no_step
+    ensures (term_steps X_Y (array.from [cert.eq DIV_XY (App (Num 3) [])]) 1000).steps == []
+lemma term_steps_mod_by_term
+    ensures (term_steps X_Y (array.from [cert.eq MOD_XY (App (Num 3) [])]) 1000).steps == BY_Y
+lemma term_steps_mod_charges
+    ensures (term_steps X_Y (array.from [cert.eq MOD_XY (App (Num 3) [])]) 1000).left == 1000 - 15
+lemma term_steps_mod_runs_out
+    ensures not (term_steps X_Y (array.from [cert.eq MOD_XY (App (Num 3) [])]) 14).done
+lemma term_steps_mod_by_zero
+    ensures (term_steps X_Y (array.from [cert.eq (App (Prim term.Mod) [App (Fun 0) [], App (Num 0) []]) (App (Num 3) [])]) 1000).steps
+            == []
 
 # A product of two terms gives the six product steps. Charged 27: the
 # walk's 6, the product's size 3 for telling it is opaque, and `6 ×` its
@@ -5313,35 +5512,48 @@ let MUL_XY = App (Prim term.Mul) [App (Fun 0) [], App (Fun 1) []]
 let X0 = App (Fun 0) []
 let Y1 = App (Fun 1) []
 
-check (term_steps X_Y (array.from [cert.eq MUL_XY (App (Num 3) [])]) 1000).steps
-      == [MulNonneg X0 Y1, MulNonpos X0 Y1, MulMixed X0 Y1, MulMixedRev X0 Y1, MulAtLeastRight X0 Y1, MulAtLeastLeft X0 Y1]
-check (term_steps X_Y (array.from [cert.eq MUL_XY (App (Num 3) [])]) 1000).left == 1000 - 27
-check not (term_steps X_Y (array.from [cert.eq MUL_XY (App (Num 3) [])]) 26).done
-check not (term_steps X_Y (array.from [cert.eq MUL_XY (App (Num 3) [])]) 8).done
+lemma term_steps_product_steps
+    ensures (term_steps X_Y (array.from [cert.eq MUL_XY (App (Num 3) [])]) 1000).steps
+            == [MulNonneg X0 Y1, MulNonpos X0 Y1, MulMixed X0 Y1, MulMixedRev X0 Y1, MulAtLeastRight X0 Y1, MulAtLeastLeft X0 Y1]
+lemma term_steps_product_charges
+    ensures (term_steps X_Y (array.from [cert.eq MUL_XY (App (Num 3) [])]) 1000).left == 1000 - 27
+lemma term_steps_product_one_short
+    ensures not (term_steps X_Y (array.from [cert.eq MUL_XY (App (Num 3) [])]) 26).done
+lemma term_steps_product_short_of_steps
+    ensures not (term_steps X_Y (array.from [cert.eq MUL_XY (App (Num 3) [])]) 8).done
 
 let MUL_XX = App (Prim term.Mul) [X0, X0]
 
-check (term_steps X_Y (array.from [cert.eq MUL_XX (App (Num 3) [])]) 1000).steps
-      == [MulNonneg X0 X0, MulNonpos X0 X0, MulMixed X0 X0, MulAtLeastRight X0 X0]
-check (term_steps X_Y (array.from [cert.eq MUL_XX (App (Num 3) [])]) 1000).left == 1000 - 21
-check not (term_steps X_Y (array.from [cert.eq MUL_XX (App (Num 3) [])]) 20).done
+lemma term_steps_square_steps
+    ensures (term_steps X_Y (array.from [cert.eq MUL_XX (App (Num 3) [])]) 1000).steps
+            == [MulNonneg X0 X0, MulNonpos X0 X0, MulMixed X0 X0, MulAtLeastRight X0 X0]
+lemma term_steps_square_charges
+    ensures (term_steps X_Y (array.from [cert.eq MUL_XX (App (Num 3) [])]) 1000).left == 1000 - 21
+lemma term_steps_square_runs_out
+    ensures not (term_steps X_Y (array.from [cert.eq MUL_XX (App (Num 3) [])]) 20).done
 
 let MUL_2X = App (Prim term.Mul) [App (Num 2) [], X0]
 
-check (term_steps X_Y (array.from [cert.eq MUL_2X (App (Num 3) [])]) 1000).steps == []
-check (term_steps X_Y (array.from [cert.eq MUL_2X (App (Num 3) [])]) 1000).left == 1000 - 9
-check (term_steps X_Y (array.from [cert.eq (App (Prim term.Mul) [App (Prim term.Add) [App (Num 1) [], App (Num 1) []], Y1])
-                                   (App (Num 3) [])]) 1000).steps
-      == []
-check (term_steps X_Y (array.from [cert.eq (App (Prim term.Mul) [X0, App (Prim term.Mul) [App (Num 2) [], App (Num 3) []]])
-                                   (App (Num 3) [])]) 1000).steps
-      == []
+lemma term_steps_constant_factor
+    ensures (term_steps X_Y (array.from [cert.eq MUL_2X (App (Num 3) [])]) 1000).steps == []
+lemma term_steps_constant_factor_charges
+    ensures (term_steps X_Y (array.from [cert.eq MUL_2X (App (Num 3) [])]) 1000).left == 1000 - 9
+lemma term_steps_constant_sum_factor
+    ensures (term_steps X_Y (array.from [cert.eq (App (Prim term.Mul) [App (Prim term.Add) [App (Num 1) [], App (Num 1) []], Y1])
+                                         (App (Num 3) [])]) 1000).steps
+            == []
+lemma term_steps_constant_product_factor
+    ensures (term_steps X_Y (array.from [cert.eq (App (Prim term.Mul) [X0, App (Prim term.Mul) [App (Num 2) [], App (Num 3) []]])
+                                         (App (Num 3) [])]) 1000).steps
+            == []
 
 # An out-of-range code in `prev` is charged and marks nothing; running out
 # at telling the literals new from old (`marking`, after reading them).
-check (arith_after [1000] 10000).left + 1 == (arith_after [] 10000).left
+lemma arith_after_out_of_range_code
+    ensures (arith_after [1000] 10000).left + 1 == (arith_after [] 10000).left
 let TWO_READ = reading_atom (le_n CX 0).atom None + reading_atom (le_n CZ 0).atom None
-check (arith_after [] (TWO_READ + 2 * 2 + 2 - 1)).stop == Some OutOfWork and (arith_after [] (TWO_READ + 2 * 2 + 2 - 1)).left == 0
+lemma arith_after_out_at_marking
+    ensures (arith_after [] (TWO_READ + 2 * 2 + 2 - 1)).stop == Some OutOfWork and (arith_after [] (TWO_READ + 2 * 2 + 2 - 1)).left == 0
 
 # A chain met against the order in which it reaches: `x3 - x4 <= 0`,
 # `x2 - x3 <= 0`, `x1 - x2 <= 0`, then `x1 <= 0` new, and `w <= 0`. Four
@@ -5355,19 +5567,25 @@ let C3 = App (Fun 3) []
 let C4 = App (Fun 4) []
 let BACKWARD = [below_n C3 C4, below_n CY C3, below_n CX CY, le_n CX 0, le_n CZ 0]
 let BACKWARD_FIRST = plain [below_n C3 C4, below_n CY C3, below_n CX CY, le_n CX 0] (10000 - (18 + 56 + 5 + 16))
-check BACKWARD_FIRST.found == lia.Feasible
-check first_with BACKWARD [False, False, False, True] 10000 == plain BACKWARD BACKWARD_FIRST.left
-check first_with BACKWARD [False, False, False, True] (18 + 56 - 1) == lia.Searched lia.NoWork 0
-check first_with BACKWARD [False, False, False, True] (18 + 56 + 5 - 1) == lia.Searched lia.NoWork 0
+lemma backward_chain_feasible
+    ensures BACKWARD_FIRST.found == lia.Feasible
+lemma first_with_backward_chain
+    ensures first_with BACKWARD [False, False, False, True] 10000 == plain BACKWARD BACKWARD_FIRST.left
+lemma first_with_backward_out_in_passes
+    ensures first_with BACKWARD [False, False, False, True] (18 + 56 - 1) == lia.Searched lia.NoWork 0
+lemma first_with_backward_out_at_picking
+    ensures first_with BACKWARD [False, False, False, True] (18 + 56 + 5 - 1) == lia.Searched lia.NoWork 0
 
 # A constraint without terms (`1 <= 0`) is in the part searched first,
 # reached or not: there it is the conflict. Charged: the table and marking
 # (2 + 3 + 2), one pass (1 + 3 + 2), picking (3), numbering two (2 + 2 + 1).
 let ONE_LE_ZERO = Lit True (App (Prim term.Le) [App (Num 1) [], App (Num 0) []])
-check first_with [le_n CZ 0, ONE_LE_ZERO, le_n CX 0] [False, False, True] 10000 == plain [ONE_LE_ZERO, le_n CX 0] (10000 - 21)
-check match (first_with [le_n CZ 0, ONE_LE_ZERO, le_n CX 0] [False, False, True] 10000).found
-    Conflict first [] -> first.lits == [ONE_LE_ZERO]
-    _                 -> False
+lemma first_with_constant_constraint
+    ensures first_with [le_n CZ 0, ONE_LE_ZERO, le_n CX 0] [False, False, True] 10000 == plain [ONE_LE_ZERO, le_n CX 0] (10000 - 21)
+lemma first_with_constant_conflict
+    ensures match (first_with [le_n CZ 0, ONE_LE_ZERO, le_n CX 0] [False, False, True] 10000).found
+        Conflict first [] -> first.lits == [ONE_LE_ZERO]
+        _                 -> False
 
 # A first pass `cert.farkas` refuses (constraints that aren't their
 # literals': `x <= 0` said to be `x <= -1`) is the result: not searched
@@ -5375,9 +5593,11 @@ check match (first_with [le_n CZ 0, ONE_LE_ZERO, le_n CX 0] [False, False, True]
 # picking (3), numbering two (2 + 2 + 2).
 let LYING = [lia.Numbered (le_n CX 0) [(0, 1)] (-1), lia.Numbered (ge_n CX 0) [(0, -1)] 0, lia.Numbered (le_n CZ 0) [(1, 1)] 0]
 let LYING_ALL = renumbered LYING (array.repeat 2 None) 0 [] 0 0
-check (changed_first LYING_ALL [True] 3 1 10000).found == lia.Refused
-check changed_first LYING_ALL [True] 3 1 10000
-      == lia.refute_numbered (renumbered [lia.Numbered (le_n CX 0) [(0, 1)] (-1), lia.Numbered (ge_n CX 0) [(0, -1)] 0] (array.repeat 2 None) 0 [] 0 0).numbered 1 (10000 - 24)
+lemma changed_first_refused
+    ensures (changed_first LYING_ALL [True] 3 1 10000).found == lia.Refused
+lemma changed_first_refusal_is_result
+    ensures changed_first LYING_ALL [True] 3 1 10000
+            == lia.refute_numbered (renumbered [lia.Numbered (le_n CX 0) [(0, 1)] (-1), lia.Numbered (ge_n CX 0) [(0, -1)] 0] (array.repeat 2 None) 0 [] 0 0).numbered 1 (10000 - 24)
 
 # Class literals' constraints come after the literals given, and are
 # never new (`flags` is shorter). `x <= 0` new, `z <= 0` and `y >= 1` not,
@@ -5398,17 +5618,21 @@ fn classed ls flags t u -> r : ls~List Lit, flags~List Bool, t~Term, u~Term, r~M
 
 let THROUGH = classed [le_n CZ 0, le_n CX 0, ge_n CY 1] [False, True] CX CY
 let THROUGH_PART = renumbered (drop 1 THROUGH.all.numbered) (array.repeat 3 None) 0 [] 0 0
-check THROUGH.all.constraints == 5 and THROUGH.all.terms == 7 and THROUGH.all.count == 3 and THROUGH.given == 3
-check changed_first THROUGH.all THROUGH.flags THROUGH.given THROUGH.new 10000
-      == lia.refute_numbered THROUGH_PART.numbered THROUGH_PART.count (10000 - (15 + 26 + 5 + 13))
-check match (changed_first THROUGH.all THROUGH.flags THROUGH.given THROUGH.new 10000).found
-    Conflict first _ -> not (contains first.lits (le_n CZ 0)) and contains first.lits (ge_n CY 1)
-    _                -> False
+lemma classed_counts
+    ensures THROUGH.all.constraints == 5 and THROUGH.all.terms == 7 and THROUGH.all.count == 3 and THROUGH.given == 3
+lemma changed_first_through_class
+    ensures changed_first THROUGH.all THROUGH.flags THROUGH.given THROUGH.new 10000
+            == lia.refute_numbered THROUGH_PART.numbered THROUGH_PART.count (10000 - (15 + 26 + 5 + 13))
+lemma changed_first_class_conflict
+    ensures match (changed_first THROUGH.all THROUGH.flags THROUGH.given THROUGH.new 10000).found
+        Conflict first _ -> not (contains first.lits (le_n CZ 0)) and contains first.lits (ge_n CY 1)
+        _                -> False
 # Every literal given new, a class's after them: no first pass, nothing
 # charged.
 let ALL_NEW = classed [le_n CX 0, ge_n CY 1] [True, True] CX CY
-check changed_first ALL_NEW.all ALL_NEW.flags ALL_NEW.given ALL_NEW.new 10000
-      == lia.refute_numbered ALL_NEW.all.numbered ALL_NEW.all.count 10000
+lemma changed_first_all_new_with_class
+    ensures changed_first ALL_NEW.all ALL_NEW.flags ALL_NEW.given ALL_NEW.new 10000
+            == lia.refute_numbered ALL_NEW.all.numbered ALL_NEW.all.count 10000
 
 # Through `arithmetic`: `x = y + 1` (an `EqGe` and an `EqLe`), `x <= u`,
 # `w <= y` and `z <= 0` true, `u` and `w` in one class of the e-graph.
@@ -5425,15 +5649,19 @@ let U_IS_W = match euf.add euf.empty CU
     (g1, ku) ->
         match euf.add g1 CW
             (g2, kw) -> euf.merge g2 ku kw (euf.Given (cert.eq CU CW))
-check len FIVE_SORTS == len FIVE_ATOMS
+lemma five_sorts_match_atoms
+    ensures len FIVE_SORTS == len FIVE_ATOMS
 fn through_classes prev -> r : prev~List Nat, r~Arith
     arithmetic prev 2 [] 0 U_IS_W FIVE_ATOMS FIVE_SORTS (array.from [True, True, True, True]) 100000
-check (through_classes [6]).conflict and (through_classes [6]).stop == None
-check (through_classes [6]).steps == (through_classes []).steps
-check (through_classes [6]).steps
-      == [EqGe CX Y_1, EqLe CU CW,
-          Linear [Lit True (App (Prim term.Ge) [CX, Y_1]), Lit True (App (Prim term.Le) [CX, CU]), Lit True (App (Prim term.Le) [CW, CY]),
-                  Lit True (App (Prim term.Le) [CU, CW])] [1, 1, 1, 1]]
+lemma arithmetic_classes_conflict
+    ensures (through_classes [6]).conflict and (through_classes [6]).stop == None
+lemma arithmetic_classes_old_same_steps
+    ensures (through_classes [6]).steps == (through_classes []).steps
+lemma arithmetic_classes_steps
+    ensures (through_classes [6]).steps
+            == [EqGe CX Y_1, EqLe CU CW,
+                Linear [Lit True (App (Prim term.Ge) [CX, Y_1]), Lit True (App (Prim term.Le) [CX, CU]), Lit True (App (Prim term.Le) [CW, CY]),
+                        Lit True (App (Prim term.Le) [CU, CW])] [1, 1, 1, 1]]
 
 # The equalities arithmetic implies (`implied`), on what `arithmetic`
 # keeps where `lia` finds its literals consistent (`Arith.probe`): with
@@ -5461,47 +5689,65 @@ fn implied_on ts atoms budget -> r : ts~List Term, atoms~List Term, budget~Nat, 
         None    -> Probed [] (Some (Unsupported "no probe")) 0
 let LT_XY = App (Prim term.Lt) [CX, CY]
 let LT_YX = App (Prim term.Lt) [CY, CX]
-check (implied_on [FX, FY] [LE_XY, LE_YX] 100000).steps
-      == [Split CX CY, Linear [Lit True LE_YX, Lit True LT_XY] [1, 1], Linear [Lit True LE_XY, Lit True LT_YX] [1, 1]]
-check (implied_on [FX, FY] [LE_XY, LE_YX] 100000).stop == None
+lemma implied_both_bounds
+    ensures (implied_on [FX, FY] [LE_XY, LE_YX] 100000).steps
+            == [Split CX CY, Linear [Lit True LE_YX, Lit True LT_XY] [1, 1], Linear [Lit True LE_XY, Lit True LT_YX] [1, 1]]
+lemma implied_both_bounds_no_stop
+    ensures (implied_on [FX, FY] [LE_XY, LE_YX] 100000).stop == None
 # With `x <= y` only, `y < x` is ruled out but not `x < y`: nothing.
-check (implied_on [FX, FY] [LE_XY] 100000).steps == [] and (implied_on [FX, FY] [LE_XY] 100000).stop == None
+lemma implied_one_bound_nothing
+    ensures (implied_on [FX, FY] [LE_XY] 100000).steps == [] and (implied_on [FX, FY] [LE_XY] 100000).stop == None
 # Under an operation arithmetic sees through, no pair: `x + 1` and `y + 1`
 # are terms of `lia`'s own.
-check (implied_on [App (Prim term.Add) [CX, App (Num 1) []], App (Prim term.Add) [CY, App (Num 1) []]] [LE_XY, LE_YX] 100000).steps
-      == []
-check congruent_head (Fun 5) and congruent_head (Prim term.Mul) and congruent_head (Prim term.SeqNth)
-check not (congruent_head (Prim term.Add)) and not (congruent_head (Prim term.Ite)) and not (congruent_head (Prim term.Eq))
-check not (congruent_head (Num 1)) and not (congruent_head (Boolean True))
+lemma implied_not_under_sum
+    ensures (implied_on [App (Prim term.Add) [CX, App (Num 1) []], App (Prim term.Add) [CY, App (Num 1) []]] [LE_XY, LE_YX] 100000).steps
+            == []
+lemma congruent_head_fun_mul_nth
+    ensures congruent_head (Fun 5) and congruent_head (Prim term.Mul) and congruent_head (Prim term.SeqNth)
+lemma congruent_head_not_add_ite_eq
+    ensures not (congruent_head (Prim term.Add)) and not (congruent_head (Prim term.Ite)) and not (congruent_head (Prim term.Eq))
+lemma congruent_head_not_constants
+    ensures not (congruent_head (Num 1)) and not (congruent_head (Boolean True))
 # Two applications that differ at two positions: `x`, `y` and `u`, `w`.
 # Where no literal has `u` or `w`, no equality of `x` and `y` could make
 # them congruent, so no pair is probed; where `u <= w` is given, both
 # pairs are, and only `(x, y)` is made equal.
 let H_XU = App (Fun 6) [CX, CU]
 let H_YW = App (Fun 6) [CY, CW]
-check (implied_on [H_XU, H_YW] [LE_XY, LE_YX] 100000).steps == []
-check (implied_on [H_XU, H_YW] [LE_XY, LE_YX, App (Prim term.Le) [CU, CW]] 100000).steps
-      == (implied_on [FX, FY] [LE_XY, LE_YX] 100000).steps
+lemma implied_unconstrained_position
+    ensures (implied_on [H_XU, H_YW] [LE_XY, LE_YX] 100000).steps == []
+lemma implied_both_positions_constrained
+    ensures (implied_on [H_XU, H_YW] [LE_XY, LE_YX, App (Prim term.Le) [CU, CW]] 100000).steps
+            == (implied_on [FX, FY] [LE_XY, LE_YX] 100000).steps
 # The charges of finding the applications (`heads_of`): the table (a
 # unit per node and one more); per node a unit, the groups in its bucket
 # and `worth_pairing`'s unit; then a unit per bucket and per group.
 # `(f y)` and `(f x)` are added, `y` and `x` with them: nodes `y`,
 # `(f y)`, `x`, `(f x)`, five buckets; `x`'s is `f`'s (`head_hash`), so
 # both `x` and `(f x)` compare `f`'s group.
-check (heads_of (graph_of [FX, FY]) 1000).left == 1000 - (5 + (2 + 2 + 3 + 3) + (5 + 1))
-check len (heads_of (graph_of [FX, FY]) 1000).groups == 1
-check (heads_of (graph_of [FX, FY]) 5).done == False
+lemma heads_of_charges
+    ensures (heads_of (graph_of [FX, FY]) 1000).left == 1000 - (5 + (2 + 2 + 3 + 3) + (5 + 1))
+lemma heads_of_one_group
+    ensures len (heads_of (graph_of [FX, FY]) 1000).groups == 1
+lemma heads_of_runs_out
+    ensures (heads_of (graph_of [FX, FY]) 5).done == False
 # Keeping pairs (`kept_new`): by their sides' classes, either way round;
 # per pair a unit and the classes kept with the lower-numbered of its two.
-check kept_new [(CX, CY, 0, 1), (CY, CX, 1, 0)] (array.repeat 2 []) [] 100 == Pairs [(CX, CY)] (array.from [[1], []]) (100 - 1 - 2) True
+lemma kept_new_either_way_round
+    ensures kept_new [(CX, CY, 0, 1), (CY, CX, 1, 0)] (array.repeat 2 []) [] 100 == Pairs [(CX, CY)] (array.from [[1], []]) (100 - 1 - 2) True
 # A product is worth a pair only where arithmetic doesn't see through it.
-check worth_pairing (Prim term.Mul) (App (Prim term.Mul) [CX, CY])
+lemma worth_pairing_opaque_product
+    ensures worth_pairing (Prim term.Mul) (App (Prim term.Mul) [CX, CY])
 # What `worth_pairing` costs for a product: a unit, `cert.sum_of`'s walk
 # and the comparison of its result with the product (its size).
-check pairing_cost (Prim term.Mul) (App (Prim term.Mul) [CX, CY]) == 1 + lia.made_sum (App (Prim term.Mul) [CX, CY]) + 3
-check pairing_cost (Prim term.Mul) (App (Prim term.Mul) [CX, CY]) == 7
-check pairing_cost (Fun 5) FX == 1
-check not (worth_pairing (Prim term.Mul) (App (Prim term.Mul) [App (Num 2) [], CX]))
+lemma pairing_cost_of_product
+    ensures pairing_cost (Prim term.Mul) (App (Prim term.Mul) [CX, CY]) == 1 + lia.made_sum (App (Prim term.Mul) [CX, CY]) + 3
+lemma pairing_cost_of_product_pinned
+    ensures pairing_cost (Prim term.Mul) (App (Prim term.Mul) [CX, CY]) == 7
+lemma pairing_cost_of_function
+    ensures pairing_cost (Fun 5) FX == 1
+lemma worth_pairing_not_linear_product
+    ensures not (worth_pairing (Prim term.Mul) (App (Prim term.Mul) [App (Num 2) [], CX]))
 # Arithmetic on the e-graph `g` with `atoms` assigned `values`.
 fn implied_given g atoms values -> r : g~euf.Egraph, atoms~List Term, values~List Bool, r~Probed
     let n = len atoms
@@ -5511,10 +5757,12 @@ fn implied_given g atoms values -> r : g~euf.Egraph, atoms~List Term, values~Lis
         None    -> Probed [] (Some (Unsupported "no probe")) 0
 # Each `<` ruled out by its own negation, assigned: no `Linear` step,
 # `Split x y` alone.
-check (implied_given (graph_of [FX, FY]) [LT_XY, LT_YX] [False, False]).steps == [Split CX CY]
+lemma implied_ruled_out_by_negations
+    ensures (implied_given (graph_of [FX, FY]) [LT_XY, LT_YX] [False, False]).steps == [Split CX CY]
 # One by its negation, the other by arithmetic.
-check (implied_given (graph_of [FX, FY]) [LE_XY, LT_XY] [True, False]).steps
-      == [Split CX CY, Linear [Lit True LE_XY, Lit True LT_YX] [1, 1]]
+lemma implied_negation_and_arithmetic
+    ensures (implied_given (graph_of [FX, FY]) [LE_XY, LT_XY] [True, False]).steps
+            == [Split CX CY, Linear [Lit True LE_XY, Lit True LT_YX] [1, 1]]
 # Two applications in one class aren't paired: `(f x)` and `(f y)` merged.
 let F_MERGED = match euf.lookup (graph_of [FX, FY]) FX
     Some kx ->
@@ -5522,7 +5770,8 @@ let F_MERGED = match euf.lookup (graph_of [FX, FY]) FX
             Some ky -> euf.merge (graph_of [FX, FY]) kx ky (euf.Given (cert.eq FX FY))
             None    -> graph_of [FX, FY]
     None    -> graph_of [FX, FY]
-check (implied_given F_MERGED [LE_XY, LE_YX] [True, True]).steps == []
+lemma implied_merged_not_paired
+    ensures (implied_given F_MERGED [LE_XY, LE_YX] [True, True]).steps == []
 # An argument arithmetic sees only through its class: `x` merged with `w`,
 # `w <= y` and `y <= w` given. The class literals `w <= x` and `w >= x`
 # connect `x` (their steps: the explanation of `(= w x)`, `EqLe`, `EqGe`).
@@ -5533,13 +5782,15 @@ let X_IS_W = match euf.add (graph_of [FX, FY]) CW
         match euf.lookup g1 CX
             Some kx -> euf.merge g1 kx kw (euf.Given (cert.eq CX CW))
             None    -> g1
-check (implied_given X_IS_W [LE_WY, LE_YW] [True, True]).steps
-      == [Split CX CY, Symm CX CW, EqLe CW CX,
-          Linear [Lit True LE_YW, Lit True (App (Prim term.Le) [CW, CX]), Lit True LT_XY] [1, 1, 1], Symm CX CW, EqGe CW CX,
-          Linear [Lit True LE_WY, Lit True (App (Prim term.Ge) [CW, CX]), Lit True LT_YX] [1, 1, 1]]
+lemma implied_through_class
+    ensures (implied_given X_IS_W [LE_WY, LE_YW] [True, True]).steps
+            == [Split CX CY, Symm CX CW, EqLe CW CX,
+                Linear [Lit True LE_YW, Lit True (App (Prim term.Le) [CW, CX]), Lit True LT_XY] [1, 1, 1], Symm CX CW, EqGe CW CX,
+                Linear [Lit True LE_WY, Lit True (App (Prim term.Ge) [CW, CX]), Lit True LT_YX] [1, 1, 1]]
 # Under a product arithmetic sees through, `(* 2 x)` and `(* 2 y)`, no
 # pair: they are `2x` and `2y` to it.
-check (implied_on [App (Prim term.Mul) [App (Num 2) [], CX], App (Prim term.Mul) [App (Num 2) [], CY]] [LE_XY, LE_YX] 100000).steps == []
+lemma implied_not_under_linear_product
+    ensures (implied_on [App (Prim term.Mul) [App (Num 2) [], CX], App (Prim term.Mul) [App (Num 2) [], CY]] [LE_XY, LE_YX] 100000).steps == []
 # `a - b` collecting to the constant 0: `(+ x 1)` and `(+ 1 x)` under
 # `f`, with no literal: each `<` is ruled out by itself.
 let X_PLUS_1 = App (Prim term.Add) [CX, App (Num 1) []]
@@ -5548,8 +5799,9 @@ let ONE_PLUS_X = App (Prim term.Add) [App (Num 1) [], CX]
 # looking it up costs a unit and the classes kept with the lower-numbered
 # one. Nodes `y` 0, `(f y)` 1, `x` 2, `(f x)` 3; `y`'s class was kept with
 # `x`'s.
-check positions (graph_of [FX, FY]) (array.repeat 4 None) (array.from [[2], [], [], []]) [2] [0] [] True 100
-      == Positions [] True (100 - (1 + 1)) True
+lemma positions_seen_pair_not_again
+    ensures positions (graph_of [FX, FY]) (array.repeat 4 None) (array.from [[2], [], [], []]) [2] [0] [] True 100
+            == Positions [] True (100 - (1 + 1)) True
 # Arguments in a class no literal has, cancelling: `(+ u 1)` and `(+ 1 w)`
 # with `u` and `w` merged. The class literals `u <= w`, `u >= w` connect
 # them (their steps: `EqGe`, `EqLe`; `(= u w)` is given, so its
@@ -5563,10 +5815,11 @@ let U_IS_W_UNDER_F = match euf.lookup (graph_of [App (Fun 5) [U_PLUS_1], App (Fu
             Some kw -> euf.merge g0 ku kw (euf.Given (cert.eq CU CW))
             None    -> g0
     None    -> euf.empty
-check (implied_given U_IS_W_UNDER_F [] []).steps
-      == [Split U_PLUS_1 ONE_PLUS_W, EqGe CU CW,
-          Linear [Lit True (App (Prim term.Ge) [CU, CW]), Lit True (App (Prim term.Lt) [U_PLUS_1, ONE_PLUS_W])] [1, 1], EqLe CU CW,
-          Linear [Lit True (App (Prim term.Le) [CU, CW]), Lit True (App (Prim term.Lt) [ONE_PLUS_W, U_PLUS_1])] [1, 1]]
+lemma implied_cancelling_class
+    ensures (implied_given U_IS_W_UNDER_F [] []).steps
+            == [Split U_PLUS_1 ONE_PLUS_W, EqGe CU CW,
+                Linear [Lit True (App (Prim term.Ge) [CU, CW]), Lit True (App (Prim term.Lt) [U_PLUS_1, ONE_PLUS_W])] [1, 1], EqLe CU CW,
+                Linear [Lit True (App (Prim term.Le) [CU, CW]), Lit True (App (Prim term.Lt) [ONE_PLUS_W, U_PLUS_1])] [1, 1]]
 # The same as an equality assigned false (`splits`): `(+ u 1)` against
 # `(+ 1 w)` cancels within the class, so it gets `Split`. Against `w`,
 # every class sums to 0 and the constant is 1, so it doesn't, even with
@@ -5583,8 +5836,10 @@ fn marked_at g ts marks -> r : g~euf.Egraph, ts~List Term, marks~Array (Option (
                     marked_at g rest (if c < len marks then array.set marks c (Some (t, k)) else marks)
                 None   -> marked_at g rest marks
 let U_MARKED = marked_at U_IS_W_UNDER_F [CU] NO_MARKS
-check (splits U_IS_W_UNDER_F NO_MARKS [(U_PLUS_1, ONE_PLUS_W)] [] 100000).steps == [Split U_PLUS_1 ONE_PLUS_W]
-check (splits U_IS_W_UNDER_F U_MARKED [(U_PLUS_1, CW)] [] 100000).steps == []
+lemma splits_cancelling_class
+    ensures (splits U_IS_W_UNDER_F NO_MARKS [(U_PLUS_1, ONE_PLUS_W)] [] 100000).steps == [Split U_PLUS_1 ONE_PLUS_W]
+lemma splits_constant_differs
+    ensures (splits U_IS_W_UNDER_F U_MARKED [(U_PLUS_1, CW)] [] 100000).steps == []
 # A class that cancels, unmarked (`u`, `w`), beside classes that don't,
 # marked (`x`, `y`): `(+ u x)` against `(+ w y)` gets `Split`.
 let U_X = App (Prim term.Add) [CU, CX]
@@ -5596,20 +5851,25 @@ let UX_WY = match euf.lookup (graph_of [U_X, W_Y]) CU
             Some kw -> euf.merge g0 ku kw (euf.Given (cert.eq CU CW))
             None    -> g0
     None    -> euf.empty
-check (splits UX_WY (marked_at UX_WY [CX, CY] (array.repeat (euf.size UX_WY) None)) [(U_X, W_Y)] [] 100000).steps == [Split U_X W_Y]
-check (implied_on [App (Fun 5) [X_PLUS_1], App (Fun 5) [ONE_PLUS_X]] [] 100000).steps
-      == [Split X_PLUS_1 ONE_PLUS_X, Linear [Lit True (App (Prim term.Lt) [X_PLUS_1, ONE_PLUS_X])] [1],
-          Linear [Lit True (App (Prim term.Lt) [ONE_PLUS_X, X_PLUS_1])] [1]]
+lemma splits_cancelling_beside_marked
+    ensures (splits UX_WY (marked_at UX_WY [CX, CY] (array.repeat (euf.size UX_WY) None)) [(U_X, W_Y)] [] 100000).steps == [Split U_X W_Y]
+lemma implied_sums_collect_to_zero
+    ensures (implied_on [App (Fun 5) [X_PLUS_1], App (Fun 5) [ONE_PLUS_X]] [] 100000).steps
+            == [Split X_PLUS_1 ONE_PLUS_X, Linear [Lit True (App (Prim term.Lt) [X_PLUS_1, ONE_PLUS_X])] [1],
+                Linear [Lit True (App (Prim term.Lt) [ONE_PLUS_X, X_PLUS_1])] [1]]
 # Each term of `x - y` needs both signs among the other constraints
 # (`both_signs`): with `x - y <= 0` alone, `x` is only positive, so no
 # `lia` runs; with `y - x <= 0` too, both do.
 let N_XY = lia.Numbered (Lit True LE_XY) [(0, 1), (1, -1)] 0
 let N_YX = lia.Numbered (Lit True LE_YX) [(1, 1), (0, -1)] 0
-check not (both_signs [(0, 1), (1, -1)] (signs_of [(N_XY, Assigned)] (array.repeat 2 False) (array.repeat 2 False)))
-check both_signs [(0, 1), (1, -1)] (signs_of [(N_XY, Assigned), (N_YX, Assigned)] (array.repeat 2 False) (array.repeat 2 False))
+lemma both_signs_one_sided
+    ensures not (both_signs [(0, 1), (1, -1)] (signs_of [(N_XY, Assigned)] (array.repeat 2 False) (array.repeat 2 False)))
+lemma both_signs_both_sides
+    ensures both_signs [(0, 1), (1, -1)] (signs_of [(N_XY, Assigned), (N_YX, Assigned)] (array.repeat 2 False) (array.repeat 2 False))
 # The other side's constraint replaces the last, its terms negated
 # (`negate_last`).
-check negate_last [N_XY, N_XY] (lia.Numbered (Lit True LT_YX) [] (-1)) == [N_XY, lia.Numbered (Lit True LT_YX) [(0, -1), (1, 1)] (-1)]
+lemma negate_last_replaces_last
+    ensures negate_last [N_XY, N_XY] (lia.Numbered (Lit True LT_YX) [] (-1)) == [N_XY, lia.Numbered (Lit True LT_YX) [(0, -1), (1, 1)] (-1)]
 # The components (`basis`, `component`): `x <= y` and `y <= x` share `x`;
 # `u <= w` shares nothing with them.
 let LE_UW = App (Prim term.Le) [CU, CW]
@@ -5621,8 +5881,10 @@ fn part_size ts atoms seed -> r : ts~List Term, atoms~List Term, seed~Term, r~Na
                 Some k -> len (component b [] [(k, 1)] 100000).list
                 None   -> 0
         None    -> 0
-check part_size [FX, FY] [LE_XY, LE_YX, LE_UW] CX == 2
-check part_size [FX, FY] [LE_XY, LE_YX, LE_UW] CU == 1
+lemma part_size_shared_term
+    ensures part_size [FX, FY] [LE_XY, LE_YX, LE_UW] CX == 2
+lemma part_size_separate
+    ensures part_size [FX, FY] [LE_XY, LE_YX, LE_UW] CU == 1
 # A part spanning two groups: from `x` and `u`, their groups, root by
 # root in the order the roots were found (`x`'s first), each group in its
 # constraints' order.
@@ -5637,25 +5899,35 @@ fn part_lits ts atoms seeds -> r : ts~List Term, atoms~List Term, seeds~List Ter
             let ks = list.map (\t -> seed_of pr.graph t) seeds
             list.map (\(x, _) -> x.lit) (component b [] ks 100000).list
         None    -> []
-check part_lits [FX, FY] [LE_XY, LE_YX, LE_UW] [CX, CU] == [Lit True LE_XY, Lit True LE_YX, Lit True LE_UW]
+lemma part_lits_two_groups
+    ensures part_lits [FX, FY] [LE_XY, LE_YX, LE_UW] [CX, CU] == [Lit True LE_XY, Lit True LE_YX, Lit True LE_UW]
 # Running out in the union-find and the groups: joining a constraint's
 # two terms (two roots, no links), putting it in its group (a unit), and
 # finding a seed's root (a unit), each with no work left, and with enough.
 let IDENTITY_2 = array.init 2 (\i -> i)
-check not (joined_all [(N_XY, Assigned)] IDENTITY_2 (array.repeat 2 0) 1).done
-check (joined_all [(N_XY, Assigned)] IDENTITY_2 (array.repeat 2 0) 100).left == 100 - 2
-check not (by_component [(N_XY, Assigned)] IDENTITY_2 (array.repeat 2 []) 0).done
-check (by_component [(N_XY, Assigned)] IDENTITY_2 (array.repeat 2 []) 100).left == 100 - 1
-check not (component_roots IDENTITY_2 [(0, 1)] [] 0).done
-check (component_roots IDENTITY_2 [(0, 1)] [] 100).left == 100 - 1
+lemma joined_all_out_of_work
+    ensures not (joined_all [(N_XY, Assigned)] IDENTITY_2 (array.repeat 2 0) 1).done
+lemma joined_all_charges
+    ensures (joined_all [(N_XY, Assigned)] IDENTITY_2 (array.repeat 2 0) 100).left == 100 - 2
+lemma by_component_out_of_work
+    ensures not (by_component [(N_XY, Assigned)] IDENTITY_2 (array.repeat 2 []) 0).done
+lemma by_component_charges
+    ensures (by_component [(N_XY, Assigned)] IDENTITY_2 (array.repeat 2 []) 100).left == 100 - 1
+lemma component_roots_out_of_work
+    ensures not (component_roots IDENTITY_2 [(0, 1)] [] 0).done
+lemma component_roots_charges
+    ensures (component_roots IDENTITY_2 [(0, 1)] [] 100).left == 100 - 1
 # The work of the probing pass, pinned: with one bound (no `lia` run, by
 # the signs) and with both (both sides run, numbered once).
-check (implied_on [FX, FY] [LE_XY] 100000).left == 100000 - 108
-check (implied_on [FX, FY] [LE_XY, LE_YX] 100000).left == 100000 - 560
+lemma implied_one_bound_work
+    ensures (implied_on [FX, FY] [LE_XY] 100000).left == 100000 - 108
+lemma implied_both_bounds_work
+    ensures (implied_on [FX, FY] [LE_XY, LE_YX] 100000).left == 100000 - 560
 # A side with a constant: `(+ x 1)` and `y`, from `y - 1 <= x <= y - 1`;
 # `y < x + 1` is `y - x <= 0` (its bound isn't `x + 1 < y`'s, `-2`).
 let SUM_LO = App (Prim term.Le) [App (Prim term.Sub) [CY, App (Num 1) []], CX]
 let SUM_HI = App (Prim term.Le) [CX, App (Prim term.Sub) [CY, App (Num 1) []]]
-check (implied_on [App (Fun 5) [X_PLUS_1], FY] [SUM_LO, SUM_HI] 100000).steps
-      == [Split X_PLUS_1 CY, Linear [Lit True SUM_LO, Lit True (App (Prim term.Lt) [X_PLUS_1, CY])] [1, 1],
-          Linear [Lit True SUM_HI, Lit True (App (Prim term.Lt) [CY, X_PLUS_1])] [1, 1]]
+lemma implied_side_with_constant
+    ensures (implied_on [App (Fun 5) [X_PLUS_1], FY] [SUM_LO, SUM_HI] 100000).steps
+            == [Split X_PLUS_1 CY, Linear [Lit True SUM_LO, Lit True (App (Prim term.Lt) [X_PLUS_1, CY])] [1, 1],
+                Linear [Lit True SUM_HI, Lit True (App (Prim term.Lt) [CY, X_PLUS_1])] [1, 1]]

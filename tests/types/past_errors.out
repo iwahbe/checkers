@@ -20,11 +20,11 @@ error[E0450]: cannot prove `r > 5`, the postcondition of `unproven`
    = note: counterexample: x = 0
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
-error[E0260]: this `check` is false
-  --> past_errors.ck:32:7
+error[E0260]: lemma `good_adds_two` is false
+  --> past_errors.ck:35:13
    |
-32 | check good 1 == 3
-   |       ^^^^^^^^^^^ evaluates to `False`
+35 |     ensures good 1 == 3
+   |             ^^^^^^^^^^^ evaluates to `False`
    = note: left side:  `2`
    = note: right side: `3`
 

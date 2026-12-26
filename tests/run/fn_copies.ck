@@ -4,8 +4,9 @@ module fn_copies
 # partial application) run as copies in which calls of it are direct
 # (§14): the results are those of calling it through a closure.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 

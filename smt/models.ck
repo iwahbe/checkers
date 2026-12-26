@@ -71,13 +71,18 @@ import std.files (Fs, Entry)
 import std.proc
 import std.system (Proc)
 import std.terminal (Term)
+import std.terminal
 import std.string
 import std.bytes
 import std.collection.list
 import smtlib (Query, SExpr, Leaf, Node, Symbol)
+import smtlib
 import term (Name, Context, Command, DefineFuns, Def, Axiom, Head, Fun, Prim, Sel, ConstArr, Div, Mod, SeqNth, Select, Store, MapAdd, Recursive, Plain, App)
+import term
 import model (Value, Truth, Unknown, NotGiven, LambdaNotGiven, Quantified, OutOfFuel, NotTerminating, WrongSort, IllSorted)
+import model
 import answer (Verdict, Sat, Unsat, GaveUp, Other)
+import answer
 import z3model
 import printed
 

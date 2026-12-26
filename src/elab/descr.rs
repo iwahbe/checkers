@@ -48,6 +48,14 @@ impl Elab {
         let mut work = vec![ty.clone()];
         while let Some(ty) = work.pop() {
             match self.force(&ty) {
+                // A type a sealed function gives (§6), or one computed from
+                // its call, or a type constructor that is a function: from
+                // every variable it mentions.
+                ty @ (Val::Neutral(Head::Def(_) | Head::Prim(..), _) | Val::Lam(..)) => {
+                    let mut free = BTreeSet::new();
+                    crate::core::free_vars(&quote(&self.g, lvl, &ty), 0, &mut free);
+                    vars.extend(free.into_iter().map(|i| lvl - 1 - i));
+                }
                 Val::TyCon(id, args) => {
                     let params = self.g.tys[id.0 as usize].params.clone();
                     let needed = crate::core::value_params_needed(&self.g, id);
@@ -63,7 +71,6 @@ impl Elab {
                         }
                     }
                 }
-                Val::TupleTy(ts) => work.extend(ts.iter().cloned()),
                 Val::Neutral(Head::Var(l), sp) => match sp.as_slice() {
                     [] => {
                         vars.insert(l);
@@ -109,7 +116,7 @@ impl Elab {
                 }
                 let env = (0..np + k).map(Val::var).collect::<crate::core::Env>();
                 let mut found = None;
-                self.each_tycon(&eval(&self.g, &env, &ci.fields[k].3), &mut |t| {
+                self.each_tycon(&eval(&self.g, &env, &ci.fields[k].3), np + k, &mut |t| {
                     if found.is_none() {
                         found = self.not_kept(t, seen);
                     }
@@ -122,9 +129,10 @@ impl Elab {
         None
     }
 
-    /// `f` on each type constructor `ty` applies, however deep: a
-    /// worklist.
-    fn each_tycon(&self, ty: &Val, f: &mut dyn FnMut(TyId)) {
+    /// `f` on each type constructor `ty`, under `lvl` variables, applies,
+    /// however deep: a worklist. In a type a function computes, those its
+    /// code mentions: which one it gives is known when the program runs.
+    fn each_tycon(&self, ty: &Val, lvl: usize, f: &mut dyn FnMut(TyId)) {
         let mut work = vec![ty.clone()];
         while let Some(ty) = work.pop() {
             match self.force(&ty) {
@@ -132,10 +140,31 @@ impl Elab {
                     f(id);
                     work.extend(args.iter().rev().cloned());
                 }
-                Val::TupleTy(ts) => work.extend(ts.iter().rev().cloned()),
-                _ => {}
+                Val::Lit(_) | Val::Univ(_) => {}
+                ty => {
+                    let mut seen = BTreeSet::new();
+                    let mut code = vec![quote(&self.g, lvl, &ty)];
+                    while let Some(t) = code.pop() {
+                        self.types_in(&t, f, &mut |d| {
+                            let info = &self.g.defs[d.0 as usize];
+                            if crate::core::is_type_former(&info.ty) && seen.insert(d) {
+                                code.extend(info.body.clone());
+                            }
+                        });
+                    }
+                }
             }
         }
+    }
+
+    /// `f` on each type constructor `t` mentions, `g` on each definition.
+    fn types_in(&self, t: &Tm, f: &mut dyn FnMut(TyId), g: &mut dyn FnMut(DefId)) {
+        match t {
+            Tm::TyCon(id) | Tm::TyConApp(id, _) => f(*id),
+            Tm::Def(d) => g(*d),
+            _ => {}
+        }
+        t.each_sub(|x, _| self.types_in(x, f, g));
     }
 
     /// The type parameters of `owner` that `ty` (at level `lvl`) needs
@@ -150,7 +179,7 @@ impl Elab {
         }
         let mut seen = BTreeSet::new();
         let mut found = None;
-        self.each_tycon(ty, &mut |t| {
+        self.each_tycon(ty, lvl, &mut |t| {
             if found.is_none() {
                 found = self.not_kept(t, &mut seen);
             }
@@ -343,61 +372,61 @@ impl Elab {
                     continue;
                 }
                 let callee = self.named_def(i.callee);
-                let param = self.type_formers(i.callee).into_iter().find(|(p, _)| *p == k).map(|(_, n)| n.to_string()).unwrap_or_default();
+                let param = self.type_formers(i.callee).into_iter().find(|(p, _)| *p == k).map(|(_, n)| local_named(&n)).unwrap_or_default();
                 let root = self.named_def(why.root);
-                let root_home = &self.g.defs[why.root.0 as usize].module;
+                let root_home = module_named(&self.g.defs[why.root.0 as usize].module);
                 // A class's function: whichever instance's function a
                 // dictionary holds may show or measure them.
                 let by_class = self.class_methods_described.contains(&why.root);
                 let through = if why.root == i.callee {
-                    if by_class { " (through its instances)".to_string() } else { String::new() }
+                    if by_class { text!(" (through its instances)") } else { Text::new() }
                 } else if self.hidden_from(&self.cur, crate::core::Marked::Def(why.root)) {
                     // Another package's private function isn't named (§6 rule 9).
-                    format!(" (through a private function of `{root_home}`)")
-                } else if by_class && why.param.as_ref() == param.as_str() {
-                    format!(" (through the instances of `{root}`)")
+                    text!(" (through a private function of `{root_home}`)")
+                } else if by_class && *local_named(&why.param) == *param {
+                    text!(" (through the instances of `{root}`)")
                 } else if by_class {
-                    format!(" (through the instances of `{root}`, as `{}`)", why.param)
-                } else if why.param.as_ref() == param.as_str() {
-                    format!(" (through `{root}`)")
+                    text!(" (through the instances of `{root}`, as `{}`)", local_named(&why.param))
+                } else if *local_named(&why.param) == *param {
+                    text!(" (through `{root}`)")
                 } else {
-                    format!(" (through `{root}`, as `{}`)", why.param)
+                    text!(" (through `{root}`, as `{}`)", local_named(&why.param))
                 };
                 let arg_tm = quote(&self.g, i.lvl, arg);
                 let names = i.names.scope();
                 let shown = crate::core::show_marked(&self.g, &names, &arg_tm);
                 let verb = if by_class {
-                    "may show or measure"
+                    text!("may show or measure")
                 } else if self.is_size_fn(why.root) {
-                    "measures"
+                    text!("measures")
                 } else {
-                    "shows"
+                    text!("shows")
                 };
                 let label = match why_not {
                     // The type is the variable itself: a type given only
                     // when the program runs.
                     Why::Var(l) if matches!(arg_tm, Tm::Var(v) if i.lvl - 1 - v == l) => {
-                        format!("`{param}` is `{shown}` here, a type known only when the program runs")
+                        text!("`{param}` is `{shown}` here, a type known only when the program runs")
                     }
                     Why::Var(l) => {
-                        let var = i.lvl.checked_sub(1 + l).map_or_else(|| "_".into(), |v| crate::core::show_marked(&self.g, &names, &Tm::Var(v)));
-                        format!("`{param}` is `{shown}` here, which depends on `{var}`")
+                        let var = i.lvl.checked_sub(1 + l).map_or_else(|| text!("_"), |v| crate::core::show_marked(&self.g, &names, &Tm::Var(v)));
+                        text!("`{param}` is `{shown}` here, which depends on `{var}`")
                     }
                     Why::NotKept(t, c, k, l) => {
                         let ti = &self.g.tys[t.0 as usize];
                         let np = ti.params.len();
                         let ci = &self.g.cons[c.0 as usize];
-                        let from = if l < np { ti.params[l].0.to_string() } else { ci.fields[l - np].0.to_string() };
-                        format!(
+                        let from = if l < np { local_named(&ti.params[l].0) } else { field_named(&ci.fields[l - np].0) };
+                        text!(
                             "`{param}` is `{shown}` here, and the type of `{}`'s field `{}` is computed from `{from}`, which isn't kept when the program runs",
-                            self.named_ty(t), ci.fields[k].0
+                            self.named_ty(t), field_named(&ci.fields[k].0)
                         )
                     }
                 };
                 self.err(
                     Diagnostic::error(
                         "E0293",
-                        format!("`{callee}` {verb} values of type `{param}`{through}, so `{param}` must be known when the program is compiled"),
+                        text!("`{callee}` {verb} values of type `{param}`{through}, so `{param}` must be known when the program is compiled"),
                         i.span,
                     )
                     .with_label(label),

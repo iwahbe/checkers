@@ -3,7 +3,7 @@ module bad_exit
 # An exit code proved only from an `admit` is checked when `main` returns
 # it (§13.3).
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Failure)
 import std.io (Io)
 
 lemma code n : n~Nat

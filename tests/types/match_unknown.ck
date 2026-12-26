@@ -19,8 +19,13 @@ fn nested r -> o : r~Result String (List (List Int)), o~Option Int
         _           -> None
     x
 
-check first (Ok [3, 4]) == Some 3
-check first (Ok []) == None
-check nested (Ok [[], [5]]) == None
-check nested (Ok [[5]]) == Some 5
-check nested (Err "no") == None
+lemma first_of_ok_list
+    ensures first (Ok [3, 4]) == Some 3
+lemma first_of_empty_ok
+    ensures first (Ok []) == None
+lemma nested_empty_first
+    ensures nested (Ok [[], [5]]) == None
+lemma nested_finds_element
+    ensures nested (Ok [[5]]) == Some 5
+lemma nested_of_err
+    ensures nested (Err "no") == None

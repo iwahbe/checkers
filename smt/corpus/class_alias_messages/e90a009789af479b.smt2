@@ -1,0 +1,8 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-datatypes ((|#std.core.Pair| 2)) ((par (|#T0| |#T1|) ((|#std.core.Pair| (|#std.core.Pair.0| |#T0|) (|#std.core.Pair.1| |#T1|))))))
+(define-funs-rec ((|#class_alias_messages.Two Int.two| ((p0 Int)) (|#std.core.Pair| Int Int))) (((as |#std.core.Pair| (|#std.core.Pair| Int Int)) p0 (- p0 1))))
+(assert (not (>= (|#std.core.Pair.1| (|#class_alias_messages.Two Int.two| 0)) 0)))
+(check-sat)

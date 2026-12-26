@@ -26,6 +26,7 @@ replaces 4:12-4:12
   string             module          
   system             module          
   terminal           module          
+  testing            module          
   time               module          
   utf8               module          
 == line 14, column 9
@@ -38,7 +39,9 @@ replaces 14:9-14:9
   Nil                constructor     Nil  (of `List`)
   None               constructor     None  (of `Option`)
   Ok                 constructor     Ok x : x~a  (of `Result`)
+  Pair               constructor     export record Pair a b : a~Type, b~Type  (documented)
   Some               constructor     Some x : x~a  (of `Option`)
   String             constructor     export record String  (documented)
   True               constructor     True  (of `Bool`)
+  Unit               constructor     export record Unit  (documented)
   View               constructor     export record View s  (documented)

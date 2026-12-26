@@ -4,6 +4,7 @@ module parse_render_lemma
 # and whatever follows that can't continue a number; and it starts with `-`
 # or a digit.
 
+import std.decimal
 import std.decimal (Decimal, DecimalError)
 import std.parse (Parsable)
 import std.char

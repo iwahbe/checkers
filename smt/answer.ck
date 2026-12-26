@@ -38,7 +38,9 @@ import smtlib
 import smtlib (Atom, Symbol, Keyword, Numeral, SExpr, Leaf, Node, Shape)
 import term (Name, Sort, Bool, Int, Seq, Arr, Data, Unin, Param, Ctor, Datatype, SortDecl, Sig, Context, Defined)
 import term (Head, Fun, Prim, Sel, Term, App, Op, Div, Mod, SeqNth)
+import term
 import model (Value, Truth, Integer, Sequence, Constructed, Element, Model, Domain, UpTo, Unsized)
+import model
 import printed
 import printed (Names, Defs)
 

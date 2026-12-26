@@ -9,9 +9,11 @@
 
 module wc
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
+import std.files
 import std.files (Fs, File, IoError)
 import std.string (format)
 import std.string
@@ -100,17 +102,8 @@ partial fn report paths status fs term -> code : paths~List Bytes, status~ExitCo
                             report rest status fs term
                     Err e ->
                         do
-                            eprint_bytes (b"wc: " ++ path ++ b": " ++ string.bytes (files.describe e)) term
+                            terminal.ewrite_bytes (b"wc: " ++ path ++ b": " ++ string.bytes (files.describe e) ++ b"\n") term
                             report rest (Failure 1) fs term
-
-# Write `msg` and a newline to standard error: a path in it as its bytes,
-# whatever they are.
-fn eprint_bytes msg term -> r : msg~Bytes, term~Term, r~Io Unit
-    do
-        out <- terminal.stderr term
-        (_, out) <- files.write_bytes (msg ++ b"\n") out
-        files.close out
-        pure ()
 
 partial fn try_count path fs -> r : path~Bytes, fs~Fs, r~Io (Result IoError Counts)
     do
@@ -119,9 +112,26 @@ partial fn try_count path fs -> r : path~Bytes, fs~Fs, r~Io (Result IoError Coun
             Ok f  -> count_file f False (Counts 0 0 0)
             Err e -> pure (Err e)
 
-check count b"hello world\nbye\n" == Counts 2 3 16
-check count b"" == Counts 0 0 0
-check render (Counts 1 2 3) b"f.txt" == b"1 2 3 f.txt\n"
-check ends_in_word b"ab" False
-check not (ends_in_word b"ab " True)
-check ends_in_word b"" True
+# Counting a file a block at a time gives what counting its bytes at once
+# does. A test may take capabilities (SPEC §17): its file system is a
+# directory of its own, made for each case.
+test counts_a_file fs text -> r : fs~Fs, text~Bytes, r~Io (ok~Bool, ok)
+    do
+        _ <- files.write b"input" text fs
+        counted <- try_count b"input" fs
+        match counted
+            Ok c  -> pure (c == count text)
+            Err _ -> pure False
+
+lemma count_sample_text
+    ensures count b"hello world\nbye\n" == Counts 2 3 16
+lemma count_empty_input
+    ensures count b"" == Counts 0 0 0
+lemma render_report_line
+    ensures render (Counts 1 2 3) b"f.txt" == b"1 2 3 f.txt\n"
+lemma ends_inside_word
+    ensures ends_in_word b"ab" False
+lemma ends_after_space
+    ensures not (ends_in_word b"ab " True)
+lemma empty_block_keeps_state
+    ensures ends_in_word b"" True

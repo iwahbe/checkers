@@ -1,0 +1,17 @@
+error[E0301]: cannot show that `spin` terminates: no measure found that every recursive call makes smaller
+  --> size_nested.ck:22:5
+   |
+22 |     spin n (k + 1)    # error E0301
+   |     ^^^^^^^^^^^^^^ recursive call
+   = note: measures tried, none shown smaller here: `k`, `size n`, `(k, size n)`, `(size n, k)`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+error[E0450]: cannot prove lemma `same`
+  --> size_nested.ck:25:13
+   |
+25 |     ensures size x == size y    # error E0450
+   |             ^^^^^^^^^^^^^^^^ `size x == size y`
+   = note: counterexample: x = Flat 0, y = Flat 1
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+size_nested.ck: 2 errors, 0 warnings

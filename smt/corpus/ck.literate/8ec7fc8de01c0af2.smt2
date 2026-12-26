@@ -1,0 +1,13 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-datatypes ((|#std.core.Pair| 2)) ((par (|#T0| |#T1|) ((|#std.core.Pair| (|#std.core.Pair.0| |#T0|) (|#std.core.Pair.1| |#T1|))))))
+(declare-datatypes ((|#std.collection.list.List| 1)) ((par (|#T0|) ((|#std.collection.list.Nil|) (|#std.collection.list.Cons| (|#std.collection.list.Cons.0| |#T0|) (|#std.collection.list.Cons.1| (|#std.collection.list.List| |#T0|)))))))
+(declare-const |#scope#1| (|#std.collection.list.List| (|#std.core.Pair| (Seq Int) (Seq Int))))
+(assert true)
+(assert (= |#scope#1| (as |#std.collection.list.Nil| (|#std.collection.list.List| (|#std.core.Pair| (Seq Int) (Seq Int))))))
+(assert (not false))
+(check-sat)
+(get-value (|#scope#1|))
+;; reachable?

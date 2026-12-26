@@ -28,6 +28,12 @@ impl Persist for Elab {
             decl_sig,
             def_class,
             diags,
+            declaring,
+            with_errors,
+            given_twice,
+            twice_in,
+            takes_twice,
+            error_free,
             decl_spans,
             seen,
             cur,
@@ -47,7 +53,6 @@ impl Persist for Elab {
             operand_types,
             fn_meta,
             cur_fn,
-            in_check,
             calls,
             ghost_dict_uses,
             def_refs,
@@ -70,6 +75,7 @@ impl Persist for Elab {
             specs,
             transparent,
             con_invs,
+            field_types_at,
             con_teqs,
             class_teqs,
             inst_type_spans,
@@ -126,9 +132,8 @@ impl Persist for Elab {
             guessed,
             ends_everywhere,
             saturated_heads,
-            checks,
-            check_eq_tys,
-            last_eq_ty,
+            closed_lemmas,
+            tests,
             resource_vars,
             local_spans,
             binder_spans,
@@ -246,6 +251,12 @@ impl Persist for Elab {
         decl_sig.put(w);
         def_class.put(w);
         diags.put(w);
+        declaring.put(w);
+        with_errors.put(w);
+        given_twice.put(w);
+        twice_in.put(w);
+        takes_twice.put(w);
+        error_free.put(w);
         decl_spans.put(w);
         seen.put(w);
         cur.put(w);
@@ -265,7 +276,6 @@ impl Persist for Elab {
         operand_types.put(w);
         fn_meta.put(w);
         cur_fn.put(w);
-        in_check.put(w);
         calls.put(w);
         ghost_dict_uses.put(w);
         def_refs.put(w);
@@ -288,6 +298,7 @@ impl Persist for Elab {
         specs.put(w);
         transparent.put(w);
         con_invs.put(w);
+        field_types_at.put(w);
         con_teqs.put(w);
         class_teqs.put(w);
         inst_type_spans.put(w);
@@ -343,9 +354,8 @@ impl Persist for Elab {
         guessed.put(w);
         ends_everywhere.put(w);
         saturated_heads.put(w);
-        checks.put(w);
-        check_eq_tys.put(w);
-        last_eq_ty.put(w);
+        closed_lemmas.put(w);
+        tests.put(w);
         resource_vars.put(w);
         local_spans.put(w);
         binder_spans.values().cloned().collect::<Vec<(Name, Span)>>().put(w);
@@ -470,6 +480,12 @@ impl Persist for Elab {
         e.decl_sig = Persist::get(r)?;
         e.def_class = Persist::get(r)?;
         e.diags = Persist::get(r)?;
+        e.declaring = Persist::get(r)?;
+        e.with_errors = Persist::get(r)?;
+        e.given_twice = Persist::get(r)?;
+        e.twice_in = Persist::get(r)?;
+        e.takes_twice = Persist::get(r)?;
+        e.error_free = Persist::get(r)?;
         e.decl_spans = Persist::get(r)?;
         e.seen = Persist::get(r)?;
         e.cur = Persist::get(r)?;
@@ -489,7 +505,6 @@ impl Persist for Elab {
         e.operand_types = Persist::get(r)?;
         e.fn_meta = Persist::get(r)?;
         e.cur_fn = Persist::get(r)?;
-        e.in_check = Persist::get(r)?;
         e.calls = Persist::get(r)?;
         e.ghost_dict_uses = Persist::get(r)?;
         e.def_refs = Persist::get(r)?;
@@ -512,6 +527,7 @@ impl Persist for Elab {
         e.specs = Persist::get(r)?;
         e.transparent = Persist::get(r)?;
         e.con_invs = Persist::get(r)?;
+        e.field_types_at = Persist::get(r)?;
         e.con_teqs = Persist::get(r)?;
         e.class_teqs = Persist::get(r)?;
         e.inst_type_spans = Persist::get(r)?;
@@ -567,9 +583,8 @@ impl Persist for Elab {
         e.guessed = Persist::get(r)?;
         e.ends_everywhere = Persist::get(r)?;
         e.saturated_heads = Persist::get(r)?;
-        e.checks = Persist::get(r)?;
-        e.check_eq_tys = Persist::get(r)?;
-        e.last_eq_ty = Persist::get(r)?;
+        e.closed_lemmas = Persist::get(r)?;
+        e.tests = Persist::get(r)?;
         e.resource_vars = Persist::get(r)?;
         e.local_spans = Persist::get(r)?;
         e.binder_spans = Vec::<(Name, Span)>::get(r)?.into_iter().map(|(n, s)| (Rc::as_ptr(&n) as *const u8 as usize, (n, s))).collect();
@@ -688,6 +703,8 @@ persist_struct!(ModuleInfo {
     reexported_values,
     reexported_at,
     imported_at,
+    listed,
+    alias_at,
     import_types,
     import_values,
     qualifiers,
@@ -695,13 +712,16 @@ persist_struct!(ModuleInfo {
     instances,
     broken
 });
+persist_struct!(Listed { module, path, names });
+persist_struct!(ListedName { name, at, local });
 persist_struct!(FnMeta { name, span, partial, decreasing, is_fn, member, params, n_implicit, inner, builtin, result });
+persist_struct!(ClosedLemma { module, span, def, pres, tm, sides, open });
 persist_struct!(CallRec { caller, callee, args, same, span, conds, through });
 persist_struct!(ElemSub { p, cond });
 persist_struct!(ElemPromise { k, j, pred, c, s });
 persist_struct!(Local { name, ty, mult, bound, param, sub, sub_cond, span, refined, def, part_of, known, in_place });
 persist_struct!(DeferredCond { span, tid, env, cx });
-persist_struct!(Deferred { ty, kind, span, what, lvl, names, owner, givens, scope, lit, site });
+persist_struct!(Deferred { ty, kind, span, what, lvl, names, owner, givens, scope, lit, site, none_test });
 persist_struct!(OpSite { op, meta, head, cx, span, result });
 persist_enum!(SiteOp { Binary(a), Neg });
 persist_enum!(OpClass { Numeric, Ordered, Concat, HasLen, Comparable, Class });
@@ -716,13 +736,14 @@ persist_enum!(ObKind {
     CownInvariant { alias },
     Refined { alias, value },
     Weaken { role, value, sub, sup, callee, exact },
+    TypeEq { why, sub, sup },
     DistinctCowns { first, second, held, caller, unlike },
     NatSub,
     Measure { func, measure, via },
     Div,
     Index,
     Lemma { name },
-    ClassType { name, given },
+    ClassType { name, given, base },
     Refines { class, member, pre, declared, at },
     AtAlias { class, inst, alias, base, member, call, param, inside, whole },
     KnownResult { call, alias, inside, pres, inst, member },
@@ -732,16 +753,21 @@ persist_enum!(ObKind {
 });
 persist_struct!(Vacuity { ob, kind, name, at, conds, within });
 persist_enum!(VacuityKind { Pre { params, lemma }, TypeParams, Fields, Alias { subject }, ClassType { subject } });
-persist_enum!(ProbeKind { Arm, Then, Else });
+persist_enum!(ProbeKind { Arm, Then, Else, Types, Body });
 persist_struct!(Probe { ob, kind, region, before });
-persist_enum!(WeakenRole { Element, Param, Result });
+persist_enum!(WeakenRole { Element, Param, Result, Taken });
 persist_struct!(Exact { found, expected, note, help });
-persist_struct!(ObLocal { name, ty, def, refined, at });
-persist_struct!(Obligation { module, span, kind, text, ctx, facts, goal, only_if_nat, owner, notes, labels, reps, fresh });
-persist_struct!(KeptOb { cx, givens, module, owner, span, kind, text, goal });
+persist_struct!(ObLocals { env, locals });
+persist_struct!(Fact { lvl, v, by });
+persist_enum!(By { Scope, Have });
+persist_struct!(ObFacts { shared, from, to, more });
+persist_struct!(Obligation { module, span, kind, text, ctx, facts, goal, by_size, only_if_nat, owner, notes, labels, reps, fresh, post_types, free });
+persist_struct!(FreeFacts { copies, at });
+persist_struct!(ObCx { env, locals, facts, goal_vars });
+persist_struct!(KeptOb { cx, givens, reps, module, owner, span, kind, text, goal, by_size, only_if_nat, facts, notes, labels, proved });
 persist_struct!(ArithResult { result, operands, lvl, op, left, right, left_ty, right_ty, cx, span, givens, owner, site });
 persist_struct!(Pred { tm, text, span, is_post, alias, via });
-persist_struct!(Spec { preds, n_binders, n_implicit, lets, ensures, measure, late, elems, inner, teqs, ty_teqs, binder_names });
+persist_struct!(Spec { preds, n_binders, n_implicit, lets, ensures, measure, sized, late, elems, inner, teqs, ty_teqs, binder_names });
 persist_struct!(Late { binder, ty, deps, n });
 persist_struct!(PendingPre { cx, call, span, owner, in_spec, typed });
 persist_struct!(PostTarget { posts, func, binders, result, invariants });
@@ -754,7 +780,7 @@ persist_struct!(refine::Chain { names, at });
 persist_struct!(tyeq::TyEq { lhs, rhs, text, span });
 persist_struct!(tyeq::ClassTeq { on, sides });
 persist_struct!(tyeq::Given { a, b, text, dict });
-persist_struct!(tyeq::Wanted { lvl, names, lhs, rhs, span, text, kind, owner, givens });
+persist_struct!(tyeq::Wanted { lvl, names, lhs, rhs, span, text, kind, owner, givens, cx, in_spec });
 persist_enum!(tyeq::WantedKind {
     Call { callee, params },
     Instance { inst, types, through, label },
@@ -766,27 +792,26 @@ persist_struct!(tyeq::TypeTeq { tid, args, q });
 persist_struct!(join::JoinBranch { ty, cx, tm, span });
 persist_struct!(reach::Origin { ty, con, field });
 persist_enum!(eq::Bad { NoEq(a), Unsure(a), Unknown(a, b), Var(a) });
-persist_struct!(settle::Early { settled, unsettled, proving, obs, measures, guesses, counts });
+persist_struct!(settle::Early { settled, unsettled, proving, fields, guesses });
 persist_struct!(crate::verify::Verified { diags, proved, asked, reused });
 persist_struct!(termination::NotedCall { caller, callee, args, at });
-persist_struct!(termination::GuessGroup { module, members, candidates, calls, prefer });
+persist_struct!(termination::GuessGroup { module, members, candidates, calls, prefer, unshrunk });
 persist_struct!(termination::RecCall { caller, callee, args, ob });
 persist_struct!(index::NameUse { module, span, what });
 persist_enum!(index::Use { Global(a), Local { name, def, ty, param, ty_head }, Module(a) });
 persist_enum!(index::Target { Def(a), Ty(a), Con(a), Field(a, b), Univ });
 persist_struct!(unused::Ref { module, span, target, kind });
 persist_enum!(unused::RefKind { Use, Build, Match, Read });
-persist_struct!(unused::Entry { span, name, what, sym, export, origin });
+persist_struct!(unused::Entry { span, name, what, sym, export, internal, origin });
 persist_struct!(exposed::Iface { who, member, vis, part });
 persist_enum!(exposed::Part { Signature, Pre, Post, Statement, Fields, Invariant, Clause, Definition, Type, Base, Condition, Default });
 persist_struct!(classes::ClassDef { module, name, params, members, tid, span, clauses, supers });
 persist_struct!(classes::InstRefine { class, member, result, constraints, declared });
 persist_struct!(classes::DefaultCopy { key, inst, class, module, at, header, name, hidden });
-persist_struct!(classes::AliasDict { meta, cx, span, owner, class, tys, pos, dict, members, inst_text });
+persist_struct!(classes::AliasDict { meta, cx, span, owner, class, tys, pos, dict, members });
 persist_struct!(classes::SigInst { class, heads });
 persist_struct!(classes::PendingInst { class, class_name, heads, head_names, vars, context, span, text, members });
 persist_enum!(classes::Origin { Written, ClassRecord, ClassMethod, ClassLemma, ClassDefault, InstDict(a), InstMember(a), ClassLeftOut });
-persist_enum!(classes::HeadKey { Ty(a), Unit, Pair });
 persist_struct!(classes::InstInfo { class, def, module, span, n_vars, pats, context, members, text });
 persist_enum!(classes::InstPat { Head(a, b), Var(a) });
 persist_struct!(classes::InstReq {
@@ -905,6 +930,7 @@ const IGNORED: &[&str] = &[
     "CHECKERS_NO_CACHE",
     "CHECKERS_VERIFY_NATIVE",
     "CHECKERS_ELAB_ROUNDTRIP",
+    "CHECKERS_UNKNOWNS",
 ];
 
 /// Where kept elaborations are, if anywhere: beside Z3's answers (#591).
@@ -1040,6 +1066,7 @@ pub fn keep(e: &Elab, name: &str, m: &ast::Module, base: Option<&std::path::Path
 
 fn keep_in(dir: &std::path::Path, e: &Elab, name: &str, m: &ast::Module, base: Option<&std::path::Path>, steps: usize) {
     let key = key(name, m, base, steps);
+    e.release_metas();
     let mut w = W::default();
     key.put(&mut w);
     texts(e).put(&mut w);
@@ -1075,3 +1102,76 @@ pub fn round_trip(e: &Elab) -> Option<Elab> {
     back
 }
 
+
+impl Elab {
+    /// Drop the solutions of the unknowns nothing refers to any more
+    /// (#1471): a module's terms keep only some of the unknowns made
+    /// elaborating it, unsolved or solved (left to be filled in where a
+    /// term is used: proofs, messages), and the rest held their solutions
+    /// for good.
+    ///
+    /// What refers to an unknown is found by walking the elaborator's
+    /// whole state as it is written (`W::marking`), so every field is
+    /// walked, as every field is kept; then each solution and origin of an
+    /// unknown found, for the unknowns they refer to in turn. Any other is
+    /// `Released`: using it after is a checkers bug, reported where it
+    /// happens (`Globals::meta`). Nothing is released if the state can't be
+    /// walked whole (a value written later, such as a fact still to be
+    /// decided, that holds unknowns).
+    ///
+    /// Called where the state is handed on, and nothing outside it holds an
+    /// unknown: elaboration done, before the checks and proofs; and before
+    /// it is kept.
+    pub fn release_metas(&self) {
+        let mut w = W::marking();
+        self.put(&mut w);
+        if w.refused.is_some() {
+            return unknowns(self);
+        }
+        let n = self.g.metas.borrow().len();
+        let mut live = vec![false; n];
+        let mut found = w.metas.replace(Vec::new()).unwrap_or_default();
+        {
+            let metas = self.g.metas.borrow();
+            let origins = self.g.meta_origins.borrow();
+            while let Some(m) = found.pop() {
+                let k = m as usize;
+                if live[k] {
+                    continue;
+                }
+                live[k] = true;
+                if let crate::core::MetaEntry::Solved(v) = &metas[k] {
+                    v.put(&mut w);
+                }
+                if let Some(o) = origins.get(&crate::core::MetaId(m)) {
+                    o.put(&mut w);
+                }
+                found.append(w.metas.as_mut().unwrap());
+            }
+        }
+        if w.refused.is_some() {
+            return unknowns(self);
+        }
+        for (k, e) in self.g.metas.borrow_mut().iter_mut().enumerate() {
+            if !live[k] {
+                *e = crate::core::MetaEntry::Released;
+            }
+        }
+        let mut origins = self.g.meta_origins.borrow_mut();
+        origins.retain(|m, _| live[m.0 as usize]);
+        origins.shrink_to_fit();
+        drop(origins);
+        unknowns(self);
+    }
+}
+
+/// `CHECKERS_UNKNOWNS=1`: how many unknowns were made, and how many
+/// solutions are still held, after each `release_metas`
+/// (`tests/scaling.rs` counts them with it).
+fn unknowns(e: &Elab) {
+    if std::env::var_os("CHECKERS_UNKNOWNS").is_some() {
+        let metas = e.g.metas.borrow();
+        let held = metas.iter().filter(|m| matches!(m, crate::core::MetaEntry::Solved(_))).count();
+        eprintln!("unknowns: {} made, {held} solutions held", metas.len());
+    }
+}

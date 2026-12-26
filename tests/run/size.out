@@ -1,6 +1,8 @@
 -- stdout
-[False, False, True]
+[False, True, True]
 (False, True)
+(True, False)
+(True, False)
 <size>
 -- stderr
 -- exit 0

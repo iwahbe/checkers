@@ -1,0 +1,49 @@
+error[E0450]: cannot prove `n > 0`, required to build `Pos`
+  --> spec_invariant.ck:17:13
+   |
+17 |     ensures (Pos n).n == n
+   |             ^^^^^^^ `Pos` requires `n > 0`
+   = note: counterexample: n = 0
+   = help: check the value before building it, e.g. with an `if`
+
+error[E0450]: cannot prove that `x` is a `Small` (`x < 10`)
+  --> spec_invariant.ck:20:20
+   |
+20 |     ensures count [x] == 1
+   |                    ^ this must be a `Small`
+   = note: counterexample: x = 10
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
+
+error[E0450]: cannot prove `n > 0`, required to build `Pos`
+  --> spec_invariant.ck:22:30
+   |
+22 | fn pre_built n -> r : n~Int, (Pos n).n == n, r~Int
+   |                              ^^^^^^^ `Pos` requires `n > 0`
+   = note: counterexample: n = 0
+   = help: check the value before building it, e.g. with an `if`
+
+error[E0450]: cannot prove that `x` is a `Small` (`x < 10`)
+  --> spec_invariant.ck:25:38
+   |
+25 | fn pre_listed x -> r : x~Int, count [x] == 1, r~Int
+   |                                      ^ this must be a `Small`
+   = note: counterexample: x = 10
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
+
+error[E0450]: cannot prove `n > 0`, required to build `Pos`
+  --> spec_invariant.ck:28:38
+   |
+28 | fn post_built n -> r : n~Int, r~Int, (Pos r).n == r
+   |                                      ^^^^^^^ `Pos` requires `n > 0`
+   = note: counterexample: r = 0
+   = help: check the value before building it, e.g. with an `if`
+
+error[E0450]: cannot prove that `r` is a `Small` (`r < 10`)
+  --> spec_invariant.ck:31:46
+   |
+31 | fn post_listed x -> r : x~Int, r~Int, count [r] == 1
+   |                                              ^ this must be a `Small`
+   = note: counterexample: r = 10
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
+
+spec_invariant.ck: 6 errors, 0 warnings

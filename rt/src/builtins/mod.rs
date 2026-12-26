@@ -39,6 +39,7 @@ pub mod net;
 pub mod time;
 pub mod core;
 pub mod hint;
+pub mod testing;
 
 /// A builtin: its standard-library name (`std.terminal.print_line`), its
 /// symbol, and its function. Each takes its kept (non-erased) arguments as
@@ -64,6 +65,7 @@ pub const MODULES: &[&[Builtin]] = &[
     time::TABLE,
     core::TABLE,
     hint::TABLE,
+    testing::TABLE,
 ];
 
 /// Builtins that get their type parameters' words: `std.collection.array`'s, as
@@ -82,7 +84,7 @@ pub const OWNING: &[&str] = &["ckb_array_set", "ckb_array_rest", "ckb_string_res
 /// Builtins that compute a value and nothing else, and can't fail where
 /// they are called (their callers establish their preconditions first):
 /// a `let` of one may be moved to where it is used (`float_in`, SPEC §14).
-pub const PURE: &[&str] = &["ckb_array_rest", "ckb_string_first", "ckb_string_rest", "ckb_array_slice_of"];
+pub const PURE: &[&str] = &["ckb_array_rest", "ckb_string_first", "ckb_string_rest", "ckb_array_slice_of", "ckb_from_char"];
 
 /// The builtins with effects (SPEC §8): each reads or changes the world
 /// outside the program, the clock or the scheduler. In the standard library
@@ -137,11 +139,18 @@ pub const EFFECTS: &[&str] = &[
     "std.terminal.read_line",
     "std.terminal.write",
     "std.terminal.write_bytes",
+    "std.terminal.ewrite",
+    "std.terminal.ewrite_bytes",
     "std.terminal.stdin",
     "std.terminal.stdout",
     "std.terminal.stderr",
     "std.time.monotonic",
     "std.time.sleep_ns",
+    "std.testing.fresh_seed",
+    "std.testing.deadline",
+    "std.testing.temp_dir",
+    "std.testing.remove_dir",
+    "std.testing.append_file",
 ];
 
 /// Every builtin.
@@ -315,14 +324,7 @@ pub(crate) fn writing<T>(w: W, f: impl FnOnce(&mut dyn Write) -> std::io::Result
     match &mut *g {
         Some(FileState::Write(wr)) => f(&mut **wr),
         Some(FileState::Stdout) => f(&mut *crate::io::stdout()),
-        Some(FileState::Stderr) => {
-            let _out = {
-                let mut o = crate::io::stdout();
-                let _ = o.flush();
-                o
-            };
-            f(&mut std::io::stderr())
-        }
+        Some(FileState::Stderr) => crate::io::with_stderr(f),
         Some(_) => Err(misuse("this file is open for reading, not writing")),
         None => Err(misuse("this file is closed")),
     }

@@ -17,7 +17,7 @@ A block with `main` runs, and its output follows it:
 ```checkers
 module hello
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 
@@ -32,7 +32,8 @@ not shown:
 
 ```
 #! import std.collection.list
-check len [1, 2, 3] == 3
+lemma list_length
+    ensures len [1, 2, 3] == 3
 ```
 
 ```checkers,compile_fail,E0450
@@ -48,7 +49,8 @@ another error than it says, one with an error, and one whose `main` fails.
 ```checkers,compile_fail
 module fine
 
-check 1 + 1 == 2
+lemma one_plus_one
+    ensures 1 + 1 == 2
 ```
 
 ```checkers,compile_fail,E0201
@@ -68,7 +70,7 @@ fn f x -> y : x~Nat, y~Nat
 ```checkers
 module failing
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Failure)
 import std.io (Io)
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
@@ -78,7 +80,7 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
 ```checkers,no_run
 module waits
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
 import std.terminal
 

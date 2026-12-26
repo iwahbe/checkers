@@ -3,15 +3,17 @@
 
 module fmt
 
-import std.system (ExitCode)
+import std.system (ExitCode, Success, Failure)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
+import std.files
 import std.files (Fs, Entry)
 import std.string
 import std.bytes
 import ck.format as formatter
 import ck.syntax (SyntaxError)
-import ck.text (bytes_end_with, hidden, join_path_bytes, eprint_bytes)
+import ck.text (bytes_end_with, hidden, join_path_bytes)
 
 internal let USAGE = string.concat [
     "usage: checkers fmt [--check] [PATH]...\n",
@@ -72,13 +74,13 @@ partial fn one path verify fs term t -> r : path~Bytes, verify~Bool, fs~Fs, term
         match read
             Err e  ->
                 do
-                    eprint_bytes (failed path e) term
+                    terminal.ewrite_bytes (failed path e ++ b"\n") term
                     pure (Tally True t.changed)
             Ok src ->
                 match formatter.format src
                     Err e  ->
                         do
-                            eprint_bytes (describe path e) term
+                            terminal.ewrite_bytes (describe path e ++ b"\n") term
                             pure (Tally True t.changed)
                     Ok out ->
                         if out == src
@@ -94,7 +96,7 @@ partial fn one path verify fs term t -> r : path~Bytes, verify~Bool, fs~Fs, term
                                     Ok _  -> pure (Tally t.failed True)
                                     Err e ->
                                         do
-                                            eprint_bytes (failed path e) term
+                                            terminal.ewrite_bytes (failed path e ++ b"\n") term
                                             pure (Tally True t.changed)
 
 fn stdin term -> code : term~Term, code~Io ExitCode
@@ -113,7 +115,7 @@ fn stdin term -> code : term~Term, code~Io ExitCode
                             pure Success
                     Err e  ->
                         do
-                            eprint_bytes (describe b"<stdin>" e) term
+                            terminal.ewrite_bytes (describe b"<stdin>" e ++ b"\n") term
                             pure (Failure 1)
 
 partial fn collect paths fs -> r : paths~List Bytes, fs~Fs, r~Io (List Bytes)

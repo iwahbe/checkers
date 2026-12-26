@@ -1,7 +1,7 @@
 # utf8.ck — UTF-8 encoding and decoding.
 module std.utf8
 
-import std.core (Char, Nat, Option)
+import std.core (Char, Nat, Option, Some)
 import std.seq (len)
 import std.collection.array (Bytes)
 import std.string (String)
@@ -18,7 +18,8 @@ export fn decode_at src k -> r : src~Bytes, k~Nat, k <= len src,
 export fn encode s -> b : s~String, b~Bytes
     __builtin
 
-# The prover sees a string as its UTF-8 bytes (§7.3), so this is immediate.
+# The prover is told what the bytes of `a ++ b` are (§7.3), so this is
+# immediate.
 export lemma encode_append a b : a~String, b~String
     ensures encode (a ++ b) == encode a ++ encode b
     proof
@@ -35,5 +36,7 @@ export lemma decode_from_char c pre post : c~Char, pre~Bytes, post~Bytes
 fn decoded src k -> r : src~Bytes, k~Nat, k <= len src, r~Option (Char, Nat)
     decode_at src k
 
-check decoded (b"x" ++ string.bytes (string.from_char c'€') ++ b"\x80") 1 == Some (c'€', 4)
-check decoded (string.bytes (string.from_char c'😀')) 0 == Some (c'😀', 4)
+lemma decoded_three_byte_char
+    ensures decoded (b"x" ++ string.bytes (string.from_char c'€') ++ b"\x80") 1 == Some (c'€', 4)
+lemma decoded_four_byte_char
+    ensures decoded (string.bytes (string.from_char c'😀')) 0 == Some (c'😀', 4)

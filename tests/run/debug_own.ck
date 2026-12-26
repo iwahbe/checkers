@@ -4,7 +4,7 @@ module debug_own
 # shown: by `debug` at the type, through generic code that has no clause,
 # and inside other values (in parentheses where it has a space).
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (Debug, debug)
@@ -39,4 +39,5 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         terminal.print_line (shown [Some Small, Some (Big 4)]) t
         pure Success
 
-check shown (Some (Secret 1)) == "Some (Secret <hidden>)"
+lemma shown_hides_secret
+    ensures shown (Some (Secret 1)) == "Some (Secret <hidden>)"

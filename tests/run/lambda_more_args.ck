@@ -3,7 +3,7 @@ module lambda_more_args
 # A lambda applied to more arguments than it takes, in a specialized copy:
 # each argument is the one passed.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

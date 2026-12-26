@@ -3,8 +3,9 @@ module const_call
 # A top-level constant may call a function declared in the same module,
 # before or after it (found 11/06/2026: its type was silently unknown).
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 
@@ -17,7 +18,8 @@ fn double n -> m : n~Nat, m~Nat
 fn shout s -> t : s~String, t~String
     s ++ "!"
 
-check ANSWER == 42
+lemma answer_constant
+    ensures ANSWER == 42
 
 export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do

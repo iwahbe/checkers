@@ -5,9 +5,10 @@ module admitted_bounds
 # division by zero still stops the program. Each function is too big to be
 # inlined.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.string (debug)
+import std.terminal
 import std.terminal (Term)
 
 lemma byte n : n~Int

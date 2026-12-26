@@ -1,17 +1,17 @@
 error[E0401]: `v` is `own`, so it must be used exactly once, but `passed` passes it to `ignore`, which may use it any number of times
-  --> call_span.ck:18:5
+  --> call_span.ck:19:5
    |
-18 |     ignore (give v)
+19 |     ignore (give v)
    |     ^^^^^^^^^^^^^^^
    = note: the parameter of `ignore` is not `own`, so `ignore` may copy or drop what it is given
    = help: mark that parameter of `ignore` with `own` (as in `x~own a`)
 
 error[E0405]: `f` holds a resource (`File`), which can't be put in a cown
-  --> call_span.ck:26:5
+  --> call_span.ck:27:5
    |
-26 |     cown.new f s
+27 |     cown.new f s
    |     ^^^^^^^^^^^^
    = note: `f` is passed to `cown.new`; a cown's handle can be shared, so nothing would make sure what it holds is closed
-   = help: keep the resource with one owner, passing it on through calls, `fork` and `join`; a cown may hold the rest of the state
+   = help: keep the resource with one owner, passing it on through calls, `std.future.fork` and `std.future.join`; a cown may hold the rest of the state
 
 call_span.ck: 2 errors, 0 warnings

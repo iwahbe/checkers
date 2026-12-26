@@ -1,7 +1,7 @@
 # string.ck — UTF-8 strings.
 module std.string
 
-import std.core (Bool, Char, Int, Nat, Option, Ord, Result, not, size, the)
+import std.core (Bool, True, False, Char, Int, Nat, Option, Some, None, Ord, Result, Ok, Err, not, size, the)
 import std.seq (Seq, at_least, len, take, uncons)
 import std.collection.array (Bytes, array_slice)
 import std.collection.array
@@ -11,7 +11,8 @@ import std.collection.list
 import std.parse (Parsable, Token, consumed, suffix, suffix_refl, suffix_size, token)
 
 # Text: immutable bytes that are valid UTF-8. A string is stored as its
-# bytes, so `s.bytes` costs nothing, and the prover sees it as them.
+# bytes, so `s.bytes` costs nothing. The prover sees it as its characters, and
+# `s.bytes` as a function of them.
 export record String
     bytes~Bytes, valid_utf8 bytes
 
@@ -20,8 +21,10 @@ export record String
 export fn valid_utf8 b -> r : b~Bytes, r~Bool
     __builtin
 
-check valid_utf8 b"h\xE2\x82\xAC" and valid_utf8 b""
-check not (valid_utf8 b"\xC0\x80") and not (valid_utf8 b"\xED\xA0\x80") and not (valid_utf8 b"\x80")
+lemma valid_utf8_accepts
+    ensures valid_utf8 b"h\xE2\x82\xAC" and valid_utf8 b""
+lemma valid_utf8_rejects_malformed
+    ensures not (valid_utf8 b"\xC0\x80") and not (valid_utf8 b"\xED\xA0\x80") and not (valid_utf8 b"\x80")
 
 # Strings by their characters' scalar values, which is the order of their
 # UTF-8 bytes.
@@ -43,12 +46,12 @@ instance Seq String
     type Elem = Char
     type Piece = String
     transparent fn uncons s
-        if builtin_len s.bytes == 0 then None else Some (string_first s, string_rest s)
+        if s == "" then None else Some (string_first s, string_rest s)
     transparent fn len s
         builtin_len s
     lemma len_uncons s
         proof
-            if builtin_len s.bytes == 0
+            if s == ""
                 auto
             else
                 have len (string_rest s) + 1 == builtin_len s
@@ -75,6 +78,7 @@ fn string_drop n s -> r : n~Nat, s~String, n <= len s, r~String, len r.bytes <= 
         let t = string_rest s
         let r = string_drop (n - 1) t
         # What is left of what is left of `s` is what is left of `s`.
+        have array.slice_slice s.bytes (len s.bytes - len t.bytes) (len s.bytes) (len t.bytes - len r.bytes) (len t.bytes)
         have array_slice t.bytes (len t.bytes - len r.bytes) (len t.bytes) == array_slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
         r
 
@@ -94,16 +98,26 @@ fn string_rest s -> r : s~String, len s.bytes > 0, r~String,
                         r.bytes == array_slice s.bytes (len s.bytes - len r.bytes) (len s.bytes)
     __builtin
 
-check list.from "ab" == [c'a', c'b']
-check list.sort ["pear", "apple", "fig"] == ["apple", "fig", "pear"]
-check (array.from ["a", "b", "c"])[0] == "a" and (array.from ["a", "b", "c"])[1] == (array.from ["b", "c"])[0]
-check string_first "€x" == c'€'
-check string_rest "€x" == "x"
-check string_first "a" == c'a'
-check string_rest "a" == ""
-check uncons "" == None
-check uncons "€x" == Some (c'€', "x")
-check string_prefix "€x" 3 == "€"
+lemma list_from_string_chars
+    ensures list.from "ab" == [c'a', c'b']
+lemma sort_orders_strings
+    ensures list.sort ["pear", "apple", "fig"] == ["apple", "fig", "pear"]
+lemma array_from_strings_indexed
+    ensures (array.from ["a", "b", "c"])[0] == "a" and (array.from ["a", "b", "c"])[1] == (array.from ["b", "c"])[0]
+lemma string_first_multibyte
+    ensures string_first "€x" == c'€'
+lemma string_rest_multibyte
+    ensures string_rest "€x" == "x"
+lemma string_first_ascii
+    ensures string_first "a" == c'a'
+lemma string_rest_last_char
+    ensures string_rest "a" == ""
+lemma uncons_empty_string
+    ensures uncons "" == None
+lemma uncons_multibyte
+    ensures uncons "€x" == Some (c'€', "x")
+lemma string_prefix_whole_char
+    ensures string_prefix "€x" 3 == "€"
 
 # Whether `x` comes before `y` by their bytes (`Ord String`).
 fn string_le x y -> r : x~String, y~String, r~Bool
@@ -142,15 +156,13 @@ export fn from_utf8 b -> r : b~Bytes, r~Option String
     __builtin
 
 # ── Axioms about these builtins ─────────────────────────────────────────────
-# A string is the characters it is made of, one after another. The prover
-# sees a string as its UTF-8 bytes (§7.3), so these say how characters and
-# bytes relate.
+# A string is the characters it is made of, one after another, and that is
+# how the prover sees it (§7.3). What a list of characters makes, and what
+# `concat` does, it is told here.
 
 # No characters make the empty string.
 export lemma from_chars_nil
     ensures from_chars [] == ""
-    proof
-        __builtin
 
 # A string of characters is its first character, then the rest.
 export lemma from_chars_cons c cs : c~Char, cs~List Char
@@ -162,20 +174,19 @@ export lemma from_chars_cons c cs : c~Char, cs~List Char
 export lemma from_char_uncons s c rest : s~String, c~Char, rest~String, uncons s == Some (c, rest)
     ensures from_char c ++ rest == s
     proof
-        __builtin
+        auto
 
 # A string is made of its characters: `list.from s`, one after another.
 export lemma from_chars_from s : s~String
     ensures from_chars (list.from s) == s
     proof
         decreasing size s
-        match uncons s
-            Some (c, rest) ->
+        match s
+            c :: rest ->
                 have list.from s == c :: list.from rest
                 have from_chars_from rest
                 have from_chars_cons c (list.from rest)
-                have from_char_uncons s c rest
-            None           ->
+            []        ->
                 have list.from s == []
                 have from_chars_nil
 
@@ -198,19 +209,26 @@ export lemma from_char_bytes c : c~Char
     ensures len b > 0
         and (if char.code c < 128 then len b == 1 and b[0] == char.code c else b[0] >= 0xC2)
     proof
-        __builtin
+        auto
 
 # The axioms on a few strings, against the builtins themselves.
-check from_char c'a' ++ "é€😀" == "aé€😀" and from_char c'😀' ++ "" == "😀"
-check from_chars (list.from "aé€😀") == "aé€😀"
-check from_chars [] == "" and from_chars [c'é', c'x'] == from_char c'é' ++ from_chars [c'x']
+lemma from_char_prepends
+    ensures from_char c'a' ++ "é€😀" == "aé€😀" and from_char c'😀' ++ "" == "😀"
+lemma from_chars_round_trip
+    ensures from_chars (list.from "aé€😀") == "aé€😀"
+lemma from_chars_unfolds
+    ensures from_chars [] == "" and from_chars [c'é', c'x'] == from_char c'é' ++ from_chars [c'x']
 fn dotted c -> s : c~Char, s~String
     from_char c ++ "."
 
-check concat_map dotted "aé" == join "" (list.map dotted (list.from "aé"))
-check concat ["ab", "", "c"] == join "" ["ab", "", "c"] and concat [] == join "" []
-check bytes (from_char c'A') == b"A" and bytes (from_char c'\u{80}') == b"\xC2\x80"
-check bytes (from_char c'😀') == b"\xF0\x9F\x98\x80"
+lemma concat_map_as_join
+    ensures concat_map dotted "aé" == join "" (list.map dotted (list.from "aé"))
+lemma concat_as_join
+    ensures concat ["ab", "", "c"] == join "" ["ab", "", "c"] and concat [] == join "" []
+lemma char_bytes_one_and_two
+    ensures bytes (from_char c'A') == b"A" and bytes (from_char c'\u{80}') == b"\xC2\x80"
+lemma char_bytes_four
+    ensures bytes (from_char c'😀') == b"\xF0\x9F\x98\x80"
 
 # ── Case folding ─────────────────────────────────────────────────────────────
 
@@ -240,8 +258,10 @@ fn find_fold c lo hi -> r : c~Nat, lo~Nat, hi~Nat, lo <= hi, hi <= len FOLDS, r~
     else
         None
 
-check fold_case "Straße" == "strasse" and fold_case "STRASSE" == "strasse"
-check fold_case "ΑΒΓ ẞ ﬃ" == "αβγ ss ffi"
+lemma fold_case_sharp_s
+    ensures fold_case "Straße" == "strasse" and fold_case "STRASSE" == "strasse"
+lemma fold_case_greek_ligature
+    ensures fold_case "ΑΒΓ ẞ ﬃ" == "αβγ ss ffi"
 
 # ── Templates ────────────────────────────────────────────────────────────────
 # `tag"a{x}b{y | o}c"` is a template: `tag` makes a formatter, which is given
@@ -397,8 +417,10 @@ fn escaped c -> s : c~Char, s~String
     else
         from_char c
 
-check debug "a\"b\\c\n\u{7}é" == "\"a\\\"b\\\\c\\n\\u{7}é\""
-check debug "plain é" == "\"plain é\"" and debug "\u{85}" == "\"\\u{85}\""
+lemma debug_escapes
+    ensures debug "a\"b\\c\n\u{7}é" == "\"a\\\"b\\\\c\\n\\u{7}é\""
+lemma debug_plain_and_control
+    ensures debug "plain é" == "\"plain é\"" and debug "\u{85}" == "\"\\u{85}\""
 
 # The string itself, or as the options say.
 instance Display String
@@ -425,8 +447,10 @@ instance Display Bool
     fn display b os
         if b then "True" else "False"
 
-check display 255 [Hex, Digits 4] == "0x00ff" and display (-5) [Plus, Digits 3] == "-005"
-check display "héllo" [Take 2, Quoted] == "\"hé\"" and display True [] == "True"
+lemma display_number_options
+    ensures display 255 [Hex, Digits 4] == "0x00ff" and display (-5) [Plus, Digits 3] == "-005"
+lemma display_string_options
+    ensures display "héllo" [Take 2, Quoted] == "\"hé\"" and display True [] == "True"
 
 # ── Whole numbers ────────────────────────────────────────────────────────────
 #
@@ -487,7 +511,6 @@ lemma digits_first n : n~Nat
 # The digit `d`: `0` to `9`, then `a` to `z`.
 fn digit d -> s : d~Nat, d < 36, s~String, len s.bytes == 1, d < 10 implies s.bytes[0] == '0' + d
     let c = char.from_ascii (if d < 10 then '0' + d else 'a' + (d - 10))
-    have from_char_bytes c
     from_char c
 
 # Bytes after `a` don't change what `a`'s bytes from `i` to `j` write.
@@ -510,9 +533,12 @@ lemma all_digits_at b i j k : b~Bytes, i~Nat, j~Nat, all_digits b i j, k~Nat, i 
         else
             auto
 
-check digits 0 10 == "0" and digits 7 10 == "7" and digits 1234567890 10 == "1234567890"
-check digits 170141183460469231731687303715884105728 10 == "170141183460469231731687303715884105728"
-check digits 255 16 == "ff" and digits 5 2 == "101" and digits 35 36 == "z" and digits 0 16 == "0"
+lemma digits_decimal
+    ensures digits 0 10 == "0" and digits 7 10 == "7" and digits 1234567890 10 == "1234567890"
+lemma digits_beyond_64_bits
+    ensures digits 170141183460469231731687303715884105728 10 == "170141183460469231731687303715884105728"
+lemma digits_other_bases
+    ensures digits 255 16 == "ff" and digits 5 2 == "101" and digits 35 36 == "z" and digits 0 16 == "0"
 
 # Why no number could be read.
 export enum NumberError
@@ -559,6 +585,8 @@ export lemma parse_digits b : b~Bytes, len b > 0, char.is_digit b[0]
         have array.uncons_slice b
         have natural_bytes b
         have digits_end_stops b 0
+        have k == digits_end b 1
+        have parse_natural b (decimal_value b 0 k) (array.slice b k (len b))
         if k < len b
             have array.slice_at b k (len b) 0
         else
@@ -609,14 +637,33 @@ lemma parse_shown n post : n~Int, post~Bytes, len post == 0 or not (char.is_digi
         if n < 0
             let r = (digits (-n) 10).bytes
             let b = b"-" ++ r ++ post
+            have (shown n).bytes ++ post == b
             have array.uncons_slice b
             have array.slice_append b"-" (r ++ post) b""
+            have b[0] == '-' and array.slice b 1 (len b) == r ++ post
             have natural_digits (-n) post
+            have parse_minus b (r ++ post) (-n) post
         else
             let r = (digits n 10).bytes
-            have array.uncons_slice (r ++ post)
+            let b = r ++ post
+            have shown n == digits n 10
+            have array.uncons_slice b
             have all_digits_at r 0 (len r) 0
+            have b[0] == r[0]
             have natural_digits n post
+            have parse_natural b n post
+
+# `Parsable.parse` reads `-` and a number.
+lemma parse_minus b rest n post : b~Bytes, rest~Bytes, Seq.uncons b == Some ('-', rest), n~Nat, post~Bytes, natural rest == Ok (n, post)
+    ensures Parsable.parse b Int Int == Ok (-n, post)
+    proof
+        auto
+
+# `Parsable.parse` reads a number that doesn't start with `-`.
+lemma parse_natural b n post : b~Bytes, len b > 0, b[0] != '-', n~Nat, post~Bytes, natural b == Ok (n, post)
+    ensures Parsable.parse b Int Int == Ok (n, post)
+    proof
+        have array.uncons_slice b
 
 # `natural` reads back the decimal digits of `n`, and leaves what follows
 # them if that doesn't start with a digit.
@@ -673,6 +720,8 @@ lemma more_digits_bytes b i j : b~Bytes, i~Nat, j~Nat, i <= j, j <= len b, all_d
             have uncons_from b j
             if char.is_digit b[j]
                 have more_digits_bytes b i (j + 1)
+                have decimal_value b i (j + 1) == decimal_value b i j * 10 + (b[j] - '0')
+                have digits_end b j == digits_end b (j + 1)
             else
                 auto
         else
@@ -701,10 +750,14 @@ lemma digits_end_at b i j k : b~Bytes, i~Nat, j~Nat, k~Nat, i <= j, j <= k, k <=
         else
             auto
 
-check Parsable.parse b"-42," Int Int == Ok (-42, b",") and Parsable.parse b"-0" Int Int == Ok (0, b"")
-check Parsable.parse b"007x" Int Int == Ok (7, b"x") and Parsable.parse b"x" Int Int == Err NotFound
-check Parsable.parse b"-" Int Int == Err NotFound and Parsable.parse b"+1" Int Int == Err NotFound
-check Parsable.parse "12 34" Int Int == Ok (12, " 34") and Parsable.parse "" Int Int == Err NotFound
+lemma parse_int_negative
+    ensures Parsable.parse b"-42," Int Int == Ok (-42, b",") and Parsable.parse b"-0" Int Int == Ok (0, b"")
+lemma parse_int_leading_zeros
+    ensures Parsable.parse b"007x" Int Int == Ok (7, b"x") and Parsable.parse b"x" Int Int == Err NotFound
+lemma parse_int_bad_sign
+    ensures Parsable.parse b"-" Int Int == Err NotFound and Parsable.parse b"+1" Int Int == Err NotFound
+lemma parse_int_in_string
+    ensures Parsable.parse "12 34" Int Int == Ok (12, " 34") and Parsable.parse "" Int Int == Err NotFound
 
 # ── format ───────────────────────────────────────────────────────────────────
 

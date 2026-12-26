@@ -25,7 +25,7 @@ fn program(arg: &str, ty: &str, body: &str, use_: &str, n: usize) -> String {
     format!(
         "module wide
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

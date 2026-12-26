@@ -5,8 +5,9 @@ module render
 # the digits, a point, an exponent). Compare before and after a change to
 # `render` or to the code it compiles to.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (format)
 import std.decimal

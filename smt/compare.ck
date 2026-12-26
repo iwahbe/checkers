@@ -43,6 +43,7 @@ module compare
 
 import std.system (ExitCode, Success, Failure)
 import std.terminal (Term)
+import std.terminal
 import std.files
 import std.io (Io)
 import std.files (Fs, Entry)
@@ -59,7 +60,9 @@ import std.parse (Parsable)
 import std.decimal
 import std.decimal (Decimal, Places)
 import smtlib (Query, Opt, Numeral)
+import smtlib
 import reply (Answer, Valid, Unknown)
+import reply
 import term
 
 let USAGE = "usage: main compare [--z3 PROGRAM] [--baseline FILE] [--changed FILE] [--save FILE] DIR"

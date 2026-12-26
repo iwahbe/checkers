@@ -3,7 +3,7 @@
 # is an array of bytes.
 module std.collection.array
 
-import std.core (Bool, Eq, Functor, Nat, Option, Ord, U8, antisym, not, refl, size, total, trans)
+import std.core (Bool, True, False, Eq, Functor, Nat, Option, Some, None, Ord, U8, antisym, not, refl, size, total, trans)
 import std.seq (Seq, all, contains, count, len)
 import std.collection.list (List)
 import std.collection.list
@@ -134,7 +134,7 @@ lemma array_le_len xs ys i : Ord a, xs~Array a, ys~Array a, i~Nat, i <= len xs, 
 
 lemma array_le_same xs ys i : Ord a, xs~Array a, ys~Array a, i~Nat, i <= len xs, i <= len ys,
                               array_le_from xs ys i, array_le_from ys xs i
-    ensures forall k : k~Nat, i <= k, k < len xs, xs[k] == ys[k]
+    ensures forall k : k~Nat, i <= k, k < len xs, k < len ys, xs[k] == ys[k]
     proof
         decreasing len xs - i
         if len xs <= i or len ys <= i
@@ -151,7 +151,11 @@ lemma array_le_same xs ys i : Ord a, xs~Array a, ys~Array a, i~Nat, i <= len xs,
 instance Seq (Array a)
     type Elem = a
     type Piece = Array a
-    transparent fn uncons xs
+    # The class's promise, and that the rest is shorter.
+    transparent fn uncons xs -> r : xs~Array a, r~Option (a, Array a),
+                                    match r
+                                        None           -> True
+                                        Some (_, rest) -> size rest < size xs and builtin_len rest < builtin_len xs
         if builtin_len xs == 0 then None else Some (xs[0], array_rest xs)
     transparent fn len xs
         builtin_len xs
@@ -204,8 +208,10 @@ lemma array_count_rest xs x i : Eq a, xs~Array a, x~a, i~Nat, i < builtin_len xs
 internal fn array_slice xs i j -> r : xs~Array a, i~Nat, j~Nat, i <= j, j <= builtin_len xs, r~Array a, builtin_len r == j - i
     __builtin
 
-check array_rest b"abc" == b"bc"
-check array_slice b"abc" 1 2 == b"b"
+lemma array_rest_drops_first
+    ensures array_rest b"abc" == b"bc"
+lemma array_slice_middle
+    ensures array_slice b"abc" 1 2 == b"b"
 
 # The elements of any sequence (a list, an array, a string, a set), in
 # order, as an array: `from [1, 2]`, `from "ab"`. Each is written in place
@@ -417,6 +423,20 @@ lemma slice_rest_at xs i j : xs~Array a, i~Nat, j~Nat, i < j, j <= len xs
         have slice_at xs i j (k + 1)
         have slice_at xs (i + 1) j k
 
+# A slice of a slice is a slice.
+internal lemma slice_slice xs i j k l : xs~Array a, i~Nat, j~Nat, i <= j, j <= len xs, k~Nat, l~Nat, k <= l, l <= j - i
+    ensures array_slice (array_slice xs i j) k l == array_slice xs (i + k) (i + l)
+    proof
+        have slice_slice_at xs i j k l
+
+# Element by element, which proves the arrays equal.
+lemma slice_slice_at xs i j k l : xs~Array a, i~Nat, j~Nat, i <= j, j <= len xs, k~Nat, l~Nat, k <= l, l <= j - i
+    ensures forall m : m~Nat, m < l - k, (array_slice (array_slice xs i j) k l)[m] == (array_slice xs (i + k) (i + l))[m]
+    proof
+        have slice_at (array_slice xs i j) k l m
+        have slice_at xs i j (k + m)
+        have slice_at xs (i + k) (i + l) m
+
 # What `fill r i xs` wrote, from `i` on, are the elements of `xs`.
 lemma fill_list r i xs : r~Array a, i~Nat, xs~List a, i + Seq.len xs == len r
     ensures list.from (slice (fill r i xs) i (len r)) == xs
@@ -432,6 +452,8 @@ lemma fill_list r i xs : r~Array a, i~Nat, xs~List a, i + Seq.len xs == len r
                 have slice_at q i (len r) 0
                 have slice_rest q i (len r)
                 have fill_list (set r i x) (i + 1) rest
+                have q[i] == x
+                have list.from (slice q i (len r)) == x :: list.from (slice q (i + 1) (len r))
             []        -> auto
 
 # A list made into an array and back is the same list.
@@ -549,27 +571,51 @@ export fn sort_by le xs -> r : le~(a -> a -> Bool), xs~Array a,
     have list_from_from s
     from s
 
-check list.from (from [3, 1, 2]) == [3, 1, 2]
-check list.from (sort (from [3, 1, 2])) == [1, 2, 3]
-check list.from (sort_by (\x y -> x >= y) (from [1, 3, 2])) == [3, 2, 1]
-check len (repeat 4 7) == 4
-check list.from (set (from [1, 2, 3]) 1 9) == [1, 9, 3]
-check list.from (slice (from [1, 2, 3, 4]) 1 3) == [2, 3]
-check list.from (concat [from [1, 2], from [], from [3]]) == [1, 2, 3]
-check list.from (reverse (from [1, 2, 3])) == [3, 2, 1]
-check list.from (map (\x -> x * 2) (from [1, 2, 3])) == [2, 4, 6]
-check list.from (init 4 (\i -> i * i)) == [0, 1, 4, 9]
-check len (init 0 (\i -> i)) == 0
-check all (\x -> x > 0) (from [1, 2, 3]) and not (all (\x -> x > 1) (from [1, 2, 3]))
-check contains (from [1, 2, 3]) 2 and not (contains (from [1, 2, 3]) 5)
-check count (from [1, 2, 1]) 1 == 2
-check from [104, 105] == b"hi"
-check list.from (slice (from [1, 2, 3] ++ from [4, 5] ++ from [6]) 3 5) == [4, 5]
-check (slice (from [1, 2, 3, 4]) 1 3)[1] == (from [1, 2, 3, 4])[2]
-check list.from (concat [from [1, 2], from [3]]) == list.from (from [1, 2] ++ concat [from [3]])
-check list.from (from [1, 2] ++ concat []) == [1, 2]
-check (repeat 3 7)[0] == 7 and (repeat 3 7)[2] == 7
-check (init 4 (\i -> i * i))[0] == 0 and (init 4 (\i -> i * i))[3] == 9
-check (reverse (from [1, 2, 3]))[0] == 3 and (reverse (from [1, 2, 3]))[2] == 1
-check (from [7, 8, 9])[0] == 7 and (from [7, 8, 9])[2] == (from [8, 9])[1]
-check (from [300, 70000])[1] == (from [70000])[0] and (from [-1, 2])[0] == -1
+lemma from_round_trips
+    ensures list.from (from [3, 1, 2]) == [3, 1, 2]
+lemma sort_orders
+    ensures list.from (sort (from [3, 1, 2])) == [1, 2, 3]
+lemma sort_by_descending
+    ensures list.from (sort_by (\x y -> x >= y) (from [1, 3, 2])) == [3, 2, 1]
+lemma repeat_length
+    ensures len (repeat 4 7) == 4
+lemma set_replaces_element
+    ensures list.from (set (from [1, 2, 3]) 1 9) == [1, 9, 3]
+lemma slice_middle
+    ensures list.from (slice (from [1, 2, 3, 4]) 1 3) == [2, 3]
+lemma concat_joins_arrays
+    ensures list.from (concat [from [1, 2], from [], from [3]]) == [1, 2, 3]
+lemma reverse_backwards
+    ensures list.from (reverse (from [1, 2, 3])) == [3, 2, 1]
+lemma map_applies_function
+    ensures list.from (map (\x -> x * 2) (from [1, 2, 3])) == [2, 4, 6]
+lemma init_by_index
+    ensures list.from (init 4 (\i -> i * i)) == [0, 1, 4, 9]
+lemma init_empty
+    ensures len (init 0 (\i -> i)) == 0
+lemma all_tests_every_element
+    ensures all (\x -> x > 0) (from [1, 2, 3]) and not (all (\x -> x > 1) (from [1, 2, 3]))
+lemma contains_finds_element
+    ensures contains (from [1, 2, 3]) 2 and not (contains (from [1, 2, 3]) 5)
+lemma count_occurrences
+    ensures count (from [1, 2, 1]) 1 == 2
+lemma from_makes_bytes
+    ensures from [104, 105] == b"hi"
+lemma slice_of_appended
+    ensures list.from (slice (from [1, 2, 3] ++ from [4, 5] ++ from [6]) 3 5) == [4, 5]
+lemma slice_index_offset
+    ensures (slice (from [1, 2, 3, 4]) 1 3)[1] == (from [1, 2, 3, 4])[2]
+lemma concat_like_append
+    ensures list.from (concat [from [1, 2], from [3]]) == list.from (from [1, 2] ++ concat [from [3]])
+lemma append_empty_concat
+    ensures list.from (from [1, 2] ++ concat []) == [1, 2]
+lemma repeat_elements
+    ensures (repeat 3 7)[0] == 7 and (repeat 3 7)[2] == 7
+lemma init_elements
+    ensures (init 4 (\i -> i * i))[0] == 0 and (init 4 (\i -> i * i))[3] == 9
+lemma reverse_elements
+    ensures (reverse (from [1, 2, 3]))[0] == 3 and (reverse (from [1, 2, 3]))[2] == 1
+lemma from_indexes
+    ensures (from [7, 8, 9])[0] == 7 and (from [7, 8, 9])[2] == (from [8, 9])[1]
+lemma from_element_widths
+    ensures (from [300, 70000])[1] == (from [70000])[0] and (from [-1, 2])[0] == -1

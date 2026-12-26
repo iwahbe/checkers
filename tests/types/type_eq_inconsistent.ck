@@ -6,4 +6,5 @@ module type_eq_inconsistent
 fn never t -> r : t~ghost Type, t == Int, t == Bool, r~Nat
     0
 
-check never Int == 0
+lemma never_gives_zero
+    ensures never Int == 0

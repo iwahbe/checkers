@@ -70,6 +70,10 @@ pub extern "C" fn ck_cmp(a: W, b: W) -> i64 {
     if is_int(a) && is_int(b) {
         return (int_of(a).cmp(&int_of(b))) as i64;
     }
+    // Two sizes, the only other values the operators order (§5.3).
+    if crate::size::is_size(a) && crate::size::is_size(b) {
+        return crate::size::compare(a, b) as i64;
+    }
     num_of(a).cmp(&num_of(b)) as i64
 }
 
@@ -241,6 +245,7 @@ fn equal_step(a: W, b: W) -> Result<Step, &'static str> {
     }
     Ok(Step::Equal(match ka {
         K_BYTES => blob(a) == blob(b),
+        K_SIZE => crate::size::compare(a, b).is_eq(),
         K_CON | K_TUPLE => {
             if ka == K_CON && tag(a) != tag(b) || nfields(a) != nfields(b) {
                 return Ok(Step::Equal(false));
@@ -358,6 +363,9 @@ fn order_step(a: W, b: W) -> Result<Cmp, &'static str> {
     if is_ptr(a) && is_ptr(b) && kind(a) == K_BYTES && kind(b) == K_BYTES {
         return decided(blob(a).cmp(blob(b)));
     }
+    if crate::size::is_size(a) && crate::size::is_size(b) {
+        return decided(crate::size::compare(a, b));
+    }
     match equal_step(a, b)? {
         Step::Equal(true) => return decided(Equal),
         Step::Fields(_) => return Ok(Cmp::Pair(a, b)),
@@ -438,7 +446,46 @@ pub extern "C" fn ck_concat(a: W, b: W) -> W {
     if crate::array::is_array(a) {
         return crate::array::concat(a, b);
     }
+    if con_of(b) == prog().known.nil {
+        return dup(a);
+    }
     list_onto(list_items(a).into_iter().map(dup).collect(), dup(b))
+}
+
+/// The lists `a ++ b`, both owned. The cells of `a` no one else refers to
+/// are the result's, from its first: the last of them is given `b` as its
+/// rest, so `a` is walked once and nothing is allocated. From the first
+/// cell someone else refers to, the rest of `a` is copied (all of it, where
+/// `a` itself is shared). A cell of `b` is never among those kept: `b` is
+/// one more reference to its first cell, so a cell of `a` that is also `b`'s
+/// is shared, and `b`'s cells after it are referred to from it.
+fn list_append(a: W, b: W) -> W {
+    let nil = prog().known.nil;
+    if con_of(b) == nil {
+        drop_w(b);
+        return a;
+    }
+    // The copy of the list `l` (borrowed) in front of `b`.
+    let copy = |l: W| list_onto(list_items(l).into_iter().map(dup).collect(), b);
+    if !unique(a) {
+        let r = copy(a);
+        drop_w(a);
+        return r;
+    }
+    let mut last = a;
+    loop {
+        let rest = field(last, 1);
+        if con_of(rest) == nil {
+            set_slot(last, 1, b);
+            return a;
+        }
+        if !unique(rest) {
+            set_slot(last, 1, copy(rest));
+            drop_w(rest);
+            return a;
+        }
+        last = rest;
+    }
 }
 
 /// `a ++ b` where this is `a`'s last use: `a` is owned (consumed), `b`
@@ -452,35 +499,95 @@ pub extern "C" fn ck_concat_own(a: W, b: W) -> W {
     concat_own(a, b)
 }
 
-// `f xs ++ s` made tail recursion (`f.acc`, §14) keeps what goes after the
-// call's result in an accumulator, as cheaply as the type's `++` allows: a
-// list's `++` copies only its left side, so the accumulator is the list
-// itself, each piece put in front of it; a string's, bytes' or array's
-// copies both sides, so it is a list of the pieces, appended at the end.
+/// `a ++ b` where this is `b`'s last use but not `a`'s: `a` borrowed, `b`
+/// owned (consumed). An array or string `b` with no other reference and
+/// room for `a`'s elements gets them in front of its own, in place; a
+/// list `b` is the result's rest, not copied.
+#[no_mangle]
+pub extern "C" fn ck_concat_into_right(a: W, b: W) -> W {
+    if crate::array::is_array(a) {
+        if let Some(r) = crate::array::prepend_in_room(a, b) {
+            return r;
+        }
+        let r = crate::array::concat(a, b);
+        drop_w(b);
+        return r;
+    }
+    if con_of(a) == prog().known.nil {
+        return b;
+    }
+    list_onto(list_items(a).into_iter().map(dup).collect(), b)
+}
 
-/// The accumulator `acc` (borrowed) with the piece `s` (borrowed) in front.
+// `f xs ++ s` made tail recursion (`f.acc`, §14) keeps what goes after the
+// call's result in an accumulator, as cheaply as the type's `++` allows,
+// starting from the empty list: a list's `++` copies at most its left side
+// (none of it where no one else refers to it), so the accumulator is the
+// list itself, each piece put in front of it; a string's, bytes' or array's
+// copies both sides, so it is the value so far reversed, each piece written
+// after it reversed, in place (`array::push_reversed`), and reversed once
+// at the end. The accumulator is always taken: no other code refers to it.
+
+/// The accumulator `acc` (owned) with the piece `s` (borrowed) in front.
 #[no_mangle]
 pub extern "C" fn ck_concat_push(s: W, acc: W) -> W {
     if crate::array::is_array(s) {
-        return cons(dup(s), dup(acc));
+        return push_piece(s, acc);
     }
-    if con_of(acc) == prog().known.nil {
-        return dup(s);
-    }
-    ck_concat(s, acc)
+    list_append(dup(s), acc)
 }
 
-/// `base ++` what the accumulator `acc` holds (both borrowed), in time
-/// proportional to the result: a string, bytes or array is one new value,
-/// each element copied once.
+/// The accumulator `acc` (owned) with the piece `s` (owned) in front: a
+/// list's cells no one else refers to are the accumulator's.
+#[no_mangle]
+pub extern "C" fn ck_concat_push_own(s: W, acc: W) -> W {
+    if crate::array::is_array(s) {
+        let r = push_piece(s, acc);
+        drop_w(s);
+        return r;
+    }
+    list_append(s, acc)
+}
+
+/// The array `s` (borrowed) in front of what the accumulator `acc` (owned)
+/// holds: the empty list, or the value so far reversed.
+fn push_piece(s: W, acc: W) -> W {
+    if !crate::array::is_array(acc) {
+        // The empty list: nothing yet.
+        if crate::array::len(s) == 0 {
+            return acc;
+        }
+        return crate::array::start_reversed(s);
+    }
+    crate::array::push_reversed(acc, s)
+}
+
+/// `base` (borrowed) `++` what the accumulator `acc` (owned) holds, in time
+/// proportional to the result.
 #[no_mangle]
 pub extern "C" fn ck_concat_all(base: W, acc: W) -> W {
     if !crate::array::is_array(base) {
-        return ck_concat(base, acc);
+        return list_append(dup(base), acc);
     }
-    let mut parts = vec![base];
-    parts.extend(list_items(acc));
-    crate::array::concat_all(&parts)
+    if !crate::array::is_array(acc) {
+        return dup(base);
+    }
+    crate::array::finish_reversed(acc, base)
+}
+
+/// `base` (owned) `++` what the accumulator `acc` (owned) holds: a list
+/// `base`'s cells no one else refers to are the result's.
+#[no_mangle]
+pub extern "C" fn ck_concat_all_own(base: W, acc: W) -> W {
+    if !crate::array::is_array(base) {
+        return list_append(base, acc);
+    }
+    if !crate::array::is_array(acc) {
+        return base;
+    }
+    let r = crate::array::finish_reversed(acc, base);
+    drop_w(base);
+    r
 }
 
 // `s ++ f xs` made tail recursion keeps what goes before the call's result:
@@ -507,13 +614,21 @@ pub extern "C" fn ck_concat_after_all(acc: W, x: W) -> W {
     if crate::array::is_array(acc) {
         return ck_concat_own(acc, x);
     }
-    let mut r = dup(x);
-    for p in list_items(acc) {
-        let q = ck_concat(p, r);
-        drop_w(r);
-        r = q;
+    // Each piece taken from the accumulator, the last first, and put in
+    // front: one no one else refers to gives its cells.
+    let (cons_con, mut r, mut cell) = (prog().known.cons, dup(x), acc);
+    while con_of(cell) == cons_con {
+        let (p, next) = (field(cell, 0), field(cell, 1));
+        if unique(cell) {
+            free_taken(cell);
+        } else {
+            dup(p);
+            dup(next);
+            drop_w(cell);
+        }
+        r = list_append(p, r);
+        cell = next;
     }
-    drop_w(acc);
     r
 }
 
@@ -522,9 +637,7 @@ fn concat_own(a: W, b: W) -> W {
     if crate::array::is_array(a) {
         return crate::array::concat_own(a, b);
     }
-    let r = ck_concat(a, b);
-    drop_w(a);
-    r
+    list_append(a, dup(b))
 }
 
 /// A string's length: its characters (borrowed).
@@ -646,7 +759,7 @@ impl<'a> TyRef<'a> {
 
     fn id(&self) -> Option<u32> {
         match self {
-            TyRef::Tag(tag) => crate::desc::tag_id(*tag),
+            TyRef::Tag(tag) => crate::desc::named(crate::desc::tag_id(*tag)),
             t => t.with(Ty::id),
         }
     }
@@ -841,7 +954,7 @@ impl<'a> Shower<'a> {
             let given = |n: usize, dicts: usize| ty.with(|t| (n.saturating_sub(dicts)..n).all(|i| matches!(t.arg(i), Ty::Value(_))));
             if let Some((f, n, _)) = crate::prog::debug_fn_of_type(id).filter(|(_, n, d)| given(*n, *d)) {
                 let targs = ty.with(|t| (0..n).map(|i| t.arg(i).to_arg()).collect());
-                let s = custom(f, targs, w, p);
+                let s = custom(crate::prog::instance(f), targs, w, p);
                 self.out.push_str(&s);
                 return true;
             }
@@ -871,6 +984,8 @@ impl<'a> Shower<'a> {
             }
             TyKind::Array if crate::array::is_array(w) => {
                 let elem = ty.arg(0);
+                // How it is shown depends on that type, elements or none.
+                elem.id();
                 // An array of bytes by its element type, not by how it is
                 // stored: its elements read by its header (§14, *Arrays*).
                 if elem.with(Ty::layout) == crate::array::Layout::U8 {
@@ -910,6 +1025,37 @@ impl<'a> Shower<'a> {
                     let fty = t.map_or(TyRef::Borrowed(&crate::desc::UNKNOWN), |t| ty.at(t));
                     self.todo.push(Show::Val(w, 1, fty));
                 }
+            }
+            return true;
+        }
+        // A plain product, flat (§14): by its constructor, its last field
+        // the rest of the words where that is laid out in place.
+        if let Some(c) = info.flat.filter(|c| w == UNIT && pg.cons[*c as usize].arity == 0) {
+            // With no fields: the word `()` is, shown by its name.
+            self.out.push_str(&pg.cons[c as usize].name);
+            return true;
+        }
+        if let Some(c) = info.flat.filter(|_| is_kind(w, K_TUPLE)) {
+            let ci = &pg.cons[c as usize];
+            let (nf, n) = (ci.arity - ci.np, nfields(w));
+            if n < nf || nf == 0 {
+                return false;
+            }
+            if p > 0 {
+                self.out.push('(');
+                self.todo.push(Show::Text(")"));
+            }
+            self.out.push_str(&ci.name);
+            for i in (0..nf).rev() {
+                let fty = ci.templates.get(i).map_or(TyRef::Borrowed(&crate::desc::UNKNOWN), |t| ty.at(t));
+                if i + 1 == nf && n > nf {
+                    let rest = ck_tuple_rest(w, i as W);
+                    self.todo.push(Show::Release(rest));
+                    self.todo.push(Show::Val(rest, 1, fty));
+                } else {
+                    self.todo.push(Show::Val(slot(w, i), 1, fty));
+                }
+                self.todo.push(Show::Text(" "));
             }
             return true;
         }
@@ -953,7 +1099,7 @@ impl<'a> Shower<'a> {
             self.out.push_str(match w {
                 CAP_TERM => "<Term>",
                 CAP_FS => "<Fs>",
-                CAP_ENV => "<Env>",
+                CAP_ENV | CAP_ENV_EMPTY => "<Env>",
                 CAP_PROC => "<Proc>",
                 CAP_NET => "<Net>",
                 CAP_CLOCK => "<Clock>",
@@ -964,7 +1110,7 @@ impl<'a> Shower<'a> {
         }
         if let Some(c) = con_of(w) {
             if let Some((f, n, _)) = debug_fn(c).filter(|d| self.hand || d.2) {
-                let s = custom(f, vec![ERASED; n], w, p);
+                let s = custom(crate::prog::instance(f), vec![ERASED; n], w, p);
                 self.out.push_str(&s);
                 return;
             }
@@ -990,6 +1136,7 @@ impl<'a> Shower<'a> {
                 return;
             }
             K_CLO | K_PAP => "<function>".into(),
+            K_SIZE => "<size>".into(),
             K_RUST => match obj(w) {
                 Some(Obj::Decimal(d)) => d.render(),
                 Some(Obj::Bag(_)) => {

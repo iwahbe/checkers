@@ -3,7 +3,7 @@
 A module's body is a sequence of declarations:
 
 ```text
-decl      ::= [ 'export' [ 'abstract' | 'transparent' ] ] decl_body | check | instance
+decl      ::= [ 'export' [ 'abstract' | 'transparent' ] ] decl_body | test | instance
 decl_body ::= fn | enum | record | alias | const | lemma | class
 ```
 
@@ -39,7 +39,8 @@ fn isqrt n -> r : n~Nat, r~Nat, r * r <= n, n < (r + 1) * (r + 1)
         let s = isqrt (n / 4) * 2
         if (s + 1) * (s + 1) <= n then s + 1 else s
 
-check isqrt 17 == 4
+lemma isqrt_rounds_down
+    ensures isqrt 17 == 4
 ```
 
 Inside the body the preconditions are facts, and the body must make every postcondition true: each is an obligation ([Proofs](proofs.md)). At each call, the preconditions are obligations about the arguments, and the postconditions become facts about the result.
@@ -53,8 +54,10 @@ fn is_space b : b~U8
 fn add x y : x~Int, y~Int
     x + y
 
-check is_space ' '
-check add 1 2 == 3
+lemma space_is_space
+    ensures is_space ' '
+lemma add_sums
+    ensures add 1 2 == 3
 ```
 
 A result type that isn't written is one type for every call: it may be a type parameter, but it can't depend on the arguments' values. A result type that does is written.
@@ -88,7 +91,8 @@ fn area s -> a : s~Shape, a~Nat
         Rect w h -> w * h
         Empty    -> 0
 
-check area (Rect 2 3) == 6
+lemma area_rect
+    ensures area (Rect 2 3) == 6
 ```
 
 A constructor's fields are named and given types in its constraint list; every field needs a type (E0352). A constructor is applied to its fields in order, like a function (`Rect 2 3`), and is a function value when partly applied. Values are taken apart with `match` ([Patterns](patterns.md)).
@@ -105,7 +109,8 @@ fn size t -> n : t~Tree a, n~Nat
         Leaf         -> 0
         Node l _ r   -> size l + 1 + size r
 
-check size (Node Leaf 'x' (Node Leaf 'y' Leaf)) == 2
+lemma size_node_leaf
+    ensures size (Node Leaf 'x' (Node Leaf 'y' Leaf)) == 2
 ```
 
 **Invariants.** A predicate in a constructor's constraint list is part of the type: building the value is an obligation that it holds, and matching on the value gives it as a fact.
@@ -150,7 +155,8 @@ record Interval
 fn length i -> n : i~Interval, n~Nat
     i.hi - i.lo
 
-check length (Interval 2 5) == 3
+lemma length_interval
+    ensures length (Interval 2 5) == 3
 ```
 
 A record is built by applying its name to the fields in order (`Interval 2 5`). A field is read with a glued `.` (`i.hi`) and the fields are taken apart with a record pattern ([Patterns](patterns.md#record-patterns)). Each field's line may add predicates after its type, which are invariants as for an enum's constructor; a predicate may mention the fields before it. A field declared `ghost` exists only for specifications: it is erased when the program runs ([Types](types.md#ghost)).
@@ -200,22 +206,67 @@ A top-level `let` names a value computed once. Its name is a `Uname`, convention
 let ORIGIN = (0, 0)
 let PRIMES = [2, 3, 5, 7, 11]
 
-check PRIMES != []
+lemma primes
+    ensures PRIMES != []
 ```
 
-## `check`
+## Facts checked by running them
 
-```text
-check ::= 'check' expr NL
-```
+A lemma with no parameters is a fact about values the compiler knows, so it is decided by running it when the module is compiled, not by the prover ([Proofs](proofs.md#lemmas-with-no-parameters)):
 
-A `check` is a test that runs when the module is compiled: the expression, a `Bool`, is evaluated, and the program doesn't compile if it is `False` (E0260) or stops with a run-time error (E0261). A `check` gets no capabilities and runs no action, so it can't have effects.
-
-```checkers,compile_fail,E0260
+```checkers
 fn double x -> y : x~Int, y~Int
     x + x
 
-check double 2 == 5
+lemma doubles_two
+    ensures double 2 == 4
 ```
 
-When a `check` fails, the error shows the two sides of a comparison.
+## Tests
+
+```text
+test ::= 'test' lname { lname } '->' lname [ ':' constraints ] NL INDENT block DEDENT
+```
+
+A test checks by running what a proof doesn't: a property not proved, code that takes capabilities, code that may not end. It has a function's form, and a result with a postcondition, which says what the test checks. Its parameters are its inputs: `checkers test` makes values of their types that meet the test's preconditions, runs the body on each, and the test fails when a result doesn't meet the postcondition. A failing input is shrunk to a smaller one that still fails, and reported with the seed of the random choices it was made from.
+
+```checkers
+fn reverse xs -> r : xs~List Int, r~List Int
+    match xs
+        []        -> []
+        x :: rest -> reverse rest ++ [x]
+
+test twice xs -> ok : xs~List Int, ok~Bool, ok
+    reverse (reverse xs) == xs
+
+test small -> ok : ok~Bool, ok
+    reverse [1, 2] == [2, 1]
+```
+
+A test with no inputs runs once. A test is checked as a `partial fn` is: its calls' preconditions are proved under its own, and it may call `partial` code; its postcondition, and the refinements in its result's type at any depth (`r~List Nat`), are never proved: running the test checks them, and one no run can check (inside a function or an abstract type, in the result's type or in one of its fields') is E0381. Its name is in no scope: no code calls a test, and it is never exported (E0131). A test without a result is E0130, one that states nothing of its result E0380.
+
+Inputs are made from their types: numbers, strings, bytes, lists, arrays, tuples, and records and enums from their constructors, each value meeting its type's refinements and invariants. An input whose values can't be made is E0378: an abstract type, a function, a type parameter:
+
+```checkers,compile_fail,E0378
+test applies f -> ok : f~(Int -> Int), ok~Bool, ok
+    f 0 == f 0
+```
+
+A test may take capabilities, which it is given confined: `Fs` to a new directory for each case, `Term` whose output is kept (shown when the test fails), an `Env` with no variables, and `Clock`, `Sched`, `Proc` and `Net` as they are; `System`, the root capability, may be taken too. Such a test returns an action, and its postcondition is the refinement of what the action gives:
+
+```checkers
+import std.files (Fs)
+import std.files
+import std.io (Io)
+
+test writes fs text -> r : fs~Fs, text~Bytes, r~Io (ok~Bool, ok)
+    do
+        _ <- files.write b"f" text fs
+        back <- files.read b"f" fs
+        match back
+            Ok b  -> pure (b == text)
+            Err _ -> pure False
+```
+
+`checkers test` runs every test of a package, each in a process of its own, with a timeout; a test that passed isn't run again until something it depends on changes, and a failure's input is tried first the next time.
+

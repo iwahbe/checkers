@@ -5,10 +5,10 @@ module class_alias_function
 # of the alias, which a signature of its own says.
 
 class Test t
-    fn test f -> b : f~(t -> Bool), b~Bool
+    fn try f -> b : f~(t -> Bool), b~Bool
 
 instance Test Int
-    fn test f
+    fn try f
         f (-1)
 
 class Probe t
@@ -22,7 +22,7 @@ fn small n -> b : n~Nat, b~Bool
     n < 10
 
 fn by_any -> b : b~Bool
-    Test.test small
+    Test.try small
 
 fn by_signature -> b : b~Bool
     Probe.probe small

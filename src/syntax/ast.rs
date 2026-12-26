@@ -35,12 +35,39 @@ impl QName {
 #[derive(Clone, Debug)]
 pub struct Import {
     pub path: QName,
-    pub items: Option<Vec<Ident>>,
+    /// The names it lists: exactly what it brings in (§6 rule 15).
+    pub items: Option<Vec<ImportItem>>,
+    /// `as`'s, for the qualifier an import without a list brings.
     pub alias: Option<Ident>,
     pub span: Span,
     /// `export import` or `internal import` (§6 rule 12): the module
     /// passes the names on, and the keyword's span.
     pub reexport: Option<(Reexport, Span)>,
+}
+
+impl Import {
+    /// The qualifier it brings: `as`'s, else the module's last part; none
+    /// with a list (§6 rule 15). (`import m (x) as q`, an error, brings
+    /// both, so that uses of either aren't errors too.)
+    pub fn qualifier(&self) -> Option<&Ident> {
+        self.alias.as_ref().or(self.path.parts.last().filter(|_| self.items.is_none()))
+    }
+}
+
+/// A name in an import's list: `x`, or `x as y` (§6 rule 15).
+#[derive(Clone, Debug)]
+pub struct ImportItem {
+    /// The name in the module imported.
+    pub name: Ident,
+    /// The name given it here, if another.
+    pub alias: Option<Ident>,
+}
+
+impl ImportItem {
+    /// The name it brings in.
+    pub fn local(&self) -> &Ident {
+        self.alias.as_ref().unwrap_or(&self.name)
+    }
 }
 
 /// Who a re-export passes its names on to (§6 rule 12).
@@ -155,6 +182,9 @@ pub struct Field {
 pub enum DeclKind {
     Fn {
         partial: bool,
+        /// A `test` (§17): checked as a `partial fn` is, its postcondition
+        /// checked by running it, never proved; never called by code.
+        test: bool,
         name: Ident,
         params: Vec<Ident>,
         result: Option<Ident>,
@@ -193,9 +223,6 @@ pub enum DeclKind {
     Const {
         name: Ident,
         value: Expr,
-    },
-    Check {
-        expr: Expr,
     },
     /// `class Ord a` and what each instance must supply (#615); a class may
     /// take several type parameters (`class Hole s h`, #145).
@@ -447,6 +474,7 @@ mod kept {
     persist_struct!(Module { name, imports, decls, templates });
     persist_struct!(QName { parts, span });
     persist_struct!(Import { path, items, alias, span, reexport });
+    persist_struct!(ImportItem { name, alias });
     persist_enum!(Reexport { Export, Internal });
     persist_enum!(Export { No, Yes, Abstract, Transparent });
     persist_struct!(Decl { export, internal, kind, span });
@@ -458,13 +486,12 @@ mod kept {
     persist_struct!(Ctor { name, params, constraints, span });
     persist_struct!(Field { name, mult, ty, preds, span });
     persist_enum!(DeclKind {
-        Fn { partial, name, params, result, constraints, decreasing, body },
+        Fn { partial, test, name, params, result, constraints, decreasing, body },
         Enum { name, params, constraints, ctors },
         Record { name, params, constraints, fields },
         Alias { name, params, constraints },
         Lemma { name, params, constraints, decreasing, lets, ensures, proof },
         Const { name, value },
-        Check { expr },
         Class { name, params, context, members },
         Instance { class, tys, context, members }
     });

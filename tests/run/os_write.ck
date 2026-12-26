@@ -4,10 +4,12 @@ module os_write
 # operating system's bytes, and what the operating system says to it is the
 # result.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.files
 import std.files (Fs)
 import std.string (debug)
+import std.terminal
 import std.terminal (Term)
 
 fn write_each paths fs term -> r : paths~List Bytes, fs~Fs, term~Term, r~Io Unit

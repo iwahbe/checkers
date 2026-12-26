@@ -25,6 +25,27 @@ pub const TUPLE: u32 = u32::MAX;
 /// that its fields' types are computed from (`(value, tag)`).
 pub const VALUE: u32 = u32::MAX - 1;
 
+/// The number of a type the compiler doesn't know where it runs code: one
+/// of a type parameter, or that nothing fixes. Code can be given it, and
+/// pass it on; what shows or measures values by it has no one answer, so
+/// the run ends there (`named`).
+pub const OPEN: u32 = u32::MAX - 2;
+
+/// The number marking a type constructor that is a function: its closure,
+/// giving a descriptor for each argument (`(closure, tag)`).
+pub const FUN: u32 = u32::MAX - 3;
+
+/// The runtime error of a run that looks at `OPEN`.
+pub const OPEN_READ: &str = "a value is shown or measured by a type not known here";
+
+/// The type number `id`, for code that shows or measures values by it.
+pub fn named(id: Option<u32>) -> Option<u32> {
+    if id == Some(OPEN) {
+        crate::prog::error(crate::prog::NO_OWNER, OPEN_READ);
+    }
+    id
+}
+
 /// The tag of type `id` (or of an unnamed type, `None`) laid out as `layout`.
 pub fn tag(id: Option<u32>, layout: u8) -> u64 {
     id.map_or(0, |t| (t as u64 + 1) << 4) | layout as u64
@@ -48,6 +69,8 @@ pub enum Ty {
     Con { tag: u64, args: Vec<Ty> },
     /// A value argument (borrowed from the descriptor it is read from).
     Value(W),
+    /// A type constructor that is a function: its closure (borrowed).
+    Fun(W),
 }
 
 impl Ty {
@@ -65,16 +88,19 @@ impl Ty {
                 if tag_id(tag) == Some(VALUE) && n == 2 {
                     return Ty::Value(slot(w, 0));
                 }
+                if tag_id(tag) == Some(FUN) && n == 2 {
+                    return Ty::Fun(slot(w, 0));
+                }
                 return Ty::Con { tag, args: (0..n - 1).map(|i| Ty::of_word(slot(w, i))).collect() };
             }
         }
         Ty::Unknown
     }
 
-    /// The type's number, if the word named one.
+    /// The type's number, if the word named one, to show or measure by.
     pub fn id(&self) -> Option<u32> {
         match self {
-            Ty::Con { tag, .. } => tag_id(*tag),
+            Ty::Con { tag, .. } => named(tag_id(*tag)),
             _ => None,
         }
     }
@@ -109,6 +135,7 @@ impl Ty {
         match self {
             Ty::Unknown => ERASED,
             Ty::Value(w) => new_tuple(&[dup(*w), mk_int(tag(Some(VALUE), 0) as i64)]),
+            Ty::Fun(w) => new_tuple(&[dup(*w), mk_int(tag(Some(FUN), 0) as i64)]),
             Ty::Con { tag, args } if args.is_empty() => mk_int(*tag as i64),
             Ty::Con { tag, args } => {
                 let mut items: Vec<W> = args.iter().map(Ty::to_word).collect();
@@ -121,10 +148,12 @@ impl Ty {
 
 /// The descriptor of type constructor `f` applied to one more argument,
 /// `a` (both borrowed; the result is owned): `f a` where `f` is a type
-/// constructor parameter (M25). A word that names no type stays unnamed.
+/// constructor parameter (M25), `a` a type or a value. A word that names no
+/// type stays unnamed.
 #[no_mangle]
 pub extern "C" fn ck_type_apply(f: W, a: W) -> W {
     match Ty::of_word(f) {
+        Ty::Fun(c) => crate::apply::apply(dup(c), vec![Ty::of_word(a).to_arg()]),
         Ty::Con { tag, mut args } if tag_id(tag).is_some() => {
             // Where the type keeps it: a header's dictionary may come after.
             let at = tag_id(tag).map_or(args.len(), |id| crate::prog::applied_at(id, args.len()));

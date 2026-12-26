@@ -2,7 +2,7 @@ module print_args
 
 # `main` gets the command-line arguments after the file name, as bytes.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.string (debug)
 import std.terminal

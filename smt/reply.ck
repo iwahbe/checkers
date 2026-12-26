@@ -12,9 +12,11 @@
 module reply
 
 import smtlib (Query, Opt, Atom, SExpr, Node, Leaf, Symbol)
+import smtlib
 import term
 import std.string
 import solve (Limits, OutOfWork, Unsupported, Quantified, Incomplete, Proved, Refuted, GaveUp)
+import solve
 
 # Why we give up on a query: `smt.solve`'s reason.
 export type Reason = g~solve.GiveUp

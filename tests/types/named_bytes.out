@@ -1,0 +1,24 @@
+error[E0350]: `f` is defined twice in this module
+ --> named_bytes.ck:8:4
+  |
+5 | fn f -> r : r~String
+  |    - first defined here
+...
+8 | fn f x -> r : x~Int, r~Bytes
+  |    ^
+
+error[E0201]: type mismatch: expected `Bytes`, found `String`
+ --> named_bytes.ck:9:5
+  |
+9 |     "f"
+  |     ^^^ this expression has type `String`
+  = help: write it as bytes: `b"f"`
+
+error[E0201]: type mismatch: expected `Bytes`, found `String`
+  --> named_bytes.ck:12:5
+   |
+12 |     f
+   |     ^ this expression has type `String`
+   = help: `string.bytes f` gives its bytes, with `import std.string`
+
+named_bytes.ck: 3 errors, 0 warnings

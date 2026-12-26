@@ -16,4 +16,5 @@ instance Measure (List a)
 fn twice p -> n : Measure t, p~Packed t, n~Nat
     measure p + measure p
 
-check twice (Packed [1, 2]) == 4
+lemma twice_of_packed
+    ensures twice (Packed [1, 2]) == 4

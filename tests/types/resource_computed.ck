@@ -4,6 +4,7 @@
 # value counts as a resource, since it may hold one.
 module resource_computed
 
+import std.files
 import std.files (File)
 import std.io (Io)
 

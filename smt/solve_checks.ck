@@ -14,9 +14,12 @@ module solve_checks
 import std.bytes
 import std.collection.list
 import smtlib (Query)
+import smtlib
 import term (Term, Context, App, Boolean, Let, Var, Fun)
+import term
 import cert (Step, Linear, Cong, LenConcat)
 import solve (Limits, Proved, GaveUp, Incomplete, OutOfWork, Valid, Quantified)
+import solve
 
 fn query src -> q : src~Bytes, q~Option Query
     match smtlib.parse src
@@ -45,28 +48,36 @@ fn learned src work -> n : src~Bytes, work~Nat, n~Nat
 # needs a decision and a learned clause.
 let TWO = b"(set-logic ALL)(declare-const p Bool)(declare-const q Bool)(assert (or p q))(assert (or p (not q)))(assert (or (not p) q))(assert (not (and p q)))(check-sat)"
 
-check solved TWO 1000 == Proved
-check learned TWO 1000 >= 1
+lemma two_vars_proved
+    ensures solved TWO 1000 == Proved
+lemma two_vars_learns_clause
+    ensures learned TWO 1000 >= 1
 
 # Every clause of three variables, the last as the goal: several learned
 # clauses.
 let THREE = b"(set-logic ALL)(declare-const p Bool)(declare-const q Bool)(declare-const r Bool)(assert (or p q r))(assert (or p q (not r)))(assert (or p (not q) r))(assert (or p (not q) (not r)))(assert (or (not p) q r))(assert (or (not p) q (not r)))(assert (or (not p) (not q) r))(assert (not (and p q r)))(check-sat)"
 
-check solved THREE 1000 == Proved
-check learned THREE 1000 >= 2
+lemma three_vars_proved
+    ensures solved THREE 1000 == Proved
+lemma three_vars_learns_clauses
+    ensures learned THREE 1000 >= 2
 
 # A satisfying assignment of the Boolean structure: `p` false, `q` true.
-check solved b"(set-logic ALL)(declare-const p Bool)(declare-const q Bool)(assert (or p q))(assert (not p))(check-sat)" 1000
-      == GaveUp Incomplete
+lemma satisfiable_structure_incomplete
+    ensures solved b"(set-logic ALL)(declare-const p Bool)(declare-const q Bool)(assert (or p q))(assert (not p))(check-sat)" 1000
+            == GaveUp Incomplete
 
 # Out of work before the search ends.
-check solved THREE 40 == GaveUp OutOfWork
+lemma three_vars_out_of_work
+    ensures solved THREE 40 == GaveUp OutOfWork
 
 # Refuted by unit propagation alone: no decision, nothing learned.
 let UNIT = b"(set-logic ALL)(declare-const p Bool)(declare-const q Bool)(assert (and p q))(assert (not q))(check-sat)"
 
-check solved UNIT 1000 == Proved
-check learned UNIT 1000 == 0
+lemma unit_proved
+    ensures solved UNIT 1000 == Proved
+lemma unit_learns_nothing
+    ensures learned UNIT 1000 == 0
 
 # ── Equality ─────────────────────────────────────────────────────────────────
 
@@ -77,19 +88,25 @@ fn euf facts goal -> src : facts~Bytes, goal~Bytes, src~Bytes
 
 # Transitivity: the first assignment has `a = b`, `b = c` and `a != c`;
 # equality rules it out, and the second search refutes.
-check solved (euf b"(assert (= a b))(assert (= b c))" b"(= a c)") 10000 == Proved
+lemma euf_transitivity
+    ensures solved (euf b"(assert (= a b))(assert (= b c))" b"(= a c)") 10000 == Proved
 # Congruence, after a decision: either disjunct gives `f a = f c`.
-check solved (euf b"(assert (or (= a b) (= a c)))(assert (= b c))" b"(= (f a) (f c))") 10000 == Proved
+lemma euf_congruence_after_decision
+    ensures solved (euf b"(assert (or (= a b) (= a c)))(assert (= b c))" b"(= (f a) (f c))") 10000 == Proved
 # A predicate true at `a` and false at `b`, with `a = b`.
-check solved (euf b"(assert (= a b))(assert (p a))" b"(p b)") 10000 == Proved
+lemma euf_predicate_conflict
+    ensures solved (euf b"(assert (= a b))(assert (p a))" b"(p b)") 10000 == Proved
 # Two `select` atoms in one class, one true and one false.
-check solved b"(set-logic ALL)(declare-const a (Array Int Bool))(declare-const i Int)(declare-const j Int)(assert (= i j))(assert (select a i))(assert (not (select a j)))(check-sat)" 10000
-      == Proved
+lemma euf_select_atoms_one_class
+    ensures solved b"(set-logic ALL)(declare-const a (Array Int Bool))(declare-const i Int)(declare-const j Int)(assert (= i j))(assert (select a i))(assert (not (select a j)))(check-sat)" 10000
+            == Proved
 # Satisfiable: `f a = f b` with `a != b`.
-check solved (euf b"(assert (= (f a) (f b)))" b"(= a b)") 10000 == GaveUp Incomplete
+lemma euf_satisfiable_incomplete
+    ensures solved (euf b"(assert (= (f a) (f b)))" b"(= a b)") 10000 == GaveUp Incomplete
 # `=` between `Bool`s stays a connective: `(= (p a) (p b))` and `(p a)`
 # give `(p b)` by the Boolean structure alone.
-check solved (euf b"(assert (= (p a) (p b)))(assert (p a))" b"(p b)") 10000 == Proved
+lemma bool_equality_connective
+    ensures solved (euf b"(assert (= (p a) (p b)))(assert (p a))" b"(p b)") 10000 == Proved
 
 # The rounds the search took.
 fn rounds_in src work -> n : src~Bytes, work~Nat, n~Nat
@@ -100,19 +117,24 @@ fn rounds_in src work -> n : src~Bytes, work~Nat, n~Nat
 # the next round's has it false. The e-graph each round starts from has
 # none of the round before's merges.
 let FLIPS = euf b"(assert (or (= a b) (= a c)))(assert (not (= (f a) (f b))))" b"(= (f a) (f c))"
-check solved FLIPS 10000 == Proved and rounds_in FLIPS 10000 == 3
-check learned (euf b"(assert (= (p a) (p b)))(assert (p a))" b"(p b)") 10000 == 0
+lemma flips_proved_in_three_rounds
+    ensures solved FLIPS 10000 == Proved and rounds_in FLIPS 10000 == 3
+lemma bool_equality_learns_nothing
+    ensures learned (euf b"(assert (= (p a) (p b)))(assert (p a))" b"(p b)") 10000 == 0
 # Congruence over a `Bool` argument: `p = q` and `f p != f q`
 # contradict, as the e-graph is given `(= p q)`. Not an atom's value:
 # where `p` holds, `f p` isn't `f true`.
-check solved b"(set-logic ALL)(declare-sort U 0)(declare-fun f (Bool) U)(declare-const p Bool)(declare-const q Bool)(assert (= p q))(assert (not (= (f p) (f q))))(check-sat)" 10000
-      == Proved
-check solved b"(set-logic ALL)(declare-fun f (Bool) Int)(declare-const p Bool)(assert p)(assert (not (= (f p) (f true))))(check-sat)" 10000
-      == GaveUp Incomplete
+lemma congruence_over_bool_argument
+    ensures solved b"(set-logic ALL)(declare-sort U 0)(declare-fun f (Bool) U)(declare-const p Bool)(declare-const q Bool)(assert (= p q))(assert (not (= (f p) (f q))))(check-sat)" 10000
+            == Proved
+lemma atom_value_not_congruence
+    ensures solved b"(set-logic ALL)(declare-fun f (Bool) Int)(declare-const p Bool)(assert p)(assert (not (= (f p) (f true))))(check-sat)" 10000
+            == GaveUp Incomplete
 # Two constructors in one class are a conflict, through `Distinct`. Two
 # numerals are one for arithmetic (below).
-check solved b"(set-logic ALL)(declare-datatypes ((C 0)) (((red) (blue))))(declare-const x C)(assert (= x red))(assert (= x blue))(assert (not false))(check-sat)" 10000
-      == Proved
+lemma two_constructors_distinct
+    ensures solved b"(set-logic ALL)(declare-datatypes ((C 0)) (((red) (blue))))(declare-const x C)(assert (= x red))(assert (= x blue))(assert (not false))(check-sat)" 10000
+            == Proved
 # Explanations spend work: `c1 = g c0 c0`, `c2 = g c1 c1`, ..., the same for
 # `d`, with `c0 = d0`, and the goal `c5 = d5`. Each pair is explained once,
 # so the refutation grows with the depth, not twice at each level; with one
@@ -122,19 +144,25 @@ let DOUBLED = b"(set-logic ALL)(declare-sort U 0)(declare-fun g (U U) U)(declare
 fn worked src work -> n : src~Bytes, work~Nat, n~Nat
     (solve.solve (solve.prepare (context src)) (goal src) (Limits work)).work
 
-check solved DOUBLED 100000 == Proved
+lemma doubled_proved
+    ensures solved DOUBLED 100000 == Proved
 # A `forall` inside a formula in the goal, a fact or a definition's body:
 # `Unknown Quantified`, whatever else would prove the goal.
 let NESTED_ALL = b"(forall ((x Int)) (= x x))"
 let ALL_IN_GOAL = b"(set-logic ALL)(declare-const q Bool)(assert q)(assert (not (or q " ++ NESTED_ALL ++ b")))(check-sat)"
 let ALL_IN_FACT = b"(set-logic ALL)(declare-const q Bool)(assert q)(assert (or q " ++ NESTED_ALL ++ b"))(assert (not q))(check-sat)"
 let ALL_IN_DEF = b"(set-logic ALL)(declare-const q Bool)(define-fun d () Bool " ++ NESTED_ALL ++ b")(assert q)(assert (not q))(check-sat)"
-check solved ALL_IN_GOAL 100000 == GaveUp Quantified
-check solved ALL_IN_FACT 100000 == GaveUp Quantified
-check solved ALL_IN_DEF 100000 == GaveUp Quantified
-check solved DOUBLED (worked DOUBLED 100000 - 1) == GaveUp OutOfWork
+lemma forall_in_goal_quantified
+    ensures solved ALL_IN_GOAL 100000 == GaveUp Quantified
+lemma forall_in_fact_quantified
+    ensures solved ALL_IN_FACT 100000 == GaveUp Quantified
+lemma forall_in_definition_quantified
+    ensures solved ALL_IN_DEF 100000 == GaveUp Quantified
+lemma doubled_out_of_work_one_less
+    ensures solved DOUBLED (worked DOUBLED 100000 - 1) == GaveUp OutOfWork
 # The rounds spend work: the transitivity case runs out with too little.
-check solved (euf b"(assert (= a b))(assert (= b c))" b"(= a c)") 30 == GaveUp OutOfWork
+lemma transitivity_out_of_work
+    ensures solved (euf b"(assert (= a b))(assert (= b c))" b"(= a c)") 30 == GaveUp OutOfWork
 
 # ── Arithmetic ───────────────────────────────────────────────────────────────
 
@@ -157,18 +185,24 @@ fn linears steps -> n : steps~List Step, n~Nat
                 _          -> linears rest
 
 # Comparisons alone: `x >= 0` and `x < 256` give `x < 2^32`.
-check solved (ints b"(assert (>= x 0))(assert (< x 256))" b"(< x 4294967296)") 10000 == Proved
+lemma comparisons_alone
+    ensures solved (ints b"(assert (>= x 0))(assert (< x 256))" b"(< x 4294967296)") 10000 == Proved
 # Two numerals in one class: `x = 1` and `x = 2`, by `EqLe` and `EqGe`.
-check solved (ints b"(assert (= x 1))(assert (= x 2))" b"false") 10000 == Proved
+lemma two_numerals_one_class
+    ensures solved (ints b"(assert (= x 1))(assert (= x 2))" b"false") 10000 == Proved
 # An equality assigned false: `Split` gives `x < y` or `y < x`, each
 # refuted.
-check solved (ints b"(assert (<= x y))(assert (<= y x))" b"(= x y)") 10000 == Proved
+lemma equality_false_split
+    ensures solved (ints b"(assert (<= x y))(assert (<= y x))" b"(= x y)") 10000 == Proved
 # An equality the e-graph gives: `x = y` makes `f x` and `f y` one class.
-check solved (ints b"(assert (= x y))(assert (<= (f x) 0))" b"(< (f y) 1)") 10000 == Proved
-check linear_steps (ints b"(assert (= x y))(assert (<= (f x) 0))" b"(< (f y) 1)") 10000 == 1
+lemma egraph_equality_proved
+    ensures solved (ints b"(assert (= x y))(assert (<= (f x) 0))" b"(< (f y) 1)") 10000 == Proved
+lemma egraph_equality_one_linear
+    ensures linear_steps (ints b"(assert (= x y))(assert (<= (f x) 0))" b"(< (f y) 1)") 10000 == 1
 # A class of three: `f x`, `f y` and `f z`, with `x = y = z`.
-check solved (ints b"(assert (= x y))(assert (= y z))(assert (<= (f x) 0))(assert (<= (f y) 5))" b"(< (f z) 1)") 10000
-      == Proved
+lemma class_of_three
+    ensures solved (ints b"(assert (= x y))(assert (= y z))(assert (<= (f x) 0))(assert (<= (f y) 5))" b"(< (f z) 1)") 10000
+            == Proved
 # A conflict with a literal and its negation: `x = y`, `f x` the first
 # of its class (by `f x <= 5`), and not `f x <= f y`; arithmetic is given
 # `f x <= f y` by the class. The explanation and `EqLe` rule it out alone:
@@ -177,11 +211,15 @@ check solved (ints b"(assert (= x y))(assert (= y z))(assert (<= (f x) 0))(asser
 # `Linear` step is needed.
 let TAUTOLOGY = ints b"(assert (= x y))(assert (<= (f x) 5))" b"(<= (f x) (f y))"
 
-check solved TAUTOLOGY 10000 == Proved
-check linear_steps TAUTOLOGY 10000 == 0
-check linear_steps (ints b"(assert (= x y))" b"(<= (f x) (f y))") 10000 == 1
+lemma tautology_proved
+    ensures solved TAUTOLOGY 10000 == Proved
+lemma tautology_no_linear
+    ensures linear_steps TAUTOLOGY 10000 == 0
+lemma literal_negation_needs_linear
+    ensures linear_steps (ints b"(assert (= x y))" b"(<= (f x) (f y))") 10000 == 1
 # An equality between opaque terms assigned false: `Split`.
-check solved (ints b"(assert (<= (f x) (f y)))(assert (<= (f y) (f x)))" b"(= (f x) (f y))") 10000 == Proved
+lemma opaque_equality_split
+    ensures solved (ints b"(assert (<= (f x) (f y)))(assert (<= (f y) (f x)))" b"(= (f x) (f y))") 10000 == Proved
 # An equality arithmetic implies, given to the e-graph: `IMPLIED`, below.
 # Of a product of two terms, the steps before giving up give that it
 # isn't negative or isn't positive, by its factors' signs, and that it is
@@ -190,61 +228,90 @@ check solved (ints b"(assert (<= (f x) (f y)))(assert (<= (f y) (f x)))" b"(= (f
 # its value. A `div` by a term is an opaque term; of `mod` by a term,
 # the steps give its bounds where the divisor isn't 0, and by a nonzero
 # numeral its range and the quotient's equation.
-check solved (ints b"" b"(>= (* x x) 0)") 10000 == Proved
-check solved (ints b"(assert (<= x 0))(assert (>= y 0))" b"(<= (* x y) 0)") 10000 == Proved
-check solved (ints b"(assert (>= x 2))(assert (>= y 0))" b"(>= (* x y) y)") 10000 == Proved
-check solved (ints b"(assert (>= x 1))(assert (>= y (- 1)))" b"(>= (* x y) y)") 10000 == GaveUp Incomplete
-check solved (ints b"(assert (< x 0))(assert (< y 0))" b"(> (* x y) 0)") 10000 == GaveUp Incomplete
-check solved (ints b"(assert (= x 2))(assert (= y 3))" b"(= (* x y) 6)") 10000 == GaveUp Incomplete
+lemma square_not_negative
+    ensures solved (ints b"" b"(>= (* x x) 0)") 10000 == Proved
+lemma product_sign_nonpositive
+    ensures solved (ints b"(assert (<= x 0))(assert (>= y 0))" b"(<= (* x y) 0)") 10000 == Proved
+lemma product_at_least_factor
+    ensures solved (ints b"(assert (>= x 2))(assert (>= y 0))" b"(>= (* x y) y)") 10000 == Proved
+lemma product_factor_below_one_incomplete
+    ensures solved (ints b"(assert (>= x 1))(assert (>= y (- 1)))" b"(>= (* x y) y)") 10000 == GaveUp Incomplete
+lemma product_strict_sign_incomplete
+    ensures solved (ints b"(assert (< x 0))(assert (< y 0))" b"(> (* x y) 0)") 10000 == GaveUp Incomplete
+lemma product_value_incomplete
+    ensures solved (ints b"(assert (= x 2))(assert (= y 3))" b"(= (* x y) 6)") 10000 == GaveUp Incomplete
 # Two products make twelve steps: this gives up, `Incomplete`, after
 # 32738 units of work.
-check solved (ints b"" b"(= (* x y) (* y x))") 100000 == GaveUp Incomplete
-check solved (ints b"" b"(< (mod x y) 2)") 10000 == GaveUp Incomplete
-check solved (ints b"(assert (> y 0))" b"(<= (mod x y) (- y 1))") 10000 == Proved
-check solved (ints b"(assert (not (= y 0)))" b"(>= (mod x y) 0)") 10000 == Proved
-check solved (ints b"(assert (< y 0))" b"(< (mod x y) y)") 10000 == GaveUp Incomplete
+lemma product_commutes_incomplete
+    ensures solved (ints b"" b"(= (* x y) (* y x))") 100000 == GaveUp Incomplete
+lemma mod_by_term_unbounded_incomplete
+    ensures solved (ints b"" b"(< (mod x y) 2)") 10000 == GaveUp Incomplete
+lemma mod_below_positive_divisor
+    ensures solved (ints b"(assert (> y 0))" b"(<= (mod x y) (- y 1))") 10000 == Proved
+lemma mod_nonnegative_nonzero_divisor
+    ensures solved (ints b"(assert (not (= y 0)))" b"(>= (mod x y) 0)") 10000 == Proved
+lemma mod_negative_divisor_incomplete
+    ensures solved (ints b"(assert (< y 0))" b"(< (mod x y) y)") 10000 == GaveUp Incomplete
 # The product `(* y (div x y))` adds its steps to `mod`'s: this gives up,
 # `Incomplete`, after 11663 units of work.
-check solved (ints b"(assert (> y 0))" b"(= x (+ (* y (div x y)) (mod x y)))") 100000 == GaveUp Incomplete
-check solved (ints b"" b"(= (div x 1) x)") 10000 == Proved
-check solved (ints b"" b"(< (mod x 2) 2)") 10000 == Proved
-check solved (ints b"" b"(< (mod x (- 2)) 2)") 10000 == Proved
-check solved (ints b"" b"(< (mod x 2) 1)") 10000 == GaveUp Incomplete
+lemma div_mod_equation_incomplete
+    ensures solved (ints b"(assert (> y 0))" b"(= x (+ (* y (div x y)) (mod x y)))") 100000 == GaveUp Incomplete
+lemma div_by_one
+    ensures solved (ints b"" b"(= (div x 1) x)") 10000 == Proved
+lemma mod_by_two_range
+    ensures solved (ints b"" b"(< (mod x 2) 2)") 10000 == Proved
+lemma mod_by_minus_two_range
+    ensures solved (ints b"" b"(< (mod x (- 2)) 2)") 10000 == Proved
+lemma mod_by_two_value_incomplete
+    ensures solved (ints b"" b"(< (mod x 2) 1)") 10000 == GaveUp Incomplete
 # By 0, written `0` or `(- 0)`, no step is made (a step by 0 has no
 # clause, which would be `Unsupported`): `div` and `mod` stay opaque.
-check solved (ints b"" b"(< (mod x 0) 2)") 10000 == GaveUp Incomplete
-check solved (ints b"" b"(= (div x 0) 0)") 10000 == GaveUp Incomplete
-check solved (ints b"" b"(< (mod x (- 0)) 2)") 10000 == GaveUp Incomplete
+lemma mod_by_zero_opaque
+    ensures solved (ints b"" b"(< (mod x 0) 2)") 10000 == GaveUp Incomplete
+lemma div_by_zero_opaque
+    ensures solved (ints b"" b"(= (div x 0) 0)") 10000 == GaveUp Incomplete
+lemma mod_by_minus_zero_opaque
+    ensures solved (ints b"" b"(< (mod x (- 0)) 2)") 10000 == GaveUp Incomplete
 
 # Running out of work at any point, inside the division steps' walk and
 # their `fresh_of` among them, is `OutOfWork`: a remainder by 2 is 0 or 1
 # (`div_mod_parity`), proved in rounds after the steps are made.
 let PARITY = ints b"" b"(or (= (mod x 2) 0) (= (mod x 2) 1))"
 
-check solved PARITY 100000 == Proved
-check not_out PARITY 0 (worked PARITY 100000) == []
-check worked PARITY 100000 == 3914
+lemma parity_proved
+    ensures solved PARITY 100000 == Proved
+lemma parity_out_of_work_below
+    ensures not_out PARITY 0 (worked PARITY 100000) == []
+lemma parity_work
+    ensures worked PARITY 100000 == 3914
 # `+` of three arguments, taken apart as two are: `x + y + z = 3`, `x = 1`
 # and `y = 1` give `z = 1`.
 let ADD_THREE = ints b"(assert (= (+ x y z) 3))(assert (= x 1))(assert (= y 1))" b"(= z 1)"
 
-check solved ADD_THREE 100000 == Proved
-check linear_steps ADD_THREE 100000 > 0
+lemma add_three_proved
+    ensures solved ADD_THREE 100000 == Proved
+lemma add_three_linear
+    ensures linear_steps ADD_THREE 100000 > 0
 # Without `x = y`, `f x` and `f y` are different terms to arithmetic.
-check solved (ints b"(assert (<= (f x) 0))" b"(< (f y) 1)") 10000 == GaveUp Incomplete
+lemma different_opaque_terms
+    ensures solved (ints b"(assert (<= (f x) 0))" b"(< (f y) 1)") 10000 == GaveUp Incomplete
 # A rational solution, no integer one (`x` is 1/2): no integer reasoning
 # beyond `<`.
-check solved (ints b"(assert (<= (* 2 x) 1))" b"(< (* 2 x) 1)") 10000 == GaveUp Incomplete
+lemma rational_solution_incomplete
+    ensures solved (ints b"(assert (<= (* 2 x) 1))" b"(< (* 2 x) 1)") 10000 == GaveUp Incomplete
 # Satisfiable: `x = y`.
-check solved (ints b"(assert (<= x y))" b"(< x y)") 10000 == GaveUp Incomplete
+lemma lia_satisfiable_incomplete
+    ensures solved (ints b"(assert (<= x y))" b"(< x y)") 10000 == GaveUp Incomplete
 
 # Rows that grow (`lia_checks`' web): `x1 + ... + x4 > 20` against
 # `0 <= xi <= 5`, among comparisons that tie each to its neighbours. With
 # one unit less than it used, the same query runs out.
 let WEB = b"(set-logic ALL)(declare-const x1 Int)(declare-const x2 Int)(declare-const x3 Int)(declare-const x4 Int)(declare-const x5 Int)(declare-const x6 Int)(assert (<= (+ x1 x2) 10))(assert (>= (+ x1 x3) 0))(assert (and (<= x1 5) (>= x1 0)))(assert (<= (+ x2 x3) 10))(assert (>= (+ x2 x4) 0))(assert (and (<= x2 5) (>= x2 0)))(assert (<= (+ x3 x4) 10))(assert (>= (+ x3 x5) 0))(assert (and (<= x3 5) (>= x3 0)))(assert (<= (+ x4 x5) 10))(assert (>= (+ x4 x6) 0))(assert (and (<= x4 5) (>= x4 0)))(assert (not (<= (+ (+ (+ x1 x2) x3) x4) 20)))(check-sat)"
 
-check solved WEB 100000 == Proved
-check solved WEB (worked WEB 100000 - 1) == GaveUp OutOfWork
+lemma web_proved
+    ensures solved WEB 100000 == Proved
+lemma web_out_of_work_one_less
+    ensures solved WEB (worked WEB 100000 - 1) == GaveUp OutOfWork
 
 # The work grows with the depth of an opaque term: `x <= 0`-like bounds on
 # `f` applied 4 and 16 times, each proved, the deeper at more work (adding
@@ -256,12 +323,15 @@ fn nested n -> b : n~Nat, b~Bytes
 fn bounded n -> src : n~Nat, src~Bytes
     ints (b"(assert (<= " ++ nested n ++ b" 0))") (b"(< " ++ nested n ++ b" 1)")
 
-check solved (bounded 4) 100000 == Proved and solved (bounded 16) 100000 == Proved
-check worked (bounded 4) 100000 < worked (bounded 16) 100000
+lemma bounded_depths_proved
+    ensures solved (bounded 4) 100000 == Proved and solved (bounded 16) 100000 == Proved
+lemma work_grows_with_depth
+    ensures worked (bounded 4) 100000 < worked (bounded 16) 100000
 
 # A `let`'s size counts what is under it: `(let ((a (g c))) a)` is the
 # `let`, its name, `(g c)` and `a`.
-check term.size (Let [(b"a", App (Fun 0) [App (Fun 1) []])] (Var 0)) == 1 + 1 + 2 + 1
+lemma let_size
+    ensures term.size (Let [(b"a", App (Fun 0) [App (Fun 1) []])] (Var 0)) == 1 + 1 + 2 + 1
 
 # Running out of work at any point of arithmetic (reading the atoms,
 # `lia`, an explanation, `Split`s) is `OutOfWork`, never `Incomplete`: at
@@ -271,12 +341,18 @@ let EXCHANGE = ints b"(assert (= x y))(assert (<= (f x) 0))" b"(< (f y) 1)"
 let SPLIT = ints b"(assert (<= x y))(assert (<= y x))" b"(= x y)"
 let FEASIBLE = ints b"(assert (<= x y))(assert (= (f x) z))" b"(< x y)"
 
-check solved EXCHANGE 100000 == Proved
-check not_out EXCHANGE 0 (worked EXCHANGE 100000) == []
-check solved SPLIT 100000 == Proved
-check not_out SPLIT 0 (worked SPLIT 100000) == []
-check solved FEASIBLE 100000 == GaveUp Incomplete
-check not_out FEASIBLE 0 (worked FEASIBLE 100000) == []
+lemma exchange_proved
+    ensures solved EXCHANGE 100000 == Proved
+lemma exchange_out_of_work_below
+    ensures not_out EXCHANGE 0 (worked EXCHANGE 100000) == []
+lemma split_proved
+    ensures solved SPLIT 100000 == Proved
+lemma split_out_of_work_below
+    ensures not_out SPLIT 0 (worked SPLIT 100000) == []
+lemma feasible_incomplete
+    ensures solved FEASIBLE 100000 == GaveUp Incomplete
+lemma feasible_out_of_work_below
+    ensures not_out FEASIBLE 0 (worked FEASIBLE 100000) == []
 
 # ── Datatypes ────────────────────────────────────────────────────────────────
 
@@ -305,9 +381,12 @@ fn upto i n -> r : i~Nat, n~Nat, i <= n, r~List Nat
 # unit less than it used, the same query runs out.
 let ONE_CLASS = one_class 200
 
-check solved ONE_CLASS 1000000 == Proved
-check worked ONE_CLASS 1000000 == 299777
-check solved ONE_CLASS 299776 == GaveUp OutOfWork
+lemma one_class_proved
+    ensures solved ONE_CLASS 1000000 == Proved
+lemma one_class_work
+    ensures worked ONE_CLASS 1000000 == 299777
+lemma one_class_out_of_work_one_less
+    ensures solved ONE_CLASS 299776 == GaveUp OutOfWork
 
 # Running out of work at any point is `OutOfWork`, never `Incomplete`: a
 # selector of a datatype of two constructors, with no tester, at every
@@ -325,8 +404,10 @@ fn not_out src lim top -> r : src~Bytes, lim~Nat, top~Nat, lim <= top, r~List Na
     else
         []
 
-check solved SELECTOR 1000000 == Proved
-check not_out SELECTOR 0 SELECTOR_WORK == []
+lemma selector_proved
+    ensures solved SELECTOR 1000000 == Proved
+lemma selector_out_of_work_below
+    ensures not_out SELECTOR 0 SELECTOR_WORK == []
 
 # ── What each charge costs, end to end ───────────────────────────────────────
 # The work `solve` reports on queries chosen so that the charge named takes
@@ -334,7 +415,8 @@ check not_out SELECTOR 0 SELECTOR_WORK == []
 
 # `f` applied 16 times, in a comparison: adding it to the e-graph walks it
 # (`adding_cost`, its size).
-check worked (bounded 16) 100000 == 876
+lemma bounded_sixteen_work
+    ensures worked (bounded 16) 100000 == 876
 
 # `(f (let ((a x)) a))`-like terms: `let`s are leaves of the e-graph, each
 # compared with every leaf there is (`adding_cost`).
@@ -347,30 +429,38 @@ fn summed_leaves n -> b : n~Nat, b~Bytes
 
 let FIVE_LEAVES = ints (b"(assert (<= " ++ summed_leaves 5 ++ b" 0))") (b"(< " ++ summed_leaves 5 ++ b" 1)")
 
-check solved FIVE_LEAVES 100000 == Proved
-check worked FIVE_LEAVES 100000 == 2768
+lemma five_leaves_proved
+    ensures solved FIVE_LEAVES 100000 == Proved
+lemma five_leaves_work
+    ensures worked FIVE_LEAVES 100000 == 2768
 
 # An equality assigned false between a `let` leaf's application and `y`:
 # `Split` looks its terms up (`lookup_cost`), and per term the classes
 # before it (`by_class`).
 let SPLIT_LEAF = ints (b"(assert (<= " ++ let_leaf 1 ++ b" y))(assert (<= y " ++ let_leaf 1 ++ b"))") (b"(= " ++ let_leaf 1 ++ b" y)")
 
-check solved SPLIT_LEAF 100000 == Proved
-check worked SPLIT_LEAF 100000 == 1868
+lemma split_leaf_proved
+    ensures solved SPLIT_LEAF 100000 == Proved
+lemma split_leaf_work
+    ensures worked SPLIT_LEAF 100000 == 1868
 
 # A datatype of six constructors: `Shape x 0`, triggered by its tester,
 # counts them (`step_cost`).
 let SIX = b"(set-logic ALL)(declare-datatypes ((C 0)) (((c0 (v Int)) (c1) (c2) (c3) (c4) (c5))))(declare-const x C)(assert (is-c0 x))(assert (not (= x (c0 (v x)))))(check-sat)"
 
-check solved SIX 100000 == Proved
-check worked SIX 100000 == 162
+lemma six_constructors_proved
+    ensures solved SIX 100000 == Proved
+lemma six_constructors_work
+    ensures worked SIX 100000 == 162
 
 # The same with a `let` as the subject: looking it up for `Shape`
 # compares it with every leaf (`lookup_cost`).
 let SIX_LEAF = b"(set-logic ALL)(declare-datatypes ((C 0)) (((c0 (v Int)) (c1) (c2) (c3) (c4) (c5))))(declare-const x C)(assert (is-c0 (let ((b x)) b)))(assert (not (= (let ((b x)) b) (c0 (v (let ((b x)) b))))))(check-sat)"
 
-check solved SIX_LEAF 100000 == Proved
-check worked SIX_LEAF 100000 == 241
+lemma six_leaf_proved
+    ensures solved SIX_LEAF 100000 == Proved
+lemma six_leaf_work
+    ensures worked SIX_LEAF 100000 == 241
 
 # A field of sort `Bool`: the equality `SelCon` names is a connective, so
 # its structure is added, its sort found first (`bool_structure`). Once it
@@ -378,8 +468,10 @@ check worked SIX_LEAF 100000 == 241
 # pair of them with different values is a conflict.
 let FLAG = b"(set-logic ALL)(declare-datatypes ((B 0)) (((mk (flag Bool)))))(declare-const x B)(declare-const p Bool)(assert (= x (mk p)))(assert (not (= (flag x) p)))(check-sat)"
 
-check solved FLAG 100000 == Proved
-check worked FLAG 100000 == 1213
+lemma bool_field_proved
+    ensures solved FLAG 100000 == Proved
+lemma bool_field_work
+    ensures worked FLAG 100000 == 1213
 
 # Equalities between selections from terms of a deep sort: finding their
 # sort (`term.sort_cost`: the selector's field instantiated) costs more as
@@ -392,18 +484,23 @@ fn boxed n -> src : n~Nat, src~Bytes
     b"(set-logic ALL)(declare-datatypes ((Box 1)) ((par (A) ((box (unbox A))))))(declare-const p " ++ boxes n ++ b")(declare-const q "
         ++ boxes n ++ b")(declare-const r " ++ boxes n ++ b")(assert (= (unbox p) (unbox q)))(assert (= (unbox q) (unbox r)))(assert (not (= (unbox p) (unbox r))))(check-sat)"
 
-check solved (boxed 1) 100000 == Proved and solved (boxed 8) 100000 == Proved
-check worked (boxed 1) 100000 == 381 and worked (boxed 8) 100000 == 549
+lemma boxed_proved
+    ensures solved (boxed 1) 100000 == Proved and solved (boxed 8) 100000 == Proved
+lemma boxed_work_grows
+    ensures worked (boxed 1) 100000 == 381 and worked (boxed 8) 100000 == 549
 
 # A predicate true of one application and false of another whose arguments
 # are equal: one class by congruence, their equality explained.
-check worked (euf b"(assert (= a b))(assert (p (f (f (f (f a))))))" b"(p (f (f (f (f b)))))") 100000 == 945
+lemma predicate_congruence_work
+    ensures worked (euf b"(assert (= a b))(assert (p (f (f (f (f a))))))" b"(p (f (f (f (f b)))))") 100000 == 945
 
 # A long multiplier: `10^30 x <= 5` and `x >= 1`.
 let LONG_MULTIPLIER = ints b"(assert (<= (* 1000000000000000000000000000000 x) 5))" b"(< x 1)"
 
-check solved LONG_MULTIPLIER 100000 == Proved
-check worked LONG_MULTIPLIER 100000 == 492
+lemma long_multiplier_proved
+    ensures solved LONG_MULTIPLIER 100000 == Proved
+lemma long_multiplier_work
+    ensures worked LONG_MULTIPLIER 100000 == 492
 
 # ── Small inputs stay cheap ──────────────────────────────────────────────────
 # Each proved within a bound that the size of what is written gives: no
@@ -430,8 +527,10 @@ fn horner n -> b : n~Nat, b~Bytes
 fn below b -> src : b~Bytes, src~Bytes
     ints (b"(assert (<= " ++ b ++ b" 0))") (b"(< " ++ b ++ b" 1)")
 
-check solved (below (times_two 8)) 1000000 == Proved and worked (below (times_two 8)) 1000000 < 1000
-check solved (below (horner 7)) 1000000 == Proved and worked (below (horner 7)) 1000000 == 1264
+lemma times_two_cheap
+    ensures solved (below (times_two 8)) 1000000 == Proved and worked (below (times_two 8)) 1000000 < 1000
+lemma horner_work
+    ensures solved (below (horner 7)) 1000000 == Proved and worked (below (horner 7)) 1000000 == 1264
 
 # A sum of 30 constants, bounded twice (10991): `cert.collect` compares each
 # of the conflict's 60 terms with those collected before it, which is
@@ -445,7 +544,8 @@ fn sum30 n -> b : n~Nat, b~Bytes
 let THIRTY = b"(set-logic ALL)" ++ bytes.concat (list.map (\i -> b"(declare-const x" ++ smtlib.numeral i ++ b" Int)") (upto 1 31))
              ++ b"(assert (<= " ++ sum30 30 ++ b" 0))(assert (not (< " ++ sum30 30 ++ b" 1)))(check-sat)"
 
-check solved THIRTY 1000000 == Proved and worked THIRTY 1000000 < 12000
+lemma sum_of_thirty_cheap
+    ensures solved THIRTY 1000000 == Proved and worked THIRTY 1000000 < 12000
 
 # Five `let` leaves (2716), above; and a numeral of 100 digits, six words,
 # so 36 an operation (3108). Of that, 91 is the input rows told apart
@@ -454,8 +554,10 @@ check solved THIRTY 1000000 == Proved and worked THIRTY 1000000 < 12000
 let HUNDRED_DIGITS = b"1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
 let LONG_BOUND = ints (b"(assert (<= x " ++ HUNDRED_DIGITS ++ b"))") (b"(< x (+ " ++ HUNDRED_DIGITS ++ b" 1))")
 
-check worked FIVE_LEAVES 1000000 < 3000
-check solved LONG_BOUND 1000000 == Proved and worked LONG_BOUND 1000000 == 3116
+lemma five_leaves_cheap
+    ensures worked FIVE_LEAVES 1000000 < 3000
+lemma long_bound_work
+    ensures solved LONG_BOUND 1000000 == Proved and worked LONG_BOUND 1000000 == 3116
 
 # A chain of integer equalities (#998): `x0 >= 0`; for `k` in `1..d`,
 # `y_k = 1` and `x_k = x_(k-1) + y_k`, with `x_k >= 0` and `y_k >= 0` if
@@ -489,9 +591,12 @@ fn chain_links k d bounded -> src : k~Nat, d~Nat, k >= 1, k <= d + 1, bounded~Bo
     else
         b""
 
-check [worked (chain 3 True) 1000000, worked (chain 7 True) 1000000, worked (chain 10 True) 1000000] == [4663, 14431, 24663]
-check [worked (chain 10 False) 1000000, worked (chain 20 False) 1000000] == [20574, 65783]
-check solved (chain 7 True) 1000000 == Proved and solved (chain 10 True) 1000000 == Proved and solved (chain 20 False) 1000000 == Proved
+lemma bounded_chain_work
+    ensures [worked (chain 3 True) 1000000, worked (chain 7 True) 1000000, worked (chain 10 True) 1000000] == [4663, 14431, 24663]
+lemma unbounded_chain_work
+    ensures [worked (chain 10 False) 1000000, worked (chain 20 False) 1000000] == [20574, 65783]
+lemma chains_proved
+    ensures solved (chain 7 True) 1000000 == Proved and solved (chain 10 True) 1000000 == Proved and solved (chain 20 False) 1000000 == Proved
 
 # ── Sequence lengths ─────────────────────────────────────────────────────────
 
@@ -501,17 +606,23 @@ check solved (chain 7 True) 1000000 == Proved and solved (chain 10 True) 1000000
 let NESTED = b"(set-logic ALL)(declare-const s (Seq Int))(declare-const a (Seq Int))(declare-const b (Seq Int))(assert (= s (seq.++ (seq.++ a b) (seq.unit 1))))(assert (< (seq.len s) (+ (seq.len a) 1)))(assert (not false))(check-sat)"
 let LONGER = b"(set-logic ALL)(declare-const a (Seq Int))(declare-const b (Seq Int))(assert (> (seq.len (seq.++ a b)) (seq.len a)))(assert (not false))(check-sat)"
 
-check solved NESTED 100000 == Proved
-check not_out NESTED 0 (worked NESTED 100000) == []
-check solved LONGER 100000 == GaveUp Incomplete
-check not_out LONGER 0 (worked LONGER 100000) == []
+lemma nested_concat_proved
+    ensures solved NESTED 100000 == Proved
+lemma nested_concat_out_of_work_below
+    ensures not_out NESTED 0 (worked NESTED 100000) == []
+lemma longer_incomplete
+    ensures solved LONGER 100000 == GaveUp Incomplete
+lemma longer_out_of_work_below
+    ensures not_out LONGER 0 (worked LONGER 100000) == []
 
 # Their work, pinned: dropping any charge of the length pass (those of
 # the class lookups made before giving up among them), or the walk of
 # the division steps made then, changes it. `LONGER`'s last round also
 # looks for equalities arithmetic implies (`probed`), and finds no pair.
-check worked NESTED 100000 == 8843
-check worked LONGER 100000 == 1959
+lemma nested_concat_work
+    ensures worked NESTED 100000 == 8843
+lemma longer_work
+    ensures worked LONGER 100000 == 1959
 
 # The element pass, at a `seq.nth` only inside a comparison (the length
 # pass's walk finds it): `(seq.++ a b)`'s element `i`, inside `a`, is
@@ -519,9 +630,12 @@ check worked LONGER 100000 == 1959
 # `OutOfWork`; its work pinned, the element pass's charges with the rest.
 let NTH_BELOW = b"(set-logic ALL)(declare-const a (Seq Int))(declare-const b (Seq Int))(declare-const i Int)(assert (<= 0 i))(assert (< i (seq.len a)))(assert (< (seq.nth (seq.++ a b) i) (seq.nth a i)))(assert (not false))(check-sat)"
 
-check solved NTH_BELOW 100000 == Proved
-check not_out NTH_BELOW 0 (worked NTH_BELOW 100000) == []
-check worked NTH_BELOW 100000 == 2094
+lemma nth_below_proved
+    ensures solved NTH_BELOW 100000 == Proved
+lemma nth_below_out_of_work_below
+    ensures not_out NTH_BELOW 0 (worked NTH_BELOW 100000) == []
+lemma nth_below_work
+    ensures worked NTH_BELOW 100000 == 2094
 
 # The equalities arithmetic implies, last in a round (`probed`): `x <= y`
 # and `y <= x` make `x` and `y` equal, so `(f x)` and `(f y)` are. Running
@@ -529,9 +643,12 @@ check worked NTH_BELOW 100000 == 2094
 # charges with the rest.
 let IMPLIED = ints b"(assert (<= x y))(assert (<= y x))" b"(= (f x) (f y))"
 
-check solved IMPLIED 100000 == Proved
-check not_out IMPLIED 0 (worked IMPLIED 100000) == []
-check worked IMPLIED 100000 == 1250
+lemma implied_proved
+    ensures solved IMPLIED 100000 == Proved
+lemma implied_out_of_work_below
+    ensures not_out IMPLIED 0 (worked IMPLIED 100000) == []
+lemma implied_work
+    ensures worked IMPLIED 100000 == 1250
 
 # The gate after a round equality ruled out (`seq_len_class_after_conflict`):
 # the refutation's steps are in the order the rounds added them, and the
@@ -559,9 +676,11 @@ fn is_concat_length s -> r : s~Step, r~Bool
         LenConcat _ -> True
         _           -> False
 
-check solved AFTER_CONFLICT 100000 == Proved
-check first_where is_congruence_of_f (steps_of AFTER_CONFLICT) 0 < first_where is_concat_length (steps_of AFTER_CONFLICT) 0
-      and first_where is_concat_length (steps_of AFTER_CONFLICT) 0 < len (steps_of AFTER_CONFLICT)
+lemma after_conflict_proved
+    ensures solved AFTER_CONFLICT 100000 == Proved
+lemma congruence_before_concat_length
+    ensures first_where is_congruence_of_f (steps_of AFTER_CONFLICT) 0 < first_where is_concat_length (steps_of AFTER_CONFLICT) 0
+            and first_where is_concat_length (steps_of AFTER_CONFLICT) 0 < len (steps_of AFTER_CONFLICT)
 
 # ── Root literals first (#1024) ──────────────────────────────────────────────
 # `b = a - w` through the goal and `c = a - w - 1` through `c <= t`, which
@@ -575,8 +694,10 @@ let THROUGH_GOAL = b"(set-logic ALL)(declare-const w Int)(declare-const t Int)(d
 fn rounds_of src work -> n : src~Bytes, work~Nat, n~Nat
     (solve.solve (solve.prepare (context src)) (goal src) (Limits work)).rounds
 
-check solved THROUGH_GOAL 100000 == Proved and rounds_of THROUGH_GOAL 100000 == 2
-check worked THROUGH_GOAL 100000 == 2087
+lemma through_goal_two_rounds
+    ensures solved THROUGH_GOAL 100000 == Proved and rounds_of THROUGH_GOAL 100000 == 2
+lemma through_goal_work
+    ensures worked THROUGH_GOAL 100000 == 2087
 # A root conflict that is a literal and its negation (`contradictory`):
 # the fact `not (x + 1 >= y)` and the `EqGe` of the fact `x + 1 = y`. The
 # search must also pick `x + y < 0` or `x + y < -5`, neither a root, so
@@ -588,5 +709,7 @@ check worked THROUGH_GOAL 100000 == 2087
 # same rounds and steps, for 1315 units: the work is what fails without it.
 let ROOT_NEGATION = b"(set-logic ALL)(declare-const x Int)(declare-const y Int)(assert (>= x 0))(assert (>= y 0))(assert (or (< (+ x y) 0) (< (+ x y) (- 5))))(assert (= (+ x 1) y))(assert (not (>= (+ x 1) y)))(check-sat)"
 
-check solved ROOT_NEGATION 100000 == Proved and rounds_of ROOT_NEGATION 100000 == 2 and linear_steps ROOT_NEGATION 100000 == 0
-check worked ROOT_NEGATION 100000 == 938
+lemma root_negation_two_rounds
+    ensures solved ROOT_NEGATION 100000 == Proved and rounds_of ROOT_NEGATION 100000 == 2 and linear_steps ROOT_NEGATION 100000 == 0
+lemma root_negation_work
+    ensures worked ROOT_NEGATION 100000 == 938

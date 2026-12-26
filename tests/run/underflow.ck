@@ -4,7 +4,7 @@ module underflow
 # (§13.3): going below zero stops the program. `blackbox` keeps the value
 # from being known when compiling, where the failure is an error.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

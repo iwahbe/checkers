@@ -43,6 +43,9 @@
 //!                         this build's), or, if it starts with `ckc `, this build's
 //!                         `ckc` with the rest, after any `VAR=value` words, which set
 //!                         those variables for it; NAME.out is their output.
+//!                         `$TMP` in an argument is a directory of the case's own,
+//!                         outside the repository and removed after it (for files a
+//!                         command writes); it is shown as `$TMP`, in the output too.
 //! tests/doc/NAME/     → a package (`.ck` files): NAME.out is `ckc doc` on each
 //!                         file, then every page `checkers doc` writes for it
 //!                         (with a checkers.json, `checkers doc .` run in NAME/);
@@ -60,6 +63,8 @@
 //! tools/, examples/, bench/, stdlib/, smt/, tests/{types,run,stage,stress}: every .ck file must be
 //!                         formatted; every .ck file in the repository must format to a
 //!                         fixed point with the same syntax tree (#588).
+//! stdlib/**/*.ck → each, checked by itself, must give no errors and no warnings
+//!                         (case `stdlib/NAME`).
 //! examples/*.ck, bench/*.ck → must check with no errors and no warnings; those
 //!                         with a `main` are compiled with CHECKERS_RESIDUAL_CHECK=1, as
 //!                         are tools/checkers.ck and every run and stress case (§8.9).
@@ -109,6 +114,20 @@
 //! state of its loaded imports written and read back (CHECKERS_ELAB_ROUNDTRIP,
 //! for the tests only), as a check reusing it would.
 //!
+//! A case's output depends on nothing another case, or an earlier run, left
+//! behind. A case that runs a program (run, stress), `checkers` commands
+//! (tool, doc, lsp) or a page's code blocks (literate) does so in a copy of
+//! the parts of the repository it reads (`copy_of`), made for it and removed
+//! after it: what it writes there, `.checkers/` included (`checkers test` keeps
+//! failures in it, and tries them first the next time), is its own. The
+//! commands of one tool case share its copy, in order. The copy has nothing
+//! an earlier command left in the repository: no hidden entry, no `*.tmp`.
+//! The other cases only read the repository. Everything the run writes is in
+//! one new directory (`run_dir`), except the `.out` files UPDATE_GOLDEN=1
+//! rewrites and the programs of pages' code blocks, which `checkers doc` and
+//! `checkers site` write in /tmp/checkers-samples, building each again before
+//! running it.
+//!
 //! `UPDATE_GOLDEN=1 cargo test --test golden` rewrites the .out files (of the
 //! selected cases only, given a filter).
 
@@ -150,8 +169,7 @@ fn build_case(args_path: &Path) -> Built {
     let name = args_path.file_stem().unwrap().to_string_lossy();
     // Named as its file is, in a directory of the case's own: a program
     // may show its own path's last part (`env.executable`).
-    let dir_built = RemovedDir(std::env::temp_dir().join(format!("checkers-{kind}-{}-{name}", std::process::id())));
-    fs::create_dir_all(&dir_built.0).unwrap();
+    let dir_built = own_dir(&format!("{kind}-{name}-built"));
     let exe = dir_built.0.join(Path::new(program).file_stem().unwrap());
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"))
         .env("CHECKERS_NO_CACHE", "1")
@@ -168,21 +186,25 @@ fn build_case(args_path: &Path) -> Built {
     Built { exe: output.status.success().then_some(exe), output, _dir: dir_built }
 }
 
-/// Run a case's built program with `threads` threads, in a fresh process:
-/// what the build printed, then what the program did (or only the build's
-/// output, if it failed).
+/// Run a case's built program with `threads` threads, in a fresh process and
+/// a fresh copy of the case's directory (and of tests/commonmark, whose files
+/// a run case reads): what the build printed, then what the program did (or
+/// only the build's output, if it failed).
 fn run_case(args_path: &Path, threads: usize, built: &Built) -> String {
     let Some(exe) = &built.exe else { return shown(&built.output) };
     let spec = fs::read_to_string(args_path).unwrap();
     let stdin = fs::read(args_path.with_extension("in")).unwrap_or_default();
     // `NAME.env`: a variable to set on each line, `NAME=VALUE`.
     let vars = fs::read_to_string(args_path.with_extension("env")).unwrap_or_default();
+    let dir = args_path.parent().unwrap().strip_prefix(ROOT).unwrap().to_str().unwrap();
+    let name = args_path.file_stem().unwrap().to_string_lossy();
+    let copy = copy_of(&format!("{}-{name}", dir.replace('/', "-")), &[dir, "tests/commonmark"]);
     let mut child = std::process::Command::new(exe)
         .envs(vars.lines().filter_map(|l| l.split_once('=')))
         // Override any thread count inherited from the environment.
         .env("CHECKERS_THREADS", threads.to_string())
         .args(spec.lines().skip(1))
-        .current_dir(args_path.parent().unwrap())
+        .current_dir(copy.0.join(dir))
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -233,6 +255,14 @@ fn run_with_os(exe: &Path, args: &[&std::ffi::OsStr], stdin: &[u8], dir: &Path, 
         .expect("run checkers");
     child.stdin.take().unwrap().write_all(stdin).unwrap();
     child.wait_with_output().unwrap()
+}
+
+/// Run `exe` with `args` in directory `dir` of the copy `copy`, whose
+/// standard library is the one used.
+fn run_in(copy: &RemovedDir, dir: &str, exe: &Path, args: &[&str], vars: &[(&str, &str)]) -> std::process::Output {
+    let std = copy.0.join("stdlib");
+    let vars: Vec<(&str, &str)> = std::iter::once(("CHECKERS_STD", std.to_str().unwrap())).chain(vars.iter().copied()).collect();
+    run_with_vars(exe, args, b"", &copy.0.join(dir), &vars)
 }
 
 fn json_str(s: &str) -> String {
@@ -338,18 +368,77 @@ fn tree(name: &str, text: &str) -> Option<String> {
     c.diags.is_empty().then(|| checkers::syntax::print::module(&c.module))
 }
 
+/// What the run writes, except `.out` files: a directory made by it, so that
+/// nothing is left in it from another run, which may have had this process's
+/// id. Removed, with everything in it, when the run is done.
+fn run_dir() -> &'static Path {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let id = std::process::id();
+        for n in 0.. {
+            let dir = std::env::temp_dir().join(format!("checkers-golden-{id}-{n}"));
+            match fs::create_dir(&dir) {
+                // As a program run in it sees it, links resolved.
+                Ok(()) => return dir.canonicalize().unwrap(),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => panic!("create {}: {e}", dir.display()),
+            }
+        }
+        unreachable!()
+    })
+}
+
+/// A new, empty directory for a case, in the run's.
+fn own_dir(name: &str) -> RemovedDir {
+    let dir = run_dir().join(name);
+    fs::create_dir(&dir).unwrap_or_else(|e| panic!("create {}: {e}", dir.display()));
+    RemovedDir(dir)
+}
+
+/// A copy of `parts` of the repository (files or directories, by their paths
+/// in it), at the same paths in a directory of the case's own: where it runs
+/// what may write files, or keep some in `.checkers/`.
+fn copy_of(name: &str, parts: &[&str]) -> RemovedDir {
+    copy_from(Path::new(ROOT), name, parts)
+}
+
+/// `copy_of`, of the repository at `root`.
+fn copy_from(root: &Path, name: &str, parts: &[&str]) -> RemovedDir {
+    let copy = own_dir(name);
+    for part in parts {
+        let to = copy.0.join(part);
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        copy_sources(&root.join(part), &to);
+    }
+    copy
+}
+
+/// Copy `from` to `to`, a directory with everything in it but what commands
+/// run in it leave: hidden entries (`.checkers/`) and `*.tmp`, the files the
+/// run cases' programs write (tests/run/.gitignore).
+fn copy_sources(from: &Path, to: &Path) {
+    if !from.is_dir() {
+        fs::copy(from, to).unwrap_or_else(|e| panic!("copy {}: {e}", from.display()));
+        return;
+    }
+    fs::create_dir(to).unwrap_or_else(|e| panic!("create {}: {e}", to.display()));
+    for entry in fs::read_dir(from).unwrap() {
+        let name = entry.unwrap().file_name();
+        let text = name.to_string_lossy();
+        if !text.starts_with('.') && !text.ends_with(".tmp") {
+            copy_sources(&from.join(&name), &to.join(&name));
+        }
+    }
+}
+
 /// The build tool (M11, #586), built from tools/checkers.ck once per run, by
 /// the first case that needs it; the others that need it wait for it.
 static TOOL: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
 
-fn tool_path() -> PathBuf {
-    std::env::temp_dir().join(format!("checkers-golden-{}-tool", std::process::id()))
-}
-
 /// `checkers`, built if no case has built it yet; its build's errors if it fails.
 fn tool() -> Result<&'static Path, &'static str> {
     let built = TOOL.get_or_init(|| {
-        let exe = tool_path();
+        let exe = run_dir().join("checkers");
         let built = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"))
             .env("CHECKERS_NO_CACHE", "1")
             .env("CHECKERS_NAME_CHECK", "1")
@@ -377,27 +466,28 @@ fn doc_case(exe: &Path, root: &Path, doc_dir: &Path, case: &Path, update: bool) 
     let mut failures = Vec::new();
     let name = case.file_name().unwrap().to_string_lossy().to_string();
     let rel = case.strip_prefix(root).unwrap().display().to_string();
-    let out = std::env::temp_dir().join(format!("checkers-golden-{}-doc-{name}", std::process::id()));
-    let _ = fs::remove_dir_all(&out);
+    let copy = copy_of(&format!("doc-{name}"), &["tests/doc", "stdlib"]);
+    let tmp = own_dir(&format!("doc-{name}-out"));
+    let out = tmp.0.join("out");
     let out_s = out.display().to_string();
     let mut actual = String::new();
     // A package with a manifest is documented from its own directory,
     // as `.`, and named by its manifest.
     let named = case.join("checkers.json").exists();
     let result = if case.join("index.md").exists() {
-        run_with(exe, &["site", &rel, "-o", &out_s], b"", root)
+        run_in(&copy, "", exe, &["site", &rel, "-o", &out_s], &[])
     } else {
         let mut sources = Vec::new();
         ck_tree(case, &mut sources);
         for src in sources {
             let src_rel = src.strip_prefix(root).unwrap().display().to_string();
-            let o = std::process::Command::new(env!("CARGO_BIN_EXE_ckc")).args(["doc", &src_rel]).current_dir(root).output().unwrap();
+            let o = run_in(&copy, "", Path::new(env!("CARGO_BIN_EXE_ckc")), &["doc", &src_rel], &[]);
             actual += &format!("$ ckc doc {src_rel}\n{}", shown(&o));
         }
         if named {
-            run_with(exe, &["doc", ".", "-o", &out_s], b"", case)
+            run_in(&copy, &rel, exe, &["doc", ".", "-o", &out_s], &[])
         } else {
-            run_with(exe, &["doc", &rel, "-o", &out_s, "--name", &name], b"", root)
+            run_in(&copy, "", exe, &["doc", &rel, "-o", &out_s, "--name", &name], &[])
         }
     };
     let command = if case.join("index.md").exists() {
@@ -425,8 +515,76 @@ fn doc_case(exe: &Path, root: &Path, doc_dir: &Path, case: &Path, update: bool) 
         let text = fs::read_to_string(&p).unwrap();
         actual += &format!("== OUT/{}\n{text}", p.strip_prefix(&out).unwrap().display());
     }
-    let _ = fs::remove_dir_all(&out);
     compare(root, &doc_dir.join(format!("{name}.out")), &actual.replace(&out_s, "OUT"), update, &mut failures);
+    failures
+}
+
+/// What the commands of a tests/tool/NAME.args give, run in order in a copy
+/// of the repository at `root`: of tests/ (a command may name a file of any
+/// kind of case), examples/ and stdlib/.
+fn tool_case(exe: &Path, root: &Path, path: &Path) -> String {
+    let mut actual = String::new();
+    let name = path.file_stem().unwrap().to_string_lossy();
+    let copy = copy_from(root, &format!("tool-{name}"), &["tests", "examples", "stdlib"]);
+    let tmp = own_dir(&format!("tool-{name}-tmp"));
+    let tmp_text = tmp.0.display().to_string();
+    for line in fs::read_to_string(path).unwrap().lines() {
+        // Leading `VAR=value` words set variables for the command.
+        let mut vars = Vec::new();
+        let mut cmd = line;
+        while let Some((word, rest)) = cmd.split_once(' ') {
+            match word.split_once('=') {
+                Some((k, v)) if !k.is_empty() && k.chars().all(|c| c.is_ascii_uppercase() || c == '_') => {
+                    vars.push((k, v));
+                    cmd = rest;
+                }
+                _ => break,
+            }
+        }
+        let (tool, rest) = match cmd.strip_prefix("ckc ") {
+            Some(rest) => ("ckc", rest),
+            None => ("checkers", cmd),
+        };
+        let program = if tool == "ckc" { Path::new(env!("CARGO_BIN_EXE_ckc")) } else { exe };
+        let args: Vec<String> = rest.split_whitespace().map(|a| a.replace("$TMP", &tmp_text)).collect();
+        let args: Vec<&str> = args.iter().map(|a| a.as_str()).collect();
+        let set = line[..line.len() - cmd.len()].trim_end();
+        let echo = if set.is_empty() { format!("{tool} {rest}") } else { format!("{set} {tool} {rest}") };
+        actual += &format!("$ {echo}\n{}", shown(&run_in(&copy, "", program, &args, &vars)).replace(&tmp_text, "$TMP"));
+    }
+    actual
+}
+
+/// A tool case gives the same output whatever ran in the repository before
+/// it. In a small repository of this case's own, a failing test's failure is
+/// kept from a run with another seed: run there again, the test shows the
+/// kept failure's seed; as a tool case, its own.
+fn clean_tool_case(exe: &Path) -> Vec<String> {
+    const TEST: &str = "module fails\n\ntest small n -> ok : n~Nat, ok~Bool, ok\n    n < 5\n";
+    let repository = copy_of("clean-repository", &["stdlib"]);
+    for dir in ["tests/tool", "examples"] {
+        fs::create_dir_all(repository.0.join(dir)).unwrap();
+    }
+    fs::write(repository.0.join("tests/tool/fails.ck"), TEST).unwrap();
+    fs::write(repository.0.join("tests/tool/left.tmp"), "").unwrap();
+    let args = repository.0.join("tests/tool/fails.args");
+    fs::write(&args, "test --seed 1 tests/tool/fails.ck\n").unwrap();
+    let mut failures = Vec::new();
+    let mut expect = |what: &str, seed: &str, output: String| {
+        if !output.contains(&format!("      seed:  {seed}\n")) {
+            failures.push(format!("── {what} must fail with seed {seed} ──\n{output}"));
+        }
+    };
+    for (what, given) in [("the test", "2"), ("the test after a kept failure", "1")] {
+        expect(what, "2", shown(&run_in(&repository, "", exe, &["test", "--seed", given, "tests/tool/fails.ck"], &[])));
+    }
+    expect("the tool case", "1", tool_case(exe, &repository.0, &args));
+    let copy = copy_from(&repository.0, "clean-copy", &["tests/tool"]);
+    let mut left: Vec<_> = fs::read_dir(copy.0.join("tests/tool")).unwrap().map(|e| e.unwrap().file_name()).collect();
+    left.sort();
+    if left != ["fails.args", "fails.ck"] {
+        failures.push(format!("── a case's copy must have only its sources ──\n{left:?}"));
+    }
     failures
 }
 
@@ -461,23 +619,21 @@ fn formatted(exe: &Path, root: &Path, path: &Path) -> Vec<String> {
 
 /// The site (0), the README (1) or the standard library's documentation (2):
 /// no warnings (#642 e).
-fn literate_clean(exe: &Path, root: &Path, which: usize, what: &str) -> Vec<String> {
-    let tmp = std::env::temp_dir().join(format!("checkers-golden-{}-literate-{which}", std::process::id()));
-    let _ = fs::remove_dir_all(&tmp);
-    fs::create_dir_all(&tmp).unwrap();
-    let out = tmp.join("out").display().to_string();
+fn literate_clean(exe: &Path, which: usize, what: &str) -> Vec<String> {
+    let copy = copy_of(&format!("literate-{which}"), &["site", "README.md", "stdlib"]);
+    let tmp = own_dir(&format!("literate-{which}-out"));
+    let out = tmp.0.join("out").display().to_string();
     let args: Vec<String> = match which {
         0 => vec!["site".into(), "site".into(), "-o".into(), out],
         1 => {
-            fs::create_dir_all(tmp.join("readme")).unwrap();
-            fs::copy(root.join("README.md"), tmp.join("readme").join("index.md")).unwrap();
-            vec!["site".into(), tmp.join("readme").display().to_string(), "-o".into(), out]
+            fs::create_dir(tmp.0.join("readme")).unwrap();
+            fs::copy(copy.0.join("README.md"), tmp.0.join("readme").join("index.md")).unwrap();
+            vec!["site".into(), tmp.0.join("readme").display().to_string(), "-o".into(), out]
         }
         _ => vec!["doc".into(), "stdlib".into(), "-o".into(), out, "--name".into(), "std".into()],
     };
     let args: Vec<&str> = args.iter().map(|a| a.as_str()).collect();
-    let o = run_with(exe, &args, b"", root);
-    let _ = fs::remove_dir_all(&tmp);
+    let o = run_in(&copy, "", exe, &args, &[]);
     if !o.status.success() || !o.stderr.is_empty() {
         return vec![format!("── {what} must have no warnings (#642) ──\n{}", String::from_utf8_lossy(&o.stderr))];
     }
@@ -545,13 +701,44 @@ const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 /// stack, since checking recurses deeply.
 fn case(name: impl Into<String>, run: impl FnOnce() -> Vec<String> + Send + 'static) -> Trial {
     Trial::test(name, move || {
-        let failures = checkers::with_big_stack(run);
+        let failures = checkers::with_big_stack(move || {
+            let failures = run();
+            give_back();
+            failures
+        });
         if failures.is_empty() {
             Ok(())
         } else {
             Err(failures.join("\n").into())
         }
     })
+}
+
+// Most cases are checked in this process, one per test thread, and a check
+// can hold gigabytes for a while. Memory a case frees goes back to the
+// system, so the run holds about what its running cases hold, not the most
+// it ever held. Rust's allocations are mimalloc's, as in `ckc`: it returns
+// freed pages on its own, after a short delay. Z3's are the C library's
+// `malloc`, whose freed memory stays with the process until trimmed.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+unsafe extern "C" {
+    fn mi_collect(force: bool);
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    fn malloc_trim(pad: usize) -> std::ffi::c_int;
+}
+
+/// Gives the system back the memory a case freed, at its end, on its thread:
+/// this thread's mimalloc heap at once, and the C library's free memory.
+fn give_back() {
+    // SAFETY: collects the calling thread's own mimalloc heap.
+    unsafe { mi_collect(true) };
+    // SAFETY: glibc's trim takes each arena's lock in turn; any thread may call it.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        malloc_trim(0);
+    }
 }
 
 /// A file removed when the case using it is done.
@@ -563,7 +750,7 @@ impl Drop for Removed {
     }
 }
 
-/// A directory removed, with everything in it, when the run is done.
+/// A directory removed, with everything in it, when what uses it is done.
 struct RemovedDir(PathBuf);
 
 impl Drop for RemovedDir {
@@ -586,8 +773,13 @@ fn main() -> std::process::ExitCode {
     // is started). Each case's own modules are proved from scratch, as
     // `CHECKERS_NO_CACHE` says; the standard library's own case, in this
     // process, proves it from scratch.
-    let std_cache = RemovedDir(std::env::temp_dir().join(format!("checkers-golden-std-{}", std::process::id())));
-    std::env::set_var("CHECKERS_STD_CACHE", &std_cache.0);
+    let run_dir = RemovedDir(run_dir().to_path_buf());
+    std::env::set_var("CHECKERS_STD_CACHE", run_dir.0.join("std"));
+    // The temporary files of what the cases run go there too: a test ended
+    // at its timeout leaves its directory.
+    let tmp = run_dir.0.join("tmp");
+    fs::create_dir(&tmp).unwrap();
+    std::env::set_var("TMPDIR", &tmp);
     // Cranelift checks the code `ckc` gives it in every case (its IR
     // verifier, off in users' builds).
     std::env::set_var("CHECKERS_VERIFY_NATIVE", "1");
@@ -598,10 +790,7 @@ fn main() -> std::process::ExitCode {
     std::env::set_var("CHECKERS_ELAB_ROUNDTRIP", "1");
 
     let conclusion = libtest_mimic::run(&args, cases());
-    if let Some(Ok(exe)) = TOOL.get() {
-        let _ = fs::remove_file(exe);
-    }
-    drop(std_cache);
+    drop(run_dir);
     if conclusion.has_failed() && std::env::var_os("UPDATE_GOLDEN").is_none() {
         println!("UPDATE_GOLDEN=1 to accept the output the failing cases give");
     }
@@ -694,7 +883,7 @@ fn cases() -> Vec<Trial> {
             // The site, the README and the standard library's documentation: their
             // links resolve and their code compiles (and runs) with no warnings (#642 e).
             for (i, (case_name, what)) in [("literate/site", "site/"), ("literate/README", "README.md"), ("literate/stdlib", "the standard library's documentation")].into_iter().enumerate() {
-                cases.push_tool(case_name, move |exe| literate_clean(exe, root, i, what));
+                cases.push_tool(case_name, move |exe| literate_clean(exe, i, what));
             }
 
             // `checkers fmt -` and `checkers` commands give their golden output.
@@ -709,34 +898,13 @@ fn cases() -> Vec<Trial> {
             for path in files_with(&root.join("tests").join("tool"), "args") {
                 cases.push_tool(name(&path), move |exe| {
                     let mut failures = Vec::new();
-                    let mut actual = String::new();
-                    for line in fs::read_to_string(&path).unwrap().lines() {
-                        // Leading `VAR=value` words set variables for the command.
-                        let mut vars = Vec::new();
-                        let mut cmd = line;
-                        while let Some((word, rest)) = cmd.split_once(' ') {
-                            match word.split_once('=') {
-                                Some((k, v)) if !k.is_empty() && k.chars().all(|c| c.is_ascii_uppercase() || c == '_') => {
-                                    vars.push((k, v));
-                                    cmd = rest;
-                                }
-                                _ => break,
-                            }
-                        }
-                        let (tool, rest) = match cmd.strip_prefix("ckc ") {
-                            Some(rest) => ("ckc", rest),
-                            None => ("checkers", cmd),
-                        };
-                        let program = if tool == "ckc" { Path::new(env!("CARGO_BIN_EXE_ckc")) } else { exe };
-                        let args: Vec<&str> = rest.split_whitespace().collect();
-                        let set = line[..line.len() - cmd.len()].trim_end();
-                        let echo = if set.is_empty() { format!("{tool} {rest}") } else { format!("{set} {tool} {rest}") };
-                        actual += &format!("$ {echo}\n{}", shown(&run_with_vars(program, &args, b"", root, &vars)));
-                    }
-                    compare(root, &path.with_extension("out"), &actual, update, &mut failures);
+                    compare(root, &path.with_extension("out"), &tool_case(exe, root, &path), update, &mut failures);
                     failures
                 });
             }
+
+            // A tool case starts without what earlier commands left beside its files.
+            cases.push_tool("clean/tool", clean_tool_case);
 
             // Documentation (§15.6): a package's `ckc doc` lines and the pages
             // `checkers doc` writes; a site's pages and llms.txt.
@@ -751,7 +919,7 @@ fn cases() -> Vec<Trial> {
             for path in files_with(&root.join("tests").join("lsp"), "session") {
                 cases.push_tool(name(&path), move |exe| {
                     let mut failures = Vec::new();
-                    let actual = lsp_session(exe, root, &path);
+                    let actual = lsp_session(exe, &path);
                     compare(root, &path.with_extension("out"), &actual, update, &mut failures);
                     failures
                 });
@@ -886,6 +1054,19 @@ fn cases() -> Vec<Trial> {
         });
     }
 
+    // Every standard-library file, checked by itself, is clean, as any file
+    // checked by itself is warned about (its unused code too, §9.7).
+    for m in checkers::elab::stdlib::modules() {
+        let rel = m.strip_prefix("std.").unwrap().replace('.', "/");
+        cases.push(format!("stdlib/{rel}"), move || {
+            let file = format!("stdlib/{rel}.ck");
+            let path = root.join(&file);
+            let text = fs::read_to_string(&path).unwrap();
+            let c = checkers::check_in(&file, &text, path.parent().unwrap());
+            if c.diags.is_empty() { vec![] } else { vec![format!("── {file} must be clean ──\n{}", c.report())] }
+        });
+    }
+
     for dir in ["examples", "bench"] {
         for path in ck_files(&root.join(dir)) {
             let file = path.file_name().unwrap().to_string_lossy().to_string();
@@ -913,7 +1094,7 @@ fn cases() -> Vec<Trial> {
             }
             let stem = path.file_stem().unwrap().to_string_lossy().to_string();
             cases.push(format!("compiled/{dir}/{stem}"), move || {
-                let exe = Removed(std::env::temp_dir().join(format!("checkers-golden-{}-compiled-{dir}-{stem}", std::process::id())));
+                let exe = own_dir(&format!("compiled-{dir}-{stem}"));
                 let built = std::process::Command::new(env!("CARGO_BIN_EXE_ckc"))
                     .env("CHECKERS_NO_CACHE", "1")
                     .env("CHECKERS_NAME_CHECK", "1")
@@ -921,7 +1102,7 @@ fn cases() -> Vec<Trial> {
                     .arg("build")
                     .arg(&path)
                     .arg("-o")
-                    .arg(&exe.0)
+                    .arg(exe.0.join(&stem))
                     .current_dir(root)
                     .output()
                     .expect("run ckc build");
@@ -1152,18 +1333,21 @@ fn our_time_masked(text: &str) -> String {
 }
 
 /// Run a `tests/lsp/NAME.session` against `checkers lsp` (§15.5).
-fn lsp_session(exe: &Path, root: &Path, path: &Path) -> String {
+fn lsp_session(exe: &Path, path: &Path) -> String {
     use std::io::{BufRead, BufReader, Read};
     use std::sync::mpsc;
-    let dir = path.parent().unwrap();
-    let root_text = root.canonicalize().unwrap().to_string_lossy().to_string();
+    let copy = copy_of(&format!("lsp-{}", path.file_stem().unwrap().to_string_lossy()), &["tests/lsp", "stdlib"]);
+    let dir = copy.0.join("tests/lsp");
+    // What the messages show as `$ROOT`: the repository the server sees.
+    let root_text = copy.0.to_str().unwrap().to_string();
     let mut child = std::process::Command::new(exe)
         .arg("lsp")
         .env("CKC", env!("CARGO_BIN_EXE_ckc"))
         .env("CHECKERS_NO_CACHE", "1")
         .env("CHECKERS_NAME_CHECK", "1")
         .env("CHECKERS_THREADS", "1")
-        .current_dir(dir)
+        .env("CHECKERS_STD", copy.0.join("stdlib"))
+        .current_dir(&dir)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())

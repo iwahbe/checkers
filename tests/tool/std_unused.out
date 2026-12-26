@@ -1,0 +1,12 @@
+$ ckc check --no-cache --overlay tests/tool/std_unused.overlay stdlib/unused_probe.ck
+-- stdout
+-- stderr
+warning[W020]: function `helper` is never used
+ --> stdlib/unused_probe.ck:6:4
+  |
+6 | fn helper x -> r : x~a, r~a
+  |    ^^^^^^ nothing exported reaches it
+  = help: remove it, or export it if other modules should use it
+
+stdlib/unused_probe.ck: 0 errors, 1 warning
+-- exit 0

@@ -55,8 +55,10 @@ import printed (Names, Def, Defs)
 import smtlib (Atom, Symbol, Keyword, Numeral, SExpr, Leaf, Node)
 import term (Name, Sort, Bool, Int, Seq, Arr, Data, Unin, Param, Ctor, Datatype, Sig, Context, FunDecl, Defined)
 import term (Command, DeclareSort, DeclareDatatypes, DeclareFun, DefineFuns, Assume, Assert)
+import term
 import model (Value, Truth, Integer, Sequence, Constructed, Element, ArrayElem)
 import model (Model, Domain, UpTo, Unsized)
+import model
 
 # A definition the model gives, checked, with its rank: it calls only
 # definitions of lower rank.

@@ -28,6 +28,14 @@ pub mod word;
 
 pub use prog::{bug, fatal};
 
+/// This build of the runtime: a digest of what it was built from
+/// (`build.rs`). The static library has the symbol `ck_runtime_<BUILD>`, so
+/// `ckc` links programs with the library built with it, and no other.
+pub const BUILD: &str = env!("CHECKERS_RT_BUILD");
+/// Where Cargo ran the build script: the static library is built beside it.
+pub const BUILD_OUT_DIR: &str = env!("CHECKERS_RT_OUT_DIR");
+include!(concat!(env!("OUT_DIR"), "/build_id.rs"));
+
 /// Every runtime function native code may call, by symbol, for the JIT.
 pub fn symbols() -> Vec<(&'static str, *const u8)> {
     let mut v: Vec<(&'static str, *const u8)> = vec![
@@ -49,6 +57,9 @@ pub fn symbols() -> Vec<(&'static str, *const u8)> {
         ("ck_ne", ops::ck_ne as *const u8),
         ("ck_concat", ops::ck_concat as *const u8),
         ("ck_concat_own", ops::ck_concat_own as *const u8),
+        ("ck_concat_into_right", ops::ck_concat_into_right as *const u8),
+        ("ck_concat_push_own", ops::ck_concat_push_own as *const u8),
+        ("ck_concat_all_own", ops::ck_concat_all_own as *const u8),
         ("ck_concat_all", ops::ck_concat_all as *const u8),
         ("ck_concat_push", ops::ck_concat_push as *const u8),
         ("ck_concat_after", ops::ck_concat_after as *const u8),

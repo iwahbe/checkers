@@ -2,7 +2,8 @@
 #
 # ```
 # #! import std.collection.list
-# check len [1] == 1
+# lemma len_of_singleton
+#     ensures len [1] == 1
 # ```
 module doc_blocks
 

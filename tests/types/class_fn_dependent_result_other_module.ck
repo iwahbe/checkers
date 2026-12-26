@@ -13,7 +13,8 @@ instance Make Int
 fn made x -> r : x~Int, r~Box 2
     Make.make 2 x
 
-check (made 9).tag == 9
+lemma made_keeps_tag
+    ensures (made 9).tag == 9
 
 fn wrong x -> r : x~Int, r~Box 1
     Make.make 2 x
