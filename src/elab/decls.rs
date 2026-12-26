@@ -4182,7 +4182,7 @@ impl Elab {
                             let kind = match self.class_type_checks.get(&name.name) {
                                 Some((n, g)) => {
                                     let cur = self.cur.clone();
-                                    ObKind::ClassType { name: self.class_type_named(&cur, n).0, given: self.mark_written(&cur, g, true, &[]), refill: self.refills.get(&name.name).cloned() }
+                                    ObKind::ClassType { name: self.class_type_named(&cur, n).0, given: self.mark_written(&cur, g, true, &[]) }
                                 }
                                 None => ObKind::Lemma { name: self.named_def(*did) },
                             };

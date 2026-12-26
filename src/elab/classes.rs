@@ -639,28 +639,19 @@ pub struct Refill {
     /// is asked names (`` `Item` and `Unit` ``).
     pub own: Text,
     pub given: Text,
-    /// Where the first of those is given.
-    pub span: Span,
     /// Where the default is: its module and place.
     pub default: (String, Span),
 }
 
 impl Refill {
-    pub fn label(&self) -> Text {
-        text!("the class's default for `{}` doesn't fit {} as given here", self.own, self.given)
-    }
-
-    pub fn help(&self) -> Text {
-        text!("give `{}` too: add `type {} = …` with a type that fits", self.own, self.own)
-    }
-
-    /// `d`, with the default as its other place.
-    pub fn placed(&self, d: Diagnostic) -> Diagnostic {
-        d.with_secondary_in(self.default.0.clone(), self.default.1, text!("the class's default for `{}`", self.own))
-    }
-
-    pub fn told(&self, d: Diagnostic) -> Diagnostic {
-        self.placed(d.with_label(self.label())).with_help(self.help())
+    /// `d`, an error in what is asked again, as one about the default.
+    pub fn told(&self, d: &mut Diagnostic) {
+        let own = &self.own;
+        d.label = Some(text!("the class's default for `{own}` doesn't fit {} as given here", self.given));
+        let help = d.help.replace(text!("give `{own}` too: add `type {own} = …` with a type that fits"));
+        // Two types that differ in a refinement: the help says which.
+        d.notes.extend(help.filter(|_| d.code == "E0294"));
+        d.secondary.push(crate::diag::Label { module: Some(self.default.0.clone()), span: self.default.1, text: text!("the class's default for `{own}`"), file: None });
     }
 }
 
@@ -3917,10 +3908,11 @@ impl Elab {
                     let refill = Refill {
                         own: self.mark_written(&self.cur, &tn.name, true, &[]),
                         given: given.iter().map(|(n, _, _)| text!("`{}`", self.mark_written(&self.cur, n, true, &[]))).collect::<Vec<_>>().joined(" and "),
-                        span: *span,
                         default: (module.clone(), dflt.span),
                     };
-                    self.refills.insert(format!("{text}.{}#{part}", tn.name), refill);
+                    let at = self.synthetic_span(*span);
+                    self.refill_at.insert((self.cur.clone(), at.start), refill);
+                    self.refills.insert(format!("{text}.{}#{part}", tn.name), at);
                 }
             }
             let (Some(binder), preds) = type_preds(tcs) else { continue };
@@ -3940,8 +3932,7 @@ impl Elab {
             }
             for (lname, p) in checks {
                 let p = &p;
-                let refill = self.refills.get(&lname);
-                let at = &refill.map_or(*at, |r| r.span);
+                let at = &self.refills.get(&lname).copied().unwrap_or(*at);
                 self.class_type_checks.insert(lname.clone(), (format!("{}.{}", class.name, tn.name), self.src_text(ty.span)));
                 if own_at.is_none() && !self.refills.contains_key(&lname) {
                     let key = match class_tid {
@@ -3955,7 +3946,7 @@ impl Elab {
                     self.class_type_bases_at.insert(lname.clone(), (bases.clone(), binder.name.clone(), lname.ends_with("#base")));
                 }
                 // The class's predicate, shown at the instance's type.
-                let s = self.synthetic_span(*at);
+                let s = if at.start >= SYNTHETIC { *at } else { self.synthetic_span(*at) };
                 let ptext = if lname.ends_with("#base") { self.src_text(ty.span) } else { self.expr_text_in(&module, p) };
                 self.text_override.insert((self.cur.clone(), s.start, s.end), ptext);
                 let ens = trw.expr(&respan(&srw.expr(p, std::slice::from_ref(&binder.name)), s), std::slice::from_ref(&binder.name));
@@ -4549,9 +4540,9 @@ impl Elab {
 
     /// What the check `lemma` of an instance's type asks again with the
     /// types the instance gives: the whole of it, or its base type `base`
-    /// (`base0`).
-    pub(super) fn refill_of(&self, lemma: &str, base: &str) -> Option<&Refill> {
-        self.refills.get(lemma).or_else(|| self.refills.get(&format!("{}{base}", lemma.strip_suffix("base")?)))
+    /// (`base0`); the place of errors in it.
+    pub(super) fn refill_of(&self, lemma: &str, base: &str) -> Option<Span> {
+        self.refills.get(lemma).or_else(|| self.refills.get(&format!("{}{base}", lemma.strip_suffix("base")?))).copied()
     }
 
     /// Whether `t`, over `lvl` locals, depends on the functions of the
@@ -4657,7 +4648,7 @@ impl Elab {
                 let goal = self.eval(cx, &p.tm);
                 if self.asked_here(cx, &lemma, &part, &goal) {
                     let cur = self.cur.clone();
-                    let kind = ObKind::ClassType { name: self.class_type_named(&cur, &full).0, given: self.mark_written(&cur, &given, true, &[]), refill: None };
+                    let kind = ObKind::ClassType { name: self.class_type_named(&cur, &full).0, given: self.mark_written(&cur, &given, true, &[]) };
                     let text = self.text_marked(cx, cx.lvl(), &p.text, false, &[]);
                     self.oblige(cx, asked.span, kind, text, goal, None);
                 }
@@ -4693,16 +4684,13 @@ impl Elab {
         let fits = unify(&self.g, cx.lvl(), &base, &t).is_ok() && (!own || self.refined_mismatch(cx, &base, &t, span).is_none());
         if !fits {
             // A default's is the class's error, reported there.
-            let refill = self.refill_of(lemma, "base0").cloned();
+            let refill = self.refill_of(lemma, "base0");
             if own && (refill.is_some() || !self.taken_checks.contains_key(lemma)) {
                 let b = self.show_written(cx, &base);
-                let d = Diagnostic::error("E0201", text!("`{name}` must be `{b}`, or a refinement of it, but `{given}` is not"), refill.as_ref().map_or(span, |r| r.span))
+                let d = Diagnostic::error("E0201", text!("`{name}` must be `{b}`, or a refinement of it, but `{given}` is not"), refill.unwrap_or(span))
                     .with_label(text!("`{short}` is `{given}` here"))
                     .with_help(text!("give `{short}` the type `{b}`, or a refinement of it"));
-                self.err(match &refill {
-                    Some(r) => r.told(d),
-                    None => d,
-                });
+                self.err(d);
             }
             return false;
         }
@@ -4721,9 +4709,8 @@ impl Elab {
                 let goal = self.inst_pred(&c.pred, env);
                 let part = format!("base{n} {}", crate::core::plain(&c.pred.text));
                 if self.asked_here(cx, lemma, &part, &goal) {
-                    let refill = self.refill_of(lemma, &format!("base{n}")).cloned();
-                    let at = refill.as_ref().map_or(span, |r| r.span);
-                    self.oblige_noted(cx, at, ObKind::ClassType { name: name.clone(), given: given.clone(), refill }, text, goal, notes);
+                    let at = self.refill_of(lemma, &format!("base{n}")).unwrap_or(span);
+                    self.oblige_noted(cx, at, ObKind::ClassType { name: name.clone(), given: given.clone() }, text, goal, notes);
                 }
             }
         }

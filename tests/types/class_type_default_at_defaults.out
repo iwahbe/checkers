@@ -16,8 +16,8 @@ error[E0294]: `Split ()` needs `Seq.Elem Part == Item`, but here `Part` is `List
 ...
 28 |     type Item = Nat
    |     ^^^^^^^^^^^^^^^ the class's default for `Part` doesn't fit `Item` as given here
-   = note: give `Part` too: add `type Part = …` with a type that fits
-   = help: `Nat` and `Int` are different types: an `Int` needn't satisfy `n >= 0`
+   = note: `Nat` and `Int` are different types: an `Int` needn't satisfy `n >= 0`
+   = help: give `Part` too: add `type Part = …` with a type that fits
 
 error[E0294]: `Wrong s` needs `Seq.Elem Part == Item`, but here `Part` is `List Int`, whose `Seq.Elem` is `Int` and `Item` is `Bool`
   --> class_type_default_at_defaults.ck:43:17

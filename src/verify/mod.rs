@@ -2404,12 +2404,7 @@ fn headline(e: &Elab, o: &Obligation) -> (Text, Text, Text) {
             text!("`{}`", o.text),
             text!("add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs"),
         ),
-        ObKind::ClassType { name, given, refill: Some(r) } => (
-            text!("cannot prove that every `{given}` satisfies `{}`, as `{name}` requires", o.text),
-            r.label(),
-            r.help(),
-        ),
-        ObKind::ClassType { name, given, refill: None } => (
+        ObKind::ClassType { name, given } => (
             text!("cannot prove that every `{given}` satisfies `{}`, as `{name}` requires", o.text),
             text!("`{}` is `{given}` here", name.part(name.rfind('.').map_or(0, |i| i + 1)..)),
             text!("give `{}` a type whose values all satisfy it", name.part(name.rfind('.').map_or(0, |i| i + 1)..)),
@@ -2577,9 +2572,6 @@ fn failed(e: &Elab, o: &Obligation, model: Option<Text>) -> Diagnostic {
     if let ObKind::Measure { via: Some(v), .. } = &o.kind {
         d = d.with_note(v.clone());
     }
-    if let ObKind::ClassType { refill: Some(r), .. } = &o.kind {
-        d = r.placed(d);
-    }
     if let ObKind::Refines { class, declared, at, .. } = &o.kind {
         d = d.with_secondary_in(declared.0.clone(), declared.1, text!("declared in class `{class}`"));
         if at.is_some() {
@@ -2686,9 +2678,6 @@ fn outside(e: &Elab, os: &[&Obligation], why: &smt::Outside) -> Diagnostic {
         .with_note(text!("this obligation is outside what the prover handles: it involves {why}"));
     if let ObKind::Measure { via: Some(v), .. } = &o.kind {
         d = d.with_note(v.clone());
-    }
-    if let ObKind::ClassType { refill: Some(r), .. } = &o.kind {
-        d = r.placed(d);
     }
     if let [o] = os {
         if let Some((m, at)) = returned(o) {
