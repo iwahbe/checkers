@@ -3,7 +3,7 @@
 # string has such a position.
 module too_large_read
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.files

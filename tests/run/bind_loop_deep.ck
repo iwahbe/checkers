@@ -4,7 +4,7 @@ module bind_loop_deep
 # continuation calls `walk` through a closure, in tail position, so the loop
 # runs in constant stack.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io, IoResult)
 import std.io
 import std.terminal

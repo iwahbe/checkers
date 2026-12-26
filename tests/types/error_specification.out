@@ -1,0 +1,17 @@
+error[E0201]: type mismatch: expected `Int`, found `String`
+ --> error_specification.ck:7:5
+  |
+7 |     "text"
+  |     ^^^^^^ this expression has type `String`
+
+error[E0450]: cannot prove `r > 0`, the postcondition of `unproved`
+  --> error_specification.ck:15:36
+   |
+15 | fn unproved x -> r : x~Int, r~Int, r > 0
+   |                                    ^^^^^ promised here
+16 |     x
+   |     - the value returned
+   = note: counterexample: x = 0
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+error_specification.ck: 2 errors, 0 warnings

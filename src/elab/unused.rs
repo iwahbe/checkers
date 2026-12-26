@@ -3,7 +3,7 @@
 //!
 //! Every resolved name is a reference from the declaration it is written
 //! in (found by its span) to what it names. Marking from the roots (`main`
-//! and every export; every `check`, lemma and instance) over those
+//! and every export; every lemma, test and instance) over those
 //! references finds what is used, mutual recursion that nothing else
 //! reaches included.
 
@@ -40,10 +40,12 @@ pub struct Entry {
     pub span: Span,
     /// Its name and where it is written.
     pub name: Option<(String, Span)>,
-    /// `function`, `lemma`, `constant`, `enum`, `record`, `type`, `class` or `check`.
+    /// `function`, `lemma`, `constant`, `enum`, `record`, `type`, `class`, `instance` or `test`.
     pub what: &'static str,
     pub sym: Option<Sym>,
     pub export: bool,
+    /// Declared `internal` (§6 rule 10).
+    pub internal: bool,
     pub origin: Origin,
 }
 
@@ -62,9 +64,10 @@ pub struct Unused {
 }
 
 impl Elab {
-    /// Record a reference from the code being elaborated (not the standard library's).
+    /// Record a reference from the code being elaborated (not the standard
+    /// library's loaded for it).
     pub fn reference(&mut self, span: Span, t: Target, kind: RefKind) {
-        if self.stdlib_mode || self.completing.is_some() {
+        if self.loaded_std() || self.completing.is_some() {
             return;
         }
         self.refs.push(Ref { module: self.cur.clone(), span, target: t, kind });
@@ -72,9 +75,47 @@ impl Elab {
 
     /// A value of type `ty` formatted or compared: each of its fields read.
     pub fn observe(&mut self, span: Span, ty: Val) {
-        if !self.stdlib_mode && self.completing.is_none() {
+        if !self.loaded_std() && self.completing.is_none() {
             self.observed.push((self.cur.clone(), span, ty));
         }
+    }
+
+    /// `used`, and the types of the modules `own` that whoever uses one of
+    /// them gets values of (§9.7): those its interface names (§6 rule 2),
+    /// and theirs. A module can take such a value apart by its type alone
+    /// (§5.2, `x.f`), so nothing it writes need name the type.
+    fn given_with(&self, used: &[Target], own: &[String]) -> Vec<Target> {
+        let mut out: Vec<Target> = Vec::new();
+        let mut seen: HashSet<Target> = HashSet::new();
+        let mut todo: Vec<Target> = used.to_vec();
+        while let Some(t) = todo.pop() {
+            let home = match t {
+                Target::Def(d) => &self.g.defs[d.0 as usize].module,
+                Target::Ty(t) => &self.g.tys[t.0 as usize].module,
+                Target::Con(c) => &self.g.tys[self.g.cons[c.0 as usize].ty.0 as usize].module,
+                _ => continue,
+            };
+            if !own.iter().any(|m| **m == **home) || !seen.insert(t) {
+                continue;
+            }
+            out.push(t);
+            match t {
+                Target::Con(c) => todo.push(Target::Ty(self.g.cons[c.0 as usize].ty)),
+                Target::Def(d) => {
+                    // An alias: what it stands for.
+                    let info = &self.g.defs[d.0 as usize];
+                    if crate::core::is_type_former(&info.ty) {
+                        info.body.iter().for_each(|b| super::exposed::globals_of(b, &mut todo));
+                    }
+                }
+                _ => {}
+            }
+            todo.extend(self.interface_names(t).into_iter().map(|(_, _, t)| t).filter(|t| match t {
+                Target::Def(d) => crate::core::is_type_former(&self.g.defs[d.0 as usize].ty),
+                _ => true,
+            }));
+        }
+        out
     }
 
     /// The fields an observed value of type `ty` has, its parts' included.
@@ -102,7 +143,7 @@ impl Elab {
 
     /// Record module `name`'s declarations.
     pub fn note_decls(&mut self, name: &str, m: &ast::Module, ids: &[Option<Sym>]) {
-        if self.stdlib_mode {
+        if self.loaded_std() {
             return;
         }
         let mut v = Vec::new();
@@ -110,17 +151,19 @@ impl Elab {
             let origin = self.decl_origin.get(k).cloned().unwrap_or_default();
             let what = match (&d.kind, &origin) {
                 (_, Origin::ClassRecord) => "class",
+                (DeclKind::Fn { test: true, .. }, _) => "test",
                 (DeclKind::Fn { .. }, _) => "function",
                 (DeclKind::Lemma { .. }, _) => "lemma",
                 (DeclKind::Const { .. }, _) => "constant",
                 (DeclKind::Enum { .. }, _) => "enum",
                 (DeclKind::Record { .. }, _) => "record",
                 (DeclKind::Alias { .. }, _) => "type",
-                _ => "check",
+                _ => "instance",
             };
             let name = super::decls::decl_name(d).map(|n| (n.name.clone(), n.span));
-            // An `internal` declaration is no root (§6 rule 10, §9.7).
-            v.push(Entry { span: d.span, name, what, sym: *id, export: d.export != Export::No && !d.internal, origin });
+            // An `internal` declaration is a root only while a module
+            // importing its module isn't loaded (§6 rule 10, §9.7).
+            v.push(Entry { span: d.span, name, what, sym: *id, export: d.export != Export::No && !d.internal, internal: d.internal, origin });
         }
         self.decl_table.insert(name.to_string(), v);
     }
@@ -141,6 +184,27 @@ impl Elab {
             types.chain(values).map(|(_, s)| *s).collect()
         };
         let scratch = !program && self.decl_table.get(root).is_none_or(|v| v.iter().all(|e| !e.export)) && reexported(root).is_empty();
+        // What a module re-exports to its package alone (`internal import`).
+        let reexported_internal = |m: &str| -> Vec<Sym> {
+            let Some(mi) = self.modules.get(m) else { return Vec::new() };
+            let types = mi.reexported_types.iter().filter(|(n, _)| mi.internal_types.contains(*n));
+            let values = mi.reexported_values.iter().filter(|(n, _)| mi.internal_values.contains(*n));
+            types.chain(values).map(|(_, s)| *s).collect()
+        };
+        // What a module of their package that isn't loaded can use of the
+        // modules with `internal` declarations or re-exports (§9.7): those
+        // it names are roots, as exports are, with what it gets by them.
+        let mut elsewhere: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut by_pkg: HashMap<String, HashSet<&str>> = HashMap::new();
+        for m in own {
+            let internal = self.decl_table.get(m).is_some_and(|v| v.iter().any(|e| e.internal)) || !reexported_internal(m).is_empty();
+            if internal {
+                by_pkg.entry(self.package_of(m)).or_default().insert(m.as_str());
+            }
+        }
+        for (pkg, targets) in &by_pkg {
+            elsewhere.extend(stdlib::used_elsewhere(pkg, self.base_dir.as_deref(), targets, own));
+        }
         // Each class function or lemma stands for its class.
         let mut member_of: HashMap<DefId, TyId> = HashMap::new();
         for m in own {
@@ -173,7 +237,7 @@ impl Elab {
                     Some(t) => Owner::Node(Target::Ty(*t)),
                     None => Owner::Root,
                 },
-                (_, _) if matches!(e.what, "lemma" | "check") => Owner::Root,
+                (_, _) if matches!(e.what, "lemma" | "instance" | "test") => Owner::Root,
                 (_, Some(Sym::Def(d))) => Owner::Node(Target::Def(d)),
                 (_, Some(Sym::Ty(t))) => Owner::Node(Target::Ty(t)),
                 _ => Owner::Root,
@@ -206,8 +270,8 @@ impl Elab {
                 edges.entry(owner_at(&r.module, r.span)).or_default().push((r.target, r.kind));
             }
         }
-        // Roots: `main` and every export; and everything `check`s,
-        // lemmas and instances name.
+        // Roots: `main` and every export; and everything lemmas and
+        // instances name.
         let mut live: HashSet<Target> = HashSet::new();
         let mut built: HashSet<ConId> = HashSet::new();
         let mut read: HashSet<(ConId, Rc<str>)> = HashSet::new();
@@ -243,29 +307,43 @@ impl Elab {
                 }
             }
         }
-        for m in own {
-            for sym in reexported(m) {
-                let t = match sym {
-                    Sym::Def(d) => member_of.get(&d).map_or(Target::Def(d), |t| Target::Ty(*t)),
-                    Sym::Ty(t) => Target::Ty(t),
-                    Sym::Con(c) => Target::Con(c),
-                    _ => continue,
-                };
-                mark(t, &mut live, &mut work);
-                match t {
-                    Target::Ty(tid) if !self.g.tys[tid.0 as usize].is_abstract => {
-                        for c in &self.g.tys[tid.0 as usize].ctors {
-                            built.insert(*c);
-                            for f in &self.g.cons[c.0 as usize].fields {
-                                read.insert((*c, f.0.clone()));
-                            }
+        let target = |sym: Sym| match sym {
+            Sym::Def(d) => Some(member_of.get(&d).map_or(Target::Def(d), |t| Target::Ty(*t))),
+            Sym::Ty(t) => Some(Target::Ty(t)),
+            Sym::Con(c) => Some(Target::Con(c)),
+            _ => None,
+        };
+        let mut used: Vec<Target> = Vec::new();
+        for (m, names) in &elsewhere {
+            let Some(mi) = self.modules.get(m) else { continue };
+            let named = names.iter().flat_map(|n| [(n, true), (n, false)]);
+            used.extend(named.filter(|(n, ty_ns)| mi.is_internal(n, *ty_ns)).filter_map(|(n, ty_ns)| target(mi.sym(n, ty_ns)?)));
+            // The types its instances give their classes' types: a value of
+            // one comes from the class's functions, whoever names them.
+            for e in self.decl_table.get(m).into_iter().flatten() {
+                if let (Origin::InstDict(_), Some(Sym::Def(d))) = (&e.origin, e.sym) {
+                    let mut found = Vec::new();
+                    self.g.defs[d.0 as usize].body.iter().for_each(|b| super::exposed::globals_of(b, &mut found));
+                    used.extend(found.into_iter().filter(|t| matches!(t, Target::Ty(_))));
+                }
+            }
+        }
+        let exported = own.iter().flat_map(|m| reexported(m)).filter_map(target);
+        for t in exported.chain(self.given_with(&used, own)) {
+            mark(t, &mut live, &mut work);
+            match t {
+                Target::Ty(tid) if !self.g.tys[tid.0 as usize].is_abstract => {
+                    for c in &self.g.tys[tid.0 as usize].ctors {
+                        built.insert(*c);
+                        for f in &self.g.cons[c.0 as usize].fields {
+                            read.insert((*c, f.0.clone()));
                         }
                     }
-                    Target::Con(c) => {
-                        built.insert(c);
-                    }
-                    _ => {}
                 }
+                Target::Con(c) => {
+                    built.insert(c);
+                }
+                _ => {}
             }
         }
         let mut done: HashSet<Owner> = HashSet::new();
@@ -318,36 +396,42 @@ impl Elab {
             }
         }
         let mut out = Unused { warnings: Vec::new(), dead: Vec::new() };
-        let name_of = |t: Target| -> String {
+        let name_of = |t: Target| -> Text {
             match t {
                 Target::Def(d) => self.named_def(d),
                 Target::Ty(t) => self.named_ty(t),
-                _ => String::new(),
+                _ => Text::new(),
             }
         };
         for m in own {
             let text = self.sources.get(m).map(|f| f.text.as_str()).unwrap_or("");
             for e in self.decl_table.get(m).map(|v| v.as_slice()).unwrap_or(&[]) {
-                if !matches!(e.origin, Origin::Written | Origin::ClassRecord) || matches!(e.what, "lemma" | "check") {
+                if !matches!(e.origin, Origin::Written | Origin::ClassRecord) || matches!(e.what, "lemma" | "instance" | "test") {
                     continue;
                 }
                 let (Some((name, at)), Owner::Node(t)) = (&e.name, node_of(e)) else { continue };
                 if !live.contains(&t) {
                     out.dead.push((m.clone(), e.span));
                     // The unused declarations that use this one.
-                    let mut users: Vec<String> =
+                    let mut users: Vec<Text> =
                         users_of.get(&t).map(|v| v.as_slice()).unwrap_or(&[]).iter().filter(|u| **u != t).map(|u| name_of(*u)).filter(|n| !n.is_empty()).collect();
                     users.sort_by_key(|u| crate::core::plain(u));
                     users.dedup();
-                    let shown = Some(name_of(t)).filter(|n| !n.is_empty()).unwrap_or_else(|| name.to_string());
-                    let mut d = Diagnostic::warning("W020", format!("{} `{shown}` is never used", e.what), *at)
-                        .with_label(if program { format!("neither `{main}` nor an export reaches it") } else { "nothing exported reaches it".to_string() });
+                    let shown = Some(name_of(t)).filter(|n| !n.is_empty()).unwrap_or_else(|| verbatim(name));
+                    let mut d = Diagnostic::warning("W020", text!("{} `{shown}` is never used", wording(e.what)), *at)
+                        .with_label(if program { text!("neither `{main}` nor an export reaches it") } else { text!("nothing exported reaches it") });
                     if !users.is_empty() {
-                        let list = users.iter().map(|u| format!("`{u}`")).collect::<Vec<_>>().join(", ");
-                        let them = if users.len() == 1 { "it is unused too" } else { "they are unused too" };
-                        d = d.with_note(format!("only {list} use{} it, and {them}", if users.len() == 1 { "s" } else { "" }));
+                        let list = users.iter().map(|u| text!("`{u}`")).collect::<Vec<_>>().joined(", ");
+                        let them = if users.len() == 1 { text!("it is unused too") } else { text!("they are unused too") };
+                        d = d.with_note(text!("only {list} use{} it, and {them}", if users.len() == 1 { text!("s") } else { text!("") }));
                     }
-                    d = d.with_help("remove it, or export it if other modules should use it");
+                    // Every module of its package that could use an
+                    // `internal` one is loaded (§9.7).
+                    d = d.with_help(if e.internal {
+                        text!("remove it, or export it if other packages should use it")
+                    } else {
+                        text!("remove it, or export it if other modules should use it")
+                    });
                     out.warnings.push((m.clone(), d));
                     continue;
                 }
@@ -366,13 +450,13 @@ impl Elab {
                     let at = self.decl_at.get(&Target::Con(*c)).map_or(*at, |x| x.1);
                     let cname = self.named_con(*c);
                     let d = if info.is_record {
-                        Diagnostic::warning("W023", format!("record `{cname}` is never built"), at)
-                            .with_label("nothing used makes one")
-                            .with_help("remove it, or build one where it is needed")
+                        Diagnostic::warning("W023", text!("record `{cname}` is never built"), at)
+                            .with_label(text!("nothing used makes one"))
+                            .with_help(text!("remove it, or build one where it is needed"))
                     } else {
-                        Diagnostic::warning("W023", format!("constructor `{cname}` is never built"), at)
-                            .with_label("nothing used makes this value")
-                            .with_help("remove it, with any `match` arm for it")
+                        Diagnostic::warning("W023", text!("constructor `{cname}` is never built"), at)
+                            .with_label(text!("nothing used makes this value"))
+                            .with_help(text!("remove it, with any `match` arm for it"))
                     };
                     out.warnings.push((m.clone(), d));
                 }
@@ -393,9 +477,9 @@ impl Elab {
                     if !read.contains(&(c, Rc::from(fname.as_str()))) {
                         out.warnings.push((
                             m.clone(),
-                            Diagnostic::warning("W024", format!("field `{fname}` of `{}` is never read", self.named_ty(tid)), sp)
-                                .with_label("nothing used reads it")
-                                .with_help("remove it"),
+                            Diagnostic::warning("W024", text!("field `{}` of `{}` is never read", field_named(&fname), self.named_ty(tid)), sp)
+                                .with_label(text!("nothing used reads it"))
+                                .with_help(text!("remove it")),
                         ));
                     }
                 }

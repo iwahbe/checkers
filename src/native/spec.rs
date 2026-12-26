@@ -82,6 +82,12 @@
 //! step of `bind`'s recursion; in place, it calls `count 2 term`, a step
 //! of `count`'s.
 //!
+//! The function of a lambda known when compiling, with the values it
+//! captured put in, is on the chain too (`Specs::lambda`). One is made
+//! unless the values grew: none is smaller than in an earlier one of the
+//! same lambda in the chain, and one is larger. So a dictionary whose
+//! function gives an ever larger one is read when the program runs.
+//!
 //! A release build also unrolls only a linear recursion, and only where
 //! it pays (§8.9 *Unrolling*): `linear_only` writes the steps of a
 //! recursion that some path through a function's folded code steps twice
@@ -92,6 +98,7 @@
 
 use crate::core::{max_var, DefId, Globals, Mult, Tm};
 use crate::native::ir::Ir;
+use crate::native::lower::LamCode;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -106,6 +113,22 @@ pub const MAX_DEPTH: usize = 16;
 
 /// In a development build, the most copies in a program.
 pub const MAX_COPIES: usize = 4096;
+
+thread_local! {
+    static STEPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// One step of deciding copies: a copy looked at on another's chain, or
+/// among the copies one copies (`CHECKERS_SPEC_STEPS`, so a test can see
+/// the work grow faster than the copies without timing it).
+fn step() {
+    STEPS.with(|s| s.set(s.get() + 1));
+}
+
+/// The steps taken on this thread so far.
+pub fn steps() -> u64 {
+    STEPS.with(|s| s.get())
+}
 
 /// A function's copy: the function, its body with the arguments put in,
 /// and the definition or copy whose code made it.
@@ -126,6 +149,26 @@ pub struct Copy {
     /// passing static data that gets no copy of its own runs its code in
     /// place (`runs_in_place`).
     pub for_fn: bool,
+    /// Its chain: the copy, then the copy or definition whose code made it
+    /// (`parent`), and so on; as `Specs::nearest` and `Specs::chain_len`
+    /// ask about it.
+    pub lineage: Lineage,
+}
+
+/// What a copy's chain holds: how many it is, and for each function, the
+/// nearest copy of it. Each copy's shares its parent's, so making a copy
+/// and asking about its chain take time in proportion to the logarithm of
+/// the copies, not to how deep the copy is: a chain of copies one inside
+/// the next, as unrolling makes, is made in time proportional to it.
+#[derive(Clone, Default)]
+pub struct Lineage {
+    /// How many functions it is: a lambda's code (`Body::Lambda`) is not
+    /// one more.
+    len: usize,
+    nearest: crate::pmap::PMap<u32, u32>,
+    /// The least sizes of the values put into each lambda's code
+    /// (`Specs::lam_codes`), in the copies of it (`Specs::lambda`).
+    lams: crate::pmap::PMap<u32, Arc<Vec<Sizes>>>,
 }
 
 /// A copy's code.
@@ -138,6 +181,11 @@ pub enum Body {
     /// the static data `put` (one per parameter, `None` for those the copy
     /// takes) in place of its parameters, made where a call is folded.
     Folded { from: u32, put: Vec<Option<Arc<Ir>>>, code: Arc<Ir> },
+    /// The function of a lambda known when compiling, with the values it
+    /// captured put into its code (`Specs::lambda`).
+    /// No code names it as a definition: it is on the chain of the copies
+    /// made in its code.
+    Lambda,
 }
 
 /// The binder (`Copy::binders`) of variable `j` of the functions put into
@@ -153,6 +201,10 @@ pub struct Specs {
     pub base: u32,
     memo: HashMap<String, u32>,
     pub copies: Vec<Copy>,
+    /// Each lambda's code copied (`Body::Lambda`), numbered.
+    lam_codes: HashMap<Arc<LamCode>, u32>,
+    /// How many of `copies` are lambdas'.
+    lams: usize,
     /// Whether a function's parameter is used as a value (`kept`).
     kept: HashMap<(u32, usize), bool>,
     /// How many parameters each definition's native function takes
@@ -180,6 +232,8 @@ impl Specs {
             base,
             memo: HashMap::new(),
             copies: Vec::new(),
+            lam_codes: HashMap::new(),
+            lams: 0,
             kept: HashMap::new(),
             arities: HashMap::new(),
             for_values: false,
@@ -195,6 +249,76 @@ impl Specs {
         d.checked_sub(self.base).and_then(|i| self.copies.get(i as usize))
     }
 
+    /// The chain (`Copy::lineage`) of code `parent`.
+    fn chain(&self, parent: Option<u32>) -> Lineage {
+        match parent {
+            None => Lineage::default(),
+            Some(p) => self.copy(p).map_or_else(|| Lineage { len: 1, ..Lineage::default() }, |c| c.lineage.clone()),
+        }
+    }
+
+    /// The chain of a copy `id` of `of` made in the code of `parent`.
+    fn lineage(&self, id: u32, of: DefId, parent: Option<u32>) -> Lineage {
+        let mut l = self.chain(parent);
+        l.len += 1;
+        l.nearest.insert(of.0, id);
+        l
+    }
+
+    /// The nearest copy of definition `of` on the chain of `d` (`Copy::lineage`),
+    /// `d` itself included.
+    pub fn nearest(&self, d: u32, of: u32) -> Option<u32> {
+        step();
+        self.copy(d).and_then(|c| c.lineage.nearest.get(&of).copied())
+    }
+
+    /// How many the chain of `d` is (`Copy::lineage`): 1 for a definition.
+    fn chain_len(&self, d: u32) -> usize {
+        step();
+        self.copy(d).map_or(1, |c| c.lineage.len)
+    }
+
+    /// The copy of a lambda's `code` with the values `caps` it captured put
+    /// in, found in the code of `here`; its code is `owner`'s. `None` where
+    /// the values grew from those of a copy of that code in the chain of
+    /// `here` (`grew`): they are then read when the program runs. The caller
+    /// keeps one per code and values, so a chain has no two alike.
+    ///
+    /// So a chain has finitely many copies of each lambda's code: of
+    /// infinitely many, there would be infinitely many each at least as
+    /// large in every value as the one before (Dickson's lemma), so of one
+    /// size, as none grew; but only finitely many values are of one size
+    /// (`magnitude`). It has finitely many of each function too (`ends`), a
+    /// program has finitely many functions and lambdas, and each copy's
+    /// code leads to finitely many others, so the tree of copies is finite.
+    /// A lambda's code comes from a definition's (`eval::lam_code`), never
+    /// with values put in, so that there are finitely many.
+    pub fn lambda(&mut self, here: u32, code: &Arc<LamCode>, caps: &[Arc<Ir>], owner: Option<DefId>) -> Option<u32> {
+        let next = self.lam_codes.len() as u32;
+        let k = *self.lam_codes.entry(code.clone()).or_insert(next);
+        let mut lineage = self.chain(Some(here));
+        let sizes: Sizes = caps.iter().map(|c| magnitude(c)).collect();
+        // The least of the sizes before: one that grew from any grew from
+        // one of these.
+        let mut least: Vec<Sizes> = Vec::new();
+        for before in lineage.lams.get(&k).into_iter().flat_map(|l| l.iter()) {
+            step();
+            if grew(before, &sizes) {
+                return None;
+            }
+            if !grew(&sizes, before) {
+                least.push(before.clone());
+            }
+        }
+        least.push(sizes);
+        lineage.lams.insert(k, Arc::new(least));
+        let id = self.base + self.copies.len() as u32;
+        let of = owner.unwrap_or(DefId(crate::native::lower::NO_OWNER));
+        self.copies.push(Copy { of, body: Body::Lambda, parent: Some(here), label: String::new(), binders: Vec::new(), owner, for_fn: false, lineage });
+        self.lams += 1;
+        Some(id)
+    }
+
     /// Take on the copies of `other` made since the last call: this
     /// table's become a frozen mirror of its.
     pub fn mirror(&mut self, other: &Specs) {
@@ -208,7 +332,7 @@ impl Specs {
     }
 
     /// The definition a runtime error in `d`'s code names (`None`: no
-    /// definition's, as in a `check`, or a constant no runtime error names,
+    /// definition's, as in a closed lemma, or a constant no runtime error names,
     /// which `report` doesn't copy).
     pub fn owner(&self, d: u32) -> Option<DefId> {
         match self.copy(d) {
@@ -256,7 +380,8 @@ pub fn report(g: &Globals, cx: SpecCx, owner: Option<DefId>, f: DefId) -> DefId 
         return f;
     }
     let id = t.base + t.copies.len() as u32;
-    t.copies.push(Copy { of: f, body: Body::Term(body), parent: cx.here, label: String::new(), binders: (0..n).map(Some).collect(), owner, for_fn: false });
+    let lineage = t.lineage(id, f, cx.here);
+    t.copies.push(Copy { of: f, body: Body::Term(body), parent: cx.here, label: String::new(), binders: (0..n).map(Some).collect(), owner, for_fn: false, lineage });
     t.memo.insert(key, id);
     DefId(id)
 }
@@ -422,7 +547,7 @@ pub fn arity(g: &Globals, cx: SpecCx, d: DefId) -> Option<usize> {
     }
     // Recursion asks for it again: the lambdas written, until it is known.
     cx.table.borrow_mut().arities.insert(d.0, (n > 0).then_some(n));
-    let code = crate::native::ir::Compiler::new(g, Some(d)).compile(&body);
+    let code = crate::native::ir::Compiler::new(g, Some(d)).definition(Some(d), &body);
     let more = if cx.table.borrow().for_values { crate::native::inline::eta(&code, &|f| arity(g, cx, DefId(f))) } else { None };
     let code = more.map_or(code, Arc::new);
     let n = Some(crate::native::lower::lams(&code).0).filter(|n| *n > 0);
@@ -613,7 +738,7 @@ pub fn specialize(g: &Globals, cx: SpecCx, owner: Option<DefId>, f: DefId, args:
         None => {
             // A step of recursion passing other values: they don't end it.
             // A development build has its limits instead (§8.9 *Code size*).
-            if !t.limited && cx.here.is_some_and(|h| t.chain(h).into_iter().any(|c| t.copy(c).is_some() && t.origin(c) == f.0)) {
+            if !t.limited && cx.here.is_some_and(|h| t.nearest(h, f.0).is_some()) {
                 return None;
             }
             let largest = pick.iter().flatten().map(|p| size(p, MAX_ARG)).max().unwrap_or(0);
@@ -642,7 +767,8 @@ pub fn specialize(g: &Globals, cx: SpecCx, owner: Option<DefId>, f: DefId, args:
             // after the first `k`.
             let binders = (0..k).filter(|j| !gone[*j]).map(Some).chain((0..m).map(|j| Some(captured(id, j)))).chain((k..n).map(Some)).collect();
             let for_fn = pick.iter().zip(args).any(|(p, (a, m))| p.is_some() && *m != Mult::Zero && !closed_dict(g, a));
-            t.copies.push(Copy { of: f, body: Body::Term(put_in(&body, &picked, &kept, &gone, m)), parent: cx.here, label, binders, owner: named, for_fn });
+            let lineage = t.lineage(id, f, cx.here);
+            t.copies.push(Copy { of: f, body: Body::Term(put_in(&body, &picked, &kept, &gone, m)), parent: cx.here, label, binders, owner: named, for_fn, lineage });
             t.memo.insert(key, id);
             id
         }
@@ -898,7 +1024,7 @@ pub fn specialize_folded(
     // before, if that is fewer values than it has (`ends`).
     // A step of recursion, however it is reached (directly, through other
     // functions or copies of them): the chain has a copy of `of`.
-    let before = t.chain(here).into_iter().find(|c| t.copy(*c).is_some() && t.origin(*c) == of);
+    let before = t.nearest(here, of);
     // A development build doesn't unroll (§8.9 *Unrolling*): the step
     // calls the function, unless a copy for those values exists already.
     if t.limited && before.is_some() {
@@ -950,7 +1076,8 @@ pub fn specialize_folded(
     };
     let code = Arc::new(put_in_code(body, &put));
     let owner = t.owner(h);
-    t.copies.push(Copy { of: DefId(of), body: Body::Folded { from: h, put, code }, parent: Some(here), label, binders, owner, for_fn: false });
+    let lineage = t.lineage(id, DefId(of), Some(here));
+    t.copies.push(Copy { of: DefId(of), body: Body::Folded { from: h, put, code }, parent: Some(here), label, binders, owner, for_fn: false, lineage });
     t.memo.insert(memo_key, id);
     Some((DefId(id), rest))
 }
@@ -970,6 +1097,7 @@ pub fn runs_in_place(table: &std::cell::RefCell<Specs>, here: u32, h: u32, activ
     }
     let mut at = here;
     loop {
+        step();
         if at == h {
             return false;
         }
@@ -986,8 +1114,7 @@ impl Specs {
     /// of the function `c` copies (`specialize_folded`).
     pub fn step(&self, here: u32, c: u32) -> bool {
         matches!(self.copy(c), Some(Copy { body: Body::Folded { .. }, .. })) && {
-            let of = self.origin(c);
-            self.chain(here).into_iter().any(|x| self.copy(x).is_some() && self.origin(x) == of)
+            self.nearest(here, self.origin(c)).is_some()
         }
     }
 
@@ -1064,6 +1191,7 @@ fn general_calls(ir: &Ir, chosen: &dyn Fn(u32) -> bool, specs: &Specs) -> Ir {
                 let mut args: Vec<Arc<Ir>> = args.iter().map(|a| Arc::new(general_calls(a, chosen, specs))).collect();
                 let mut at = c.0;
                 while let Some(Copy { body: Body::Folded { from, put, .. }, .. }) = specs.copy(at) {
+                    step();
                     let takes = put.iter().filter(|p| p.is_none()).count();
                     if args.len() < takes {
                         break;
@@ -1113,24 +1241,13 @@ impl Specs {
     /// Whether a copy made in the code of `here`, with an argument of
     /// `arg_size` nodes put in, is past the limits of a development build.
     fn past_limits(&self, here: Option<u32>, arg_size: usize) -> bool {
-        self.limited && (arg_size > MAX_ARG || self.copies.len() >= MAX_COPIES || here.map_or(0, |h| self.chain(h).len()) > MAX_DEPTH)
-    }
-
-    /// `d`, then the copy or definition whose code made it, and so on.
-    pub fn chain(&self, d: u32) -> Vec<u32> {
-        let mut out = vec![d];
-        let mut at = d;
-        while let Some(p) = self.copy(at).and_then(|c| c.parent) {
-            // A copy's parent was made before it, so the chain ends.
-            out.push(p);
-            at = p;
-        }
-        out
+        self.limited && (arg_size > MAX_ARG || self.copies.len() - self.lams >= MAX_COPIES || here.map_or(0, |h| self.chain_len(h)) > MAX_DEPTH)
     }
 
     /// The static data known for the binders of the function definition
     /// or copy `d` is code of: put into it, or into the copies it copies.
     pub fn known_binders(&self, d: u32) -> Vec<(usize, Arc<Ir>)> {
+        step();
         match self.copy(d) {
             Some(Copy { body: Body::Folded { from, put, .. }, .. }) => {
                 let mut out = self.known_binders(*from);
@@ -1183,11 +1300,11 @@ fn ends(g: &Globals, of: u32, before: &[(usize, Arc<Ir>)], after: &[(usize, Arc<
         // The size §5.3 gives a value of the binder's type, where the type
         // has no variables; else how large the value is laid out.
         let (m1, m0) = match (size_code(g, of, *b, v), size_code(g, of, *b, w)) {
-            (Some(c1), Some(c0)) => match (measure(c1).and_then(|n| n.into_iter().next()), measure(c0).and_then(|n| n.into_iter().next())) {
+            (Some(c1), Some(c0)) => match (measure(c1), measure(c0)) {
                 (Some(m1), Some(m0)) => (m1, m0),
                 _ => return false,
             },
-            _ => (magnitude(v), magnitude(w)),
+            _ => (vec![magnitude(v)], vec![magnitude(w)]),
         };
         if m1 > m0 {
             return false;
@@ -1221,8 +1338,21 @@ pub fn size_code(g: &Globals, of: u32, b: usize, v: &Arc<Ir>) -> Option<Arc<Ir>>
     Some(Arc::new(crate::native::ir::apply_closed(&ir, std::slice::from_ref(v))))
 }
 
+/// How large each value a lambda captured is (`magnitude`).
+pub type Sizes = Vec<num_bigint::BigInt>;
+
+/// Whether values of sizes `after`, captured by a lambda, grew from those
+/// of sizes `before`, captured by the same one: none is smaller, and one is
+/// larger.
+pub fn grew(before: &Sizes, after: &Sizes) -> bool {
+    before != after && before.iter().zip(after).all(|(b, a)| b <= a)
+}
+
 /// How large static data is, for `ends`: a number's distance from zero, a
-/// string's or bytes' length, and any other value's parts, each once.
+/// string's or bytes' length, and any other value's parts, each once, and
+/// an array's or tuple's length.
+/// Finitely many values are as large as a given one, but for functions'
+/// copies.
 pub fn magnitude(ir: &Ir) -> num_bigint::BigInt {
     use num_bigint::BigInt;
     use num_traits::Signed;
@@ -1234,7 +1364,7 @@ pub fn magnitude(ir: &Ir) -> num_bigint::BigInt {
         Ir::Static(v, id) => v.magnitude(*id),
         Ir::At(_, x) => magnitude(x),
         _ => {
-            let mut n = BigInt::from(1);
+            let mut n = BigInt::from(if let Ir::Tuple(xs) = ir { 1 + xs.len() } else { 1 });
             for (x, _) in ir.subterms() {
                 n += magnitude(x);
             }
@@ -1267,22 +1397,23 @@ pub fn measure_code(g: &Globals, of: u32, known: &[(usize, Arc<Ir>)]) -> Option<
     Some(Arc::new(put_in_code(&ir, &put)))
 }
 
-/// A measure's components, folded to static data: each a `Nat` or a size.
+/// The integers a measure folded to static data compares by, in order: a
+/// component that is a `Nat` is one, a size two, its parts and then its
+/// numbers.
 pub fn nats(ir: &Ir) -> Option<Vec<num_bigint::BigInt>> {
-    use num_bigint::BigInt;
-    let one = |x: &Ir| -> Option<BigInt> {
-        match x {
-            Ir::Lit(crate::native::ir::Lit::Num(n)) => Some(BigInt::from(*n)),
-            Ir::Lit(crate::native::ir::Lit::Big(s)) => s.parse().ok(),
-            Ir::Static(v, id) => v.int(*id),
-            Ir::At(_, x) => nats(x).and_then(|v| v.into_iter().next()),
-            _ => None,
-        }
-    };
     match ir {
-        Ir::Tuple(xs) => xs.iter().map(|x| one(x)).collect(),
-        Ir::Static(v, id) if v.int(*id).is_none() => v.ints(*id),
-        _ => Some(vec![one(ir)?]),
+        Ir::Lit(crate::native::ir::Lit::Num(n)) => Some(vec![num_bigint::BigInt::from(*n)]),
+        Ir::Lit(crate::native::ir::Lit::Big(s)) => Some(vec![s.parse().ok()?]),
+        Ir::Static(v, id) => v.ints(*id),
+        Ir::At(_, x) => nats(x),
+        Ir::Tuple(xs) => {
+            let mut out = Vec::new();
+            for x in xs {
+                out.extend(nats(x)?);
+            }
+            Some(out)
+        }
+        _ => None,
     }
 }
 

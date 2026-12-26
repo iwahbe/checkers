@@ -155,7 +155,7 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
 /// The term a value read back stands for: as `reify` makes one.
 fn term_of(k: Arc<Known>, root: u32) -> Option<Tm> {
     Some(match k.node(root) {
-        Node::Unit | Node::Erased | Node::Con(..) | Node::Tuple(_) | Node::Array(..) | Node::Closure(_) | Node::Pap(_) => Tm::Known(Value::new(k, root)),
+        Node::Unit | Node::Erased | Node::Con(..) | Node::Tuple(_) | Node::Array(..) | Node::Closure(_) | Node::Pap(_) | Node::Size(_) => Tm::Known(Value::new(k, root)),
         _ => Tm::Lit(k.lit(root)?),
     })
 }
@@ -235,6 +235,7 @@ impl KnownCache {
                     text
                 }
                 Node::Pap(xs) => format!("p {}", ids(xs)),
+                Node::Size(xs) => format!("z {}", ids(xs)),
             };
             out += line.trim_end();
             out.push('\n');
@@ -321,6 +322,10 @@ impl KnownCache {
                 // captured values: the function, then them.
                 SNode::Obj { kind, fields, .. } if *kind == w::K_PAP => {
                     body.push(12);
+                    ids(&mut body, fields);
+                }
+                SNode::Obj { kind, fields, .. } if *kind == w::K_SIZE => {
+                    body.push(13);
                     ids(&mut body, fields);
                 }
                 SNode::Obj { .. } => return None,
@@ -659,6 +664,7 @@ impl KnownCache {
                     deps.push(Item::Def(c.of.0));
                     let body = match &c.body {
                         crate::native::spec::Body::Term(t) => self.render(p, t, &mut deps),
+                        crate::native::spec::Body::Lambda => unreachable!("no code names a lambda's copy"),
                         // Made where a call is folded: the code it copies,
                         // and the static data put in.
                         crate::native::spec::Body::Folded { from, put, .. } => {
@@ -872,6 +878,7 @@ impl KnownCache {
                 "fd" => Node::Closure(Code::Def(crate::core::DefId(*defs.get(rest)?))),
                 "fc" => Node::Closure(Code::Con(crate::core::ConId(*cons.get(rest)?))),
                 "p" => Node::Pap(parts(rest)?),
+                "z" => Node::Size(parts(rest).filter(|xs| xs.len() == 2)?),
                 "fl" => Node::Closure(Code::Lam(read_lam(g, names, rest, &mut Vec::new())?)),
                 _ => return None,
             };
@@ -1272,6 +1279,7 @@ fn read_static(g: &Globals, names: &ByName, bytes: &[u8], items: &mut Vec<Item>)
             10 => SNode::ConFn(con(&mut r)?),
             11 => SNode::Lam(read_lam(g, names, std::str::from_utf8(r.blob()?).ok()?, items)?),
             12 => SNode::Obj { kind: w::K_PAP, tag: 0, fields: parts(&mut r, &ids)? },
+            13 => SNode::Obj { kind: w::K_SIZE, tag: 0, fields: parts(&mut r, &ids)? },
             _ => return None,
         };
         ids.push(s.add(node));
@@ -1443,7 +1451,7 @@ fn prim_named(s: &str) -> Option<Prim> {
     if s == "Forall" {
         return Some(Forall(crate::core::Bound::default()));
     }
-    [Add, Sub, Mul, Div, Rem, Neg, Eq, Ne, Lt, Le, Gt, Ge, Concat, Len, Index, Par, When].into_iter().find(|p| format!("{p:?}") == s)
+    [Add, Sub, Mul, Div, Rem, Neg, Eq, Ne, Lt, Le, Gt, Ge, Concat, Len, Index, Par, When, SameValues].into_iter().find(|p| format!("{p:?}") == s)
 }
 
 /// How many unfoldings a value of the type checker's own evaluation takes

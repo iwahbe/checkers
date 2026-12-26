@@ -3,6 +3,7 @@
 //! memory (compile-time evaluation, `eval`) or written as an executable
 //! (`build`). The runtime is the `checkers_rt` crate.
 
+pub mod called;
 pub mod codegen;
 pub mod eval;
 pub mod fold;
@@ -85,7 +86,7 @@ pub(crate) fn descriptor(g: &Globals, p: &lower::Program) -> String {
     // (its parameters, then its header's dictionaries), whether it is the
     // standard library's (`std`), which the derived form uses too: it is
     // how `String` is shown, and how many dictionaries it takes.
-    for (k, (t, f)) in g.well_known.debug_insts.iter().enumerate() {
+    for (k, (t, f)) in g.shown_by().enumerate() {
         let from = if g.defs[f.0 as usize].module.starts_with("std.") { "std" } else { "-" };
         d += &format!("debug {} {k} {} {from} {}\n", t.0, lower::type_params(g, *f), g.tys[t.0 as usize].dicts);
     }
@@ -125,13 +126,16 @@ pub(crate) fn descriptor(g: &Globals, p: &lower::Program) -> String {
     d
 }
 
-/// The fields whose types are computed from earlier fields (#170), in the
+/// The fields whose types are computed when their values are shown (#170), in the
 /// order of the runtime's table of functions computing them: constructor,
-/// field, and its type.
+/// field, and its type. Not those of types set aside (§12).
 pub(crate) fn field_fns(g: &Globals) -> Vec<(crate::core::ConId, usize, crate::core::Tm)> {
     let mut out = Vec::new();
     for (i, ci) in g.cons.iter().enumerate() {
         let c = crate::core::ConId(i as u32);
+        if g.set_aside_tys.contains(&ci.ty) {
+            continue;
+        }
         for k in 0..ci.fields.len() {
             if g.is_runtime_field(c, k) && ci.fields[k].2 == crate::core::Icit::Expl {
                 if let crate::core::FieldType::FromFields(t) = crate::core::field_type(g, c, k) {
@@ -199,7 +203,11 @@ pub fn failures(g: &Globals, roots: &[DefId]) -> Vec<fold::Failed> {
 }
 
 fn prepare(g: &Globals, main: DefId, max_parts: usize) -> lower::Program {
+    let steps = spec::steps();
     let mut p = lower::lower(g, main);
+    if std::env::var_os("CHECKERS_SPEC_STEPS").is_some() {
+        eprintln!("specialization: {} steps", spec::steps() - steps);
+    }
     crate::phase::time("once", || once::program(&mut p));
     p.max_parts = max_parts;
     rc_new(g, &mut p);
@@ -243,7 +251,7 @@ pub fn host_return_words() -> usize {
 /// Reference counting for the functions added since the last call.
 pub(crate) fn rc_new(g: &Globals, p: &mut lower::Program) {
     let from = p.rc_done;
-    crate::phase::time("tail recursion", || tailrec::program(&mut p.funcs, from, g.well_known.nil.map(|c| c.0)));
+    crate::phase::time("tail recursion", || tailrec::program(&mut p.funcs, from, g.well_known.nil.map(|c| c.0), g.proved));
     crate::phase::time("unboxing", || unbox::program(p, from));
     crate::phase::time("reference counting", || rc_rest(g, p, from));
 }
@@ -562,9 +570,7 @@ pub fn build(g: &Globals, main: DefId, name: &str, out: &std::path::Path, code: 
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let obj = dir.join("program.o");
     std::fs::write(&obj, bytes).map_err(|e| e.to_string())?;
-    let lib = runtime_library().ok_or_else(|| {
-        "the runtime library (libcheckers_rt.a) was not found next to `ckc`; set CHECKERS_RT_LIB to its path".to_string()
-    })?;
+    let lib = runtime_library()?;
     // Linked as `name` in a directory of its own beside `out`, then
     // renamed: `out` may be running, or written by another build at once
     // (two `checkers run`s of one program).
@@ -598,34 +604,176 @@ const SYSTEM_LIBS: &[&str] = &["-lpthread", "-ldl", "-lm", "-lrt", "-lutil", "-l
 #[cfg(target_vendor = "apple")]
 const SYSTEM_LIBS: &[&str] = &[];
 
-/// The runtime library to link executables with: `CHECKERS_RT_LIB`, or the
-/// newest `libcheckers_rt*.a` next to the running `checkers` (an installed
-/// copy) or in `deps/` beside it (built by Cargo, during development).
-pub(crate) fn runtime_library() -> Option<std::path::PathBuf> {
+/// The runtime library to link programs with: the `libcheckers_rt.a` built
+/// with this `ckc`, the one whose symbol table names `ck_runtime_<BUILD>`
+/// (`rt/build.rs`, #1488). It is the one `CHECKERS_RT_LIB` names, else one
+/// next to `ckc` (an installed copy) or where Cargo built it: in `deps/`
+/// beside `ckc`, or beside the runtime's build script's directory (Cargo
+/// before 1.100: `<profile>/build/checkers_rt-<hash>/out` and
+/// `<profile>/deps/`; since: `<profile>/build/checkers_rt/<hash>/out`, the
+/// library in another `<hash>/out` there). A library from another build of
+/// the runtime is never linked: finding only those is an error, not a
+/// program that fails to link or misbehaves.
+pub(crate) fn runtime_library() -> Result<std::path::PathBuf, String> {
+    static FOUND: std::sync::OnceLock<Result<std::path::PathBuf, String>> = std::sync::OnceLock::new();
+    FOUND.get_or_init(find_runtime_library).clone()
+}
+
+fn find_runtime_library() -> Result<std::path::PathBuf, String> {
+    use std::path::{Path, PathBuf};
+    let symbol = format!("ck_runtime_{}", checkers_rt::BUILD);
     if let Some(p) = std::env::var_os("CHECKERS_RT_LIB") {
-        return Some(p.into());
+        let p = PathBuf::from(p);
+        return match names_symbol(&p, &symbol) {
+            Ok(true) => Ok(p),
+            Ok(false) => Err(format!("CHECKERS_RT_LIB names `{}`, a runtime library built for another `ckc`", p.display())),
+            Err(e) => Err(format!("CHECKERS_RT_LIB names `{}`, which is not a runtime library: {e}", p.display())),
+        };
     }
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
-    let mut best: Option<(std::time::SystemTime, std::path::PathBuf)> = None;
-    for d in [dir.join("deps"), dir.to_path_buf()] {
-        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {
+        // An installation: `bin/ckc` beside `lib/checkers/`, which holds the
+        // standard library and the runtime library built with this `ckc`.
+        // It links that one only, never one Cargo built somewhere else.
+        let installed = dir.join("..").join("lib").join("checkers");
+        if installed.is_dir() {
+            let installed = std::fs::canonicalize(&installed).unwrap_or(installed);
+            let place = format!("in `{}`", installed.display());
+            return find_in(&[installed], &symbol, &place, "install Checkers again, or set CHECKERS_RT_LIB to the library's path");
+        }
+        dirs.push(dir.to_path_buf());
+        dirs.push(dir.join("deps"));
+    }
+    let out = Path::new(checkers_rt::BUILD_OUT_DIR);
+    if let Some(pkg) = out.parent().and_then(Path::parent) {
+        if pkg.file_name().is_some_and(|n| n == "checkers_rt") {
+            if let Ok(rd) = std::fs::read_dir(pkg) {
+                dirs.extend(rd.flatten().map(|e| e.path().join("out")));
+            }
+        } else if let Some(profile) = pkg.parent() {
+            dirs.push(profile.join("deps"));
+        }
+    }
+    find_in(&dirs, &symbol, CARGO_PLACE, CARGO_HELP)
+}
+
+/// Where a `ckc` that isn't installed looks, and what to do when it finds nothing.
+const CARGO_PLACE: &str = "next to `ckc` or where Cargo builds it";
+const CARGO_HELP: &str =
+    "build `ckc` again with Cargo, which builds the runtime library with it, or set CHECKERS_RT_LIB to the library's path";
+
+/// The newest `libcheckers_rt*.a` in `dirs` that defines `symbol`, or why
+/// there is none: `place` says where `dirs` are, `help` what to do.
+fn find_in(dirs: &[std::path::PathBuf], symbol: &str, place: &str, help: &str) -> Result<std::path::PathBuf, String> {
+    use std::path::PathBuf;
+    let mut found: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    for d in dirs {
+        let Ok(rd) = std::fs::read_dir(d) else { continue };
         for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
+            let name = e.file_name();
+            let name = name.to_string_lossy();
             if name.starts_with("libcheckers_rt") && name.ends_with(".a") {
-                let t = e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
-                if best.as_ref().is_none_or(|(bt, _)| t > *bt) {
-                    best = Some((t, e.path()));
+                let path = std::fs::canonicalize(e.path()).unwrap_or_else(|_| e.path());
+                if found.iter().all(|(_, p)| *p != path) {
+                    let t = e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+                    found.push((t, path));
                 }
             }
         }
     }
-    best.map(|(_, p)| p)
+    // The newest first: the one built with `ckc` usually is.
+    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    for (_, p) in &found {
+        if names_symbol(p, symbol) == Ok(true) {
+            return Ok(p.clone());
+        }
+    }
+    Err(match found.as_slice() {
+        [] => format!("the runtime library (libcheckers_rt.a) was not found {place}; {help}"),
+        [(_, p)] => format!("the runtime library built with this `ckc` was not found, only `{}`, built for another `ckc`; {help}", p.display()),
+        [(_, p), rest @ ..] => format!(
+            "the runtime library built with this `ckc` was not found, only libraries built for another `ckc`: `{}` and {} more; {help}",
+            p.display(),
+            rest.len()
+        ),
+    })
+}
+
+/// Whether the static library `path` defines the symbol `symbol`: a search of
+/// its symbol table (the archive's first member, `/` or `__.SYMDEF`), or of
+/// the whole archive if it has none.
+fn names_symbol(path: &std::path::Path, symbol: &str) -> Result<bool, String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut head = [0u8; 68];
+    f.read_exact(&mut head).map_err(|_| "not an archive".to_string())?;
+    if &head[..8] != b"!<arch>\n" {
+        return Err("not an archive".into());
+    }
+    // A member's header: its name (16 bytes), times and modes (32), size (10).
+    let name = &head[8..24];
+    let size: Option<u64> = std::str::from_utf8(&head[56..66]).ok().and_then(|s| s.trim().parse().ok());
+    let symtab = name.starts_with(b"/ ") || name.starts_with(b"/SYM64/") || name.starts_with(b"__.SYMDEF") || name.starts_with(b"#1/");
+    let mut bytes = Vec::new();
+    match size {
+        Some(n) if symtab => f.take(n).read_to_end(&mut bytes),
+        _ => f.read_to_end(&mut bytes),
+    }
+    .map_err(|e| e.to_string())?;
+    // Every symbol table, and every object's string table, ends a name with
+    // a NUL (macOS's begin with `_`).
+    let mut needle = symbol.as_bytes().to_vec();
+    needle.push(0);
+    Ok(bytes.windows(needle.len()).any(|w| w == needle))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A static library of no objects whose symbol table names `symbol`.
+    fn archive(path: &std::path::Path, symbol: &str) {
+        let mut table = vec![0, 0, 0, 1, 0, 0, 0, 0];
+        table.extend_from_slice(symbol.as_bytes());
+        table.push(0);
+        if table.len() % 2 == 1 {
+            table.push(b'\n');
+        }
+        let mut a = b"!<arch>\n".to_vec();
+        a.extend_from_slice(format!("{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", "/", 0, 0, 0, 0, table.len()).as_bytes());
+        a.extend_from_slice(&table);
+        std::fs::write(path, a).unwrap();
+    }
+
+    /// The runtime library defining the symbol is found, the newest of
+    /// those that do, never a newer one that doesn't; with none, the
+    /// message names what was passed over.
+    #[test]
+    fn runtime_library_by_symbol() {
+        let dir = std::env::temp_dir().join(format!("checkers-find-rt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (old, new) = (dir.join("old"), dir.join("new"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        let dirs = [new.clone(), old.clone(), dir.join("missing")];
+        assert_eq!(
+            find_in(&dirs, "ck_runtime_1", CARGO_PLACE, CARGO_HELP),
+            Err("the runtime library (libcheckers_rt.a) was not found next to `ckc` or where Cargo builds it; build `ckc` again with Cargo, which builds the runtime library with it, or set CHECKERS_RT_LIB to the library's path".into())
+        );
+        archive(&old.join("libcheckers_rt-a.a"), "ck_runtime_1");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        archive(&new.join("libcheckers_rt-b.a"), "ck_runtime_2");
+        assert_eq!(find_in(&dirs, "ck_runtime_1", CARGO_PLACE, CARGO_HELP), Ok(old.join("libcheckers_rt-a.a").canonicalize().unwrap()));
+        assert_eq!(find_in(&dirs, "ck_runtime_2", CARGO_PLACE, CARGO_HELP), Ok(new.join("libcheckers_rt-b.a").canonicalize().unwrap()));
+        // A prefix of a symbol is not the symbol.
+        let err = find_in(&dirs, "ck_runtime_", CARGO_PLACE, CARGO_HELP).unwrap_err();
+        assert!(err.starts_with("the runtime library built with this `ckc` was not found, only libraries built for another `ckc`: `"), "{err}");
+        assert!(err.contains("libcheckers_rt-b.a` and 1 more;"), "{err}");
+        let err = find_in(&dirs[1..], "ck_runtime_3", CARGO_PLACE, CARGO_HELP).unwrap_err();
+        assert!(err.starts_with("the runtime library built with this `ckc` was not found, only `"), "{err}");
+        assert!(err.ends_with("libcheckers_rt-a.a`, built for another `ckc`; build `ckc` again with Cargo, which builds the runtime library with it, or set CHECKERS_RT_LIB to the library's path"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     const MACHINES: [(&str, usize); 4] =
         [("x86_64-unknown-linux-gnu", 8), ("x86_64-apple-darwin", 8), ("aarch64-unknown-linux-gnu", 6), ("aarch64-apple-darwin", 6)];
@@ -702,6 +850,7 @@ mod tests {
                 n
             }
             spec::Body::Folded { code, .. } => lower::lams(code).0,
+            spec::Body::Lambda => unreachable!("no code names a lambda's copy"),
         }
     }
 
@@ -1178,6 +1327,27 @@ mod tests {
                     .map(|f| f.name.as_str())
                     .collect();
                 assert!(cafs.is_empty(), "{name}: computed on first use: {cafs:?}");
+            }
+        })
+    }
+
+    /// A 128-bit `/` or `%` by a constant below 2^32 multiplies rather than
+    /// divides (tests/run/wide_division_constant.ck): the program's function
+    /// for each such divisor has no division instruction, where the one for
+    /// a divisor given when the program runs has.
+    #[test]
+    fn constant_divisors_have_no_division() {
+        crate::with_big_stack(|| {
+            // An instruction whose name is a division's (not a symbol named
+            // with one, `ck_div`, the runtime's, past 128 bits).
+            let divides = |code: &str| code.lines().any(|l| l.split_whitespace().next().is_some_and(|w| matches!(w.trim_end_matches(|c: char| !c.is_ascii_alphabetic()), "div" | "udiv" | "sdiv" | "idiv" | "divq" | "udiv_imm")));
+            for (triple, _) in MACHINES {
+                let code = machine_code("wide_division_constant", triple);
+                for f in ["ckw_div_by_10", "ckw_rem_by_10", "ckw_div_by_7", "ckw_div_by_4294967295"] {
+                    let c = code_of(&code, f);
+                    assert!(!divides(c), "{triple}: `{f}` divides:\n{c}");
+                }
+                assert!(divides(code_of(&code, "ckw_div")), "{triple}: `ckw_div` doesn't divide");
             }
         })
     }

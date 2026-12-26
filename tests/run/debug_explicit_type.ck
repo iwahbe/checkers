@@ -3,7 +3,7 @@ module debug_explicit_type
 # A type given explicitly is shown as it says: a `String` and a `Bytes` are
 # both bytes, but show as `"…"` and `b"…"`.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.collection.list
 import std.terminal

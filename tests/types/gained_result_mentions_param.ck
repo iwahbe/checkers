@@ -8,4 +8,4 @@ fn apply f -> r : f~(x~Nat -> y~Nat, y <= x), r~Nat
 
 fn caller -> r : r~Nat
     let same = \x -> x
-    apply same                                  # error E0262: `Nat` results aren't known to be `y <= x`
+    apply same                                  # error E0450: `Nat` results aren't known to be `y <= x`

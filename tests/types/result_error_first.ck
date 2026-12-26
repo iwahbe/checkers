@@ -15,8 +15,10 @@ instance Mappable (Result e)
 fn bump r -> s : r~Result String Int, s~Result String Int
     map_over (\n -> n + 1) r
 
-check bump (Ok 1) == Ok 2
-check bump (Err "no") == Err "no"
+lemma bump_adds_to_ok
+    ensures bump (Ok 1) == Ok 2
+lemma bump_keeps_err
+    ensures bump (Err "no") == Err "no"
 
 # A `do` block keeps the error, the first parameter, and binds the value.
 fn twice r -> s : r~Result String Int, s~Result String Int
@@ -24,7 +26,8 @@ fn twice r -> s : r~Result String Int, s~Result String Int
         x <- r
         Ok (2 * x)
 
-check twice (Ok 4) == Ok 8
+lemma twice_doubles_ok
+    ensures twice (Ok 4) == Ok 8
 
 fn other_error r -> s : r~Result String Int, s~Result Int Int
     do

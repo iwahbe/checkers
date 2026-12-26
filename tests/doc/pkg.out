@@ -1,7 +1,7 @@
 $ ckc doc tests/doc/pkg/shapes.ck
 -- stdout
 {"kind":"module","name":"pkg.shapes","doc":"Shapes and their areas. This line and the next are the module's\ndescription; its first sentence is shown in the package's index.","public":true}
-{"kind":"import","module":"pkg.sub.broken","as":"broken","names":["Kind"],"reexport":null}
+{"kind":"import","module":"pkg.sub.broken","as":null,"names":[{"name":"Kind","as":"Kind"},{"name":"Round","as":"Round"},{"name":"Square","as":"Square"}],"reexport":null}
 {"kind":"import","module":"pkg.sub.broken","as":"b","names":[],"reexport":null}
 {"kind":"decl","what":"record","name":"Point","line":9,"signature":"export record Point","doc":"A point. The fields are shown, each with its description.","items":[{"name":"x","signature":"x~Int","doc":"Across."},{"name":"y","signature":"y~Int","doc":null}]}
 {"kind":"decl","what":"enum","name":"Shape","line":18,"signature":"export enum Shape","doc":"A shape:\n\n- a circle, by its radius;\n- a rectangle, by its sides.","items":[{"name":"Circle","signature":"Circle r : r~Nat","doc":"A circle."},{"name":"Rect","signature":"Rect w h : w~Nat, h~Nat","doc":null}]}
@@ -18,6 +18,7 @@ $ ckc doc tests/doc/pkg/shapes.ck
 {"kind":"decl","what":"fn","name":"undocumented","line":68,"signature":"export fn undocumented x -> y : x~Int, y~Int","doc":null,"items":[]}
 {"kind":"private","name":"hidden"}
 {"kind":"private","name":"shared"}
+{"kind":"private","name":"down_reaches_zero"}
 -- stderr
 -- exit 0
 $ ckc doc tests/doc/pkg/sub/broken.ck
@@ -30,7 +31,7 @@ $ ckc doc tests/doc/pkg/sub/broken.ck
 $ ckc doc tests/doc/pkg/units.ck
 -- stdout
 {"kind":"module","name":"pkg.units","doc":"Units of measure.","public":true}
-{"kind":"decl","what":"let","name":"UNIT","line":17,"signature":"export let UNIT = 1","doc":"One. A block may import this package's modules, as this module does; its\n`#!` lines are left out of the page, the Markdown one too:\n\n    #! import pkg.units (UNIT)\n    check UNIT == 1\n\nIt needn't: a module's blocks import it (#650).\n\n    check UNIT + UNIT == 2\n\n```\n#! import pkg.units (UNIT)\n```","items":[]}
+{"kind":"decl","what":"let","name":"UNIT","line":19,"signature":"export let UNIT = 1","doc":"One. A block may import this package's modules, as this module does; its\n`#!` lines are left out of the page, the Markdown one too:\n\n    #! import pkg.units (UNIT)\n    lemma unit_is_one\n        ensures UNIT == 1\n\nIt needn't: a module's blocks import it (#650).\n\n    lemma unit_sum_is_two\n        ensures UNIT + UNIT == 2\n\n```\n#! import pkg.units (UNIT)\n```","items":[]}
 -- stderr
 -- exit 0
 $ checkers doc tests/doc/pkg -o OUT
@@ -168,7 +169,7 @@ signature keeps its lines:</p>
 </code></pre>
 <p>Areas aren't negative.</p>
 <h2 id="fn-kind">fn <code>kind</code></h2>
-<pre><code class="language-checkers"><span class="kw">fn</span> kind s -&gt; k : s~<a href="#enum-shape"><span class="ty">Shape</span></a>, k~<a href="sub.broken.html#enum-kind"><span class="ty">Kind</span></a>, k == <span class="ty">Round</span> <span class="kw">or</span> k == b.<a href="sub.broken.html#enum-kind"><span class="ty">Square</span></a>
+<pre><code class="language-checkers"><span class="kw">fn</span> kind s -&gt; k : s~<a href="#enum-shape"><span class="ty">Shape</span></a>, k~<a href="sub.broken.html#enum-kind"><span class="ty">Kind</span></a>, k == <a href="sub.broken.html#enum-kind"><span class="ty">Round</span></a> <span class="kw">or</span> k == b.<a href="sub.broken.html#enum-kind"><span class="ty">Square</span></a>
 </code></pre>
 <p>Links: <code>Kind</code> through the import's names, <code>b.Square</code> through its name;
 <code>Round</code> isn't one (the import doesn't bring it in).</p>
@@ -403,10 +404,12 @@ Shapes' kinds.
 </code></pre>
 <p>One. A block may import this package's modules, as this module does; its
 <code>#!</code> lines are left out of the page, the Markdown one too:</p>
-<pre><code class="language-checkers"><span class="kw">check</span> <a href="#let-unit"><span class="ty">UNIT</span></a> == <span class="nu">1</span>
+<pre><code class="language-checkers"><span class="kw">lemma</span> unit_is_one
+    <span class="kw">ensures</span> <a href="#let-unit"><span class="ty">UNIT</span></a> == <span class="nu">1</span>
 </code></pre>
 <p>It needn't: a module's blocks import it (#650).</p>
-<pre><code class="language-checkers"><span class="kw">check</span> <a href="#let-unit"><span class="ty">UNIT</span></a> + <a href="#let-unit"><span class="ty">UNIT</span></a> == <span class="nu">2</span>
+<pre><code class="language-checkers"><span class="kw">lemma</span> unit_sum_is_two
+    <span class="kw">ensures</span> <a href="#let-unit"><span class="ty">UNIT</span></a> + <a href="#let-unit"><span class="ty">UNIT</span></a> == <span class="nu">2</span>
 </code></pre>
 
 </main>
@@ -428,10 +431,12 @@ let UNIT = 1
 One. A block may import this package's modules, as this module does; its
 `#!` lines are left out of the page, the Markdown one too:
 
-    check UNIT == 1
+    lemma unit_is_one
+        ensures UNIT == 1
 
 It needn't: a module's blocks import it (#650).
 
-    check UNIT + UNIT == 2
+    lemma unit_sum_is_two
+        ensures UNIT + UNIT == 2
 
 

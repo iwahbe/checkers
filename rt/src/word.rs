@@ -87,6 +87,9 @@ pub const K_BYTES: u64 = 6;
 pub const K_BIG: u64 = 7;
 /// A Rust value (`Obj`): decimals, bags, files, cowns, futures, …
 pub const K_RUST: u64 = 8;
+/// A size (`crate::size`): its parts, its numbers, and the arrays whose
+/// numbers aren't added yet. (Kind 9 is an array's.)
+pub const K_SIZE: u64 = 10;
 
 /// Immediates (`8k + 4`).
 pub const CAP_TERM: W = 8 + 4;
@@ -96,6 +99,8 @@ pub const CAP_PROC: W = 32 + 4;
 pub const CAP_NET: W = 40 + 4;
 pub const CAP_CLOCK: W = 48 + 4;
 pub const CAP_SCHED: W = 56 + 4;
+/// An `Env` with no variables: a test's (SPEC §17).
+pub const CAP_ENV_EMPTY: W = 64 + 4;
 
 #[repr(C)]
 pub struct Hdr {
@@ -198,7 +203,7 @@ pub fn field(w: W, i: usize) -> W {
 fn size_of(w: W) -> usize {
     let n = nfields(w);
     match kind(w) {
-        K_CON | K_TUPLE => HDR + 8 * n,
+        K_CON | K_TUPLE | K_SIZE => HDR + 8 * n,
         K_CLO | K_PAP => HDR + 8 + 8 * n,
         K_BYTES | crate::array::K_ARRAY => crate::array::size(w),
         K_BIG if crate::obj::big_inline(w) => HDR + 16,
@@ -285,6 +290,26 @@ pub fn alloc_obj(info_word: u64, size: usize) -> W {
         (*h).rc = AtomicI64::new(1);
         (*h).info = info_word;
     }
+    p as W
+}
+
+/// `w`, an object of `old` bytes no one else refers to, moved to memory of
+/// `new` bytes (more), its first `old` bytes kept: a block of the thread's
+/// kept memory when either size is kept (small objects grow without the
+/// system allocator), else `realloc`, which may extend it where it is.
+pub fn regrow(w: W, old: usize, new: usize) -> W {
+    if class(old).is_some() || class(new).is_some() {
+        let r = alloc_obj(hdr(w).info, new);
+        unsafe { std::ptr::copy_nonoverlapping(w as *const u8, r as *mut u8, old) };
+        give_back(w);
+        return r;
+    }
+    let p = unsafe { std::alloc::realloc(w as *mut u8, Layout::from_size_align_unchecked(old, 8), new) };
+    if p.is_null() {
+        crate::fatal("out of memory");
+    }
+    // The grown object's memory, which `realloc` may have copied it to.
+    allocated(new);
     p as W
 }
 
@@ -471,7 +496,7 @@ fn free_held(w: W) {
             }
         };
         match kind(w) {
-            K_CON | K_TUPLE => (0..n).for_each(|i| release(slot(w, i))),
+            K_CON | K_TUPLE | K_SIZE => (0..n).for_each(|i| release(slot(w, i))),
             K_CLO => (0..n).for_each(|i| release(slot(w, i + 1))),
             K_PAP => (0..=n).for_each(|i| release(slot(w, i))),
             K_BIG if !crate::obj::big_inline(w) => unsafe { drop(Box::from_raw(slot(w, 0) as *mut num_bigint::BigInt)) },

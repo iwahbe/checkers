@@ -2,14 +2,20 @@
 //!
 //! - **Wanted.** At each call or construction, a callee's equations at the
 //!   use's types (`Wanted`), solved by unification once the types are
-//!   known (`solve_wanted`); E0294 if one fails. Equal means identical,
-//!   refinements included (`exact`).
+//!   known (`solve_wanted`); E0294 if one fails. Two types are equal when
+//!   they have one shape and, at each place, their refinements imply each
+//!   other: an obligation each way, as in an invariant position
+//!   (`Elab::refined_equal`).
 //! - **Given.** In a body or a `match` arm, its equations hold (`givens`).
 //!   Equal types form classes, each with a representative: a type with no
 //!   stuck part (a type parameter, a class's type at a dictionary in scope)
 //!   if there is one. Types are compared modulo them (`unify_at`), seen
 //!   through them (`force`), and handed to the prover written with them
-//!   (`obligation`), so the prover never sees an equation.
+//!   (`obligation`), so the prover never sees an equation, only what it
+//!   says of values: where two types of one class have different
+//!   refinements, that they hold of the same values (`teq_facts`). An arm
+//!   whose equations contradict that can't occur by the prover's word;
+//!   types of different shapes differ by themselves (`contradiction`).
 
 use super::*;
 use crate::syntax::ast::{Constraint, Expr, ExprKind};
@@ -23,7 +29,7 @@ use super::refine::Variance;
 pub struct TyEq {
     pub lhs: Tm,
     pub rhs: Tm,
-    pub text: String,
+    pub text: Text,
     pub span: Span,
 }
 
@@ -54,14 +60,14 @@ pub struct TypeTeq {
 pub struct AliasTeq {
     pub lhs: Tm,
     pub rhs: Tm,
-    pub text: String,
+    pub text: Text,
     /// The type whose header's equation it is (`Same`), if not the
     /// function's own.
-    pub ty: Option<String>,
+    pub ty: Option<Text>,
     /// The parameters its text names, each over the same binders.
     pub params: Vec<(String, Tm)>,
     /// As the function type shows it: the arguments given put in.
-    pub shown: String,
+    pub shown: Text,
 }
 
 /// An equation a use must meet, once its types are known.
@@ -71,29 +77,34 @@ pub struct Wanted {
     pub lhs: Val,
     pub rhs: Val,
     pub span: Span,
-    pub text: String,
+    pub text: Text,
     pub kind: WantedKind,
     pub owner: Option<DefId>,
     /// The equations that hold where the use is.
     pub givens: Vec<Given>,
+    /// Where the use is: what is known there, for the obligations that the
+    /// two sides' refinements imply each other, and whether it is in a
+    /// specification.
+    pub cx: Cx,
+    pub in_spec: bool,
 }
 
 pub enum WantedKind {
     /// `callee`'s equation; the parameters it names, at this call.
-    Call { callee: String, params: Vec<(String, Val)> },
+    Call { callee: Text, params: Vec<(String, Val)> },
     /// An instance's dictionary (`inst`, as its header names it), whose
     /// class's types (each named, at this instance) don't meet the class's
     /// equation; a side through clauses, as written, with its type here.
-    Instance { inst: String, types: Vec<(String, Val)>, through: Vec<(String, Val)>, label: String },
+    Instance { inst: Text, types: Vec<(String, Val)>, through: Vec<(Text, Val)>, label: Text },
     /// Constructor `con` of type `tid`, at the type's arguments `args`; the
     /// parameter the equation fixes, if one side is one; the function it is
     /// an argument of, if any.
-    Build { con: String, tid: TyId, args: Vec<Val>, fixes: Option<(usize, bool)>, taken_by: Option<String> },
-    /// A function `value` whose type's parameter `param` carries the
+    Build { con: Text, tid: TyId, args: Vec<Val>, fixes: Option<(usize, bool)>, taken_by: Option<Text> },
+    /// A function `value` (as quoted, or "this function") whose type's parameter `param` carries the
     /// equation, passed where a function is expected that may be called
     /// with any `param` (of which `assumed` hold), by `taken_by` if it is
     /// an argument.
-    Passed { value: String, taken_by: Option<String>, param: String, assumed: Vec<String> },
+    Passed { value: Text, taken_by: Option<Text>, param: Text, assumed: Vec<Text> },
 }
 
 /// An equation that holds in the scope being checked.
@@ -101,17 +112,25 @@ pub enum WantedKind {
 pub struct Given {
     pub a: Val,
     pub b: Val,
-    pub text: String,
+    pub text: Text,
     /// An equation between dictionaries the type equations make
     /// (`clause_dict_teqs`): `a` the instance's, `b` a clause's read. Not
     /// a type's: the prover sees `a` wherever `b` is written.
     pub dict: bool,
 }
 
+/// What a class of equal types says of values: the refinements of two of its
+/// types, of one shape, hold of the same values.
+pub struct TeqFact {
+    pub fact: Tm,
+    /// The equations that put the two types in the class.
+    pub texts: (Text, Text),
+}
+
 /// The classes of equal types the givens make: each class's members, its
 /// representative's index, and the equation that put each member there.
 struct Classes {
-    members: Vec<Vec<(Val, String)>>,
+    members: Vec<Vec<(Val, Text)>>,
     rep: Vec<usize>,
 }
 
@@ -148,13 +167,13 @@ impl Elab {
             h = f;
         }
         match &h.kind {
-            ExprKind::Con(n) => match self.resolve(n, false) {
+            // `C.Name`: a class's type.
+            ExprKind::Field(q, name) if self.class_named(q, None).is_some_and(|t| self.class_defs[&t].types().contains(&name.name)) => true,
+            ExprKind::Con(_) | ExprKind::Field(..) => match self.named(h, None, false) {
                 Some(Sym::Ty(_)) => true,
                 Some(Sym::Def(d)) => is_type_former(&self.g.defs[d.0 as usize].ty),
                 _ => false,
             },
-            // `C.Name`: a class's type.
-            ExprKind::Field(q, name) => self.class_named(q, None).is_some_and(|t| self.class_defs[&t].types().contains(&name.name)),
             ExprKind::Var(n) => cs.iter().any(|c| match c {
                 Constraint::Typed { name, ty, .. } => name.name == *n && super::decls::is_kind(ty),
                 _ => false,
@@ -182,8 +201,8 @@ impl Elab {
                     let text = self.src_marked(cx, e.span, true);
                     let name = self.src_marked(cx, xs.span, true);
                     self.err(
-                        Diagnostic::error("E0295", format!("`{text}` can't hold: `{name}` would contain itself"), e.span)
-                            .with_label("no type is equal to a type it is part of"),
+                        Diagnostic::error("E0295", text!("`{text}` can't hold: `{name}` would contain itself"), e.span)
+                            .with_label(text!("no type is equal to a type it is part of")),
                     );
                     return None;
                 }
@@ -193,14 +212,88 @@ impl Elab {
     }
 
     /// E0296: a type equation where it can only be promised.
-    pub fn teq_promised(&mut self, e: &Expr, what: &str) {
-        let d = Diagnostic::error("E0296", what.to_string(), e.span);
-        let d = if what.contains("assumed") { d.with_help("state it as a constraint on a parameter") } else { d };
+    pub fn teq_promised(&mut self, e: &Expr, what: &'static str) {
+        let d = Diagnostic::error("E0296", wording(what), e.span);
+        let d = if what.contains("assumed") { d.with_help(text!("state it as a constraint on a parameter")) } else { d };
         self.err(d);
     }
 
     // ── given ───────────────────────────────────────────────────────────
 
+    /// Are `a` and `b` one type by how each is built, refinements included:
+    /// the same constructors, the same aliases at the same arguments? False
+    /// if unsure: two refinements that imply each other are written
+    /// differently, and are the prover's to compare. No unknown is solved
+    /// and no equation in scope is used.
+    fn identical(&self, a: &Val, b: &Val) -> bool {
+        // Every part, however deep: a worklist. A function type's result
+        // is compared under its binder, at a level no local reaches.
+        let mut work = vec![(usize::MAX / 2, a.clone(), b.clone())];
+        while let Some((lvl, a, b)) = work.pop() {
+            if self.same_type(&a, &b) {
+                continue;
+            }
+            let (a, b) = (self.peel_aliases(&a), self.peel_aliases(&b));
+            match (self.refined_alias(&a), self.refined_alias(&b)) {
+                (Some((d1, x1)), Some((d2, x2))) if d1 == d2 && x1.len() == x2.len() => {
+                    work.extend(x1.into_iter().zip(x2).map(|(x, y)| (lvl, x, y)));
+                    continue;
+                }
+                (None, None) => {}
+                _ => return false,
+            }
+            match (force(&self.g, a), force(&self.g, b)) {
+                (Val::TyCon(t1, x1), Val::TyCon(t2, x2)) if t1 == t2 && x1.len() == x2.len() => {
+                    work.extend(x1.iter().zip(x2.iter()).map(|(x, y)| (lvl, x.clone(), y.clone())));
+                }
+                (Val::Con(c1, x1), Val::Con(c2, x2)) if c1 == c2 && x1.len() == x2.len() => {
+                    work.extend(x1.iter().zip(x2.iter()).map(|(x, y)| (lvl, x.clone(), y.clone())));
+                }
+                (Val::Pi(_, m1, i1, a1, c1, o1), Val::Pi(_, m2, i2, a2, c2, o2)) if m1 == m2 && i1 == i2 && o1 == o2 => {
+                    work.push((lvl + 1, apply_closure(&self.g, &c1, Val::var(lvl)), apply_closure(&self.g, &c2, Val::var(lvl))));
+                    work.push((lvl, (*a1).clone(), (*a2).clone()));
+                }
+                (Val::Lit(l1), Val::Lit(l2)) if l1 == l2 => {}
+                (x, y) => match self.applied_pairs(&x, &y) {
+                    Some((_, args)) => work.extend(args.into_iter().map(|(x, y)| (lvl, x, y))),
+                    None if self.same_type(&x, &y) => {}
+                    None => return false,
+                },
+            }
+        }
+        true
+    }
+
+    /// Are `a` and `b` one shape: the same type once every refinement in
+    /// them is dropped? False if unsure (a part that isn't known is one
+    /// shape with itself alone). No equation in scope is used.
+    fn one_shape(&self, a: &Val, b: &Val) -> bool {
+        let seen = |v: &Val| self.peel_aliases(v);
+        let mut work = vec![(usize::MAX / 2, a.clone(), b.clone())];
+        while let Some((lvl, a, b)) = work.pop() {
+            let (a, b) = (self.unrefined_by(seen(&a), &seen), self.unrefined_by(seen(&b), &seen));
+            if self.same_type(&a, &b) {
+                continue;
+            }
+            match (force(&self.g, a), force(&self.g, b)) {
+                (Val::TyCon(t1, x1), Val::TyCon(t2, x2)) if t1 == t2 && x1.len() == x2.len() => {
+                    work.extend(x1.iter().zip(x2.iter()).map(|(x, y)| (lvl, x.clone(), y.clone())));
+                }
+                (Val::Pi(_, _, _, a1, c1, _), Val::Pi(_, _, _, a2, c2, _)) => {
+                    work.push((lvl + 1, apply_closure(&self.g, &c1, Val::var(lvl)), apply_closure(&self.g, &c2, Val::var(lvl))));
+                    work.push((lvl, (*a1).clone(), (*a2).clone()));
+                }
+                (x, y) => match self.applied_pairs(&x, &y) {
+                    Some((_, args)) => work.extend(args.into_iter().map(|(x, y)| (lvl, x, y))),
+                    None if self.identical(&x, &y) => {}
+                    None => return false,
+                },
+            }
+        }
+        true
+    }
+
+    /// `identical`, but for refinements at their tops.
     fn same_plain(&self, a: &Val, b: &Val) -> bool {
         self.same_type(&force(&self.g, a.clone()), &force(&self.g, b.clone()))
     }
@@ -245,8 +338,8 @@ impl Elab {
 
     /// The classes the equations `givens` make.
     fn eq_classes(&self, givens: &[Given]) -> Classes {
-        let mut members: Vec<Vec<(Val, String)>> = Vec::new();
-        let find = |members: &Vec<Vec<(Val, String)>>, v: &Val| members.iter().position(|c| c.iter().any(|(m, _)| self.same_plain(m, v)));
+        let mut members: Vec<Vec<(Val, Text)>> = Vec::new();
+        let find = |members: &Vec<Vec<(Val, Text)>>, v: &Val| members.iter().position(|c| c.iter().any(|(m, _)| self.identical(m, v)));
         for g in givens.iter().filter(|g| !g.dict) {
             let (ia, ib) = (find(&members, &g.a), find(&members, &g.b));
             match (ia, ib) {
@@ -284,8 +377,15 @@ impl Elab {
         }
         let cs = self.eq_classes(givens);
         for (c, &r) in cs.members.iter().zip(&cs.rep) {
-            if c.iter().enumerate().any(|(k, (m, _))| k != r && self.same_plain(m, v)) && !self.same_plain(&c[r].0, v) {
-                return Some(c[r].0.clone());
+            let rep = &c[r].0;
+            if c.iter().enumerate().any(|(k, (m, _))| k != r && self.identical(m, v)) && !self.identical(rep, v) {
+                // A type of the representative's shape stays itself: its own
+                // refinement would be lost, and `teq_facts` say that the
+                // two are one type.
+                if self.one_shape(rep, v) {
+                    return None;
+                }
+                return Some(rep.clone());
             }
         }
         None
@@ -305,7 +405,7 @@ impl Elab {
         let mut out = Vec::new();
         for (c, &r) in cs.members.iter().zip(&cs.rep) {
             for (k, (m, _)) in c.iter().enumerate() {
-                if k != r {
+                if k != r && !self.one_shape(&c[r].0, m) {
                     out.push((m.clone(), c[r].0.clone()));
                 }
             }
@@ -319,12 +419,12 @@ impl Elab {
     }
 
     /// Two equations in scope that can't both hold: their texts.
-    pub fn contradiction(&self) -> Option<(String, String)> {
+    pub fn contradiction(&self) -> Option<(Text, Text)> {
         let cs = self.eq_classes(&self.givens);
         for c in &cs.members {
             for (k, (x, tx)) in c.iter().enumerate() {
                 for (y, ty) in &c[k + 1..] {
-                    if self.apart(x, y) {
+                    if self.apart_by(x, y, &|v| self.peel(v)) {
                         let (a, b) = if tx == ty { (tx.clone(), tx.clone()) } else { (tx.clone(), ty.clone()) };
                         return Some((a, b));
                     }
@@ -334,47 +434,34 @@ impl Elab {
         None
     }
 
-    /// Are `a` and `b` known to differ, whatever their unknown parts are? Only
-    /// where both have a known form there and the forms differ: two type
-    /// constructors, a tuple of another length, a function type and a type
-    /// constructor, two literals, two constructors, two refinement aliases.
-    /// A part with no known form (a type parameter, an unknown, a sealed or
-    /// `partial` definition's call, a class's type at a dictionary) may be
-    /// anything, so it differs from nothing. Not equal (`exact`) is weaker:
-    /// a sealed call isn't known equal to `Int`, nor known to differ.
+    /// Are `a` and `b` known to differ by their shapes, whatever their
+    /// unknown parts are? Only where both have a known form there and the
+    /// forms differ: two type constructors, a tuple of another length, a
+    /// function type and a type constructor, two literals, two constructors.
+    /// A refinement is no part of the shape: `Nat` and `Int` may be equal as
+    /// far as their shapes go, and whether their refinements are is the
+    /// prover's to say (`teq_facts`). A part with no known form (a type
+    /// parameter, an unknown, a sealed or `partial` definition's call, a
+    /// class's type at a dictionary) may be anything, so it differs from
+    /// nothing. Not equal (`exact`) is weaker: a sealed call isn't known
+    /// equal to `Int`, nor known to differ.
     pub fn apart(&self, a: &Val, b: &Val) -> bool {
+        self.apart_by(a, b, &|v| self.peel_aliases(v))
+    }
+
+    /// `apart`, each part seen as `seen` gives it, but the whole types as
+    /// they are: an equation's side would be seen as the other.
+    fn apart_by(&self, a: &Val, b: &Val, seen: &dyn Fn(&Val) -> Val) -> bool {
         // Every part, however deep: a worklist. A function type's result is
         // compared under its binder at a level no local reaches: a local is
         // never apart from anything, so the level can't make two apart.
         let fresh = usize::MAX / 2;
         let mut work = vec![(fresh, a.clone(), b.clone())];
+        let mut top = true;
         while let Some((lvl, a, b)) = work.pop() {
-            let (pa, pb) = (self.peel(&a), self.peel(&b));
-            let (ra, rb) = (self.refined_alias(&pa), self.refined_alias(&pb));
-            match (ra, rb) {
-                (Some((d1, x1)), Some((d2, x2))) => {
-                    if d1 != d2 || x1.len() != x2.len() {
-                        return true;
-                    }
-                    work.extend(x1.into_iter().zip(x2).map(|(x, y)| (lvl, x, y)));
-                    continue;
-                }
-                // A refinement alias against a type of known form: equal
-                // types are identical, refinements included (§9.3).
-                (Some(_), None) => {
-                    if self.known_form(&force(&self.g, pb)) {
-                        return true;
-                    }
-                    continue;
-                }
-                (None, Some(_)) => {
-                    if self.known_form(&force(&self.g, pa)) {
-                        return true;
-                    }
-                    continue;
-                }
-                (None, None) => {}
-            }
+            let at = |v: &Val| if top { self.peel_aliases(v) } else { seen(v) };
+            let (pa, pb) = (self.unrefined_by(at(&a), seen), self.unrefined_by(at(&b), seen));
+            top = false;
             if self.based_class_type(&pa) || self.based_class_type(&pb) {
                 continue;
             }
@@ -416,6 +503,136 @@ impl Elab {
         false
     }
 
+    /// `v`, already seen, without the refinements at its top: what each
+    /// refines, seen as `seen` gives it.
+    fn unrefined_by(&self, mut v: Val, seen: &dyn Fn(&Val) -> Val) -> Val {
+        while self.refined_alias(&v).is_some() {
+            match unfold(&self.g, &v) {
+                Some(u) => v = seen(&u),
+                None => break,
+            }
+        }
+        v
+    }
+
+    /// What the equations in scope say of values (SPEC §9.3): equal types
+    /// have, at each place, refinements that hold of the same values, so
+    /// where two types of a class have different ones, `forall x, p x == q
+    /// x`. A fact for each such place, over `lvl` locals.
+    pub fn teq_facts(&self, lvl: usize) -> Vec<TeqFact> {
+        if self.givens.is_empty() {
+            return Vec::new();
+        }
+        let mut out: Vec<TeqFact> = Vec::new();
+        for c in &self.eq_classes(&self.givens).members {
+            for (k, (x, tx)) in c.iter().enumerate() {
+                for (y, ty) in &c[k + 1..] {
+                    let mut facts = Vec::new();
+                    self.same_values(lvl, x, y, &mut facts);
+                    for fact in facts {
+                        if !out.iter().any(|f| crate::core::tm_eq(&f.fact, &fact)) {
+                            out.push(TeqFact { fact, texts: (tx.clone(), ty.clone()) });
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Each place where `a` and `b`, over `lvl` locals, have different
+    /// refinements, as the fact that they hold of the same values
+    /// (`Prim::SameValues`). Only where the shapes are known to be one: a
+    /// type parameter, or a type constructor parameter's argument (`f` may
+    /// ignore it), says nothing.
+    fn same_values(&self, lvl: usize, a: &Val, b: &Val, out: &mut Vec<Tm>) {
+        type Binders = Vec<(crate::core::Name, Tm)>;
+        let mut work: Vec<(Binders, Val, Val)> = vec![(Vec::new(), a.clone(), b.clone())];
+        let mut top = true;
+        while let Some((binders, a, b)) = work.pop() {
+            let l = lvl + binders.len();
+            // The whole types as they are: seen by the equations, each is
+            // the other.
+            let seen = |v: &Val| self.peel(v);
+            let (pa, pb) = if top { (self.peel_aliases(&a), self.peel_aliases(&b)) } else { (seen(&a), seen(&b)) };
+            top = false;
+            if self.identical(&pa, &pb) {
+                continue;
+            }
+            let (ba, bb) = (self.unrefined_by(pa.clone(), &seen), self.unrefined_by(pb.clone(), &seen));
+            let (fa, fb) = (force(&self.g, ba.clone()), force(&self.g, bb.clone()));
+            let one_shape = match (&fa, &fb) {
+                (Val::TyCon(t1, x1), Val::TyCon(t2, x2)) => t1 == t2 && x1.len() == x2.len(),
+                (Val::Pi(..), Val::Pi(..)) => true,
+                _ => self.identical(&ba, &bb),
+            };
+            if !one_shape {
+                continue;
+            }
+            if let (Some((x, p)), Some((_, q))) = (self.holds_of(l, &pa, &pb), self.holds_of(l, &pb, &pa)) {
+                let says = match (p, q) {
+                    (Some(p), Some(q)) => Some(Tm::PrimApp(Prim::Eq, vec![p, q], crate::core::Pos::NONE)),
+                    (p, q) => p.or(q),
+                };
+                if let Some(says) = says {
+                    let over = |body: Tm, (x, dom): (crate::core::Name, Tm)| Tm::Pi(x, Mult::Many, Icit::Expl, Rc::new(dom), Rc::new(body), false);
+                    let all = std::iter::once((x, quote(&self.g, l, &ba))).chain(binders.iter().rev().cloned()).fold(says, over);
+                    out.push(Tm::PrimApp(Prim::SameValues, vec![all], crate::core::Pos::NONE));
+                }
+            }
+            match (fa, fb) {
+                (Val::TyCon(_, x1), Val::TyCon(_, x2)) => {
+                    work.extend(x1.iter().zip(x2.iter()).rev().map(|(x, y)| (binders.clone(), x.clone(), y.clone())));
+                }
+                (Val::Pi(x, _, _, a1, c1, _), Val::Pi(_, _, _, a2, c2, _)) => {
+                    let mut under = binders.clone();
+                    under.push((x, quote(&self.g, l, &a1)));
+                    work.push((under, apply_closure(&self.g, &c1, Val::var(l)), apply_closure(&self.g, &c2, Val::var(l))));
+                    work.push((binders, (*a1).clone(), (*a2).clone()));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// What a value of `v`, already seen, satisfies by the refinements at its top, as a
+    /// term over `l` locals and the value (none: `None`), and the value's
+    /// name, which is `other`'s where `v` gives none. `None` where that isn't
+    /// all they ask: a function type's parameter's type equations.
+    fn holds_of(&self, l: usize, v: &Val, other: &Val) -> Option<(crate::core::Name, Option<Tm>)> {
+        let mut link = v.clone();
+        let mut chain = Vec::new();
+        let subject = |v: &Val| self.refined_alias(v).and_then(|(d, _)| self.g.alias_subject.get(&d).cloned());
+        let name = subject(&link).or_else(|| subject(other)).unwrap_or_else(|| Rc::from("x"));
+        // `alias_chain` follows an alias's own definition; a base that is a
+        // type equal to another here is seen as it.
+        while let Some((d, args)) = self.refined_alias(&link) {
+            if self.alias_teqs.contains_key(&d) {
+                return None;
+            }
+            chain.push((d, args));
+            match unfold(&self.g, &link) {
+                Some(u) => link = self.peel(&u),
+                None => break,
+            }
+        }
+        let mut says: Option<Tm> = None;
+        // The base's first, as later ones may rely on them: `p and q`, `q`
+        // only where `p` holds.
+        for (d, args) in &chain {
+            for p in self.alias_preds.get(d).into_iter().flatten().rev() {
+                let mut env = args.clone();
+                env.push(Val::var(l));
+                let p = quote(&self.g, l + 1, &self.fact_pred(p, env));
+                says = Some(match says {
+                    Some(rest) => self.if_tm(p, rest, self.bool_lit(false)),
+                    None => p,
+                });
+            }
+        }
+        Some((name, says))
+    }
+
     /// The form of a type whose head is known: 0 a type constructor's, 1 a
     /// tuple's, 2 a function type's, 3 a universe.
     fn type_form(&self, v: &Val) -> Option<u8> {
@@ -427,9 +644,13 @@ impl Elab {
         }
     }
 
-    /// Is `v` (forced) a type of known form, not a refinement alias?
-    fn known_form(&self, v: &Val) -> bool {
-        self.type_form(v).is_some()
+    /// Do the equations in scope say that `a` and `b` are one type?
+    pub fn equal_here(&self, a: &Val, b: &Val) -> bool {
+        !self.givens.is_empty()
+            && self.eq_classes(&self.givens).members.iter().any(|c| {
+                let has = |v: &Val| c.iter().any(|(m, _)| self.identical(m, v));
+                has(a) && has(b)
+            })
     }
 
     /// `v`, over `lvl` locals, with each type in it that has a
@@ -486,7 +707,7 @@ impl Elab {
 
     /// Assume equations `eqs` (each the two sides and its text) for the
     /// scope; how many givens there were, to restore.
-    pub fn assume_teqs(&mut self, eqs: Vec<(Val, Val, String)>) -> usize {
+    pub fn assume_teqs(&mut self, eqs: Vec<(Val, Val, Text)>) -> usize {
         let n = self.givens.len();
         for (a, b, text) in eqs {
             self.givens.push(Given { a, b, text, dict: false });
@@ -494,9 +715,26 @@ impl Elab {
         n
     }
 
+    /// `assume_teqs`, with what they say of values (`teq_facts`) a fact in
+    /// `cx`, but for what the equations in scope already say.
+    pub fn assume_teqs_in(&mut self, cx: &mut Cx, eqs: Vec<(Val, Val, Text)>) -> usize {
+        if eqs.is_empty() {
+            return self.givens.len();
+        }
+        let before = self.teq_facts(cx.lvl());
+        let n = self.assume_teqs(eqs);
+        for f in self.teq_facts(cx.lvl()) {
+            if !before.iter().any(|b| crate::core::tm_eq(&b.fact, &f.fact)) {
+                let v = self.fact(cx, &f.fact);
+                cx.assume(v);
+            }
+        }
+        n
+    }
+
     /// Assume equations between dictionaries (`Given::dict`), each the
     /// instance's, a clause's read and its text.
-    pub fn assume_dict_teqs(&mut self, eqs: Vec<(Val, Val, String)>) {
+    pub fn assume_dict_teqs(&mut self, eqs: Vec<(Val, Val, Text)>) {
         for (a, b, text) in eqs {
             self.givens.push(Given { a, b, text, dict: true });
         }
@@ -504,8 +742,10 @@ impl Elab {
 
     // ── wanted ──────────────────────────────────────────────────────────
 
-    /// Equal, refinements included: two types that unify, compared without
-    /// unfolding a refinement alias.
+    /// Equal by how they are written, refinements included: two types that
+    /// unify, compared without unfolding a refinement alias. For deciding a
+    /// type parameter, which goes by aliases (SPEC §9.3); whether an
+    /// equation holds is `refined_equal`.
     pub fn exact(&self, lvl: usize, a: &Val, b: &Val) -> bool {
         if unify(&self.g, lvl, a, b).is_err() {
             return false;
@@ -536,7 +776,11 @@ impl Elab {
                     work.push((lvl + 1, apply_closure(&self.g, &c1, Val::var(lvl)), apply_closure(&self.g, &c2, Val::var(lvl))));
                     work.push((lvl, (*a1).clone(), (*a2).clone()));
                 }
-                _ => {}
+                (x, y) => {
+                    if let Some((_, args)) = self.applied_pairs(&x, &y) {
+                        work.extend(args.into_iter().map(|(x, y)| (lvl, x, y)));
+                    }
+                }
             }
         }
         true
@@ -570,13 +814,15 @@ impl Elab {
             let params = names
                 .iter()
                 .enumerate()
-                .filter(|(_, n)| super::rename_words(&q.text, &[(n.to_string(), "\u{0}".into())]).contains('\u{0}'))
+                .filter(|(_, n)| crate::core::mentions_name(&q.text, n))
                 .map(|(k, n)| (n.to_string(), env[k].clone()))
                 .collect();
             let (lhs, rhs) = (self.inst_tm(&q.lhs, &env), self.inst_tm(&q.rhs, &env));
             self.wanted.push(Wanted {
                 lvl: cx.lvl(),
                 names: cx.names(),
+                cx: cx.clone(),
+                in_spec: self.in_spec > 0,
                 lhs,
                 rhs,
                 span,
@@ -771,7 +1017,7 @@ impl Elab {
     /// The equations alias `alias` at `args` carries (a function type's
     /// parameter's), for a value `v` checked against it at `span`: wanted,
     /// as a call of `callee` asks its own.
-    pub fn want_alias_teqs(&mut self, cx: &Cx, alias: DefId, args: &[Val], v: &Val, span: Span, callee: &str) {
+    pub fn want_alias_teqs(&mut self, cx: &Cx, alias: DefId, args: &[Val], v: &Val, span: Span, callee: &Text) {
         let Some(qs) = self.alias_teqs.get(&alias).cloned() else { return };
         let mut env = args.to_vec();
         env.push(v.clone());
@@ -781,11 +1027,13 @@ impl Elab {
             self.wanted.push(Wanted {
                 lvl: cx.lvl(),
                 names: cx.names(),
+                cx: cx.clone(),
+                in_spec: self.in_spec > 0,
                 lhs,
                 rhs,
                 span,
                 text: q.text.clone(),
-                kind: WantedKind::Call { callee: q.ty.clone().unwrap_or_else(|| callee.to_string()), params },
+                kind: WantedKind::Call { callee: q.ty.clone().unwrap_or_else(|| callee.clone()), params },
                 owner: self.cur_fn,
                 givens: self.givens.clone(),
             });
@@ -794,7 +1042,7 @@ impl Elab {
 
     /// The equations alias `alias` at `args` carries, of a value `v`: what
     /// holds of it (a lambda's parameter's, in its body).
-    pub fn alias_givens(&self, alias: DefId, args: &[Val], v: &Val) -> Vec<(Val, Val, String)> {
+    pub fn alias_givens(&self, alias: DefId, args: &[Val], v: &Val) -> Vec<(Val, Val, Text)> {
         let mut env = args.to_vec();
         env.push(v.clone());
         self.alias_teqs.get(&alias).into_iter().flatten().map(|q| (self.inst_tm(&q.lhs, &env), self.inst_tm(&q.rhs, &env), q.text.clone())).collect()
@@ -822,8 +1070,8 @@ impl Elab {
         if teqs.is_empty() && ty_teqs.is_empty() {
             return Vec::new();
         }
-        let named = |text: &str, n: &Name| super::rename_words(text, &[(n.to_string(), "\u{0}".into())]).contains('\u{0}');
-        let last_named = |text: &str| names.iter().rposition(|n| named(text, n));
+        let named = |text: &Text, n: &Name| crate::core::mentions_name(text, n);
+        let last_named = |text: &Text| names.iter().rposition(|n| named(text, n));
         let mut e = env.to_vec();
         e.push(Val::var(l));
         while e.len() < slots {
@@ -835,7 +1083,7 @@ impl Elab {
         for q in teqs.iter().filter(|q| last_named(&q.text) == Some(k)) {
             let (lhs, rhs) = (quote(&self.g, l + 1, &self.inst_tm(&q.lhs, &e)), quote(&self.g, l + 1, &self.inst_tm(&q.rhs, &e)));
             let params = names.iter().enumerate().filter(|(_, n)| named(&q.text, n)).map(|(j, n)| (n.to_string(), quote(&self.g, l + 1, &e[j]))).collect();
-            let shown = format!("{} == {}", shown(&lhs), shown(&rhs));
+            let shown = text!("{} == {}", shown(&lhs), shown(&rhs));
             out.push(AliasTeq { lhs, rhs, text: q.text.clone(), ty: None, params, shown });
         }
         // Its parameters' types' equations (`ps~List (Same t Int)`), at the
@@ -854,7 +1102,7 @@ impl Elab {
             let (lhs, rhs) = (at(&t.q.lhs), at(&t.q.rhs));
             let ti = &self.g.tys[t.tid.0 as usize];
             let params = ti.params.iter().zip(&args).filter(|((n, _), _)| named(&t.q.text, n)).map(|((n, _), a)| (n.to_string(), quote(&self.g, l + 1, a))).collect();
-            let shown = format!("{} == {}", shown(&lhs), shown(&rhs));
+            let shown = text!("{} == {}", shown(&lhs), shown(&rhs));
             out.push(AliasTeq { lhs, rhs, text: t.q.text.clone(), ty: Some(self.named_ty(t.tid)), params, shown });
         }
         out
@@ -885,6 +1133,7 @@ impl Elab {
             let (header, spans) = self.inst_type_spans.get(&dname).cloned().unwrap_or((span, Vec::new()));
             let inst = owner.map(|d| self.named_def(d)).unwrap_or_default();
             let teqs = self.con_teqs.get(&c).cloned().unwrap_or_default();
+            let home = self.g.tys[tid.0 as usize].module.clone();
             for (q, info) in teqs.iter().zip(&infos) {
                 let (lhs, rhs) = (self.inst_tm(&q.lhs, &env), self.inst_tm(&q.rhs, &env));
                 let mut types = Vec::new();
@@ -894,17 +1143,20 @@ impl Elab {
                         types.push((name.clone(), env[np + field].clone()));
                     }
                     if let Some(w) = written {
-                        through.push((w.clone(), side.clone()));
+                        let params: Vec<&str> = info.sides.iter().map(|s| s.0.as_str()).collect();
+                        through.push((self.mark_written(&home, w, true, &params), side.clone()));
                     }
                 }
-                let on = info.on.clone();
+                let on = field_named(&info.on);
                 let (at, label) = match spans.iter().find(|(n, _)| *n == info.on) {
-                    Some((_, s)) => (*s, format!("`{on}` is given here")),
-                    None => (header, format!("`{on}` is the class's default here")),
+                    Some((_, s)) => (*s, text!("`{on}` is given here")),
+                    None => (header, text!("`{on}` is the class's default here")),
                 };
                 self.wanted.push(Wanted {
                     lvl: cx.lvl(),
                     names: cx.names(),
+                    cx: cx.clone(),
+                    in_spec: self.in_spec > 0,
                     lhs,
                     rhs,
                     span: at,
@@ -932,6 +1184,8 @@ impl Elab {
             self.wanted.push(Wanted {
                 lvl: cx.lvl(),
                 names: cx.names(),
+                cx: cx.clone(),
+                in_spec: self.in_spec > 0,
                 lhs,
                 rhs,
                 span,
@@ -945,7 +1199,7 @@ impl Elab {
 
     /// The type constructor `c` builds where its equations `teqs`, at its
     /// type's parameters and fields `all`, fix a parameter.
-    pub fn built_type(&self, cx: &Cx, c: ConId, teqs: &[TyEq], all: &[Val]) -> String {
+    pub fn built_type(&self, cx: &Cx, c: ConId, teqs: &[TyEq], all: &[Val]) -> Text {
         let tid = self.g.cons[c.0 as usize].ty;
         let np = self.g.tys[tid.0 as usize].params.len();
         let mut args: Vec<Val> = all[..np].to_vec();
@@ -972,12 +1226,14 @@ impl Elab {
             .params
             .iter()
             .zip(args)
-            .filter(|((n, _), _)| super::rename_words(&q.text, &[(n.to_string(), "\u{0}".into())]).contains('\u{0}'))
+            .filter(|((n, _), _)| crate::core::mentions_name(&q.text, n))
             .map(|((n, _), a)| (n.to_string(), a.clone()))
             .collect();
         self.wanted.push(Wanted {
             lvl: cx.lvl(),
             names: cx.names(),
+            cx: cx.clone(),
+            in_spec: self.in_spec > 0,
             lhs,
             rhs,
             span,
@@ -1053,7 +1309,7 @@ impl Elab {
             }
             // A class's type at a known instance, as the instance gives it.
             let env = (0..w.lvl).map(Val::var).collect::<crate::core::Env>();
-            let (l, rr) = (
+            let (mut l, mut rr) = (
                 eval(&self.g, &env, &self.reduce_assoc(w.lvl, &quote(&self.g, w.lvl, &w.lhs))),
                 eval(&self.g, &env, &self.reduce_assoc(w.lvl, &quote(&self.g, w.lvl, &w.rhs))),
             );
@@ -1061,10 +1317,8 @@ impl Elab {
             // Modulo the equations where the use is.
             if !self.givens.is_empty() && (r.is_err() || !self.exact(w.lvl, &w.lhs, &w.rhs)) {
                 let (a, b) = (self.rep_deep(w.lvl, &w.lhs), self.rep_deep(w.lvl, &w.rhs));
-                if unify(&self.g, w.lvl, &a, &b).is_ok() && self.exact(w.lvl, &a, &b) {
-                    continue;
-                }
                 r = unify(&self.g, w.lvl, &a, &b);
+                (l, rr) = (a, b);
             }
             let waiting = {
                 let mut p = self.g.postponed.borrow_mut();
@@ -1078,14 +1332,14 @@ impl Elab {
                 }
                 continue;
             }
-            if r.is_ok() && self.exact(w.lvl, &w.lhs, &w.rhs) {
+            if r.is_ok() && self.refined_equal(&w, &l, &rr) {
                 continue;
             }
             if r.is_err() && !last && self.has_unknown(w.lvl, &w.lhs, &w.rhs) {
                 self.wanted.push(w);
                 continue;
             }
-            failed.push((self.wanted_error(&w, r.is_ok()), w.owner));
+            failed.push((self.wanted_error(&w), w.owner));
         }
         self.givens = saved;
         // One unmet equation, one error: where a use inside another asks the
@@ -1103,6 +1357,47 @@ impl Elab {
         }
     }
 
+    /// Whether the sides of the wanted equation `w`, `l` and `r` here, two
+    /// types that unify, are one type refinements included (SPEC §9.3): at
+    /// each place their refinements imply each other, an obligation each
+    /// way, as in an invariant position. False where one is a class's type
+    /// of its own (§9.8): no other type is known to be it.
+    fn refined_equal(&mut self, w: &Wanted, l: &Val, r: &Val) -> bool {
+        if self.identical(l, r) {
+            return true;
+        }
+        let why = self.wanted_error(w).message;
+        let saved = (std::mem::replace(&mut self.cur_fn, w.owner), std::mem::replace(&mut self.in_spec, w.in_spec as usize));
+        let equal = self.refined_equal_at(&w.cx, l, r, w.span, why);
+        (self.cur_fn, self.in_spec) = saved;
+        equal
+    }
+
+    fn refined_equal_at(&mut self, cx: &Cx, l: &Val, r: &Val, span: Span, why: Text) -> bool {
+        let marks = (self.obligations.len(), self.wanted.len());
+        let equal = self.refined_both_ways(cx, l, r, span, ObKind::TypeEq { why, sub: Text::new(), sup: Text::new() });
+        if !equal {
+            self.obligations.truncate(marks.0);
+            self.wanted.truncate(marks.1);
+        }
+        equal
+    }
+
+    /// `refined_equal` of `l` and `r`, where the equations `givens` hold.
+    pub fn equal_given(&mut self, cx: &Cx, givens: &[Given], l: &Val, r: &Val, span: Span, why: Text) -> bool {
+        if self.identical(l, r) {
+            return true;
+        }
+        let mut cx = cx.clone();
+        let saved = std::mem::take(&mut self.givens);
+        for g in givens {
+            self.assume_teqs_in(&mut cx, vec![(g.a.clone(), g.b.clone(), g.text.clone())]);
+        }
+        let equal = self.refined_equal_at(&cx, l, r, span, why);
+        self.givens = saved;
+        equal
+    }
+
     /// A class's type read from an instance's dictionary whose definition
     /// isn't elaborated yet.
     fn dict_unsettled(&self, v: &Val) -> bool {
@@ -1115,68 +1410,72 @@ impl Elab {
         [a, b].iter().any(|v| has_meta(&crate::core::zonk_metas(&self.g, lvl, &quote(&self.g, lvl, &force(&self.g, (*v).clone())))))
     }
 
-    fn show_at(&self, w: &Wanted, v: &Val) -> String {
+    fn show_at(&self, w: &Wanted, v: &Val) -> Text {
         let t = crate::core::zonk_metas(&self.g, w.lvl, &quote(&self.g, w.lvl, v));
         crate::core::show_marked(&self.g, &w.names.scope(), &t)
     }
 
     /// The error for wanted equation `w` that doesn't hold (E0294).
-    fn wanted_error(&mut self, w: &Wanted, only_refinements: bool) -> Diagnostic {
+    fn wanted_error(&mut self, w: &Wanted) -> Diagnostic {
         let saved = self.cur_fn;
         self.cur_fn = w.owner;
-        let mut d = match &w.kind {
+        let d = match &w.kind {
             WantedKind::Call { callee, params } => {
                 let mut parts = Vec::new();
                 for (n, v) in params {
-                    let mut part = format!("`{n}` is `{}`", self.show_at(w, v));
+                    let mut part = text!("`{}` is `{}`", local_named(n), self.show_at(w, v));
                     // A class's type at it, as the use computes it.
                     for side in [&w.lhs, &w.rhs] {
                         if let Some(name) = self.class_type_name(side) {
                             let at = crate::core::class_type_at(&self.g, side).unwrap_or_else(|| side.clone());
-                            part.push_str(&format!(", whose `{name}` is `{}`", self.show_at(w, &at)));
+                            part += text!(", whose `{name}` is `{}`", self.show_at(w, &at));
                         }
                     }
                     parts.push(part);
                 }
                 let here = if parts.is_empty() {
-                    format!("`{}` and `{}` differ", self.show_at(w, &w.lhs), self.show_at(w, &w.rhs))
+                    text!("`{}` and `{}` differ", self.show_at(w, &w.lhs), self.show_at(w, &w.rhs))
                 } else {
-                    parts.join(" and ")
+                    parts.joined(" and ")
                 };
-                Diagnostic::error("E0294", format!("`{callee}` needs `{}`, but here {here}", w.text), w.span)
+                Diagnostic::error("E0294", text!("`{callee}` needs `{}`, but here {here}", w.text), w.span)
             }
             WantedKind::Instance { inst, types, through, label } => {
-                let mut parts: Vec<String> = Vec::new();
+                let mut parts: Vec<Text> = Vec::new();
+                // `C.Item` of `C.Item Part`.
+                let class_type = |written: &Text, n: &str| {
+                    let head = written.strip_suffix(&*text!(" {}", local_named(n)))?;
+                    (!head.contains(' ')).then(|| written.part(..head.len()))
+                };
                 for (n, v) in types {
-                    let mut part = format!("`{n}` is `{}`", self.show_at(w, v));
+                    let mut part = text!("`{}` is `{}`", local_named(n), self.show_at(w, v));
                     for (written, at) in through {
                         // `C.Item Part`: its type here, after `Part`'s.
-                        let rest = written.strip_suffix(&format!(" {n}")).filter(|r| !r.contains(' '));
-                        if let Some(r) = rest {
-                            part.push_str(&format!(", whose `{r}` is `{}`", self.show_at(w, at)));
+                        if let Some(r) = class_type(written, n) {
+                            part += text!(", whose `{r}` is `{}`", self.show_at(w, at));
                         }
                     }
                     parts.push(part);
                 }
                 for (written, at) in through {
-                    if !types.iter().any(|(n, _)| written.strip_suffix(&format!(" {n}")).is_some_and(|r| !r.contains(' '))) {
-                        parts.push(format!("`{written}` is `{}`", self.show_at(w, at)));
+                    if !types.iter().any(|(n, _)| class_type(written, n).is_some()) {
+                        parts.push(text!("`{written}` is `{}`", self.show_at(w, at)));
                     }
                 }
-                Diagnostic::error("E0294", format!("`{inst}` needs `{}`, but here {}", w.text, parts.join(" and ")), w.span)
+                Diagnostic::error("E0294", text!("`{inst}` needs `{}`, but here {}", w.text, parts.joined(" and ")), w.span)
                     .with_label(label.clone())
             }
             WantedKind::Passed { value, taken_by, param, assumed } => {
                 let caller = match taken_by {
-                    Some(f) => format!("`{f}` may call it"),
-                    None => "it may be called".to_string(),
+                    Some(f) => text!("`{f}` may call it"),
+                    None => text!("it may be called"),
                 };
                 let such = if assumed.is_empty() {
-                    String::new()
+                    Text::new()
                 } else {
-                    format!(" such that {}", assumed.iter().map(|a| format!("`{a}`")).collect::<Vec<_>>().join(" and "))
+                    text!(" such that {}", assumed.iter().map(|a| text!("`{a}`")).collect::<Vec<_>>().joined(" and "))
                 };
-                Diagnostic::error("E0294", format!("`{value}` needs `{}`, but {caller} with any `{param}`{such}", w.text), w.span)
+                Diagnostic::error("E0294", text!("{value} needs `{}`, but {caller} with any `{param}`{such}", w.text), w.span)
             }
             WantedKind::Build { con, tid, args, fixes, taken_by } => {
                 let expected = self.show_at(w, &Val::TyCon(*tid, args.clone().into()));
@@ -1186,55 +1485,33 @@ impl Elab {
                 }
                 let built = self.show_at(w, &Val::TyCon(*tid, built.into()));
                 let wants = match taken_by {
-                    Some(f) => format!("`{f}` takes {} `{expected}`", article(&expected)),
-                    None => format!("{} `{expected}` is expected here", article(&expected)),
+                    Some(f) => text!("`{f}` takes {} `{expected}`", article(&expected)),
+                    None => text!("{} `{expected}` is expected here", article(&expected)),
                 };
-                Diagnostic::error("E0294", format!("`{con}` builds {} `{built}`, but {wants}", article(&built)), w.span)
+                Diagnostic::error("E0294", text!("`{con}` builds {} `{built}`, but {wants}", article(&built)), w.span)
             }
         };
-        if only_refinements {
-            // The same type but for a refinement one side has: name it.
-            let at = |v: &Val| crate::core::class_type_at(&self.g, v).unwrap_or_else(|| v.clone());
-            let (l, r) = (at(&w.lhs), at(&w.rhs));
-            let refined = |v: &Val| self.refined_alias(&self.peel(v));
-            let pair = match (refined(&l), refined(&r)) {
-                (Some(a), None) => Some((a, &l, &r)),
-                (None, Some(a)) => Some((a, &r, &l)),
-                _ => None,
-            };
-            if let Some(((alias, _), narrow, wide)) = pair {
-                let (narrow, wide) = (self.show_at(w, narrow), self.show_at(w, wide));
-                let preds: Vec<String> = self.alias_preds.get(&alias).map(|ps| ps.iter().map(|p| p.text.clone()).collect()).unwrap_or_default();
-                d = d.with_help(format!(
-                    "`{narrow}` and `{wide}` are different types: {} `{wide}` needn't satisfy `{}`",
-                    article(&wide),
-                    preds.join(" and ")
-                ));
-            }
-        }
         self.cur_fn = saved;
         d
     }
 
     /// `C.Name` if `v` is a class's type `C.Name t`, as written.
-    fn class_type_name(&self, v: &Val) -> Option<String> {
+    fn class_type_name(&self, v: &Val) -> Option<Text> {
         match force_meta(&self.g, v.clone()) {
-            Val::Neutral(Head::Def(d), sp) if self.g.assoc_def(d).is_some_and(|(_, _, n)| sp.len() == n + 1) => Some(self.g.defs[d.0 as usize].name.to_string()),
+            Val::Neutral(Head::Def(d), sp) if self.g.assoc_def(d).is_some_and(|(_, _, n)| sp.len() == n + 1) => Some(self.named_def(d)),
             _ => None,
         }
     }
 }
 
-/// `a` or `an`, for a word shown after it: decided when the diagnostic
-/// is filed if `word` names a declaration, whose name may be shown
-/// qualified.
-pub fn article(word: &str) -> &'static str {
-    if word.contains('\u{1}') {
-        return crate::core::ARTICLE;
-    }
-    match crate::core::plain(word).trim_start_matches('(').chars().next() {
-        Some(c) if "AEIOUaeiou".contains(c) => "an",
-        _ => "a",
+pub use crate::core::article;
+
+/// W022's message for a body whose equations `a` and `b` can't both hold.
+pub fn never_runs(a: &Text, b: &Text) -> Text {
+    if a == b {
+        text!("this body never runs: `{a}` can't hold")
+    } else {
+        text!("this body never runs: `{a}` and `{b}` contradict each other")
     }
 }
 
@@ -1269,7 +1546,7 @@ fn has_meta(t: &Tm) -> bool {
 /// application doesn't give)? By name, as its message shows them: its terms
 /// may apply a dictionary to every binder, those it doesn't depend on too.
 fn about_missing(q: &TyEq, later: &[Name]) -> bool {
-    later.iter().any(|n| super::rename_words(&q.text, &[(n.to_string(), "\u{0}".into())]).contains('\u{0}'))
+    later.iter().any(|n| crate::core::mentions_name(&q.text, n))
 }
 
 /// Does `t` mention the unknown `m`?

@@ -3,9 +3,11 @@ module decimal_render
 # `render` on many numbers: each mantissa, normalized or not, at every
 # exponent from -45 to 45 and at exponents past 64 bits.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
+import std.decimal
 import std.decimal (Decimal)
 
 let MANTISSAS = [0, 1, -1, 7, -12, 10, -100, 25, 1005, 123456789, -987654321, 18446744073709551617,

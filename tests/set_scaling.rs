@@ -24,7 +24,7 @@ use std::process::Command;
 /// 1000 times, with `take` and `drop`.
 const PROGRAM: &str = "module scale
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.collection.list

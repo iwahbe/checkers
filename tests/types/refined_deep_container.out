@@ -1,9 +1,11 @@
-error[E0262]: type mismatch: expected `Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option Positive))))))))))))))))`, found `Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option Int))))))))))))))))`
+error[E0450]: cannot prove that every `Int` is a `Positive`
  --> refined_deep_container.ck:9:5
   |
 9 |     x
-  |     ^ this expression has type `Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option Int))))))))))))))))`, so its `Int` values aren't known to be `Positive`
-  = note: a refinement inside a type is never gained from an existing value: that would need a proof about every element
-  = help: give the value the type `Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option (Option Positive))))))))))))))))` where it is built, so that each part is checked there
+  |     ^ `x` holds `Int` values where `Positive` values are expected
+  = note: it needs `n > 0`
+  = note: a refinement inside a type is gained only where every `Int` meets it: what is known of the values `x` holds doesn't count
+  = note: counterexample: n = 0
+  = help: give the values the type `Positive` where they are built, so that each is checked there
 
 refined_deep_container.ck: 1 error, 0 warnings

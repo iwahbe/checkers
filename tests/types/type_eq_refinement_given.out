@@ -1,0 +1,78 @@
+error[E0450]: cannot prove that `x` is a `Nat` (`x >= 0`)
+  --> type_eq_refinement_given.ck:11:5
+   |
+11 |     x                                           # error E0450
+   |     ^ this must be a `Nat`
+   = note: counterexample: x = -1
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Nat`
+
+error[E0450]: cannot prove that `x` is a `Nat` (`x >= 0`)
+  --> type_eq_refinement_given.ck:14:5
+   |
+14 |     x                                           # error E0450
+   |     ^ this must be a `Nat`
+   = note: counterexample: x = -1
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Nat`
+
+error[E0450]: cannot prove that every `Int` is a `Nat`
+  --> type_eq_refinement_given.ck:17:5
+   |
+17 |     p                                           # error E0450
+   |     ^ `p` holds `Int` values where `Nat` values are expected
+   = note: it needs `n >= 0`
+   = note: a refinement inside a type is gained only where every `Int` meets it: what is known of the values `p` holds doesn't count
+   = note: counterexample: n = -1
+   = help: give the values the type `Nat` where they are built, so that each is checked there
+
+error[E0450]: cannot prove that `x` is a `Nat` (`x >= 0`)
+  --> type_eq_refinement_given.ck:20:10
+   |
+20 |     Some x                                      # error E0450
+   |          ^ this must be a `Nat`
+   = note: counterexample: x = -1
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Nat`
+
+error[E0450]: cannot prove that `x` is a `Nat` (`x >= 0`)
+  --> type_eq_refinement_given.ck:23:11
+   |
+23 |     \x -> x                                     # error E0450
+   |           ^ this must be a `Nat`
+   = note: counterexample: x = -1
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Nat`
+
+error[E0450]: cannot prove that `x` is a `Nat` (`x >= 0`)
+  --> type_eq_refinement_given.ck:27:26
+   |
+27 |         IsNat _ -> Holds x                      # error E0450
+   |                          ^ this must be a `Nat`
+   = note: counterexample: e = IsNat 0, x = -1
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Nat`
+
+error[E0450]: cannot prove that `x` is a `Nat` (`x >= 0`)
+  --> type_eq_refinement_given.ck:31:5
+   |
+31 |     x                                           # error E0450
+   |     ^ this must be a `Nat`
+   = note: counterexample: x = -1
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Nat`
+
+error[E0450]: cannot prove that `x` is a `U8` (`x < 256`)
+  --> type_eq_refinement_given.ck:34:5
+   |
+34 |     x                                           # error E0450
+   |     ^ this must be a `U8`
+   = note: facts in scope: `0 <= x`
+   = note: counterexample: x = 256
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `U8`
+
+error[E0450]: cannot prove that every `Int` is a `Nat`
+  --> type_eq_refinement_given.ck:43:5
+   |
+43 |     xs                                          # error E0450
+   |     ^^ `xs` holds `Int` values where `Nat` values are expected
+   = note: it needs `n >= 0`
+   = note: a refinement inside a type is gained only where every `Int` meets it: what is known of the values `xs` holds doesn't count
+   = note: counterexample: n = -1
+   = help: give the values the type `Nat` where they are built, so that each is checked there
+
+type_eq_refinement_given.ck: 9 errors, 0 warnings

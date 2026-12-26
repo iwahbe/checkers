@@ -1,0 +1,21 @@
+error[E0450]: cannot prove lemma `of_the_function`
+  --> axiom_function_parameter.ck:14:13
+   |
+14 |     ensures match p
+   |             ^^^^^^^ `match p …`
+   = note: `match p …` in full:
+               match p
+               Some f -> outer n f != -7
+               None   -> n >= 0
+   = note: counterexample: n = -1, p = None
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `at_its_values`
+  --> axiom_function_parameter.ck:23:13
+   |
+23 |     ensures if x >= 0 and x < high then f (Below x) != -7 else high > 0 or x < 0
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `if x >= 0 and x < high then f (Below x) != -7 else high > 0 or x < 0`
+   = note: counterexample: high = 0, f = \x -> 2, x = 0
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+axiom_function_parameter.ck: 2 errors, 0 warnings

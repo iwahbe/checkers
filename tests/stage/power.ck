@@ -6,6 +6,7 @@ module power
 # `x * (x * (x * 1))`.
 
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.files (IoError)
 
@@ -36,5 +37,7 @@ fn line_value l -> n : l~Result IoError (Option Bytes), n~Int
         Ok (Some _) -> 7
         _           -> 0
 
-check cube 2 == 8
-check square_of_sum 1 2 == 9
+lemma cube_of_two
+    ensures cube 2 == 8
+lemma square_of_sum_adds_first
+    ensures square_of_sum 1 2 == 9

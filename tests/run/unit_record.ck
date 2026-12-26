@@ -4,7 +4,7 @@ module unit_record
 # way as a type, a value and a pattern. A record with no fields is one word,
 # as `()` is, and is shown by its own name; `Unit`'s value is shown as `()`.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)
@@ -30,7 +30,11 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         terminal.print_line (debug (len args, Empty, ())) sys.term
         pure Success
 
-check same Unit == ()
-check either Unit == 1
-check debug Empty == "Empty"
-check debug Unit == "()"
+lemma unit_is_parens
+    ensures same Unit == ()
+lemma parens_pattern_matches_unit
+    ensures either Unit == 1
+lemma empty_record_shown
+    ensures debug Empty == "Empty"
+lemma unit_shown_as_parens
+    ensures debug Unit == "()"

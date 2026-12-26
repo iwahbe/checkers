@@ -16,7 +16,8 @@ module m
 fn f x -> y : x~Int, y~Int
     if x > 0 then x else 0 - x
 
-check f (0 - 2) == 2 and "s" ++ "t" == "st"
+lemma f_and_append
+    ensures f (0 - 2) == 2 and "s" ++ "t" == "st"
 ```
 
 ```text

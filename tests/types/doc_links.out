@@ -19,23 +19,23 @@ warning[W031]: `helper` isn't exported, so it has no documentation to link to
   |                             ^^^^^^^^ not exported
 
 warning[W033]: this example compiles, but is marked `compile_fail`
-  --> doc_links.ck:29:3
+  --> doc_links.ck:31:3
    |
-29 | # ```checkers,compile_fail
+31 | # ```checkers,compile_fail
    |   ^
    = help: remove `compile_fail`, or make the example fail
 
 warning[W033]: this example fails, but not with E0201
-  --> doc_links.ck:33:3
+  --> doc_links.ck:36:3
    |
-33 | # ```checkers,compile_fail,E0201
+36 | # ```checkers,compile_fail,E0201
    |   ^
    = note: it fails with E0450
 
 warning[W032]: this example has error[E0204]: unknown name `thrice`
-  --> doc_links.ck:38:9
+  --> doc_links.ck:43:15
    |
-38 | # check thrice 1 == 3
-   |         ^^^^^^ not found
+43 | #     ensures thrice 1 == 3
+   |               ^^^^^^ not found
 
 doc_links.ck: 0 errors, 6 warnings

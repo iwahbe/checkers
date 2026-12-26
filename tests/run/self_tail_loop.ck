@@ -3,7 +3,7 @@
 # them swaps them, as the call would.
 module self_tail_loop
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal

@@ -1,4 +1,4 @@
-$ CHECKERS_NATIVE_DUMP=power,walk,main ckc build --release tests/tool/unroll.ck -o target/unroll-release
+$ CHECKERS_NATIVE_DUMP=power,walk,main ckc build --release tests/tool/unroll.ck -o $TMP/unroll-release
 -- stdout
 -- stderr
 kept in main: a call of `blackbox` on …, 2: it reaches a builtin that runs only when the program does (one with effects, or `blackbox`)
@@ -13,7 +13,7 @@ ckf_3 main (3 params):
     let v8 =
       let v6 =
         let v5 =
-          at def665:
+          at def733:
             let v14 =
               let v16 =
                 let v18 =
@@ -25,7 +25,7 @@ ckf_3 main (3 params):
       Prim(Concat, false)(v6, " ") drop [6]
     let v9 =
       let v7 =
-        at def666:
+        at def734:
           let v22 =
             let v21 =
               Prim(Len, false)(v4)
@@ -45,7 +45,7 @@ ckf_3 main (3 params):
     Prim(Concat, false)(v8, v9) drop [8, 9]
   let v11 =
     Field(0)(v1) drop [1]
-  at def587:
+  at def655:
     let v12 =
       Builtin("ckb_print_line")(v10, v11, v2) drop [2, 10, 11]
     drop v12
@@ -69,7 +69,7 @@ ckf_7 power: put into ckf_3, its one caller
 ckf_8 power: put into ckf_3, its one caller
 ckf_9 power: put into ckf_3, its one caller
 -- exit 0
-$ CHECKERS_NATIVE_DUMP=power,walk,main ckc build tests/tool/unroll.ck -o target/unroll-dev
+$ CHECKERS_NATIVE_DUMP=power,walk,main ckc build tests/tool/unroll.ck -o $TMP/unroll-dev
 -- stdout
 -- stderr
 kept in main: a call of `blackbox` on …, 2: it reaches a builtin that runs only when the program does (one with effects, or `blackbox`)
@@ -84,7 +84,7 @@ ckf_3 main (3 params):
     let v8 =
       let v6 =
         let v5 =
-          at def665:
+          at def733:
             let v14 =
               call ckf_7(2, dup v3
 v3)
@@ -93,7 +93,7 @@ v3)
       Prim(Concat, false)(v6, " ") drop [6]
     let v9 =
       let v7 =
-        at def666:
+        at def734:
           let v17 =
             let v16 =
               Prim(Len, false)(v4)
@@ -113,7 +113,7 @@ v3)
     Prim(Concat, false)(v8, v9) drop [8, 9]
   let v11 =
     Field(0)(v1) drop [1]
-  at def587:
+  at def655:
     let v12 =
       Builtin("ckb_print_line")(v10, v11, v2) drop [2, 10, 11]
     drop v12

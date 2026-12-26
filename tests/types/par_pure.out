@@ -1,21 +1,21 @@
 error[E0302]: `spin` is `partial` (it may not terminate), so a `par` component cannot call it
-  --> par_pure.ck:32:10
+  --> par_pure.ck:33:10
    |
-32 |     par (spin n, n)
+33 |     par (spin n, n)
    |          ^^^^^^
    = help: the components of `par` must be pure; call `spin` outside `par`
 
 error[E0302]: `spin` is `partial` (it may not terminate), so a `par` component cannot call it
-  --> par_pure.ck:36:13
+  --> par_pure.ck:37:13
    |
-36 |     par (n, k n)
+37 |     par (n, k n)
    |             ^^^ through `k`
    = help: the components of `par` must be pure; call `spin` outside `par`
 
 error[E0302]: `spin` is `partial` (it may not terminate), so a `par` component cannot call it
-  --> par_pure.ck:39:10
+  --> par_pure.ck:40:10
    |
-39 |     par (list.map spin xs, 1)
+40 |     par (list.map spin xs, 1)
    |          ^^^^^^^^^^^^^^^^
    = help: the components of `par` must be pure; call `spin` outside `par`
 

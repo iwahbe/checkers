@@ -3,6 +3,6 @@ error[E0204]: unknown name `list`
    |
 10 |     list dir fs
    |     ^^^^ not found
-   = help: `list` is in `std.files`: add `import std.files (list)`
+   = help: `list` is in `std.files`: add `import std.files (list)` (or `std.testing`)
 
 std_export_unqualified.ck: 1 error, 0 warnings

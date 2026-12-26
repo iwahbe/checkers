@@ -2,7 +2,7 @@
 # wraps around a machine word to 0.
 module too_large_wraps_words
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.collection.array

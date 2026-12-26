@@ -122,7 +122,7 @@ impl Elab {
 
     /// Bind-site bookkeeping: the local at `l` was bound by the name at `span`.
     pub fn bound_at(&mut self, cx: &mut Cx, l: usize, span: Span) {
-        cx.locals[l].span = Some(span);
+        cx.local_mut(l).span = Some(span);
         // For usage messages about a local that holds no resource (#658).
         if let Some(f) = self.cur_fn {
             self.local_spans.entry((f, cx.locals[l].name.to_string())).or_insert(span);
@@ -234,6 +234,55 @@ impl Elab {
             Some(info) => !info.shows(&name, is_type, true),
             None => false,
         }
+    }
+
+    /// Where the name written at `u` was given to what it names by `as` in
+    /// an import list (§6 rule 15), its own module's or another's it names
+    /// it through, if it was: renaming it there renames it everywhere it is
+    /// that name, and not the declaration.
+    pub fn alias_of(&self, u: &NameUse) -> Option<(String, Span)> {
+        let sym = match u.what {
+            Use::Global(Target::Def(d)) => Sym::Def(d),
+            Use::Global(Target::Ty(t)) => Sym::Ty(t),
+            Use::Global(Target::Con(c)) => Sym::Con(c),
+            _ => return None,
+        };
+        let text = &self.sources.get(&u.module)?.text;
+        let name = text.get(u.span.start as usize..u.span.end as usize)?;
+        let me = self.modules.get(&u.module)?;
+        let named = |m: &ModuleInfo, scope: bool| {
+            [true, false].into_iter().find_map(|ty_ns| {
+                let imported = if ty_ns { &me.import_types } else { &me.import_values };
+                let is = if scope { imported.get(name).copied() } else { m.sym(name, ty_ns) };
+                m.renamed_at(name, ty_ns).filter(|_| is == Some(sym)).cloned()
+            })
+        };
+        // In a list: the name the module it is of gives it.
+        if let Some(l) = me.listed.iter().find(|l| l.names.iter().any(|n| n.at == u.span)) {
+            return named(self.modules.get(&l.module)?, false);
+        }
+        // After a module's name: that module's.
+        let ident = |c: char| c.is_alphanumeric() || matches!(c, '_' | '\'' | '.');
+        match text[..u.span.start as usize].strip_suffix('.') {
+            None => named(me, true),
+            Some(before) => {
+                let from = before.trim_end_matches(ident).len();
+                let q = &before[from..];
+                named(self.modules.get(me.qualifiers.get(q).map_or(q, |m| m.as_str()))?, false)
+            }
+        }
+    }
+
+    /// `renamable`, for a name given by `as` at `alias` (`alias_of`): where
+    /// its module's import list is, and no other module can name it by it.
+    pub fn alias_renamable(&self, alias: &(String, Span), user: &dyn Fn(&str) -> bool) -> bool {
+        let (m, at) = alias;
+        if !user(m) || m.starts_with("std.") {
+            return false;
+        }
+        let Some(mi) = self.modules.get(m) else { return false };
+        let name = self.sources.get(m).and_then(|f| f.text.get(at.start as usize..at.end as usize)).unwrap_or_default();
+        self.index_all.is_some() || !mi.reexports(name, true) && !mi.reexports(name, false)
     }
 
     /// Where go to definition goes: (module, span).

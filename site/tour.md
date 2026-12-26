@@ -12,10 +12,11 @@ module first
 fn max a b -> m : a~Int, b~Int, m~Int, m >= a, m >= b, m == a or m == b
     if a >= b then a else b
 
-check max 3 7 == 7
+lemma max_picks_larger
+    ensures max 3 7 == 7
 ```
 
-`a~Int` says `a` is an integer. The constraints on `m`, the result, are the postcondition: the compiler proves them for every input, not just the ones a test tries. `check` runs an expression at compile time and fails the build if it is false.
+`a~Int` says `a` is an integer. The constraints on `m`, the result, are the postcondition: the compiler proves them for every input, not just the ones a test tries. A lemma with no parameters is run at compile time, and fails the build if it is false.
 
 ## Indexes, termination and counterexamples
 
@@ -107,6 +108,7 @@ An insertion sort whose result is proven sorted and a permutation of its input. 
 module sorting
 
 import std.collection.list (sorted)
+import sort
 import sort (sort)
 
 export lemma sort_twice xs : xs~List Int
@@ -141,12 +143,15 @@ fn larger x y -> r : Ord a, x~a, y~a, r~a, le x r and le y r
     have refl y
     if le x y then y else x
 
-check sort [Version 1 2, Version 0 9, Version 1 0] == [Version 0 9, Version 1 0, Version 1 2]
-check larger "fig" "apple" == "fig"
+lemma sort_orders_versions
+    ensures sort [Version 1 2, Version 0 9, Version 1 0] == [Version 0 9, Version 1 0, Version 1 2]
+lemma larger_of_strings
+    ensures larger "fig" "apple" == "fig"
 
 # `sort_by` takes any comparison that orders every two values one way or
 # the other: a `forall` it requires, proved where it is called.
-check sort_by (\x y -> x >= y) [2, 3, 1] == [3, 2, 1]
+lemma sort_by_descending
+    ensures sort_by (\x y -> x >= y) [2, 3, 1] == [3, 2, 1]
 ```
 
 A class lists functions and lemmas; an instance gives the functions for one type and proves the lemmas (or Z3 does). A function generic over the class (`Ord a`) gets them where it is called, for the caller's type. The prelude's `Ord` has instances for numbers, `Bool`, `String`, `List` and `Option`; `std.collection.list` sorts by it (`sort`), by a key (`sort_as`), or by a comparison (`sort_by`), each proved to give a sorted permutation.
@@ -160,7 +165,7 @@ A program that checks is proved by Z3 and by computing at compile time, from two
 ```checkers
 module hello
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 
@@ -175,14 +180,35 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
 
 Every function is a mathematical function: the same arguments give the same result. So a call does nothing: `terminal.print_line "hello" term` is an action, an `Io Unit`, and only the runtime runs one. A `do` block joins actions into one that runs them in order; `line <- terminal.read_line term` runs an action and names what it gives. Building an action needs a capability passed as an argument: `Term` for the terminal, `Fs` for files, `Proc` for other programs, `Env` for the environment. An open `File` or a child process is a resource: it must be used exactly once, so a file that is never closed is a compile error.
 
+## Tests
+
+```checkers
+module tested
+
+fn reverse xs -> r : xs~List Int, r~List Int
+    match xs
+        []        -> []
+        x :: rest -> reverse rest ++ [x]
+
+# Reversing twice gives the list back. A test's parameters are its
+# inputs: `checkers test` makes lists from their type, runs the test on
+# each, and if one fails, shrinks it to a smallest failing list.
+test twice xs -> ok : xs~List Int, ok~Bool, ok
+    reverse (reverse xs) == xs
+```
+
+What isn't proved can be tested. A test is checked like a function, but its postcondition is checked by running it, never proved; it may call `partial` code. A test may take capabilities, given to it confined: `Fs` to a directory of its own, `Term` whose output is kept and shown if it fails. `checkers test` runs every test of a package, each in a process of its own; one that passed isn't run again until something it depends on changes.
+
 ## Concurrency: cowns and behaviours
 
 ```checkers
 module counter
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
+import std.cown
 import std.cown (Cown)
+import std.future
 import std.future (Future)
 import std.string (format)
 import std.terminal
@@ -209,11 +235,12 @@ A behaviour can name several cowns and gets them all at once, so there are no lo
 
 ## Modules and packages
 
-A file is a module (`module name`); `import std.collection.list (sorted)` brings names in. `export` makes a declaration visible, `internal` only to the other modules of its package; `export abstract` hides a type's constructors, so its invariants are the module's to keep. A package is a directory with a `checkers.json` naming its dependencies (git repositories, by tag); `checkers run` fetches them and records exact versions in `checkers.lock`.
+A file is a module (`module name`); `import std.collection.list` brings in the module, for `list.sorted`, and `import std.collection.list (sorted)` the names listed. `export` makes a declaration visible, `internal` only to the other modules of its package; `export abstract` hides a type's constructors, so its invariants are the module's to keep. A package is a directory with a `checkers.json` naming its dependencies (git repositories, by tag); `checkers run` fetches them and records exact versions in `checkers.lock`.
 
 ## Tools
 
 - `checkers check|run|build FILE.ck`: the compiler.
+- `checkers test`: the package's tests.
 - `checkers fmt`: one format for every file.
 - `checkers lsp`: the language server: diagnostics as you type (types first, then proofs), hover with signatures and descriptions, go to definition, references, highlighting.
 - `checkers doc DIR -o OUT`: a package's documentation, as on this site.

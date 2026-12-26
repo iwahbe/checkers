@@ -10,4 +10,5 @@ fn first_byte xs -> r : Seq s, Seq.Elem s == U8, xs~s, r~Option U8
 fn apply f xs -> r : f~(s -> Option U8), xs~s, r~Option U8
     f xs
 
-check apply first_byte b"\x01" == Some 1
+lemma apply_first_byte
+    ensures apply first_byte b"\x01" == Some 1

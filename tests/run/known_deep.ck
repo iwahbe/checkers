@@ -3,8 +3,9 @@ module known_deep
 # A value a million constructors deep, computed at compile time, is static
 # data in the program: laid out without recursion, and read when it runs.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 

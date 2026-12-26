@@ -2,17 +2,20 @@
 
 use super::ast::*;
 use super::token::{Assoc, Kw, Op, TemplatePart, Tok, Token};
+use crate::core::{module_named, verbatim, wording, Joined, Text};
 use crate::diag::Diagnostic;
 use crate::source::Span;
 
-pub fn parse(tokens: Vec<Token>) -> (Module, Vec<Diagnostic>) {
-    let (m, diags, _) = parse_with_place(tokens);
+/// Parse the tokens of `text`.
+pub fn parse(tokens: Vec<Token>, text: &str) -> (Module, Vec<Diagnostic>) {
+    let (m, diags, _) = parse_with_place(tokens, text);
     (m, diags)
 }
 
 /// `parse`, and the kind of place the cursor token (#626) is in, if any.
-pub fn parse_with_place(tokens: Vec<Token>) -> (Module, Vec<Diagnostic>, Option<Place>) {
+pub fn parse_with_place(tokens: Vec<Token>, text: &str) -> (Module, Vec<Diagnostic>, Option<Place>) {
     let mut p = Parser {
+        text: text.into(),
         toks: tokens,
         pos: 0,
         diags: Vec::new(),
@@ -79,7 +82,12 @@ pub struct Place {
 struct Failed;
 type PResult<T> = Result<T, Failed>;
 
+/// What a declaration starts with, for the parser's messages.
+const DECLARATION: &str = "a declaration (`fn`, `enum`, `record`, `type`, `lemma`, `let`, `class`, `instance`, `test`)";
+
 struct Parser {
+    /// The source the tokens are of, for messages that quote it.
+    text: std::rc::Rc<str>,
     toks: Vec<Token>,
     pos: usize,
     diags: Vec<Diagnostic>,
@@ -184,26 +192,30 @@ impl Parser {
         self.eat(&Tok::Kw(k))
     }
 
-    fn error_here(&mut self, expected: &str) -> Failed {
-        let found = self.peek().clone();
+    fn error_here(&mut self, expected: Text) -> Failed {
+        let found = verbatim(self.peek());
         let span = self.span();
         self.diags.push(
-            Diagnostic::error("E0100", format!("expected {expected}, found {found}"), span)
-                .with_label(format!("expected {expected}")),
+            Diagnostic::error("E0100", text!("expected {expected}, found {found}"), span)
+                .with_label(text!("expected {expected}")),
         );
         Failed
     }
 
-    fn expect(&mut self, t: Tok, what: &str) -> PResult<Token> {
+    fn expect(&mut self, t: Tok, what: &'static str) -> PResult<Token> {
         if self.at(&t) {
             Ok(self.bump())
         } else {
-            Err(self.error_here(what))
+            Err(self.error_here(wording(what)))
         }
     }
 
     fn expect_kw(&mut self, k: Kw) -> PResult<Token> {
-        self.expect(Tok::Kw(k), &format!("`{}`", k.as_str()))
+        if self.at(&Tok::Kw(k)) {
+            Ok(self.bump())
+        } else {
+            Err(self.error_here(text!("`{k}`")))
+        }
     }
 
     /// End of a logical line: a NEWLINE, or a just-closed indented block.
@@ -212,38 +224,38 @@ impl Parser {
             self.last_dedent = false;
             Ok(())
         } else {
-            Err(self.error_here("end of line"))
+            Err(self.error_here(text!("end of line")))
         }
     }
 
     /// Expect NEWLINE INDENT, opening a block; if it isn't there (a header
     /// being written), report it and skip to the next declaration: false.
-    fn open_body(&mut self, what: &str) -> bool {
+    fn open_body(&mut self, what: &'static str) -> bool {
         if !self.eat(&Tok::Newline) {
-            self.error_here(&format!("end of line before {what}"));
+            self.error_here(text!("end of line before {}", wording(what)));
             self.recover_top();
             return false;
         }
         if !self.eat(&Tok::Indent) {
             // The next line is the next declaration.
-            self.error_here(&format!("an indented {what}"));
+            self.error_here(text!("an indented {}", wording(what)));
             return false;
         }
         true
     }
 
     /// Expect NEWLINE INDENT, opening a block.
-    fn open_block(&mut self, what: &str) -> PResult<()> {
+    fn open_block(&mut self, what: &'static str) -> PResult<()> {
         if !self.eat(&Tok::Newline) {
-            return Err(self.error_here(&format!("end of line before {what}")));
+            return Err(self.error_here(text!("end of line before {}", wording(what))));
         }
         if !self.eat(&Tok::Indent) {
-            return Err(self.error_here(&format!("an indented {what}")));
+            return Err(self.error_here(text!("an indented {}", wording(what))));
         }
         Ok(())
     }
 
-    fn ident(&mut self, what: &str) -> PResult<Ident> {
+    fn ident(&mut self, what: &'static str) -> PResult<Ident> {
         match self.peek().clone() {
             Tok::LName(name) | Tok::UName(name) => {
                 let span = self.bump().span;
@@ -253,18 +265,18 @@ impl Parser {
                 self.keyword_as_name(k, what);
                 Err(Failed)
             }
-            _ => Err(self.error_here(what)),
+            _ => Err(self.error_here(wording(what))),
         }
     }
 
     /// E0122: a keyword where a name belongs.
-    fn keyword_as_name(&mut self, k: Kw, what: &str) {
-        let kw = k.as_str();
+    fn keyword_as_name(&mut self, k: Kw, what: &'static str) {
+        let what = wording(what);
         let span = self.span();
         self.diags.push(
-            Diagnostic::error("E0122", format!("`{kw}` is a keyword, so it can't be {what}"), span)
-                .with_label(format!("expected {what}"))
-                .with_help(format!("use another name, such as `{kw}_`")),
+            Diagnostic::error("E0122", text!("`{k}` is a keyword, so it can't be {what}"), span)
+                .with_label(text!("expected {what}"))
+                .with_help(text!("use another name, such as `{k}_`")),
         );
     }
 
@@ -317,8 +329,8 @@ impl Parser {
         } else {
             let span = self.span();
             self.diags.push(
-                Diagnostic::error("E0101", "a file must start with `module <name>`", span)
-                    .with_help("add a line such as `module json` at the top of the file"),
+                Diagnostic::error("E0101", text!("a file must start with `module <name>`"), span)
+                    .with_help(text!("add a line such as `module json` at the top of the file")),
             );
             None
         };
@@ -336,7 +348,7 @@ impl Parser {
             }
             if self.at(&Tok::Indent) {
                 let span = self.span();
-                self.diags.push(Diagnostic::error("E0102", "unexpected indented block", span));
+                self.diags.push(Diagnostic::error("E0102", text!("unexpected indented block"), span));
                 self.bump();
                 self.recover_top();
                 continue;
@@ -345,7 +357,7 @@ impl Parser {
                 let span = self.span();
                 self.diags.push(Diagnostic::error(
                     "E0103",
-                    "imports must come before all declarations",
+                    text!("imports must come before all declarations"),
                     span,
                 ));
                 let _ = self.import();
@@ -406,7 +418,7 @@ impl Parser {
             if !self.at(&Tok::RParen) {
                 loop {
                     self.mark(PlaceKind::ImportItem(path.parts.iter().map(|p| p.name.clone()).collect()));
-                    v.push(self.ident("an imported name")?);
+                    v.push(self.import_item()?);
                     if !self.eat(&Tok::Comma) {
                         break;
                     }
@@ -416,9 +428,43 @@ impl Parser {
             items = Some(v);
         }
         let alias = if self.eat_kw(Kw::As) { Some(self.ident("an alias")?) } else { None };
+        // A list brings no qualifier, so there is none to rename (§6 rule 15).
+        if let (Some(list), Some(a)) = (&items, &alias) {
+            let kw = reexport.map_or_else(Text::new, |(r, _)| text!("{} ", if r == Reexport::Export { Kw::Export } else { Kw::Internal }));
+            let names: Vec<Text> = list
+                .iter()
+                .map(|i| match &i.alias {
+                    Some(a) => text!("{} as {}", verbatim(&i.name.name), verbatim(&a.name)),
+                    None => verbatim(&i.name.name),
+                })
+                .collect();
+            let (module, name) = (module_named(&path.dotted()), module_named(&a.name));
+            let list = text!("{kw}import {module} ({})", names.joined(", "));
+            let d = Diagnostic::error("E0132", text!("an import with a list brings no qualifier, so `as {name}` has nothing to rename"), a.span)
+                .with_label(text!("the module's name isn't brought in by this import"))
+                .with_help(text!("write two imports: `{list}` for the names, and `import {module} as {name}` for the qualifier"));
+            self.diags.push(d);
+        }
         let span = start.to(self.prev_span());
         self.end_line()?;
         Ok(Import { path, items, alias, span, reexport })
+    }
+
+    /// A name in an import's list, `x` or `x as y`: `y` spelled as `x` is,
+    /// capitalised or not, since the two kinds of name mean different things
+    /// where they are used (§9.1).
+    fn import_item(&mut self) -> PResult<ImportItem> {
+        let name = self.ident("an imported name")?;
+        let alias = if self.eat_kw(Kw::As) { Some(self.ident("a name after `as`")?) } else { None };
+        let upper = |i: &Ident| i.name.starts_with(|c: char| c.is_ascii_uppercase());
+        if let Some(a) = alias.as_ref().filter(|a| upper(a) != upper(&name)) {
+            let (is, should) = if upper(&name) { (text!("is"), text!("with a capital letter")) } else { (text!("isn't"), text!("with a lower-case letter")) };
+            self.diags.push(
+                Diagnostic::error("E0133", text!("`{}` can't be another name for `{}`, which {is} capitalised", verbatim(&a.name), verbatim(&name.name)), a.span)
+                    .with_help(text!("start the new name {should}")),
+            );
+        }
+        Ok(ImportItem { name, alias })
     }
 
     fn decl(&mut self) -> PResult<Decl> {
@@ -430,10 +476,10 @@ impl Parser {
             let other = if kw == Kw::Export { Kw::Internal } else { Kw::Export };
             if self.eat_kw(other) {
                 self.diags.push(
-                    Diagnostic::error("E0129", "a declaration is either `export` or `internal`, not both", self.prev_span())
-                        .with_label(format!("`{}` too", other.as_str()))
-                        .with_secondary(at, format!("`{}` here", kw.as_str()))
-                        .with_help("keep one: `export` shows it to every importer, `internal` only to the other modules of its package"),
+                    Diagnostic::error("E0129", text!("a declaration is either `export` or `internal`, not both"), self.prev_span())
+                        .with_label(text!("`{other}` too"))
+                        .with_secondary(at, text!("`{kw}` here"))
+                        .with_help(text!("keep one: `export` shows it to every importer, `internal` only to the other modules of its package")),
                 );
             }
             self.mark(PlaceKind::Export);
@@ -447,9 +493,19 @@ impl Parser {
         } else {
             Export::No
         };
-        let keyword = vis.map_or("export", |(k, _)| k.as_str());
+        let keyword = vis.map_or(Kw::Export, |(k, _)| k);
         let kind = match self.peek() {
             Tok::Kw(Kw::Fn) | Tok::Kw(Kw::Partial) => self.fn_decl()?,
+            Tok::Kw(Kw::Test) => {
+                if let Some((kw, at)) = vis {
+                    self.diags.push(
+                        Diagnostic::error("E0131", text!("a test can't be `{kw}`"), at)
+                            .with_label(text!("no code can call a test"))
+                            .with_help(text!("remove `{kw}`: `checkers test` runs every test of a package")),
+                    );
+                }
+                self.fn_decl()?
+            }
             Tok::Kw(Kw::Enum) => self.enum_decl()?,
             Tok::Kw(Kw::Record) => self.record_decl()?,
             Tok::Kw(Kw::Type) => self.alias_decl()?,
@@ -457,32 +513,38 @@ impl Parser {
             Tok::Kw(Kw::Let) => self.const_decl()?,
             Tok::Kw(Kw::Class) => self.class_decl()?,
             Tok::Kw(Kw::Instance) if export == Export::No => self.instance_decl()?,
-            Tok::Kw(Kw::Check) if export == Export::No => {
-                self.bump();
-                let expr = self.expr()?;
-                self.end_line()?;
-                DeclKind::Check { expr }
-            }
             Tok::Kw(Kw::Instance) => {
-                let msg = if keyword == "export" {
+                let msg = if keyword == Kw::Export {
                     "an instance is not exported: it is visible wherever its class and type are"
                 } else {
                     "an instance is not `internal`: it is visible wherever its class and type are"
                 };
-                self.diags.push(Diagnostic::error("E0120", msg, start).with_help(format!("remove `{keyword}`")));
+                self.diags.push(Diagnostic::error("E0120", wording(msg), start).with_help(text!("remove `{keyword}`")));
                 self.instance_decl()?
             }
-            _ => return Err(self.error_here("a declaration (`fn`, `enum`, `record`, `type`, `lemma`, `let`, `class`, `instance`, `check`)")),
+            // A fact checked by running it is a lemma with no parameters.
+            Tok::LName(n) if n == "check" => {
+                let at = self.span();
+                self.bump();
+                let fact = self.expr().ok().and_then(|e| self.text.get(e.span.start as usize..e.span.end as usize).map(str::to_string)).filter(|t| !t.contains('\n'));
+                let help = match fact {
+                    Some(fact) => text!("a fact checked by running it is a lemma with no parameters: `lemma` and a name, then `ensures {}` on the next line, indented", verbatim(fact)),
+                    None => text!("a fact checked by running it is a lemma with no parameters: `lemma` and a name, then `ensures` and the fact on the next line, indented"),
+                };
+                self.diags.push(Diagnostic::error("E0100", text!("`check` is not a declaration"), at).with_label(text!("not a declaration")).with_help(help));
+                return Err(Failed);
+            }
+            _ => return Err(self.error_here(wording(DECLARATION))),
         };
         if matches!(export, Export::Abstract) && !matches!(kind, DeclKind::Enum { .. } | DeclKind::Record { .. }) {
             self.diags.push(Diagnostic::error(
                 "E0104",
-                format!("`{keyword} abstract` applies only to `enum` and `record`"),
+                text!("`{keyword} abstract` applies only to `enum` and `record`"),
                 start,
             ));
         }
         if matches!(export, Export::Transparent) && !matches!(kind, DeclKind::Fn { .. }) {
-            self.diags.push(Diagnostic::error("E0105", format!("`{keyword} transparent` applies only to `fn`"), start));
+            self.diags.push(Diagnostic::error("E0105", text!("`{keyword} transparent` applies only to `fn`"), start));
         }
         let internal = vis.is_some_and(|(k, _)| k == Kw::Internal);
         Ok(Decl { export, internal, kind, span: start.to(self.prev_span()) })
@@ -593,12 +655,24 @@ impl Parser {
     }
 
     fn fn_decl(&mut self) -> PResult<DeclKind> {
-        let partial = self.eat_kw(Kw::Partial);
-        self.expect_kw(Kw::Fn)?;
+        let test = self.eat_kw(Kw::Test);
+        let partial = !test && self.eat_kw(Kw::Partial);
+        if !test {
+            self.expect_kw(Kw::Fn)?;
+        }
         self.keyword_params.clear();
-        let name = self.ident("a function name")?;
+        let name = self.ident(if test { "a test name" } else { "a function name" })?;
         let params = self.names_until_header_end();
         let result_name = if self.eat(&Tok::Arrow) { Some(self.ident("a result name after `->`")?) } else { None };
+        // A test states what it checks: a result and its postcondition.
+        if test && result_name.is_none() {
+            let at = Span::empty_at(self.prev_span().end);
+            self.diags.push(
+                Diagnostic::error("E0130", text!("test `{}` has no result", verbatim(&name.name)), name.span)
+                    .with_secondary(at, text!("`-> r` expected here"))
+                    .with_help(text!("a test returns a result and states what it must meet: `-> ok : ok~Bool, ok`")),
+            );
+        }
         let constraints = self.opt_constraints()?;
         let result = result_name.clone();
         // A header without a body yet (being written) is still checked.
@@ -607,7 +681,7 @@ impl Parser {
             let span = Span::empty_at(self.prev_span().end);
             let result = Box::new(Expr { kind: ExprKind::Error, span });
             let body = Block { stmts: Vec::new(), result, span };
-            return Ok(DeclKind::Fn { partial, name, params, result: result_name, constraints, decreasing: None, body });
+            return Ok(DeclKind::Fn { partial, test, name, params, result: result_name, constraints, decreasing: None, body });
         }
         // A body that fails to parse keeps the header (#599): uses of the
         // function still see its signature.
@@ -632,7 +706,7 @@ impl Parser {
                 (None, Block { stmts: Vec::new(), result, span })
             }
         };
-        Ok(DeclKind::Fn { partial, name, params, result, constraints, decreasing, body })
+        Ok(DeclKind::Fn { partial, test, name, params, result, constraints, decreasing, body })
     }
 
     fn enum_decl(&mut self) -> PResult<DeclKind> {
@@ -711,8 +785,8 @@ impl Parser {
         if !matches!(constraints.first(), Some(Constraint::Typed { .. })) {
             let span = self.prev_span();
             self.diags.push(
-                Diagnostic::error("E0106", "a type alias must start with a typed binder such as `n~Nat`", span)
-                    .with_help("write `type Small = n~Nat, n < 10`"),
+                Diagnostic::error("E0106", text!("a type alias must start with a typed binder such as `n~Nat`"), span)
+                    .with_help(text!("write `type Small = n~Nat, n < 10`")),
             );
         }
         self.end_line()?;
@@ -751,7 +825,7 @@ impl Parser {
             (None, None)
         };
         if !self.eat(&Tok::Dedent) {
-            return Err(self.error_here("end of lemma"));
+            return Err(self.error_here(text!("end of lemma")));
         }
         Ok(DeclKind::Lemma { name, params, constraints, decreasing, lets, ensures, proof })
     }
@@ -829,8 +903,8 @@ impl Parser {
             // Reported, and the type kept without them.
             if let (Some(first), Some(last)) = (params.first(), params.last()) {
                 self.diags.push(
-                    Diagnostic::error("E0124", format!("a class's type `{}` takes no parameters", mname.name), first.span.to(last.span))
-                        .with_help(format!("write `type {}`; each instance gives it for its own type", mname.name)),
+                    Diagnostic::error("E0124", text!("a class's type `{}` takes no parameters", verbatim(&mname.name)), first.span.to(last.span))
+                        .with_help(text!("write `type {}`; each instance gives it for its own type", verbatim(&mname.name))),
                 );
             }
             let default = if self.eat(&Tok::Eq) { Some(self.type_expr()?) } else { None };
@@ -843,8 +917,8 @@ impl Parser {
             let transparent = self.eat_kw(Kw::Transparent);
             if transparent && !self.at_kw(Kw::Fn) {
                 self.diags.push(
-                    Diagnostic::error("E0105", "`transparent` applies only to a function", self.span())
-                        .with_help("write `transparent fn …` with a body, its default; a class's types and lemmas are always visible"),
+                    Diagnostic::error("E0105", text!("`transparent` applies only to a function"), self.span())
+                        .with_help(text!("write `transparent fn …` with a body, its default; a class's types and lemmas are always visible")),
                 );
                 return Err(Failed);
             }
@@ -872,9 +946,9 @@ impl Parser {
                 self.end_line()?;
                 if transparent {
                     self.diags.push(
-                        Diagnostic::error("E0105", format!("`transparent` on `{}`, which has no default", mname.name), start.to(fn_span))
-                            .with_label("nothing to show importers")
-                            .with_help(format!("give `{}` a body, its default, or remove `transparent`", mname.name)),
+                        Diagnostic::error("E0105", text!("`transparent` on `{}`, which has no default", verbatim(&mname.name)), start.to(fn_span))
+                            .with_label(text!("nothing to show importers"))
+                            .with_help(text!("give `{}` a body, its default, or remove `transparent`", verbatim(&mname.name))),
                     );
                 }
                 None
@@ -899,20 +973,20 @@ impl Parser {
             if self.at_kw(Kw::Proof) {
                 // Reported, and the lemma kept with its statement.
                 self.diags.push(
-                    Diagnostic::error("E0121", format!("a class's lemma `{}` can't have a proof", mname.name), self.span())
-                        .with_label("a proof in the class")
-                        .with_help("each instance proves it, or Z3 does; to prove something once from the class's functions and lemmas, write a lemma outside the class with the class as a constraint"),
+                    Diagnostic::error("E0121", text!("a class's lemma `{}` can't have a proof", verbatim(&mname.name)), self.span())
+                        .with_label(text!("a proof in the class"))
+                        .with_help(text!("each instance proves it, or Z3 does; to prove something once from the class's functions and lemmas, write a lemma outside the class with the class as a constraint")),
                 );
                 self.bump();
                 let _ = self.proof_block()?;
             }
             if !self.eat(&Tok::Dedent) {
-                return Err(self.error_here("end of lemma"));
+                return Err(self.error_here(text!("end of lemma")));
             }
             let span = start.to(self.prev_span());
             Ok(ClassMember::Lemma { name: mname, params, constraints, lets, ensures, span })
         } else {
-            Err(self.error_here("`type`, `fn` or `lemma`"))
+            Err(self.error_here(text!("`type`, `fn` or `lemma`")))
         }
     }
 
@@ -957,8 +1031,8 @@ impl Parser {
                 let params = self.names_until_header_end();
                 if let (Some(first), Some(last)) = (params.first(), params.last()) {
                     self.diags.push(
-                        Diagnostic::error("E0124", format!("a class's type `{}` takes no parameters", mname.name), first.span.to(last.span))
-                            .with_help(format!("write `type {} = …` with the type for this instance", mname.name)),
+                        Diagnostic::error("E0124", text!("a class's type `{}` takes no parameters", verbatim(&mname.name)), first.span.to(last.span))
+                            .with_help(text!("write `type {} = …` with the type for this instance", verbatim(&mname.name))),
                     );
                     return Err(Failed);
                 }
@@ -972,8 +1046,8 @@ impl Parser {
                 let transparent = self.eat_kw(Kw::Transparent);
                 if transparent && !self.at_kw(Kw::Fn) {
                     self.diags.push(
-                        Diagnostic::error("E0105", "`transparent` applies only to a function", self.span())
-                            .with_help("write `transparent fn …`; an instance's types and lemmas are always visible"),
+                        Diagnostic::error("E0105", text!("`transparent` applies only to a function"), self.span())
+                            .with_help(text!("write `transparent fn …`; an instance's types and lemmas are always visible")),
                     );
                     return Err(Failed);
                 }
@@ -1004,8 +1078,8 @@ impl Parser {
                 let params = self.names_until_header_end();
                 if self.at(&Tok::Colon) {
                     self.diags.push(
-                        Diagnostic::error("E0121", format!("an instance's lemma `{}` takes its statement from the class", mname.name), self.span())
-                            .with_help("write only its name and parameters, then its proof"),
+                        Diagnostic::error("E0121", text!("an instance's lemma `{}` takes its statement from the class", verbatim(&mname.name)), self.span())
+                            .with_help(text!("write only its name and parameters, then its proof")),
                     );
                     return Err(Failed);
                 }
@@ -1015,7 +1089,7 @@ impl Parser {
                     self.expect_kw(Kw::Proof)?;
                     let (d, b) = self.proof_block()?;
                     if !self.eat(&Tok::Dedent) {
-                        return Err(self.error_here("end of lemma"));
+                        return Err(self.error_here(text!("end of lemma")));
                     }
                     (d, Some(b))
                 } else {
@@ -1025,7 +1099,7 @@ impl Parser {
                 let span = start.to(self.prev_span());
                 members.push(InstMember::Lemma { name: mname, params, decreasing, proof, span });
             } else {
-                return Err(self.error_here("`type`, `fn` or `lemma`"));
+                return Err(self.error_here(text!("`type`, `fn` or `lemma`")));
             }
         }
         self.bump(); // dedent
@@ -1149,7 +1223,7 @@ impl Parser {
             let first = std::mem::replace(&mut self.body_start, false);
             self.mark(PlaceKind::Stmt { first });
             if self.at(&Tok::Dedent) || self.at(&Tok::Eof) {
-                return Err(self.error_here("an expression ending the block"));
+                return Err(self.error_here(text!("an expression ending the block")));
             }
             if self.eat_kw(Kw::Let) {
                 let p = self.pattern()?;
@@ -1228,9 +1302,9 @@ impl Parser {
         };
         if !is_do {
             self.diags.push(
-                Diagnostic::error("E0127", "`<-` binds a computation's result only in a `do` block", arrow)
-                    .with_label("not in a `do` block")
-                    .with_help("write `do` at the end of the line before this block, or `let x = …` for a value that is not a computation"),
+                Diagnostic::error("E0127", text!("`<-` binds a computation's result only in a `do` block"), arrow)
+                    .with_label(text!("not in a `do` block"))
+                    .with_help(text!("write `do` at the end of the line before this block, or `let x = …` for a value that is not a computation")),
             );
             if !self.at(&Tok::Dedent) {
                 stmts.push(Stmt::Let(p, Expr { kind: ExprKind::Error, span: e.span }));
@@ -1241,9 +1315,9 @@ impl Parser {
             return Ok(None);
         } else {
             self.diags.push(
-                Diagnostic::error("E0128", "a `do` block can't end with a bind", p.span.to(e.span))
-                    .with_label("the block's last line is its value")
-                    .with_help("end the block with a computation that uses what this line binds, such as `pure x`"),
+                Diagnostic::error("E0128", text!("a `do` block can't end with a bind"), p.span.to(e.span))
+                    .with_label(text!("the block's last line is its value"))
+                    .with_help(text!("end the block with a computation that uses what this line binds, such as `pure x`")),
             );
         }
         // The block's last line: its value is the computation.
@@ -1268,9 +1342,9 @@ impl Parser {
         if !self.at_kw(Kw::Using) {
             let span = self.span();
             self.diags.push(
-                Diagnostic::error("E0112", "`when` needs a scheduler capability: `using sched`", span)
-                    .with_label("expected `using`")
-                    .with_help("scheduling is an effect; pass the `Sched` capability, e.g. `when l = log using sched`"),
+                Diagnostic::error("E0112", text!("`when` needs a scheduler capability: `using sched`"), span)
+                    .with_label(text!("expected `using`"))
+                    .with_help(text!("scheduling is an effect; pass the `Sched` capability, e.g. `when l = log using sched`")),
             );
             return Err(Failed);
         }
@@ -1283,7 +1357,7 @@ impl Parser {
     }
 
     /// An indented block as an expression.
-    fn block_expr(&mut self, what: &str) -> PResult<Expr> {
+    fn block_expr(&mut self, what: &'static str) -> PResult<Expr> {
         self.open_block(what)?;
         let b = self.block_rest()?;
         let span = b.span;
@@ -1300,11 +1374,11 @@ impl Parser {
 
     /// A block form (`what`, at `span`) inside brackets: lines continue
     /// there (§9.1), so its block can't start. E0125.
-    fn block_in_brackets(&mut self, what: &str, span: Span, help: &str) -> Failed {
+    fn block_in_brackets(&mut self, what: &'static str, span: Span, help: &'static str) -> Failed {
         self.diags.push(
-            Diagnostic::error("E0125", format!("{what} can't be inside brackets"), span)
-                .with_label("inside brackets lines continue, so no block can start here")
-                .with_help(help),
+            Diagnostic::error("E0125", text!("{} can't be inside brackets", wording(what)), span)
+                .with_label(text!("inside brackets lines continue, so no block can start here"))
+                .with_help(wording(help)),
         );
         Failed
     }
@@ -1390,7 +1464,7 @@ impl Parser {
             vars.push(self.ident("a variable")?);
         }
         if vars.is_empty() {
-            return Err(self.error_here("the variables of `forall`"));
+            return Err(self.error_here(text!("the variables of `forall`")));
         }
         self.expect(Tok::Colon, "`:` and the clauses of `forall`")?;
         let names: Vec<String> = vars.iter().map(|v| v.name.clone()).collect();
@@ -1416,15 +1490,15 @@ impl Parser {
                 // It ends the `forall` before any clause that could be its
                 // conclusion: say so here, and read on as if it belonged, so
                 // nothing after it is reported for the `forall` it cut short.
-                let these = names.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(" or ");
+                let these = Text::join(names.iter().map(|n| text!("`{}`", verbatim(n))), &text!(" or "));
                 self.diags.push(
                     Diagnostic::error(
                         "E0126",
-                        "this clause mentions none of the `forall`'s variables, so the `forall` ends before it, with no conclusion",
+                        text!("this clause mentions none of the `forall`'s variables, so the `forall` ends before it, with no conclusion"),
                         from.to(self.prev_span()),
                     )
-                    .with_label(format!("mentions none of {these}"))
-                    .with_help("make it part of the conclusion, `… implies …`, or a precondition of its own"),
+                    .with_label(text!("mentions none of {these}"))
+                    .with_help(text!("make it part of the conclusion, `… implies …`, or a precondition of its own")),
                 );
                 clauses.push(c);
             } else {
@@ -1482,9 +1556,9 @@ impl Parser {
         self.mark(PlaceKind::Else);
         if !self.at_kw(Kw::Else) {
             self.diags.push(
-                Diagnostic::error("E0108", "a multi-line `if` needs an `else` branch", start.to(cond.span))
-                    .with_label("this `if` has no `else`")
-                    .with_help("every `if` is an expression and must produce a value on both branches"),
+                Diagnostic::error("E0108", text!("a multi-line `if` needs an `else` branch"), start.to(cond.span))
+                    .with_label(text!("this `if` has no `else`"))
+                    .with_help(text!("every `if` is an expression and must produce a value on both branches")),
             );
             return Err(Failed);
         }
@@ -1563,10 +1637,10 @@ impl Parser {
                         self.diags.push(
                             Diagnostic::error(
                                 "E0109",
-                                format!("comparison operators cannot be chained (`{}` after `{}`)", o2.as_str(), op.as_str()),
+                                text!("comparison operators cannot be chained (`{}` after `{}`)", o2, op),
                                 span,
                             )
-                            .with_help("use `and`, e.g. `a < b and b < c`"),
+                            .with_help(text!("use `and`, e.g. `a < b and b < c`")),
                         );
                         return Err(Failed);
                     }
@@ -1721,10 +1795,11 @@ impl Parser {
 
     /// Parse `toks` (part of a hole) with `f`, which must use all of them,
     /// stopping at `end`, the token after them.
-    fn sub_parse<T>(&mut self, mut toks: Vec<Token>, end: Token, what: &str, f: impl FnOnce(&mut Self) -> PResult<T>) -> Option<T> {
+    fn sub_parse<T>(&mut self, mut toks: Vec<Token>, end: Token, what: &'static str, f: impl FnOnce(&mut Self) -> PResult<T>) -> Option<T> {
         let last = toks.len();
         toks.push(end);
         let mut p = Parser {
+            text: self.text.clone(),
             toks,
             pos: 0,
             diags: Vec::new(),
@@ -1746,7 +1821,7 @@ impl Parser {
                 true
             } else {
                 // `:` is no part of any expression, so it ends up here.
-                p.error_here(what);
+                p.error_here(wording(what));
                 false
             }
         });
@@ -1764,7 +1839,7 @@ impl Parser {
             Tok::LName(n) => {
                 self.bump();
                 if n == "_" {
-                    self.diags.push(Diagnostic::error("E0110", "`_` is only allowed in patterns", start));
+                    self.diags.push(Diagnostic::error("E0110", text!("`_` is only allowed in patterns"), start));
                 }
                 ExprKind::Var(n)
             }
@@ -1804,8 +1879,8 @@ impl Parser {
                     ExprKind::Tuple(items) => Ok(Expr { kind: ExprKind::Par(items), span }),
                     _ => {
                         self.diags.push(
-                            Diagnostic::error("E0115", "`par` takes a tuple of two or more expressions", arg.span)
-                                .with_help("write `par (f x, g y)`; the components are evaluated in parallel"),
+                            Diagnostic::error("E0115", text!("`par` takes a tuple of two or more expressions"), arg.span)
+                                .with_help(text!("write `par (f x, g y)`; the components are evaluated in parallel")),
                         );
                         Err(Failed)
                     }
@@ -1821,7 +1896,7 @@ impl Parser {
                 let end = self.expect(Tok::RBracket, "`,` or `]`")?.span;
                 return Ok(Expr { kind: ExprKind::List(items), span: start.to(end) });
             }
-            _ => return Err(self.error_here("an expression")),
+            _ => return Err(self.error_here(text!("an expression"))),
         };
         Ok(Expr { kind, span: start })
     }
@@ -1920,15 +1995,15 @@ impl Parser {
     /// refinement, a function type's result, or (`ghost`) its parameter. They were ignored before (#672 b).
     fn refine_mult_error(&mut self, mult: Mult, span: Span, is_param: bool) {
         let word = match mult {
-            Mult::Ghost => "ghost",
-            Mult::Own => "own",
+            Mult::Ghost => Kw::Ghost,
+            Mult::Own => Kw::Own,
             Mult::Many => return,
         };
-        let d = Diagnostic::error("E0123", format!("`{word}` can't be written here, inside a type"), span);
+        let d = Diagnostic::error("E0123", text!("`{word}` can't be written here, inside a type"), span);
         let d = if is_param {
-            d.with_help(format!("only `own` may be written on a function type's parameter; give `{word}` to the variable instead"))
+            d.with_help(text!("only `own` may be written on a function type's parameter; give `{word}` to the variable instead"))
         } else {
-            d.with_help(format!("write `{word}` on a parameter of a function (`x~{word} T`), or on a function type's parameter (`own` only)"))
+            d.with_help(text!("write `{word}` on a parameter of a function (`x~{word} T`), or on a function type's parameter (`own` only)"))
         };
         self.diags.push(d);
     }
@@ -1965,7 +2040,31 @@ impl Parser {
         self.starts_simple()
     }
 
+    /// A constructor written in a pattern through its type or module
+    /// (`Shape.Circle r`): an error, since a pattern names it alone and the
+    /// type it matches finds it (§5.2), and then read as if it did.
+    fn through_type(&mut self) {
+        let start = self.span();
+        let mut k = 0;
+        while matches!(self.peek_at(k), Tok::UName(_) | Tok::LName(_)) && matches!(self.peek_at(k + 1), Tok::Op(Op::Dot)) {
+            k += 2;
+        }
+        let Tok::UName(n) = self.peek_at(k).clone() else { return };
+        if k == 0 {
+            return;
+        }
+        for _ in 0..k {
+            self.bump();
+        }
+        let span = start.to(self.span());
+        self.diags.push(
+            Diagnostic::error("E0100", text!("a pattern names a constructor alone, without its type or module"), span)
+                .with_help(text!("write `{}`: it is found by the type of the value matched, imported or not", verbatim(&n))),
+        );
+    }
+
     fn cpat(&mut self) -> PResult<Pattern> {
+        self.through_type();
         let head = if let Tok::UName(n) = self.peek().clone() {
             let span = self.bump().span;
             if self.at(&Tok::LBrace) {
@@ -2004,6 +2103,7 @@ impl Parser {
     }
 
     fn apat(&mut self) -> PResult<Pattern> {
+        self.through_type();
         let start = self.span();
         self.mark(PlaceKind::Pattern);
         let kind = match self.peek().clone() {
@@ -2050,7 +2150,7 @@ impl Parser {
                         self.bump();
                         PatKind::Neg(s)
                     }
-                    _ => return Err(self.error_here("a number after `-` in a pattern")),
+                    _ => return Err(self.error_here(text!("a number after `-` in a pattern"))),
                 }
             }
             Tok::LParen => {
@@ -2078,7 +2178,7 @@ impl Parser {
                 let end = self.expect(Tok::RBracket, "`,` or `]`")?.span;
                 return Ok(Pattern { kind: PatKind::List(items), span: start.to(end) });
             }
-            _ => return Err(self.error_here("a pattern")),
+            _ => return Err(self.error_here(text!("a pattern"))),
         };
         Ok(Pattern { kind, span: start })
     }

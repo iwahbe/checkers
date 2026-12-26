@@ -1,0 +1,64 @@
+error[E0450]: cannot prove lemma `in_list`
+  --> string_in_value_counterexample.ck:33:13
+   |
+33 |     ensures False
+   |             ^^^^^ `False`
+   = note: facts in scope: `(len xs) == 1`, `(total xs) > 3`
+   = note: counterexample: xs = ["aaa"]
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `in_record`
+  --> string_in_value_counterexample.ck:36:13
+   |
+36 |     ensures False
+   |             ^^^^^ `False`
+   = note: facts in scope: `(len xs) == 1`, `(named xs) == 5`
+   = note: counterexample: xs = [Named "" 5]
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `in_tuple`
+  --> string_in_value_counterexample.ck:39:13
+   |
+39 |     ensures False
+   |             ^^^^^ `False`
+   = note: facts in scope: `(len xs) == 1`, `(paired xs) == 4`
+   = note: counterexample: xs = [(3, "aaaa")]
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `in_view`
+  --> string_in_value_counterexample.ck:42:13
+   |
+42 |     ensures False
+   |             ^^^^^ `False`
+   = note: facts in scope: `(len xs) == 1`, `(viewed xs) == 4`
+   = note: counterexample: xs = [View "aaa" 3]
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `in_size`
+  --> string_in_value_counterexample.ck:45:13
+   |
+45 |     ensures False
+   |             ^^^^^ `False`
+   = note: facts in scope: `(size xs) < (size ys)`, `(len xs) == 2`, `(len ys) == 1`
+   = note: counterexample: xs = ["", "a"], ys = ["xwt"]
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `different`
+  --> string_in_value_counterexample.ck:48:13
+   |
+48 |     ensures False
+   |             ^^^^^ `False`
+   = note: facts in scope: `(len xs) == 1`, `(len ys) == 1`, `(total xs) == 3`, `(total ys) == 3`, `xs != ys`
+   = note: counterexample: xs = ["ab"], ys = ["ba"]
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `not_ascii`
+  --> string_in_value_counterexample.ck:52:13
+   |
+52 |     ensures False
+   |             ^^^^^ `False`
+   = note: facts in scope: `xs == [s]`, `(total xs) == 3`, `(len s.bytes) == 5`
+   = note: counterexample: xs = ["𑨩\u{1}"], s = "𑨩\u{1}"
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+string_in_value_counterexample.ck: 7 errors, 0 warnings

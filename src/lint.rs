@@ -4,6 +4,7 @@
 //! W002  lower_snake_case    functions, lemmas, parameters, variables, fields, modules, aliases
 //! W003  SCREAMING_SNAKE     top-level `let` constants
 
+use crate::core::{verbatim, wording};
 use crate::diag::Diagnostic;
 use crate::syntax::ast::*;
 
@@ -17,6 +18,20 @@ pub fn naming(m: &Module) -> Vec<Diagnostic> {
     for i in &m.imports {
         if let Some(a) = &i.alias {
             l.snake(a, "import alias");
+        }
+        // A name given to a listed one is spelled as that is: a type's or a
+        // constructor's, a constant's, or any other's. One that could be
+        // either of the first two (`A`) may be given either.
+        for x in i.items.iter().flatten() {
+            // One capitalised otherwise than the name is an error (E0133).
+            let upper = |i: &Ident| i.name.starts_with(|c: char| c.is_ascii_uppercase());
+            let Some(a) = x.alias.as_ref().filter(|a| upper(a) == upper(&x.name)) else { continue };
+            match (is_upper_camel(&x.name.name), is_screaming(&x.name.name)) {
+                (true, false) => l.camel(a, "import alias"),
+                (false, true) => l.screaming(a),
+                (false, false) => l.snake(a, "import alias"),
+                _ => {}
+            }
         }
     }
     for d in &m.decls {
@@ -101,22 +116,22 @@ pub fn to_screaming(name: &str) -> String {
 }
 
 impl Linter {
-    fn camel(&mut self, id: &Ident, what: &str) {
+    fn camel(&mut self, id: &Ident, what: &'static str) {
         if !is_upper_camel(&id.name) {
             let fix = to_upper_camel(&id.name);
             self.diags.push(
-                Diagnostic::warning("W001", format!("{what} `{}` should be UpperCamelCase", id.name), id.span)
-                    .with_label(format!("rename to `{fix}`")),
+                Diagnostic::warning("W001", text!("{} `{}` should be UpperCamelCase", wording(what), verbatim(&id.name)), id.span)
+                    .with_label(text!("rename to `{}`", verbatim(fix))),
             );
         }
     }
 
-    fn snake(&mut self, id: &Ident, what: &str) {
+    fn snake(&mut self, id: &Ident, what: &'static str) {
         if !is_lower_snake(&id.name) {
             let fix = to_lower_snake(&id.name);
             self.diags.push(
-                Diagnostic::warning("W002", format!("{what} `{}` should be lower_snake_case", id.name), id.span)
-                    .with_label(format!("rename to `{fix}`")),
+                Diagnostic::warning("W002", text!("{} `{}` should be lower_snake_case", wording(what), verbatim(&id.name)), id.span)
+                    .with_label(text!("rename to `{}`", verbatim(fix))),
             );
         }
     }
@@ -127,10 +142,10 @@ impl Linter {
             self.diags.push(
                 Diagnostic::warning(
                     "W003",
-                    format!("constant `{}` should be SCREAMING_SNAKE_CASE", id.name),
+                    text!("constant `{}` should be SCREAMING_SNAKE_CASE", verbatim(&id.name)),
                     id.span,
                 )
-                .with_label(format!("rename to `{fix}`")),
+                .with_label(text!("rename to `{}`", verbatim(fix))),
             );
         }
     }
@@ -223,7 +238,6 @@ impl Linter {
                 }
                 self.expr(value);
             }
-            DeclKind::Check { expr } => self.expr(expr),
             DeclKind::Class { name, params, members, .. } => {
                 self.camel(name, "class name");
                 params.iter().for_each(|p| self.snake(p, "type parameter"));

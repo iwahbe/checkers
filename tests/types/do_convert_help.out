@@ -1,28 +1,28 @@
 error[E0235]: this line is a computation of `Io`, but the `do` block's monad is `IoResult String`
-  --> do_convert_help.ck:11:9
+  --> do_convert_help.ck:12:9
    |
-11 |         terminal.print_line "x" term
+12 |         terminal.print_line "x" term
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this is an `Io Unit`
    = help: `io.lift` makes a computation of `Io` one of `IoResult String`: write `io.lift (…)`
 
 error[E0235]: this line is a computation of `Result String`, but the `do` block's monad is `IoResult String`
-  --> do_convert_help.ck:16:14
+  --> do_convert_help.ck:17:14
    |
-16 |         n <- x
+17 |         n <- x
    |              ^ this is a `Result String Nat`
    = help: `io.from` makes a computation of `Result String` one of `IoResult String`: write `io.from (…)`
 
 error[E0235]: this line is a computation of `Result String`, but the `do` block's monad is `IoResult String`
-  --> do_convert_help.ck:22:9
+  --> do_convert_help.ck:23:9
    |
-22 |         x
+23 |         x
    |         ^ this is a `Result String Nat`
    = help: `io.from` makes a computation of `Result String` one of `IoResult String`: write `io.from (…)`
 
 error[E0235]: this line is a computation of `Option`, but the `do` block's monad is `IoResult String`
-  --> do_convert_help.ck:27:14
+  --> do_convert_help.ck:28:14
    |
-27 |         n <- x
+28 |         n <- x
    |              ^ this is an `Option Nat`
 
 do_convert_help.ck: 4 errors, 0 warnings

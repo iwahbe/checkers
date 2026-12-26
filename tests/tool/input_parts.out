@@ -1,0 +1,9 @@
+$ checkers test --seed 1 --timeout 60s tests/tool/input_parts.ck
+-- stdout
+ok    tests/tool/input_parts.ck: things
+ok    tests/tool/input_parts.ck: texts
+ok    tests/tool/input_parts.ck: numbers
+ok    tests/tool/input_parts.ck: tuples
+4 passed, 0 failed
+-- stderr
+-- exit 0

@@ -13,7 +13,8 @@ record Box
 fn empty -> b : b~Box
     Box (array.from []) 0
 
-lemma by_field
+# (Its parameter makes the prover decide it: a lemma without one is run.)
+lemma by_field n : n~Nat
     ensures len empty.xs == 0
 
 record Outer
@@ -22,7 +23,7 @@ record Outer
 fn nested -> o : o~Outer
     Outer (Box (array.from [1]) 0)
 
-lemma by_nested_field
+lemma by_nested_field n : n~Nat
     ensures len nested.inner.xs == 1
 
 fn pair -> p : p~(Array Nat, Nat)

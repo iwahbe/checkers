@@ -39,10 +39,10 @@ pub struct TyInfo {
     /// many of them, the last, are its header's dictionaries (§9.8).
     pub debug: Option<(usize, usize, usize)>,
     /// That `debug` is the standard library's, so the derived form (a
-    /// failed `check`'s text) uses it too.
+    /// false closed lemma's sides) uses it too.
     pub std_debug: bool,
-    /// A constructor has a counted field of the type itself (§5.3).
-    pub recursive: bool,
+    /// A constructor has a counted field, so its value is a part (§5.3).
+    pub holds: bool,
     /// The order the type takes its arguments in, as positions among them,
     /// where it isn't their order (§9.8): empty otherwise.
     pub order: Vec<usize>,
@@ -97,21 +97,18 @@ pub struct Prog {
     /// Types by number (#170).
     pub tys: Vec<TyInfo>,
     pub invoke: Invoke,
-    /// The hand-written `Debug` instances' functions (#126), set once
-    /// after `install` (`set_debug`); kept for good.
-    pub debug: std::sync::OnceLock<Vec<W>>,
+    /// The hand-written `Debug` instances' functions (#126), in the
+    /// descriptor's order, each set once after `install`: a program's all
+    /// at its start (`set_debug`), the compiler's each when code that may
+    /// call it is about to run (`set_instance`). Kept for good.
+    pub debug: Vec<std::sync::OnceLock<W>>,
     /// The functions computing fields' types from earlier fields (#170),
-    /// set with `debug`.
-    pub field_types: std::sync::OnceLock<Vec<W>>,
+    /// set as `debug`'s are (`set_field_type`).
+    pub field_types: Vec<std::sync::OnceLock<W>>,
 }
 
 impl Prog {
     /// Type `id`'s entry, made if it isn't there yet.
-    /// Whether type `id` has a counted field of the type itself (§5.3).
-    pub fn recursive(&self, id: u32) -> bool {
-        self.tys.get(id as usize).is_some_and(|t| t.recursive)
-    }
-
     fn ty_mut(&mut self, id: u32) -> &mut TyInfo {
         let i = id as usize;
         if self.tys.len() <= i {
@@ -128,7 +125,7 @@ static PROG: AtomicPtr<Prog> = AtomicPtr::new(std::ptr::null_mut());
 thread_local! {
     /// The program this thread evaluates for the compiler (`within`), which
     /// takes the place of `PROG` here. The compiler makes one program per
-    /// file it evaluates `check`s or staged values in, several at once on
+    /// file it evaluates closed lemmas or staged values in, several at once on
     /// different threads, so each must be this thread's own.
     static CURRENT: std::cell::Cell<*const Prog> = const { std::cell::Cell::new(std::ptr::null()) };
 }
@@ -190,8 +187,8 @@ fn parse(desc: &str, invoke: Invoke) -> Prog {
         system_fields: Vec::new(),
         tys: Vec::new(),
         invoke,
-        debug: std::sync::OnceLock::new(),
-        field_types: std::sync::OnceLock::new(),
+        debug: Vec::new(),
+        field_types: Vec::new(),
     };
     for line in desc.lines() {
         let mut it = line.split(' ');
@@ -206,6 +203,12 @@ fn parse(desc: &str, invoke: Invoke) -> Prog {
                     None | Some("-") => Vec::new(),
                     Some(ts) => ts.split(';').map(crate::desc::Template::parse).collect(),
                 };
+                for t in &templates {
+                    if let crate::desc::Template::Fn(i) = t {
+                        let n = p.field_types.len().max(i + 1);
+                        p.field_types.resize_with(n, Default::default);
+                    }
+                }
                 let counted = it.next().unwrap_or("").bytes().map(|b| b == b'1').collect();
                 p.cons.push(ConInfo { name, arity, np, shown, debug: None, ty, templates, counted });
             }
@@ -222,8 +225,8 @@ fn parse(desc: &str, invoke: Invoke) -> Prog {
                 };
                 let unboxed = it.next().and_then(|x| x.split_once(':')).and_then(|(c, f)| Some((c.parse().ok()?, f.parse().ok()?)));
                 let flat = it.next().and_then(|x| x.parse().ok());
-                let (recursive, order) = p.tys.get(id as usize).map_or((false, Vec::new()), |t| (t.recursive, t.order.clone()));
-                *p.ty_mut(id) = TyInfo { kind, unboxed, flat, debug: None, std_debug: false, recursive, order };
+                let (holds, order) = p.tys.get(id as usize).map_or((false, Vec::new()), |t| (t.holds, t.order.clone()));
+                *p.ty_mut(id) = TyInfo { kind, unboxed, flat, debug: None, std_debug: false, holds, order };
             }
             Some("order") => {
                 let Some(id) = it.next().and_then(|x| x.parse().ok()) else { continue };
@@ -236,6 +239,8 @@ fn parse(desc: &str, invoke: Invoke) -> Prog {
                 let std = it.next() == Some("std");
                 let dicts: usize = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
                 let (Some(ty), Some(k)) = (ty, k) else { continue };
+                let len = p.debug.len().max(k + 1);
+                p.debug.resize_with(len, Default::default);
                 p.ty_mut(ty).debug = Some((k, n, dicts));
                 p.ty_mut(ty).std_debug = std;
                 for ci in p.cons.iter_mut().filter(|c| c.ty == Some(ty)) {
@@ -274,35 +279,13 @@ fn parse(desc: &str, invoke: Invoke) -> Prog {
             Some("system") => p.system_fields.push(it.next().unwrap_or("").to_string()),
             _ => {}
         }
-        // A constructor with a counted field of its own type makes its
-        // type recursive (§5.3).
-        if let Some(ci) = p.cons.last().filter(|_| line.starts_with("con ")) {
-            if let Some(ty) = ci.ty {
-                let np = ci.np;
-                let own = ci.templates.iter().zip(&ci.counted).any(|(t, c)| *c && is_self(t, ty, np));
-                if own {
-                    p.ty_mut(ty).recursive = true;
-                }
-            }
+        // A constructor with a counted field makes its type's values parts
+        // (§5.3).
+        if let Some(ty) = p.cons.last().filter(|ci| line.starts_with("con ") && ci.counted.contains(&true)).and_then(|ci| ci.ty) {
+            p.ty_mut(ty).holds = true;
         }
     }
     p
-}
-
-/// Whether a field's template is its own type, `id` applied to its own
-/// parameters (`np` of them): a parameter that isn't a type (`Vec a n`'s
-/// `n`) may differ.
-pub fn is_self(t: &crate::desc::Template, id: u32, np: usize) -> bool {
-    use crate::desc::Template;
-    let Template::Con(tag, args) = t else { return false };
-    crate::desc::tag_id(*tag) == Some(id)
-        && args.len() == np
-        && args.iter().enumerate().all(|(i, a)| match a {
-            Template::Param(j) => *j == i,
-            Template::Unknown => true,
-            Template::Con(tag, xs) => crate::desc::tag_id(*tag).is_none() && xs.is_empty(),
-            Template::Fn(_) => false,
-        })
 }
 
 /// What the printer calls (owned): a pair of the hand-written `Debug`
@@ -310,18 +293,47 @@ pub fn is_self(t: &crate::desc::Template, id: u32, np: usize) -> bool {
 /// from earlier fields (#170), each a list in the descriptor's order.
 pub fn set_debug(table: W) {
     let (fs, ts) = (slot(table, 0), slot(table, 1));
-    let items: Vec<W> = list_items(fs).into_iter().map(dup).collect();
-    let types: Vec<W> = list_items(ts).into_iter().map(dup).collect();
+    for (k, f) in list_items(fs).into_iter().enumerate() {
+        set_instance(k, dup(f));
+    }
+    for (i, f) in list_items(ts).into_iter().enumerate() {
+        set_field_type(i, dup(f));
+    }
     drop_w(table);
-    let _ = prog().debug.set(items);
-    let _ = prog().field_types.set(types);
+}
+
+/// Hand-written `Debug` instance `k`'s function (owned).
+pub fn set_instance(k: usize, f: W) {
+    let _ = prog().debug[k].set(f);
+}
+
+/// The function computing the `i`th of the types computed from earlier
+/// fields (owned).
+pub fn set_field_type(i: usize, f: W) {
+    let _ = prog().field_types[i].set(f);
+}
+
+/// A function of the program's the runtime calls. The compiler sets those
+/// it finds a run may call (`called::Reach`) before the run: one missing
+/// is a checkers bug, and the run ends rather than show a value otherwise
+/// than its type says.
+fn called(table: &[std::sync::OnceLock<W>], i: usize) -> W {
+    match table.get(i).and_then(|f| f.get()) {
+        Some(f) => *f,
+        None => error(NO_OWNER, "code that shows a value was not compiled: this is a bug in checkers"),
+    }
+}
+
+/// Hand-written `Debug` instance `k`'s function (borrowed).
+pub fn instance(k: usize) -> W {
+    called(&prog().debug, k)
 }
 
 /// The descriptor of a field whose type is computed from earlier fields
 /// (#170): function `i` of the table, given the type's arguments' words and
 /// those fields (borrowed). An owned word.
 pub fn field_type(i: usize, targs: Vec<W>, fields: &[W]) -> W {
-    let Some(f) = prog().field_types.get().and_then(|t| t.get(i)).copied() else { return ERASED };
+    let f = called(&prog().field_types, i);
     let mut args = targs;
     args.extend(fields.iter().map(|w| dup(*w)));
     // A field of a type without parameters before it (`inner~ByParam True`
@@ -333,11 +345,11 @@ pub fn field_type(i: usize, targs: Vec<W>, fields: &[W]) -> W {
     crate::apply::apply(dup(f), args)
 }
 
-/// The hand-written `debug` of constructor `c`'s type, if it has one, how
+/// The hand-written `debug` (`instance`) of constructor `c`'s type, if it has one, how
 /// many type parameters it takes before the value, and whether it is the
 /// standard library's. Not one that takes its type's header's dictionaries
 /// (§9.8): a value shown without its type has none to give it.
-pub fn debug_fn(c: u32) -> Option<(W, usize, bool)> {
+pub fn debug_fn(c: u32) -> Option<(usize, usize, bool)> {
     let p = prog();
     let ci = p.cons.get(c as usize)?;
     let k = ci.debug?;
@@ -346,7 +358,7 @@ pub fn debug_fn(c: u32) -> Option<(W, usize, bool)> {
     if dicts > 0 {
         return None;
     }
-    Some((*p.debug.get()?.get(k)?, n, t.is_some_and(|t| t.std_debug)))
+    Some((k, n, t.is_some_and(|t| t.std_debug)))
 }
 
 /// Where among the arguments a type constructor of type `ty` applied to
@@ -363,10 +375,9 @@ pub fn applied_at(ty: u32, given: usize) -> usize {
 /// The hand-written `debug` of type `ty`, if it has one, how many arguments
 /// it takes before the value, and how many of them, the last, are its
 /// header's dictionaries.
-pub fn debug_fn_of_type(ty: u32) -> Option<(W, usize, usize)> {
+pub fn debug_fn_of_type(ty: u32) -> Option<(usize, usize, usize)> {
     let p = prog();
-    let (k, n, dicts) = p.tys.get(ty as usize)?.debug?;
-    Some((*p.debug.get()?.get(k)?, n, dicts))
+    p.tys.get(ty as usize)?.debug
 }
 
 // ── values the runtime builds ───────────────────────────────────────────────
@@ -467,7 +478,7 @@ pub fn conn(w: W) -> Conn {
 
 // ── errors ──────────────────────────────────────────────────────────────────
 
-/// Owner of code with no definition (a `check`, say).
+/// Owner of code with no definition (a closed lemma, say).
 pub const NO_OWNER: u32 = u32::MAX;
 
 /// Stop with a runtime error, as the interpreter reports it (#568): flush
@@ -544,7 +555,7 @@ pub fn set_work(n: u64) {
     WORK.with(|w| w.set(n));
 }
 
-/// Run compiled code for the compiler (a `check`, a value staging needs):
+/// Run compiled code for the compiler (a closed lemma, a value staging needs):
 /// on a thread of its own, on a fiber with a large stack. A runtime error
 /// doesn't exit the process: it comes back as `Err` with the message
 /// `checkers run` would print, and that thread stays parked. Running out

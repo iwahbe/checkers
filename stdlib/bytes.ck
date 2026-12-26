@@ -38,8 +38,6 @@ export lemma slice_append pre mid post : pre~Bytes, mid~Bytes, post~Bytes
 # No parts make no bytes.
 export lemma concat_nil
     ensures concat [] == b""
-    proof
-        __builtin
 
 # The parts joined are the first part, then the rest joined.
 export lemma concat_cons x xs : x~Bytes, xs~List Bytes
@@ -48,9 +46,12 @@ export lemma concat_cons x xs : x~Bytes, xs~List Bytes
         __builtin
 
 # The axioms on a few byte strings, against the builtins themselves.
-check slice b"abcde" 1 4 == b"bcd" and (slice b"abcde" 1 4)[2] == b"abcde"[3]
-check slice (b"ab" ++ b"cde" ++ b"f") 2 5 == b"cde" and slice b"" 0 0 == b""
-check concat [] == b"" and concat [b"ab", b"", b"c"] == b"ab" ++ concat [b"", b"c"]
+lemma slice_picks_range
+    ensures slice b"abcde" 1 4 == b"bcd" and (slice b"abcde" 1 4)[2] == b"abcde"[3]
+lemma slice_across_pieces
+    ensures slice (b"ab" ++ b"cde" ++ b"f") 2 5 == b"cde" and slice b"" 0 0 == b""
+lemma concat_joins_bytes
+    ensures concat [] == b"" and concat [b"ab", b"", b"c"] == b"ab" ++ concat [b"", b"c"]
 
 # Two byte strings are equal when their lengths are and so are their bytes.
 export lemma ext xs ys : xs~Bytes, ys~Bytes, len xs == len ys,

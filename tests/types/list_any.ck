@@ -20,6 +20,9 @@ lemma none_above n xs : n~Int, xs~List Int, not (list.any (\x -> not (x <= n)) x
     proof
         have list.all_any (\x -> x <= n) xs
 
-check some_past 2 [1, 2, 3]
-check not (some_past 3 [1, 2, 3])
-check not (list.any (\x -> x > 0) [])
+lemma some_past_found
+    ensures some_past 2 [1, 2, 3]
+lemma some_past_none
+    ensures not (some_past 3 [1, 2, 3])
+lemma any_empty_false
+    ensures not (list.any (\x -> x > 0) [])

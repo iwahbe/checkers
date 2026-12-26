@@ -18,7 +18,7 @@ fn scratch(name: &str) -> PathBuf {
         dir.join("main.ck"),
         "module main
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
 import std.terminal
 import a.b (greeting)
@@ -106,8 +106,13 @@ fn unchanged_build_does_no_work() {
     // The program kept gets its arguments, and gives its exit code.
     assert_eq!(program(&dir, &["x"]), (3, "one\n".into()));
 
-    // An output changed since is replaced, without building again.
-    std::fs::write(dir.join("prog"), "not the program").unwrap();
+    // An output changed since is replaced, without building again. The
+    // change is a new file renamed over it, as a program that has run must
+    // be changed: the system may hold it a while after its process ends, and
+    // until then refuses to write it in place.
+    std::fs::write(dir.join("prog.new"), "not the program").unwrap();
+    std::fs::rename(dir.join("prog.new"), dir.join("prog")).unwrap();
+    assert_eq!(std::fs::read(dir.join("prog")).unwrap(), b"not the program");
     let replaced = ckc(&dir, &["build", "main.ck", "-o", "prog"], &[]);
     assert!(replaced.reused(), "{}", replaced.stderr);
     assert_eq!(program(&dir, &[]), (0, "one\n".into()));
@@ -259,4 +264,34 @@ fn a_program_is_linked_under_its_own_name() {
     let mut out = entries(&dir.join("out"));
     out.sort();
     assert_eq!(out, ["other", "third"], "nothing left of linking");
+}
+
+/// An `internal` declaration is unused only once every module of the
+/// package importing its module is loaded (§9.7): which modules import it
+/// is read from the package's files, and a build depends on them, but not
+/// on other files beside them.
+#[test]
+fn internal_declarations_depend_on_the_package_modules() {
+    let dir = scratch("internal");
+    std::fs::write(dir.join("a/b.ck"), "module a.b\n\nexport fn greeting -> s : s~String\n    \"one\"\n\ninternal fn twice x -> y : x~Int, y~Int\n    x + x\n").unwrap();
+    std::fs::write(dir.join("a/c.ck"), "module a.c\n\nimport a.b (twice)\n\nexport fn four -> y : y~Int\n    twice 2\n").unwrap();
+    let build = ["build", "main.ck", "-o", "prog"];
+    let first = ckc(&dir, &build, &[]);
+    assert_eq!(first.code, 0, "{}", first.stderr);
+    assert!(!first.report().contains("`twice`"), "{}", first.stderr);
+    // What the build wrote beside the modules, and a file that isn't one,
+    // change nothing it was built from.
+    std::fs::write(dir.join("notes.txt"), "").unwrap();
+    assert!(ckc(&dir, &build, &[]).reused());
+
+    // `a.b` checked by itself, by a path relative to the package.
+    let alone = ckc(&dir, &["check", "a/b.ck"], &[]);
+    assert_eq!(alone.code, 0, "{}", alone.stderr);
+    assert!(!alone.report().contains("W020"), "{}", alone.stderr);
+
+    // No module imports `a.b` but `main`, which is loaded.
+    std::fs::remove_file(dir.join("a/c.ck")).unwrap();
+    let again = ckc(&dir, &build, &[]);
+    assert!(!again.reused(), "{}", again.stderr);
+    assert!(again.report().contains("function `twice` is never used"), "{}", again.stderr);
 }

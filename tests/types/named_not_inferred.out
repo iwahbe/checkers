@@ -1,0 +1,21 @@
+error[E0203]: cannot infer the type of `x` in `f1`
+  --> named_not_inferred.ck:11:1
+   |
+ 8 | fn f y -> r : y~Int, r~Int
+   |    - `f` is defined here
+...
+11 | fn f x -> r : r~Int
+   | ^^^^^^^^^^^^^^^^^^^
+   |    - `f1` is the `f` defined again here
+   = help: add a constraint such as `x~Nat` to the header
+
+error[E0350]: `f` is defined twice in this module
+  --> named_not_inferred.ck:11:4
+   |
+ 8 | fn f y -> r : y~Int, r~Int
+   |    - first defined here
+...
+11 | fn f x -> r : r~Int
+   |    ^
+
+named_not_inferred.ck: 2 errors, 0 warnings

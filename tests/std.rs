@@ -56,7 +56,7 @@ fn append(path: &Path, more: &str) {
 fn edits_take_effect_without_rebuilding() {
     let (std_dir, prog) = scratch("edit");
     append(&std_dir.join("collection").join("list.ck"), "\nexport fn second xs -> n : xs~List Nat, n~Nat\n    match xs\n        _ :: y :: _ -> y\n        _           -> 0\n");
-    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.collection.list\n\ncheck list.second [1, 2, 3] == 2\n").unwrap();
+    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.collection.list\n\nlemma second_of_three\n    ensures list.second [1, 2, 3] == 2\n").unwrap();
     let out = ckc(&std_dir, &prog, &["check", "p.ck"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(text(&out.stderr), "p.ck: 0 errors, 0 warnings\n");
@@ -122,6 +122,27 @@ fn every_builtin_is_in_the_spec() {
     assert!(missing.is_empty(), "builtins missing from SPEC §16.3: {missing:?}");
 }
 
+/// A standard-library file checked by itself is warned about as any other
+/// file is, a `match` on `Seq.uncons` (W011) too; loaded by a program, not.
+/// `None` and `Some`, not imported here, are found by the type matched.
+#[test]
+fn a_standard_library_file_is_warned_about() {
+    let (std_dir, prog) = scratch("uncons");
+    let file = std_dir.join("probe.ck");
+    std::fs::write(
+        &file,
+        "module std.probe\n\nimport std.seq (Seq)\nimport std.core (Nat)\nimport std.collection.list (List)\n\nexport fn size xs -> n : xs~List Nat, n~Nat\n    match Seq.uncons xs\n        None           -> 0\n        Some (_, rest) -> 1 + size rest\n",
+    )
+    .unwrap();
+    let out = ckc(&std_dir, &prog, &["check", file.to_str().unwrap()]);
+    let err = text(&out.stderr);
+    assert!(err.starts_with("warning[W011]: match on `xs` itself, not on `Seq.uncons xs`\n"), "{err}");
+    assert!(err.ends_with("probe.ck: 0 errors, 1 warning\n"), "{err}");
+    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.probe\n\nexport fn f n -> r : n~Nat, r~Nat\n    probe.size [n]\n").unwrap();
+    let out = ckc(&std_dir, &prog, &["check", "p.ck"]);
+    assert_eq!(text(&out.stderr), "p.ck: 0 errors, 0 warnings\n");
+}
+
 /// A standard-library file checked by itself (as an editor does) is checked
 /// as the standard library: `__builtin` is allowed (#629).
 #[test]
@@ -136,14 +157,50 @@ fn checking_a_standard_library_file() {
     // A file elsewhere that says it is a standard-library module is not.
     std::fs::write(prog.join("fake.ck"), "module std.fake\n\nexport fn f n -> m : n~Int, m~Int\n    __builtin\n").unwrap();
     let out = ckc(&std_dir, &prog, &["check", "fake.ck"]);
-    assert!(text(&out.stderr).contains("E0356"), "{}", text(&out.stderr));
+    let err = text(&out.stderr);
+    assert!(err.contains("error[E0223]: `std.fake` is a name of the standard library's"), "{err}");
+    assert!(err.contains("= help: give the module another name, such as `fake`"), "{err}");
+    assert!(err.contains("E0356"), "{err}");
+    // Nor is another copy's, but that copy can be used.
+    let copy = prog.join("copy");
+    std::fs::create_dir_all(&copy).unwrap();
+    copy_std(&std_dir, &copy);
+    let out = ckc(&std_dir, &prog, &["check", "copy/hash.ck"]);
+    let err = text(&out.stderr);
+    assert!(err.contains("error[E0223]: `std.hash` is a name of the standard library's"), "{err}");
+    assert!(err.contains("= help: to check another copy of the standard library, set `CHECKERS_STD` to its directory"), "{err}");
+    assert!(err.ends_with("copy/hash.ck: 1 error, 0 warnings\n"), "{err}");
+    let out = ckc(&copy, &prog, &["check", "copy/hash.ck"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
 }
 
-/// Its proofs and `check`s run once (#629).
+/// A file with the name of a standard-library module gives one result,
+/// whichever way its classes are hashed, and so does one whose own name
+/// has that form.
+#[test]
+fn a_file_named_as_a_standard_library_module() {
+    let (std_dir, prog) = scratch("named");
+    let body = "import std.core (Functor, Result, Ok)\n\nexport class Applicative f : Functor f\n    fn pure x -> r : x~a, r~f a\n\ninstance Applicative (Result e)\n    fn pure x\n        Ok x\n";
+    std::fs::write(prog.join("p.ck"), format!("module std.monad\n\n{body}")).unwrap();
+    std::fs::write(prog.join("std.monad.ck"), body).unwrap();
+    // With the cache, so only the first run proves the standard library.
+    let check = |file: &str| Command::new(env!("CARGO_BIN_EXE_ckc")).args(["check", file]).current_dir(&prog).env("CHECKERS_STD", &std_dir).output().expect("run ckc");
+    let results = |file: &str| -> std::collections::BTreeSet<String> { (0..6).map(|_| text(&check(file).stderr)).collect() };
+    let named = results("p.ck");
+    assert_eq!(named.len(), 1, "{named:#?}");
+    let err = named.first().unwrap();
+    assert!(err.contains("E0223") && err.ends_with("p.ck: 1 error, 0 warnings\n"), "{err}");
+    let headerless = results("std.monad.ck");
+    assert_eq!(headerless.len(), 1, "{headerless:#?}");
+    let err = headerless.first().unwrap();
+    assert!(err.contains("E0101") && err.ends_with("std.monad.ck: 1 error, 0 warnings\n"), "{err}");
+}
+
+/// Its proofs and closed lemmas run once (#629).
 #[test]
 fn a_standard_library_file_reports_once() {
     let (std_dir, prog) = scratch("once");
-    append(&std_dir.join("collection").join("list.ck"), "\ncheck sort [2, 1] == [2, 1]\n\nfn bigger n -> m : n~Nat, m~Nat, m > n\n    n\n");
+    append(&std_dir.join("collection").join("list.ck"), "\nlemma sort_keeps\n    ensures sort [2, 1] == [2, 1]\n\nfn bigger n -> m : n~Nat, m~Nat, m > n\n    n\n");
     let out = ckc(&std_dir, &prog, &["check", std_dir.join("collection").join("list.ck").to_str().unwrap()]);
     let err = text(&out.stderr);
     assert_eq!(err.matches("error[E0260]").count(), 1, "{err}");
@@ -153,12 +210,12 @@ fn a_standard_library_file_reports_once() {
 /// A literal's type is in scope only where its module is imported, directly
 /// or through other imports (SPEC §6 rule 13): `std.char`, which `std.string`
 /// imports, can't have a string literal. It is a type error at the literal,
-/// so the `check` holding it is not run.
+/// so the lemma holding it is not run.
 #[test]
 fn a_literal_whose_module_imports_this_one() {
     let (std_dir, prog) = scratch("literal-cycle");
     let char_ck = std_dir.join("char.ck");
-    append(&char_ck, "\ncheck \"a\" == \"b\"\n");
+    append(&char_ck, "\nlemma strings_differ\n    ensures \"a\" == \"b\"\n");
     let line = std::fs::read_to_string(&char_ck).unwrap().lines().count();
     std::fs::write(prog.join("p.ck"), "module p\n").unwrap();
     let out = ckc(&std_dir, &prog, &["check", "p.ck"]);
@@ -166,27 +223,27 @@ fn a_literal_whose_module_imports_this_one() {
     let gutter = " ".repeat(line.to_string().len());
     let at = |col: usize, under: &str| {
         format!(
-            "error[E0208]: `String`, the type of a string literal, is declared in module `std.string`, which this module doesn't import\n{gutter}--> <std>/char.ck:{line}:{col}\n{gutter} |\n{line} | check \"a\" == \"b\"\n{gutter} | {under} a `String`\n{gutter} = note: module `std.string` imports this module, so this module can't import it\n"
+            "error[E0208]: `String`, the type of a string literal, is declared in module `std.string`, which this module doesn't import\n{gutter}--> <std>/char.ck:{line}:{col}\n{gutter} |\n{line} |     ensures \"a\" == \"b\"\n{gutter} | {under} a `String`\n{gutter} = note: module `std.string` imports this module, so this module can't import it\n"
         )
     };
-    assert_eq!(text(&out.stderr), format!("{}\n{}\np.ck: 2 errors, 0 warnings\n", at(7, "      ^^^"), at(14, "             ^^^")));
+    assert_eq!(text(&out.stderr), format!("{}\n{}\np.ck: 2 errors, 0 warnings\n", at(13, "            ^^^"), at(20, "                   ^^^")));
 }
 
 /// Where the module can import it, the `help:` says how.
 #[test]
 fn a_literal_whose_module_is_not_imported() {
     let (std_dir, prog) = scratch("literal-import");
-    std::fs::write(std_dir.join("lit.ck"), "module std.lit\n\ncheck [1] == [2]\n").unwrap();
+    std::fs::write(std_dir.join("lit.ck"), "module std.lit\n\nlemma lists_differ\n    ensures [1] == [2]\n").unwrap();
     let out = ckc(&std_dir, &prog, &["check", std_dir.join("lit.ck").to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1));
     let err = text(&out.stderr);
     let at = |col: usize, under: &str| {
         format!(
-            "error[E0208]: `std.collection.list.List`, the type of a list literal, is declared in module `std.collection.list`, which this module doesn't import\n --> {}:3:{col}\n  |\n3 | check [1] == [2]\n  | {under} a `std.collection.list.List`\n  = help: add `import std.collection.list (List)`\n",
+            "error[E0208]: `std.collection.list.List`, the type of a list literal, is declared in module `std.collection.list`, which this module doesn't import\n --> {}:4:{col}\n  |\n4 |     ensures [1] == [2]\n  | {under} a `std.collection.list.List`\n  = help: add `import std.collection.list (List)`\n",
             std_dir.join("lit.ck").display()
         )
     };
-    assert_eq!(err, format!("{}\n{}\n{}: 2 errors, 0 warnings\n", at(7, "      ^^^"), at(14, "             ^^^"), std_dir.join("lit.ck").display()));
+    assert_eq!(err, format!("{}\n{}\n{}: 2 errors, 0 warnings\n", at(13, "            ^^^"), at(20, "                   ^^^"), std_dir.join("lit.ck").display()));
 }
 
 /// A total function may not call a `partial` function of the standard
@@ -361,7 +418,7 @@ fn an_internal_module_is_not_listed_outside_std() {
         "module std.shows\n\nimport std.core (Nat)\nimport std.hidden\n\nexport fn one -> n : n~Nat\n    hidden.shared\n",
     )
     .unwrap();
-    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.hidden\nimport std.shows\nimport std.nothing\n\ncheck shows.one == 1\n").unwrap();
+    std::fs::write(prog.join("p.ck"), "module p\n\nimport std.hidden\nimport std.shows\nimport std.nothing\n\nlemma shows_one\n    ensures shows.one == 1\n").unwrap();
     let out = ckc(&std_dir, &prog, &["check", "p.ck"]);
     let err = text(&out.stderr);
     assert!(

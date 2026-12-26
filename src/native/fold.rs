@@ -22,9 +22,9 @@
 //! check.
 
 use super::ir::{shift, Ir, IrCase, Lit, Op};
-use super::lower::{SNode, Static};
+use super::lower::{LamCode, SNode, Static};
 use crate::core::{DefId, Globals, Tm};
-use crate::native::spec::Specs;
+use crate::native::spec::{grew, magnitude, Sizes, Specs};
 use checkers_rt::word as w;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -116,6 +116,10 @@ pub struct Folder<'g> {
     /// The definitions whose code is put in place of a call where folding
     /// is (`Copied::InPlace`), outermost first.
     in_place: Vec<u32>,
+    /// The lambdas known when compiling whose code is put in place of a
+    /// call where folding is (`opened`), outermost first: each closure, its
+    /// code, and the sizes of the values it captured.
+    open: Vec<(crate::known::Name, Arc<LamCode>, Sizes)>,
     /// The operations found to fail when they run (§8.9 *Failures*): the
     /// definition whose code each is, where it is written, and the runtime
     /// error.
@@ -135,7 +139,7 @@ pub struct Failed {
 
 impl<'g> Folder<'g> {
     pub fn new(g: &'g Globals) -> Folder<'g> {
-        Folder { g, ev: None, memo: HashMap::new(), disk: Default::default(), pure: HashMap::new(), kept: Vec::new(), owners: Vec::new(), in_place: Vec::new(), failed: Vec::new() }
+        Folder { g, ev: None, memo: HashMap::new(), disk: Default::default(), pure: HashMap::new(), kept: Vec::new(), owners: Vec::new(), in_place: Vec::new(), open: Vec::new(), failed: Vec::new() }
     }
 
     /// `ir` folded, for a program whose copies are `specs`. A call of a
@@ -153,6 +157,7 @@ impl<'g> Folder<'g> {
     pub fn fold_def_of(&mut self, here: Option<DefId>, ir: &Arc<Ir>, specs: &RefCell<Specs>, copy: &mut CopyFn, arity: &ArityFn) -> Arc<Ir> {
         self.kept.clear();
         self.owners = vec![here];
+        self.open.clear();
         if let Some(ev) = &mut self.ev {
             ev.mirror(&specs.borrow());
         }
@@ -265,9 +270,20 @@ impl<'g> Folder<'g> {
         if !args.iter().all(|a| is_static(g, a)) {
             // A closure known when compiling, given arguments that aren't:
             // its code, with what it captured and the arguments put in.
+            // Not a lambda inside its own code, with the same values or
+            // ones that grew: so this ends (`Specs::lambda`).
             if let Ir::Static(v, id) = &**h {
-                if let Some(open) = opened(v, *id, args) {
-                    return self.fold(&Arc::new(open), specs);
+                let lam = lambda(v, *id);
+                let lam = lam.map(|(code, caps)| (Static::name(v, *id), code, caps.iter().map(|c| magnitude(c)).collect::<Sizes>()));
+                let ends = lam.as_ref().is_none_or(|(name, code, sizes)| {
+                    !self.open.iter().any(|(n, c, before)| c == code && (n == name || grew(before, sizes)))
+                });
+                if let Some(open) = ends.then(|| opened(v, *id, args)).flatten() {
+                    let n = self.open.len();
+                    self.open.extend(lam);
+                    let out = self.fold(&Arc::new(open), specs);
+                    self.open.truncate(n);
+                    return out;
                 }
             }
             // Some arguments are static data: the copy for them.
@@ -448,28 +464,37 @@ fn foldable_op(op: Op) -> bool {
     !matches!(op, Op::Par | Op::When | Op::TypeApply)
 }
 
-/// Data known when compiling: a literal, static data, an erased value, a
-/// definition's or constructor's function (whose closure is static data),
-/// or a constructor or tuple of such.
+/// A lambda known when compiling: its code, and the values it captured.
+type Lambda = (Arc<LamCode>, Vec<Arc<Ir>>);
+
+/// The lambda whose closure node `id` of `v` is, if it is one's.
+fn lambda(v: &Arc<Static>, id: u32) -> Option<Lambda> {
+    match v.node(id) {
+        SNode::Lam(code) if code.captured == 0 => Some((code.clone(), Vec::new())),
+        SNode::Obj { kind, fields, .. } if *kind == w::K_PAP => match v.node(fields[0]) {
+            SNode::Lam(code) if code.captured == fields.len() - 1 => Some((code.clone(), fields[1..].iter().map(|f| Arc::new(Static::ir(v, *f))).collect())),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// The call of closure `id` of `v` (static data) with `args`, as the code
 /// it runs: a lambda's code with the values it captured put in and its
 /// parameters bound to the arguments by `let`s, in order (each computed
 /// once, before the body, as for the call), the rest applied to its
 /// result; a definition's function given arguments, its call with them
 /// and these. `None` for any other value, or a lambda given fewer
-/// arguments than it takes. Opening a lambda gives its body, which holds
-/// only closures captured in it, inside it as static data: so opening the
-/// closures a call's code calls ends.
+/// arguments than it takes.
 fn opened(v: &Arc<Static>, id: u32, args: &[Arc<Ir>]) -> Option<Ir> {
-    use crate::native::lower::SNode;
-    let lam = |code: &crate::native::lower::LamCode, caps: &[Arc<Ir>]| in_place(&crate::native::ir::apply_closed(&code.ir, caps), args, false);
+    if let Some((code, caps)) = lambda(v, id) {
+        return in_place(&crate::native::ir::apply_closed(&code.ir, &caps), args, false);
+    }
     match v.node(id) {
-        SNode::Lam(code) if code.captured == 0 => lam(code, &[]),
         SNode::Global(d) => Some(Ir::Call(Arc::new(Ir::Global(DefId(*d))), args.to_vec())),
         SNode::Obj { kind, fields, .. } if *kind == w::K_PAP => {
             let given: Vec<Arc<Ir>> = fields[1..].iter().map(|f| Arc::new(Static::ir(v, *f))).collect();
             match v.node(fields[0]) {
-                SNode::Lam(code) if code.captured == given.len() => lam(code, &given),
                 SNode::Global(d) => Some(Ir::Call(Arc::new(Ir::Global(DefId(*d))), given.into_iter().chain(args.iter().cloned()).collect())),
                 _ => None,
             }
@@ -534,6 +559,9 @@ fn applied(ir: Ir, args: Vec<Arc<Ir>>) -> Ir {
     }
 }
 
+/// Data known when compiling: a literal, static data, an erased value, a
+/// definition's or constructor's function (whose closure is static data),
+/// or a constructor or tuple of such.
 pub fn is_static(g: &Globals, ir: &Ir) -> bool {
     match ir {
         Ir::Lit(_) | Ir::Static(..) | Ir::Erased | Ir::ConFn(_) => true,
@@ -792,6 +820,19 @@ pub fn from_word(v: w::W, code: &mut dyn FnMut(w::W) -> Option<crate::known::Cod
                 let fields: Box<[u32]> = parts[&x].iter().map(|p| done[p]).collect();
                 let tag = if k == w::K_CON { w::con_of(x)? as u64 } else { 0 };
                 s.add(SNode::Obj { kind: k, tag, fields })
+            }
+            // A size, its numbers all added.
+            w::K_SIZE => {
+                let int = |s: &mut Static, n: checkers_rt::num::Num| -> Option<u32> {
+                    let n: num_bigint::BigInt = n.to_string().parse().ok()?;
+                    Some(match i64::try_from(&n).ok().filter(|i| w::fits(*i as i128)) {
+                        Some(i) => s.add(SNode::Word(w::mk_int(i))),
+                        None => s.add(SNode::Big(n)),
+                    })
+                };
+                let parts = int(&mut s, checkers_rt::obj::num_of(w::slot(x, 0)))?;
+                let numbers = int(&mut s, checkers_rt::size::numbers(x))?;
+                s.size(parts, numbers)
             }
             checkers_rt::array::K_ARRAY => {
                 use checkers_rt::array as a;

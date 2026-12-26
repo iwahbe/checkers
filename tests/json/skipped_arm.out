@@ -21,6 +21,6 @@
 {"kind":"token","path":"$ROOT/tests/json/skipped_arm.ck","start":[3,19],"end":[3,23],"class":"keyword"}
 {"kind":"token","path":"$ROOT/tests/json/skipped_arm.ck","start":[3,24],"end":[3,25],"class":"number"}
 {"kind":"done","phase":"index"}
-{"kind":"done","phase":"checks"}
+{"kind":"done","phase":"lemmas"}
 {"kind":"done","phase":"proofs"}
 -- exit 1

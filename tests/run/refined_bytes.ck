@@ -5,8 +5,9 @@ module refined_bytes
 # implies `U8`'s: read as `Bytes`, it is read by its header. Indexing it,
 # in a loop too, showing it, and builtins taking `Bytes` give its elements.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.string
 import std.string (debug)
 import std.terminal
 import std.collection.array

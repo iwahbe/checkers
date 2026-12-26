@@ -5,6 +5,7 @@ module authority_closure
 # parameter that isn't `own`, returned.
 
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 
 fn say s term -> r : s~String, term~Term, r~Io Unit

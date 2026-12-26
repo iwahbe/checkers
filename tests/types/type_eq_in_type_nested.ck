@@ -14,4 +14,5 @@ fn firsts ps -> r : ps~List (Packed s), r~List U8
                 []     -> firsts rest
                 x :: _ -> x :: firsts rest
 
-check firsts [Packed [1, 2], Packed [], Packed [3]] == [1, 3]
+lemma firsts_skip_empty
+    ensures firsts [Packed [1, 2], Packed [], Packed [3]] == [1, 3]

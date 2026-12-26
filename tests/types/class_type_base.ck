@@ -27,6 +27,9 @@ fn small x -> r : Encoding s, x~s, r~Bool, r
 fn listed x -> r : Encoding s, x~s, r~List Int
     [one x, 300]
 
-check direct (Utf8 7) == 7
-check next (Utf8 255) == 256
-check listed (Utf8 1) == [1, 300]
+lemma direct_as_base
+    ensures direct (Utf8 7) == 7
+lemma next_as_base
+    ensures next (Utf8 255) == 256
+lemma listed_as_base
+    ensures listed (Utf8 1) == [1, 300]

@@ -15,7 +15,7 @@ pub const TABLE: &[Builtin] = &[
 // A name that can't be set (empty, or with `=` or a NUL byte) is not set.
 builtin!(ckb_env_get, |a| {
     let name = b(a[0]);
-    if name.is_empty() || name.contains(&b'=') || name.contains(&0) {
+    if name.is_empty() || name.contains(&b'=') || name.contains(&0) || a[1] == CAP_ENV_EMPTY {
         return none();
     }
     match std::env::var_os(OsStr::from_bytes(&name)) {
@@ -24,7 +24,8 @@ builtin!(ckb_env_get, |a| {
     }
 });
 
-builtin!(ckb_env_executable, |_a| match std::env::current_exe() {
+builtin!(ckb_env_executable, |a| match std::env::current_exe() {
+    _ if a[0] == CAP_ENV_EMPTY => none(),
     Ok(p) => some(new_bytes(&p.into_os_string().into_vec())),
     Err(_) => none(),
 });

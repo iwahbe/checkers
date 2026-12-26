@@ -11,10 +11,14 @@ fn count xs -> n : Seq s, xs~s, n~Nat
         []        -> 0
         _ :: rest -> 1 + count rest
 
-check count [1, 2, 3] == 3
-check count (array.from [1, 2, 3]) == 3
-check count b"abcd" == 4
-check count "h€llo" == 5
+lemma count_list
+    ensures count [1, 2, 3] == 3
+lemma count_array
+    ensures count (array.from [1, 2, 3]) == 3
+lemma count_bytes
+    ensures count b"abcd" == 4
+lemma count_string_chars
+    ensures count "h€llo" == 5
 
 # Nested patterns take the rest apart again.
 fn first_two xs -> r : Seq s, xs~s, r~Option (Seq.Elem s, Seq.Elem s)
@@ -22,8 +26,10 @@ fn first_two xs -> r : Seq s, xs~s, r~Option (Seq.Elem s, Seq.Elem s)
         x :: y :: _ -> Some (x, y)
         _           -> None
 
-check first_two "h€llo" == Some (c'h', c'€')
-check first_two b"a" == None
+lemma first_two_of_string
+    ensures first_two "h€llo" == Some (c'h', c'€')
+lemma first_two_too_short
+    ensures first_two b"a" == None
 
 # A literal pattern is an exact length.
 fn exactly_two xs -> r : Seq s, xs~s, r~Bool
@@ -31,7 +37,8 @@ fn exactly_two xs -> r : Seq s, xs~s, r~Bool
         [_, _] -> True
         _      -> False
 
-check exactly_two "ab" and not (exactly_two "abc") and not (exactly_two "a")
+lemma exactly_two_by_length
+    ensures exactly_two "ab" and not (exactly_two "abc") and not (exactly_two "a")
 
 # At a known instance the element's type is the instance's.
 fn sum b -> n : b~Bytes, n~Nat
@@ -39,14 +46,16 @@ fn sum b -> n : b~Bytes, n~Nat
         []        -> 0
         x :: rest -> x + sum rest
 
-check sum b"\x01\x02\x03" == 6
+lemma sum_adds_bytes
+    ensures sum b"\x01\x02\x03" == 6
 
 fn first_char s -> c : s~String, c~Option Char
     match s
         []     -> None
         c :: _ -> Some c
 
-check first_char "€x" == Some c'€'
+lemma first_char_multibyte
+    ensures first_char "€x" == Some c'€'
 
 # A size fact in a `::` arm is a fact for the prover too.
 fn shorter xs -> r : Seq s, xs~s, r~Bool, r

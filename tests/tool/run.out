@@ -25,6 +25,8 @@ USAGE:
     checkers run [--threads N] [--release] FILE.ck [ARG]...
                                                      build the program (kept in .checkers/),
                                                      then run it with ARGs on N threads
+    checkers test [--run REGEX] [--seed N] [--iterations N] [--timeout D] [--verbose] [FILE.ck]...
+                                                     run the package's tests (see `checkers test --help`)
     checkers fmt [--check] [PATH]...                 format .ck files (see `checkers fmt --help`)
     checkers fmt -                                   format standard input
     checkers lsp                                     the language server, on standard input and output
@@ -65,6 +67,8 @@ USAGE:
     checkers run [--threads N] [--release] FILE.ck [ARG]...
                                                      build the program (kept in .checkers/),
                                                      then run it with ARGs on N threads
+    checkers test [--run REGEX] [--seed N] [--iterations N] [--timeout D] [--verbose] [FILE.ck]...
+                                                     run the package's tests (see `checkers test --help`)
     checkers fmt [--check] [PATH]...                 format .ck files (see `checkers fmt --help`)
     checkers fmt -                                   format standard input
     checkers lsp                                     the language server, on standard input and output
@@ -88,6 +92,8 @@ USAGE:
     checkers run [--threads N] [--release] FILE.ck [ARG]...
                                                      build the program (kept in .checkers/),
                                                      then run it with ARGs on N threads
+    checkers test [--run REGEX] [--seed N] [--iterations N] [--timeout D] [--verbose] [FILE.ck]...
+                                                     run the package's tests (see `checkers test --help`)
     checkers fmt [--check] [PATH]...                 format .ck files (see `checkers fmt --help`)
     checkers fmt -                                   format standard input
     checkers lsp                                     the language server, on standard input and output
@@ -107,10 +113,12 @@ error: unknown command `run`
 ckc — the Checkers compiler (usually run through `checkers`, the build tool)
 
 USAGE:
-    ckc build [--release] [--overlay MAP] <FILE.ck> -o <PROGRAM>
+    ckc build [--release] [--tests] [--overlay MAP] <FILE.ck> -o <PROGRAM>
                                                check and prove, then write an executable
                                                (its threads: CHECKERS_THREADS, default: cores);
-                                               --release refuses any `admit` the program relies on
+                                               --release refuses any `admit` the program relies on;
+                                               --tests: a program of the module's tests, which
+                                               `checkers test` runs
     ckc check [--deny-warnings] <FILE.ck>...   type-check and run `check`s; report diagnostics
     ckc check --json [--overlay MAP] <FILE.ck> the same as JSON lines, phase by phase, for tools (§15.5);
                                                MAP is a JSON object from paths to unsaved text

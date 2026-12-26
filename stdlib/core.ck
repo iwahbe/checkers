@@ -56,6 +56,34 @@ export type Char = n~Nat, n < 0x110000, (n < 0xD800 or 0xE000 <= n)
 export transparent fn not b -> r : b~Bool, r~Bool
     if b then False else True
 
+# Whether `o` holds a value. It compares `o` with `None` without `==`, so
+# the type of what `o` holds needs no `Eq`.
+#
+# ```
+# lemma is_some_of_some
+#     ensures is_some (Some 1)
+# lemma is_some_of_none
+#     ensures not (is_some (the (Option Int) None))
+# ```
+export transparent fn is_some o -> r : o~Option a, r~Bool
+    match o
+        Some _ -> True
+        None   -> False
+
+# Whether `o` is `None`: `not (is_some o)`. The type of what `o` would hold
+# needs no `Eq`.
+#
+# ```
+# lemma is_none_of_none
+#     ensures is_none (the (Option Int) None)
+# lemma is_none_of_some
+#     ensures not (is_none (Some 1))
+# ```
+export transparent fn is_none o -> r : o~Option a, r~Bool
+    match o
+        Some _ -> False
+        None   -> True
+
 # ── Equality ─────────────────────────────────────────────────────────────────
 
 # Values that compare with `==` and `!=`. Generic code that compares values
@@ -231,9 +259,11 @@ instance Ord (Size a)
     transparent fn le x y
         x <= y
 
-# How much `x` holds: a list's, an array's or a string's elements, as `len`
-# counts them; a number's distance from zero. What a recursive call on a
-# part of `x`, or on the rest `uncons` leaves, has less of.
+# How much `x` holds, however deep. Each element of a list or an array,
+# each character of a string and each constructor that has fields is a
+# part: the value with fewer parts is smaller, and of two with as many, the
+# one whose numbers' distances from zero add up to less. So a part of `x`,
+# or the rest `uncons` leaves, is smaller than `x`.
 export fn size x -> r : x~a, r~Size a
     __builtin
 

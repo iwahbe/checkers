@@ -1,5 +1,6 @@
 module usage
 
+import std.files
 import std.files (File)
 import std.io (Io)
 

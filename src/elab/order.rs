@@ -31,13 +31,18 @@ pub enum Node {
     /// module's type `k` (`instance Ord Digit`, `instance Seq (Set a)`).
     /// Never in a group of `Plan`.
     TypeDicts(usize),
+    /// The types the instance whose dictionary is declaration `k` gives for
+    /// its class's types (`type Elem = Bool`): known before what may read
+    /// them from the dictionary, whose own body comes after every member's
+    /// signature.
+    Types(usize),
 }
 
 impl Node {
     /// The declaration a head or body is of.
     pub fn decl(self) -> usize {
         match self {
-            Node::Head(k) | Node::Body(k) => k,
+            Node::Head(k) | Node::Body(k) | Node::Types(k) => k,
             Node::Dicts(_) | Node::TypeDicts(_) => unreachable!("the dictionaries' node is no declaration's"),
         }
     }
@@ -62,7 +67,8 @@ pub struct Plan {
 /// `classes`: this module's classes and their functions' and lemmas' names,
 /// so that `C.f` needs `f` as `f` does. `after`: bodies checked after
 /// others' (a default's copy at an instance after the default, #338).
-pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(String, Vec<String>)], after: &[(usize, usize)]) -> Plan {
+/// `members`: each instance's functions and lemmas, with its dictionary.
+pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(String, Vec<String>)], after: &[(usize, usize)], members: &[(usize, usize)]) -> Plan {
     // Module-level names → declaration index (constructors → their type).
     let mut names: HashMap<&str, usize> = HashMap::new();
     for (k, d) in m.decls.iter().enumerate() {
@@ -82,7 +88,7 @@ pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(Strin
             DeclKind::Record { name, .. } => {
                 names.insert(&name.name, k);
             }
-            DeclKind::Check { .. } | DeclKind::Class { .. } | DeclKind::Instance { .. } => {}
+            DeclKind::Class { .. } | DeclKind::Instance { .. } => {}
         }
     }
     // `C.f`: a class's function or lemma, by its class's name (#268).
@@ -180,8 +186,23 @@ pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(Strin
                 head.constraints(constraints, &bound);
                 need(Node::Head(k), &head, false);
             }
-            DeclKind::Check { .. } | DeclKind::Class { .. } | DeclKind::Instance { .. } => {}
+            DeclKind::Class { .. } | DeclKind::Instance { .. } => {}
         }
+    }
+    // An instance's types need what they mention, and its members'
+    // signatures, which may read them from its dictionary, need them.
+    for &(d, _) in dicts {
+        let mut refs = Refs::default();
+        for t in types_given(&m.decls[d]) {
+            refs.expr(t, &[], true);
+        }
+        need(Node::Types(d), &refs, false);
+    }
+    for &(d, _) in dicts {
+        edges.entry(Node::Types(d)).or_default().insert(Node::Head(d));
+    }
+    for &(k, d) in members {
+        edges.entry(Node::Head(k)).or_default().insert(Node::Types(d));
     }
     // A function or lemma may use an instance (#615), except a builtin,
     // whose body is in the runtime: the prelude's `valid_utf8`, which
@@ -194,19 +215,26 @@ pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(Strin
     // what has a value of one of them can need it, so only what reaches
     // one of the module's types it is at (`instance Ord Digit`: `Digit`).
     // One at none of the module's types: from anywhere.
+    // What needs a dictionary comes after the types it gives too, where
+    // possible (`giving`): a type may mention a function that itself may
+    // need the dictionary.
     let mut at_types: Vec<usize> = Vec::new();
+    let mut giving: HashMap<Node, HashSet<Node>> = HashMap::new();
     for &(d, class) in dicts {
         match class {
             Some(_) => {
                 edges.entry(Node::Dicts(class)).or_default().insert(Node::Head(d));
+                giving.entry(Node::Dicts(class)).or_default().insert(Node::Types(d));
             }
             None => {
                 let ts = instance_types(m, d, &names, &edges, &is_type);
                 if ts.is_empty() {
                     edges.entry(Node::Dicts(None)).or_default().insert(Node::Head(d));
+                    giving.entry(Node::Dicts(None)).or_default().insert(Node::Types(d));
                 }
                 for t in ts {
                     edges.entry(Node::TypeDicts(t)).or_default().insert(Node::Head(d));
+                    giving.entry(Node::TypeDicts(t)).or_default().insert(Node::Types(d));
                     at_types.push(t);
                 }
             }
@@ -273,34 +301,30 @@ pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(Strin
 
     // Nodes, in file order (so independent declarations keep it).
     let mut nodes = Vec::new();
-    for (k, d) in m.decls.iter().enumerate() {
-        if matches!(d.kind, DeclKind::Check { .. }) {
-            continue;
-        }
+    for k in 0..m.decls.len() {
         nodes.push(Node::Head(k));
         if has_body(k) {
             nodes.push(Node::Body(k));
         }
-    }
-    let mut both = edges.clone();
-    for (n, ts) in soft {
-        both.entry(n).or_default().extend(ts);
-    }
-    // Order by both kinds of edge; within a group the soft edges make, by
-    // the hard ones only (so only those can be cycles).
-    let mut sccs = Vec::new();
-    for group in tarjan(&nodes, &both) {
-        if group.len() == 1 {
-            sccs.push(group);
-            continue;
+        if is_dict.contains(&k) {
+            nodes.push(Node::Types(k));
         }
-        let members: HashSet<Node> = group.iter().copied().collect();
-        let inner: HashMap<Node, HashSet<Node>> = group
-            .iter()
-            .map(|n| (*n, edges.get(n).map(|e| e.iter().copied().filter(|x| members.contains(x)).collect()).unwrap_or_default()))
-            .collect();
-        let ordered: Vec<Node> = nodes.iter().copied().filter(|n| members.contains(n)).collect();
-        sccs.extend(tarjan(&ordered, &inner));
+    }
+    let with = |more: HashMap<Node, HashSet<Node>>, to: &HashMap<Node, HashSet<Node>>| {
+        let mut all = to.clone();
+        for (n, ts) in more {
+            all.entry(n).or_default().extend(ts);
+        }
+        all
+    };
+    let both = with(soft, &edges);
+    let all = with(giving, &both);
+    // Order by every kind of edge; within a group that makes, without what
+    // the dictionaries give; within a group the soft edges make, by the
+    // hard ones only (so only those can be cycles).
+    let mut sccs = tarjan(&nodes, &all);
+    for fewer in [&both, &edges] {
+        sccs = sccs.into_iter().flat_map(|group| if group.len() == 1 { vec![group] } else { ordered_by(&group, &nodes, fewer) }).collect();
     }
     let is_alias = |n: &Node| matches!(n, Node::Head(k) if matches!(m.decls[*k].kind, DeclKind::Alias { .. }));
     let mut plan = Plan { groups: Vec::new(), cycles: Vec::new(), unchecked: Vec::new() };
@@ -341,6 +365,33 @@ pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(Strin
         }
     }
     plan
+}
+
+/// `group`'s nodes, ordered by `edges` among themselves alone: groups of
+/// those that need each other, each in the order of `nodes`.
+fn ordered_by(group: &[Node], nodes: &[Node], edges: &HashMap<Node, HashSet<Node>>) -> Vec<Vec<Node>> {
+    let members: HashSet<Node> = group.iter().copied().collect();
+    let inner: HashMap<Node, HashSet<Node>> = group
+        .iter()
+        .map(|n| (*n, edges.get(n).map(|e| e.iter().copied().filter(|x| members.contains(x)).collect()).unwrap_or_default()))
+        .collect();
+    let ordered: Vec<Node> = nodes.iter().copied().filter(|n| members.contains(n)).collect();
+    tarjan(&ordered, &inner)
+}
+
+/// The types an instance gives for its class's types, in the order the
+/// class declares them: the first arguments of its dictionary `d`'s
+/// constructor (`desugar_instance`).
+pub fn types_given(d: &ast::Decl) -> Vec<&Expr> {
+    let DeclKind::Fn { body, .. } = &d.kind else { return Vec::new() };
+    let mut args = Vec::new();
+    let mut f = &body.result;
+    while let ExprKind::App(g, a) = &f.kind {
+        args.push(&**a);
+        f = g;
+    }
+    args.reverse();
+    args.into_iter().take_while(|a| matches!(a.kind, ExprKind::Refine(_))).collect()
 }
 
 /// The module's types an instance's dictionary `d` is at: those its type

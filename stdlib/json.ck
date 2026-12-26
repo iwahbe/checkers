@@ -14,11 +14,13 @@
 
 module std.json
 
-import std.core (Bool, Char, Int, Nat, Option, Result, U8, not, size)
+import std.core (Bool, True, False, Char, Int, Nat, Option, Some, None, Result, Ok, Err, U8, not, size)
 import std.seq (Seq, contains, len)
+import std.collection.list
 import std.collection.list (List)
 import std.collection.array (Bytes)
 import std.string (String, join)
+import std.decimal
 import std.decimal (Decimal)          # sealed: exact decimal numbers, read and rendered
 import std.utf8                       # sealed: decode_at, encode, and their lemmas
 import std.collection.array
@@ -145,7 +147,7 @@ export fn tokenize src -> r : src~Bytes, r~Tokens, inside r (len src)
 # The tokens of `xs`, the last `len xs` bytes of `total`, inside `depth`
 # arrays and objects. Whitespace between them is skipped.
 fn lex xs total depth -> r : xs~Bytes, total~Nat, len xs <= total, depth~Nat, r~Tokens, inside r total
-    decreasing len xs
+    decreasing size xs
     match xs
         []        -> End
         b :: rest ->
@@ -358,7 +360,7 @@ instance Parsable Json JsonToken
     fn parse xs a t
         fix (\zs self -> value self zs zs) xs
 
-# A value at the front of `xs`; `self` reads one from anything shorter than
+# A value at the front of `xs`; `self` reads one from anything smaller than
 # `top`.
 fn value self top xs -> r : Seq s, Token (Seq.Elem s) JsonToken,
                             self~(ys~s -> sr~Result TokenError (Json, s), size ys < size top, consumed sr ys),
@@ -571,10 +573,6 @@ fn hex_char d -> c : d~Nat, d < 16, c~Char
 # `roundtrip` composes the stages' round trips: `lex_value`, the bytes of a
 # rendered value read as `tokens_of` it, and `build`, those tokens read as
 # the value.
-
-# A byte that could continue a number (`1` then `.5` would read as `1.5`).
-fn continues_number b -> r : b~U8, r~Bool
-    (b >= '0' and b <= '9') or b == '.' or b == 'e' or b == 'E'
 
 # Bytes that may legally follow a JSON value.
 fn delimits post : post~Bytes
@@ -921,10 +919,6 @@ lemma hex4_bytes n : n~Nat, n < 0x10000
         have hex_char_round (n / 256 % 16)
         have hex_char_round (n / 16 % 16)
         have hex_char_round (n % 16)
-        have string.from_char_bytes d0
-        have string.from_char_bytes d1
-        have string.from_char_bytes d2
-        have string.from_char_bytes d3
         have string.from_chars_cons d0 [d1, d2, d3]
         have string.from_chars_cons d1 [d2, d3]
         have string.from_chars_cons d2 [d3]
@@ -1106,6 +1100,12 @@ lemma items_size items at tail : items~List Json, at~Nat, tail~Tokens
                         have items_size rest (e + 1) tail
                         have tokens_size x at (More (Located e ValueSeparator) (items_of rest (e + 1) tail))
 
+# A member's tokens, `"k":` and then `inner`, are more than `inner`.
+lemma member_size at k c inner : at~Nat, k~String, c~Nat, inner~Tokens
+    ensures size inner < size (More (Located at (StringToken k)) (More (Located c NameSeparator) inner))
+    proof
+        auto
+
 lemma fields_size fields at tail : fields~List (String, Json), at~Nat, tail~Tokens
     ensures size (fields_of fields at tail) > size tail
     proof
@@ -1114,6 +1114,7 @@ lemma fields_size fields at tail : fields~List (String, Json), at~Nat, tail~Toke
             (k, x) :: rest ->
                 let c = at + len (utf8.encode (quote k))
                 let e = c + 1 + width x
+                have member_size at k c (tokens_of x (c + 1) (fields_after rest e tail))
                 match rest
                     [] -> have tokens_size x (c + 1) (More (Located e EndObject) tail)
                     _  ->
@@ -1261,6 +1262,17 @@ lemma elements_last xs acc top x e tail : xs~Tokens, acc~List Json, top~Tokens, 
 # An object's members' tokens, as `members` reads them after those in `acc`.
 # Every key is new: `unique` holds of all the keys, those read so far and
 # those to come.
+# The tokens of an object's fields after the first are fewer than all its
+# fields'.
+lemma fields_rest k x rest at tail : k~String, x~Json, rest~List (String, Json), rest != [], at~Nat, tail~Tokens
+    let c = at + len (utf8.encode (quote k))
+    let e = c + 1 + width x
+    let more = fields_of rest (e + 1) tail
+    ensures size more < size (fields_of ((k, x) :: rest) at tail)
+    proof
+        have tokens_size x (c + 1) (More (Located e ValueSeparator) more)
+        have member_size at k c (tokens_of x (c + 1) (More (Located e ValueSeparator) more))
+
 lemma build_fields k x rest acc at tail top : k~String, x~Json, rest~List (String, Json), acc~Members,
                                               unique (keys (reverse acc ++ ((k, x) :: rest))), at~Nat, tail~Tokens,
                                               top~Tokens, size (fields_of ((k, x) :: rest) at tail) < size top
@@ -1287,6 +1299,7 @@ lemma build_fields k x rest acc at tail top : k~String, x~Json, rest~List (Strin
                 have build x (c + 1) (More (Located e ValueSeparator) more)
                 have tokens_size x (c + 1) (More (Located e ValueSeparator) more)
                 have members_next k inner acc top x e more at c
+                have fields_rest k x rest at tail
                 have build_fields k2 x2 others ((k, x) :: acc) (e + 1) tail top
 
 # `members` reading a new key, `:`, and a value followed by `,`.
@@ -1341,10 +1354,15 @@ lemma parse_tokens src v : src~Bytes, v~Json, Parsable.parse (tokenize src) Json
         auto
 
 # ── Compile-time checks ──────────────────────────────────────────────────────
-# Evaluated by the compiler; a failing `check` is a compile error.
+# Lemmas with no parameters, run by the compiler; a false one is a compile
+# error.
 
-check parse b"[1, true, \"a\\u00e9\"]"
-      == Ok (Arr [Num (decimal.of_int 1), Bool True, Str "aé"])
-check parse b"{\"a\":1,\"a\":2}" == Err (Error 7 (DuplicateKey "a"))
-check parse b"[1,]" == Err (Error 3 (UnexpectedByte ']'))
-check parse b"\"\\ud800\"" == Err (Error 7 BadEscape)
+lemma parse_reads_array
+    ensures parse b"[1, true, \"a\\u00e9\"]"
+          == Ok (Arr [Num (decimal.of_int 1), Bool True, Str "aé"])
+lemma parse_rejects_duplicate_key
+    ensures parse b"{\"a\":1,\"a\":2}" == Err (Error 7 (DuplicateKey "a"))
+lemma parse_rejects_trailing_comma
+    ensures parse b"[1,]" == Err (Error 3 (UnexpectedByte ']'))
+lemma parse_rejects_lone_surrogate
+    ensures parse b"\"\\ud800\"" == Err (Error 7 BadEscape)

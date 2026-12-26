@@ -7,6 +7,15 @@ error[E0301]: cannot show that `by_post` terminates: no measure found that every
    = note: measures tried, none shown smaller here: `x`
    = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
 
+error[E0450]: cannot prove `r > 0`, the postcondition of `walk`
+  --> termination_through_signature.ck:20:33
+   |
+20 | fn walk t -> r : t~Tree, r~Nat, r > 0
+   |                                 ^^^^^ promised here
+21 |     named t
+   |     ------- the value returned
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
 error[E0301]: cannot show that `walk` terminates: no argument gets structurally smaller in this recursive call
   --> termination_through_signature.ck:21:5
    |
@@ -25,4 +34,4 @@ error[E0450]: cannot prove that `down` terminates: `x` may not get smaller in th
    = note: counterexample: x = 1
    = help: make sure the recursive call's arguments make the measure smaller, e.g. by checking a bound first
 
-termination_through_signature.ck: 3 errors, 0 warnings
+termination_through_signature.ck: 4 errors, 0 warnings

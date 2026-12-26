@@ -5,7 +5,7 @@ module desc_dict_checked_later
 # keeps: `twice` builds `Name (Wrap e)`'s, which keeps `e`'s, so the
 # `String` in `Wrap "s" 1` shows as text, not as bytes.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

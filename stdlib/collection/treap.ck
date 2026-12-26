@@ -11,7 +11,7 @@
 # set operations using treaps*, 1998).
 module std.collection.treap
 
-import std.core (Bool, Eq, Nat, Option, Ord, antisym, le, not, refl, size, the, total, trans)
+import std.core (Bool, True, False, Eq, Nat, Option, Some, None, Ord, antisym, le, not, refl, size, the, total, trans)
 import std.seq (Seq)
 import std.collection.list (List)
 import std.hash (Hash, hash)
@@ -108,7 +108,7 @@ internal fn split_at n t -> r : n~Nat, t~Tree k v, n <= len t, r~(Tree k v, Tree
         split_rank n t
 
 # `split_at`, cutting one or more keys off.
-fn split_rank n t -> r : n~Nat, t~Tree k v, n <= len t, r~(Tree k v, Tree k v),
+fn split_rank n t -> r : n~Nat, n > 0, t~Tree k v, n <= len t, r~(Tree k v, Tree k v),
                          match r
                              (piece, rest) -> size rest <= size t and len rest + n == len t and len piece == n
     match t
@@ -123,11 +123,11 @@ fn split_rank n t -> r : n~Nat, t~Tree k v, n <= len t, r~(Tree k v, Tree k v),
             have ok_bare c.hi None None None
             have weight_count c.lo
             have weight_count c.hi
-            have rank_size n u
+            have rank_fewer n u (recorded u)
             have close_spine u Leaf
             match z
                 Step x d _ _ _ ->
-                    have spine_le x d c.hi Leaf u Leaf
+                    have spine_fewer x d c.hi u
                     have make_size c.hi t
                     (make c.lo, make c.hi)
                 _              -> (make c.lo, make c.hi)
@@ -1064,7 +1064,7 @@ lemma spine_size w e t z : w~k, e~v, t~Node k v, z~Node k v, bare t
     ensures size (spine t z) < size (Step w e t z 0)
     proof
         match t
-            Branch l x d r _ hx -> have spine_size x d l (Step x d r z hx)
+            Branch l x d r _ hx -> have spine_size w e l (Step x d r z hx)
             _                   -> auto
 
 # Where a path starts, its tree's keys are before the path's first key and
@@ -2034,9 +2034,10 @@ lemma rank_weights a b c l r t n : a~Nat, b~Nat, c~Nat, l~Nat, r~Nat, t~Nat, n~N
     proof
         auto
 
-# Cut by rank, neither piece is larger than the tree.
-lemma rank_size n t : n~Nat, t~Node k v
-    ensures size (rank n t).lo <= size t and size (rank n t).hi <= size t
+# Cut by rank, the tree of the others is no larger than the tree, nor does
+# its root record more keys.
+lemma rank_size n t : n~Nat, t~Node k v, bare t
+    ensures size (rank n t).hi <= size t and weight (rank n t).hi <= weight t
     proof
         match t
             Branch l x d r _ hx ->
@@ -2046,20 +2047,42 @@ lemma rank_size n t : n~Nat, t~Node k v
                     have rank_size (n - weight l - 1) r
             _                   -> auto
 
-# A spine put onto a path is no larger than another, when the tree and the
-# path together are no larger: `size` counts their nodes, which the spine
-# keeps but for the leaf at its bottom.
-lemma spine_le w e t z u y : w~k, e~v, t~Node k v, z~Node k v, u~Node k v, y~Node k v, bare t, bare u,
-                             size (Step w e t z 0) <= size (Step w e u y 0)
-    ensures size (spine t z) <= size (spine u y)
+# Cut by rank after one key or more, the tree of the others holds fewer
+# parts than the tree: it is smaller whatever number `h` is with it.
+lemma rank_fewer n t h : n~Nat, n > 0, n <= weight t, t~Node k v, h~Nat, bare t
+    ensures size ((rank n t).hi, h) < size (t, 0)
     proof
-        decreasing (size t, size u)
+        decreasing size t
         match t
-            Branch l x d r _ hx -> have spine_le w e l (Step x d r z hx) u y
-            _                   ->
-                match u
-                    Branch l x d r _ hx -> have spine_le w e t z l (Step x d r y hx)
-                    _                   -> auto
+            Branch l x d r _ hx ->
+                if n <= weight l
+                    have rank_fewer n l (h + weight (node (rank n l).hi x d r hx))
+                else
+                    have rank_size (n - weight l - 1) r
+            _                   -> auto
+
+# The sizes a tree's left spine records, which its steps don't.
+fn recorded t -> n : t~Node k v, n~Nat
+    match t
+        Branch l _ _ _ n _ -> n + recorded l
+        _                  -> 0
+
+# A tree's left spine put onto a path holds what the two do, but for the
+# sizes the spine recorded.
+lemma spine_holds w e t z : w~k, e~v, t~Node k v, z~Node k v, bare t
+    ensures size (Step w e Leaf (spine t z) (recorded t)) == size (Step w e t z 0)
+    proof
+        match t
+            Branch l x d r _ hx -> have spine_holds w e l (Step x d r z hx)
+            _                   -> auto
+
+# The spine of a tree of fewer parts than another's is smaller.
+lemma spine_fewer w e t u : w~k, e~v, t~Node k v, u~Node k v, bare t, bare u,
+                            size (t, recorded u) < size (u, 0)
+    ensures size (spine t Leaf) <= size (spine u Leaf)
+    proof
+        have spine_holds w e t Leaf
+        have spine_holds w e u Leaf
 
 # ── Unique representation ─────────────────────────────────────────────────────
 

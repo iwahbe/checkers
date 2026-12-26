@@ -102,8 +102,8 @@ replaces 1:68-1:70
   valid_utf8         function        
   zero               function        
   zero_add           function        
-== line 5, column 14
-replaces 5:14-5:14
+== line 6, column 20
+replaces 6:20-6:20
   Cons               constructor     Cons x xs : x~a, xs~List a  (of `List`)
   List               type            export enum List a : a~Type  (documented)
   Nil                constructor     Nil  (of `List`)

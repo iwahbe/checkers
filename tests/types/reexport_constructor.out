@@ -1,0 +1,12 @@
+error[E0374]: `Circle` is re-exported, but its type names `reexport_constructor.shapes.Shape`, which is `internal` to the package
+ --> reexport_constructor.ck:5:44
+  |
+5 | export import reexport_constructor.shapes (Circle, Oval as Egg)
+  |                                            ^^^^^^ re-exported to every importer
+ ::: tests/types/reexport_constructor/shapes.ck:3:15
+  |
+3 | internal enum Shape
+  |               ----- declared `internal` here
+  = help: re-export `reexport_constructor.shapes.Shape` too (`export import reexport_constructor.shapes (Shape)`), or export it
+
+reexport_constructor.ck: 1 error, 0 warnings

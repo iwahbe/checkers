@@ -3,7 +3,7 @@ module pair_tuple
 # A tuple is nested `Pair`s: `(1, 2, 3)` is `Pair 1 (Pair 2 3)`, written
 # either way, as a value, a type and a pattern. Both are shown as tuples.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)
@@ -40,9 +40,15 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         terminal.print_line (debug (list.map (Pair n) [True, False])) t
         pure Success
 
-check Pair 1 (Pair 2 3) == (1, 2, 3)
-check (1, (2, 3)) == (1, 2, 3)
-check rest (1, True, "a") == (True, "a")
-check over (\x -> x * 2) (Pair "k" 4) == ("k", 8)
-check by_fields (1, 2, 3) == by_pattern (1, 2, 3)
-check debug (Pair 1 (Pair 2 3)) == "(1, 2, 3)"
+lemma pairs_are_tuples
+    ensures Pair 1 (Pair 2 3) == (1, 2, 3)
+lemma nested_tuple_flattens
+    ensures (1, (2, 3)) == (1, 2, 3)
+lemma rest_drops_first
+    ensures rest (1, True, "a") == (True, "a")
+lemma over_maps_second
+    ensures over (\x -> x * 2) (Pair "k" 4) == ("k", 8)
+lemma fields_match_pattern
+    ensures by_fields (1, 2, 3) == by_pattern (1, 2, 3)
+lemma debug_shows_tuple
+    ensures debug (Pair 1 (Pair 2 3)) == "(1, 2, 3)"

@@ -8,7 +8,8 @@
 #
 # ```
 # #! import doc_links
-# check doc_links.twice 2 == 4
+# lemma twice_doubles
+#     ensures doc_links.twice 2 == 4
 # ```
 module doc_links
 
@@ -23,19 +24,23 @@ export record Pt
 #
 # ```checkers,compile_fail,E0201
 # #! import doc_links
-# check doc_links.twice "a" == 1
+# lemma twice_of_string
+#     ensures doc_links.twice "a" == 1
 # ```
 #
 # ```checkers,compile_fail
-# check 1 + 1 == 2
+# lemma one_plus_one
+#     ensures 1 + 1 == 2
 # ```
 #
 # ```checkers,compile_fail,E0201
-# check 1 - 2 == 0
+# lemma nat_below_zero
+#     ensures 1 - 2 == 0
 # ```
 #
 # ```
-# check thrice 1 == 3
+# lemma thrice_triples
+#     ensures thrice 1 == 3
 # ```
 #
 # ```checkers,ignore

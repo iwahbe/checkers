@@ -5,12 +5,16 @@
 
 module parallel
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
+import std.files
 import std.files (Fs, IoError)
+import std.future
 import std.future (Future)
 import std.string
+import std.collection.list
 import std.collection.list (sorted, perm)
 
 # ── Pure parallelism ─────────────────────────────────────────────────────────
@@ -82,5 +86,7 @@ fn read_failed path e term -> code : path~Bytes, e~IoError, term~Term, code~Io E
         terminal.ewrite_bytes (b"parallel: " ++ path ++ b": " ++ string.bytes (files.describe e) ++ b"\n") term
         pure (Failure 2)
 
-check sort [3, 1, 2] == [1, 2, 3]
-check sort [] == []
+lemma sort_orders
+    ensures sort [3, 1, 2] == [1, 2, 3]
+lemma sort_empty_list
+    ensures sort [] == []

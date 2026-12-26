@@ -4,9 +4,11 @@ module within_list_again
 # every time, by any path that names it: each listing starts at its first
 # entry.
 
-import std.system (System, ExitCode, Proc)
+import std.system (System, ExitCode, Success, Proc)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
+import std.files
 import std.files (Fs)
 import std.string (debug)
 import std.proc
