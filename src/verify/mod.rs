@@ -1604,9 +1604,6 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             combos.extend(acc);
         }
     }
-    // The group shares one measure, so its members' have one length
-    // (§5.3): every call compares them.
-    combos.retain(|c| c.iter().all(|m| m.0.len() == c[0].0.len()));
     let idx = |d| gr.members.iter().position(|m| *m == d).unwrap_or(0);
     let wk = &e.g.well_known;
     let (Some(tc), Some(fc)) = (wk.true_con, wk.false_con) else { return false };
@@ -1648,7 +1645,9 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
                 same_at = same_at.or(Some(c.ob.span));
                 same.push(c.ob.span);
             }
-            // Each part a natural number here, and the callee's below.
+            // Each part a natural number here, and the callee's below. A
+            // guess has as many parts in each member: one, or a pair for a
+            // function that calls itself alone.
             let k = a.len();
             let mut lt = Tm::PrimApp(Prim::Lt, vec![a[k - 1].clone(), b[k - 1].clone()], crate::core::Pos::NONE);
             for j in (0..k - 1).rev() {
@@ -1672,7 +1671,7 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
                 ObKind::Measure { via, .. } => via.clone(),
                 _ => None,
             };
-            o.kind = ObKind::Measure { func, measure: mine.1.clone(), via };
+            o.kind = ObKind::Measure { func, measure: mine.1.clone(), via, uneven: None };
             o.text = mine.1.clone();
             v.push(o);
         }
@@ -2375,10 +2374,13 @@ fn headline(e: &Elab, o: &Obligation) -> (Text, Text, Text) {
             why.clone(),
             Text::new(),
         ),
-        ObKind::Measure { func, measure, .. } => (
+        ObKind::Measure { func, measure, uneven, .. } => (
             text!("cannot prove that `{func}` terminates: `{measure}` may not get smaller in this call"),
             text!("`decreasing {measure}` must be smaller here than on entry to `{func}`"),
-            text!("make sure the recursive call's arguments make the measure smaller, e.g. by checking a bound first"),
+            match uneven {
+                Some(u) if u.parts > u.of => text!("make `{measure}` smaller in this call, or give `{func}`'s measure another part, larger than `{}`'s is here", u.callee),
+                _ => text!("make sure the recursive call's arguments make the measure smaller, e.g. by checking a bound first"),
+            },
         ),
         ObKind::DistinctCowns { first, second, held, caller, unlike } => (
             text!("cannot prove `{}`, required for a `when` to hold its cowns", o.text),
@@ -2580,6 +2582,23 @@ fn merge_uncovered(mut d: Diagnostic, cases: &[Text]) -> Diagnostic {
     d
 }
 
+/// Notes on a call whose measure must be smaller: what brings the call in,
+/// and how measures with different numbers of parts compare (§5.3).
+fn measure_notes(o: &Obligation) -> Vec<Text> {
+    let ObKind::Measure { via, measure, uneven, .. } = &o.kind else { return Vec::new() };
+    let parts = |k: usize| if k == 1 { text!("1 part") } else { text!("{k} parts") };
+    let uneven = uneven.as_ref().map(|u| {
+        text!(
+            "`{measure}` has {} and `{}`'s measure, `{}`, has {}: where the parts both have are equal, the measure with fewer parts is the smaller",
+            parts(u.of),
+            u.callee,
+            u.measure,
+            parts(u.parts)
+        )
+    });
+    via.iter().cloned().chain(uneven).collect()
+}
+
 fn failed(e: &Elab, o: &Obligation, model: Option<Text>) -> Diagnostic {
     let (msg, label, mut help) = headline(e, o);
     use crate::core::{eval, Val};
@@ -2600,9 +2619,7 @@ fn failed(e: &Elab, o: &Obligation, model: Option<Text>) -> Diagnostic {
         _ => "E0450",
     };
     let mut d = Diagnostic::error(code, msg, o.span).with_label(label).with_notes(in_full(o));
-    if let ObKind::Measure { via: Some(v), .. } = &o.kind {
-        d = d.with_note(v.clone());
-    }
+    d = d.with_notes(measure_notes(o));
     if let ObKind::Refines { class, declared, at, .. } = &o.kind {
         d = d.with_secondary_in(declared.0.clone(), declared.1, text!("declared in class `{class}`"));
         if at.is_some() {
@@ -2716,9 +2733,7 @@ fn outside(e: &Elab, os: &[&Obligation], why: &smt::Outside) -> Diagnostic {
         .with_label(label)
         .with_notes(in_full(o))
         .with_note(text!("this obligation is outside what the prover handles: it involves {why}"));
-    if let ObKind::Measure { via: Some(v), .. } = &o.kind {
-        d = d.with_note(v.clone());
-    }
+    d = d.with_notes(measure_notes(o));
     if let [o] = os {
         if let Some((m, at)) = returned(o) {
             d = d.with_secondary_in(m, at, text!("the value returned"));
