@@ -76,7 +76,7 @@ impl Elab {
                         vars.insert(l);
                     }
                     // A class's type kept in a dictionary (#133).
-                    [Elim::Field(c, i)] if self.g.is_dict_type_field(*c, *i) => {}
+                    sp if self.g.class_type_read(sp).is_some() => {}
                     // A type constructor parameter applied (M25), or a type
                     // computed from a value (`if b then U8 else Int`): which
                     // of the two the variable is decides.

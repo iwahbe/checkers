@@ -849,6 +849,25 @@ pub(super) enum NoDict {
     Unknown,
 }
 
+/// The dictionary whose fields' types are being elaborated: a class's. It
+/// isn't in scope there, but the fields before are, and they are what it
+/// holds: the class's types, and the clauses on them and on the class's
+/// parameters.
+#[derive(Clone, Copy)]
+pub struct Holder {
+    pub class: TyId,
+    /// The level of its first field; the class's parameters are the locals
+    /// from 0.
+    pub fields: usize,
+}
+
+impl Holder {
+    /// Its field `k`, at level `lvl`, if the field is in scope there.
+    fn field(self, lvl: usize, k: usize) -> Option<Tm> {
+        lvl.checked_sub(self.fields + k + 1).map(Tm::Var)
+    }
+}
+
 /// A dictionary to find once the types are known: the meta standing for it.
 #[derive(Clone)]
 pub struct InstReq {
@@ -868,6 +887,8 @@ pub struct InstReq {
     pub ghost: bool,
     /// Dictionaries in scope: level, class, types.
     pub given: Vec<(usize, TyId, Vec<Val>)>,
+    /// In the types of a class's dictionary's fields: that dictionary.
+    pub holder: Option<Holder>,
     /// For a class's type, `C.Name` (#133): the dictionary is read for it.
     pub assoc: Option<String>,
     /// In an instance's signature: that instance, used if the type is
@@ -5463,7 +5484,7 @@ impl Elab {
         }
         // A class's type read from a dictionary not known (`Seq.Elem s`):
         // a clause declared on it is a field of that dictionary (#176).
-        if let Some(t) = self.clause_of_class_type(req.lvl, class, &tys) {
+        if let Some(t) = self.clause_of_class_type(req.lvl, req.holder, class, &tys) {
             return Ok(t);
         }
         // `Eq` at a type without an instance of its own: from its parts.
@@ -5634,41 +5655,89 @@ impl Elab {
     /// asked).
     fn held_dicts(&self, req: &InstReq) -> Vec<(TyId, Vec<Val>, Tm)> {
         let mut out: Vec<(TyId, Vec<Val>, Tm)> = Vec::new();
-        let mut todo: Vec<(TyId, Vec<Val>, Tm)> = req.given.iter().map(|(l, c, ts)| (*c, ts.clone(), Tm::Var(req.lvl - l - 1))).collect();
-        while let Some((c, ts, t)) = todo.pop() {
-            let Some(cd) = self.class_defs.get(&c) else { continue };
-            let Some(&con) = self.g.tys[c.0 as usize].ctors.first() else { continue };
-            for (s, ps, field) in &cd.supers {
-                let Some(sts) = ps.iter().map(|p| ts.get(*p).cloned()).collect::<Option<Vec<Val>>>() else { continue };
-                // Each class once: clauses can't go round (E0375), but two
-                // may lead to one.
-                if out.iter().any(|(o, ots, _)| o == s && ots.len() == sts.len() && ots.iter().zip(&sts).all(|(a, b)| format!("{:?}", quote(&self.g, req.lvl, a)) == format!("{:?}", quote(&self.g, req.lvl, b)))) {
-                    continue;
-                }
-                let made = Tm::Field(Rc::new(t.clone()), con, *field, crate::core::Pos::NONE);
-                let held = Tm::App(Rc::new(made), Rc::new(crate::core::unit_tm(&self.g)), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE);
-                out.push((*s, sts.clone(), held.clone()));
-                todo.push((*s, sts, held));
-            }
+        let given = req.given.iter().map(|(l, c, ts)| (*c, ts.clone(), Tm::Var(req.lvl - l - 1))).collect();
+        self.close_over_supers(req.lvl, given, &mut out);
+        // Last, as the first in scope is: it is the first clause of the
+        // functions reading the fields, whose signatures must find each
+        // clause through the same ones.
+        if let Some(h) = req.holder {
+            let params: Vec<Val> = (0..h.fields).map(Val::var).collect();
+            let mut holds = self.supers_of(h.class, &params, &|k| h.field(req.lvl, k));
+            holds.retain(|d| !self.has_dict(req.lvl, &out, d));
+            out.extend(holds.iter().cloned());
+            self.close_over_supers(req.lvl, holds, &mut out);
         }
         out
     }
 
-    /// The dictionary for `class` at `tys`, if that is one type read from a
-    /// dictionary (`d.$Elem`) whose class declares the clause on it (#176):
-    /// the field of `d` holding it.
-    fn clause_of_class_type(&self, lvl: usize, class: TyId, tys: &[Val]) -> Option<Tm> {
-        let [Val::Neutral(h, sp)] = tys else { return None };
-        let Some(Elim::Field(c, i)) = sp.last() else { return None };
-        if matches!(h, Head::Meta(_)) || !self.g.is_type_field(*c, *i) {
-            return None;
+    /// The dictionaries those of `todo` hold through the clauses on their
+    /// classes' parameters, at any depth, added to `out`: each class once,
+    /// since clauses can't go round (E0375), but two may lead to one.
+    fn close_over_supers(&self, lvl: usize, mut todo: Vec<(TyId, Vec<Val>, Tm)>, out: &mut Vec<(TyId, Vec<Val>, Tm)>) {
+        while let Some((c, ts, t)) = todo.pop() {
+            let Some(&con) = self.g.tys[c.0 as usize].ctors.first() else { continue };
+            for d in self.supers_of(c, &ts, &|k| Some(Tm::Field(Rc::new(t.clone()), con, k, crate::core::Pos::NONE))) {
+                if !self.has_dict(lvl, out, &d) {
+                    out.push(d.clone());
+                    todo.push(d);
+                }
+            }
         }
-        let cd = self.class_defs.get(&self.g.cons[c.0 as usize].ty)?;
-        let (_, _, field) = cd.clauses.iter().find(|(t, k, _)| *t == *i && *k == class)?;
-        let base = Val::Neutral(h.clone(), Rc::new(sp[..sp.len() - 1].to_vec()));
-        // The field makes it when asked (`() -> D Name`).
-        let made = Tm::Field(Rc::new(quote(&self.g, lvl, &base)), *c, *field, crate::core::Pos::NONE);
-        Some(Tm::App(Rc::new(made), Rc::new(crate::core::unit_tm(&self.g)), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE))
+    }
+
+    /// Whether `ds` has a dictionary of `d`'s class at its types.
+    fn has_dict(&self, lvl: usize, ds: &[(TyId, Vec<Val>, Tm)], d: &(TyId, Vec<Val>, Tm)) -> bool {
+        let same = |a: &Val, b: &Val| format!("{:?}", quote(&self.g, lvl, a)) == format!("{:?}", quote(&self.g, lvl, b));
+        ds.iter().any(|(c, ts, _)| *c == d.0 && ts.len() == d.1.len() && ts.iter().zip(&d.1).all(|(a, b)| same(a, b)))
+    }
+
+    /// The dictionaries a `class`'s at `tys` holds for the clauses on the
+    /// class's parameters (#1272), its field `k` being `field(k)`.
+    fn supers_of(&self, class: TyId, tys: &[Val], field: &dyn Fn(usize) -> Option<Tm>) -> Vec<(TyId, Vec<Val>, Tm)> {
+        let Some(cd) = self.class_defs.get(&class) else { return Vec::new() };
+        cd.supers
+            .iter()
+            .filter_map(|(s, ps, k)| Some((*s, ps.iter().map(|p| tys.get(*p).cloned()).collect::<Option<Vec<Val>>>()?, self.made(field(*k)?))))
+            .collect()
+    }
+
+    /// A clause's dictionary, from the field that makes it when asked (`()
+    /// -> D Name`).
+    fn made(&self, field: Tm) -> Tm {
+        Tm::App(Rc::new(field), Rc::new(crate::core::unit_tm(&self.g)), crate::core::Icit::Expl, Mult::Many, crate::core::Pos::NONE)
+    }
+
+    /// The dictionary for `class` at `tys`, if that is one type read from a
+    /// dictionary (`d.$Elem`), or a field of the one whose fields these are
+    /// (`holder`), whose class declares the clause on it (#176), or one
+    /// that holds it (#1272): from the field of `d` holding it.
+    fn clause_of_class_type(&self, lvl: usize, holder: Option<Holder>, class: TyId, tys: &[Val]) -> Option<Tm> {
+        let [ty @ Val::Neutral(h, sp)] = tys else { return None };
+        type Read<'a> = Box<dyn Fn(usize) -> Option<Tm> + 'a>;
+        let (of, i, field): (TyId, usize, Read) = match (h, sp.last()) {
+            (Head::Meta(_), _) => return None,
+            (_, Some(Elim::Field(c, i))) if self.g.is_type_field(*c, *i) => {
+                let base = quote(&self.g, lvl, &Val::Neutral(h.clone(), Rc::new(sp[..sp.len() - 1].to_vec())));
+                let c = *c;
+                (self.g.cons[c.0 as usize].ty, *i, Box::new(move |k| Some(Tm::Field(Rc::new(base.clone()), c, k, crate::core::Pos::NONE))))
+            }
+            (Head::Var(l), None) => {
+                let h = holder?;
+                (h.class, l.checked_sub(h.fields)?, Box::new(move |k| h.field(lvl, k)))
+            }
+            _ => return None,
+        };
+        let on: Vec<(TyId, Vec<Val>, Tm)> = self
+            .class_defs
+            .get(&of)?
+            .clauses
+            .iter()
+            .filter(|(t, _, _)| *t == i)
+            .filter_map(|(_, c, k)| Some((*c, vec![ty.clone()], self.made(field(*k)?))))
+            .collect();
+        let mut all = on.clone();
+        self.close_over_supers(lvl, on, &mut all);
+        all.into_iter().find(|(c, _, _)| *c == class).map(|(_, _, t)| t)
     }
 
     /// The instances a request still waiting could mean, as written
@@ -6233,6 +6302,7 @@ impl Elab {
             in_spec: self.in_spec > 0,
             ghost: self.in_spec > 0 || self.in_proof > 0,
             given,
+            holder: self.holder,
             assoc: None,
             fallback: self.sig_inst.clone().filter(|f| f.class == tid),
             cx: Some(cx.clone()),
@@ -6276,7 +6346,7 @@ impl Elab {
                 let Some(cd) = self.class_defs.get(&self.g.cons[c.0 as usize].ty) else { continue };
                 let classes: Vec<TyId> = cd.clauses.iter().filter(|(t, _, _)| *t == i).map(|(_, k, _)| *k).collect();
                 for class in classes {
-                    let Some(read) = self.clause_of_class_type(lvl, class, std::slice::from_ref(read_ty)) else { continue };
+                    let Some(read) = self.clause_of_class_type(lvl, None, class, std::slice::from_ref(read_ty)) else { continue };
                     let req = InstReq {
                         meta: known.clone(),
                         class,
@@ -6289,6 +6359,7 @@ impl Elab {
                         in_spec: true,
                         ghost: true,
                         given: given.clone(),
+                        holder: None,
                         assoc: None,
                         fallback: None,
                         cx: None,
