@@ -1,0 +1,36 @@
+module allstd
+
+import std.actor
+import std.bytes
+import std.char
+import std.core
+import std.cown
+import std.decimal
+import std.env
+import std.files
+import std.future
+import std.hash
+import std.html
+import std.io
+import std.json
+import std.markdown
+import std.math
+import std.monad
+import std.net
+import std.parse
+import std.prelude
+import std.proc
+import std.seq
+import std.string
+import std.system
+import std.terminal
+import std.testing
+import std.time
+import std.utf8
+import std.collection.array
+import std.collection.bag
+import std.collection.list
+import std.collection.map
+import std.collection.set
+
+import std.hint
