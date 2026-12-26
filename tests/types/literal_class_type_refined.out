@@ -1,0 +1,47 @@
+error[E0450]: cannot prove that `5` is a `Small` (`5 < 3`)
+  --> literal_class_type_refined.ck:23:13
+   |
+23 |     limited 5 1                                 # error E0450
+   |             ^ this must be a `Small`
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
+
+error[E0450]: cannot prove that `(2 + 3)` is a `Small` (`((2 + 3)) < 3`)
+  --> literal_class_type_refined.ck:32:13
+   |
+32 |     limited (2 + 3) 1                           # error E0450
+   |             ^^^^^^^ this must be a `Small`
+   = note: counterexample: (2 + 3) = 5
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
+
+error[E0450]: cannot prove that `5` is a `Small` (`5 < 3`)
+  --> literal_class_type_refined.ck:35:13
+   |
+35 |     let x = 5                                   # error E0450
+   |             ^ this must be a `Small`
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
+
+error[E0450]: cannot prove that `5` is a `Small` (`5 < 3`)
+  --> literal_class_type_refined.ck:40:24
+   |
+40 |     limited (if c then 5 else 1) 1              # error E0450
+   |                        ^ this must be a `Small`
+   = note: facts in scope: `c`
+   = note: counterexample: c = True
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
+
+error[E0450]: cannot prove that `5` is a `Small` (`5 < 3`)
+  --> literal_class_type_refined.ck:46:14
+   |
+46 |     each [1, 5] 1                               # error E0450
+   |              ^ this must be a `Small`
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
+
+error[E0450]: cannot prove that `sum + b` is a `U8` (`(sum + b) < 256`)
+  --> literal_class_type_refined.ck:50:35
+   |
+50 |     let t = list.foldl (\sum b -> sum + b) 0 bytes  # error E0450
+   |                                   ^^^^^^^ this must be a `U8`
+   = note: counterexample: sum + b = 256
+   = help: make it true first, e.g. with an `if`, or start from a value that is already a `U8`
+
+literal_class_type_refined.ck: 6 errors, 0 warnings

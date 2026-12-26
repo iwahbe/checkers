@@ -509,16 +509,6 @@ impl Cx {
         self.local_mut(l).def = Some(def);
         l
     }
-    /// A context of locals only named, `names` (a context's, kept for a
-    /// later message), of no known type or value.
-    pub fn of_names(names: &Names) -> Cx {
-        let mut cx = Cx::default();
-        for n in names.to_vec() {
-            cx.bind(&n, Val::Error, Mult::Zero);
-        }
-        cx.names = names.clone();
-        cx
-    }
     /// The innermost local, at `l`, names another or is unnamed
     /// (`crate::core::Of`): how a message shows one the source doesn't name.
     pub fn say_of(&mut self, l: usize, of: crate::core::Of) {
@@ -1382,7 +1372,7 @@ pub struct Admit {
 
 /// Where elaboration's records ended (`Elab::mark`).
 pub struct Mark {
-    lens: [usize; 23],
+    lens: [usize; 24],
 }
 
 impl Mark {
@@ -1929,6 +1919,8 @@ pub struct Elab {
     pub waiting: Vec<(usize, Val, Val, Span, Names, Option<Text>)>,
     /// Those waiting for an instance's dictionary to be elaborated (#146).
     pub waiting_late: Vec<(usize, Val, Val, Span, Names, Option<Text>)>,
+    /// Refinements waiting for the type they are in (`refine`).
+    pub late_refinements: Vec<refine::LateRefinement>,
     /// This module's classes, until their types are registered.
     pub pending_classes: Vec<classes::PendingClass>,
     /// How many clauses on its parameters each class of this module has
@@ -2254,6 +2246,7 @@ impl Elab {
             inst_implied: HashMap::new(),
             waiting: Vec::new(),
             waiting_late: Vec::new(),
+            late_refinements: Vec::new(),
             pending_classes: Vec::new(),
             local_class_supers: HashMap::new(),
             class_type_preds: HashMap::new(),
@@ -2464,6 +2457,7 @@ impl Elab {
                 self.ty_cond_defer.as_ref().map_or(0, |d| d.len()),
                 self.g.postponed.borrow().len(),
                 self.with_errors.len(),
+                self.late_refinements.len(),
             ],
         }
     }
@@ -2472,10 +2466,11 @@ impl Elab {
     /// diagnostics, obligations or requests behind. (The unknowns it solved
     /// stay solved: elaborating the same text again solves them the same way.)
     pub fn rollback(&mut self, m: &Mark) {
-        let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, class_call_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed, with_errors] = m.lens;
+        let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, class_call_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed, with_errors, late] = m.lens;
         self.index.truncate(index);
         self.diags.truncate(diags);
         self.with_errors.truncate(with_errors);
+        self.late_refinements.truncate(late);
         self.deferred.truncate(deferred);
         self.arith_results.truncate(arith);
         self.calls.truncate(calls);
@@ -2508,6 +2503,7 @@ impl Elab {
         let reqs = std::mem::take(&mut self.inst_reqs);
         let waiting = std::mem::take(&mut self.waiting);
         let waiting_late = std::mem::take(&mut self.waiting_late);
+        let late_refinements = std::mem::take(&mut self.late_refinements);
         let index = (self.index_of.take(), self.index_all.take());
         // Its diagnostics are dropped, so they may be reported after.
         let seen = self.seen.clone();
@@ -2517,6 +2513,7 @@ impl Elab {
         self.inst_reqs = reqs;
         self.waiting = waiting;
         self.waiting_late = waiting_late;
+        self.late_refinements = late_refinements;
         (self.index_of, self.index_all) = index;
         r
     }
@@ -5089,11 +5086,12 @@ impl Elab {
         // `Seq.Piece s` of a dictionary not found yet are two.
         let same = |el: &Self, v: &Val| el.same_type(&el.force(v), &ty);
         // The result of arithmetic: settle its operands' type first.
-        let pos = self.arith_results.iter().position(|a| same(self, &a.result));
+        let pos = self.arith_results.iter().position(|a| same(self, &a.result) && !self.waits_at_top(&a.result));
         if let Some(pos) = pos {
+            let others = self.numbers_by_type(&self.deferred, &self.arith_results);
             let a = self.arith_results.remove(pos);
             self.default_if_numeric(&a.operands);
-            self.settle_arith(a);
+            self.settle_arith(a, &others);
             return true;
         }
         let hit = self.deferred.iter().find_map(|d| {
@@ -5138,15 +5136,45 @@ impl Elab {
     }
 
     /// Each operator's or literal's number type in `ds` still unknown, but
-    /// those in `except`, as `Nat`.
+    /// those in `except`, as `Nat`, and then what waited for them. One that
+    /// a waiting comparison may give (`?t`, where a `Next ?s` is compared
+    /// with a `List ?t`) is left for after the ones it waits for (`?s`). A
+    /// class's type (`Next ?s`) isn't one: its instance says which it is.
     fn default_numeric(&mut self, ds: &[Deferred], except: &HashSet<MetaId>) {
-        for d in ds {
-            if let Val::Neutral(Head::Meta(m), _) = self.force(&d.ty) {
-                if matches!(d.kind, OpClass::Numeric | OpClass::Ordered) && !except.contains(&m) {
-                    let n = self.nat();
-                    let _ = unify(&self.g, d.lvl, &d.ty, &n);
+        loop {
+            let mut unknown: Vec<(MetaId, usize, Val)> = Vec::new();
+            for d in ds.iter().filter(|d| matches!(d.kind, OpClass::Numeric | OpClass::Ordered)) {
+                if let Val::Neutral(Head::Meta(m), _) = self.force(&d.ty) {
+                    if !except.contains(&m) && !self.waits_at_top(&d.ty) {
+                        unknown.push((m, d.lvl, d.ty.clone()));
+                    }
                 }
             }
+            if unknown.is_empty() {
+                return;
+            }
+            let mut given = Vec::new();
+            for (l, a, b, ..) in &self.waiting {
+                for t in [a, b] {
+                    self.decided_by(&quote(&self.g, *l, t), &mut given);
+                }
+            }
+            if unknown.iter().all(|(m, ..)| given.contains(m)) {
+                unknown.truncate(1);
+            } else {
+                unknown.retain(|(m, ..)| !given.contains(m));
+            }
+            let n = self.nat();
+            let mut decided = false;
+            for (m, l, ty) in &unknown {
+                let _ = unify(&self.g, *l, ty, &n);
+                decided |= self.g.meta(*m).is_some();
+            }
+            if !decided || self.waiting.is_empty() && self.late_refinements.is_empty() {
+                return;
+            }
+            self.solve_instances(false);
+            self.retry_waiting(false);
         }
     }
 
@@ -5227,7 +5255,7 @@ impl Elab {
     /// where the literal is.
     fn literal_refined(&mut self, d: &Deferred, cx: &Cx, value: &Tm) {
         let saved = std::mem::replace(&mut self.givens, d.givens.clone());
-        if let Some((alias, args)) = self.refined_seen(&d.ty) {
+        if let Some((alias, args)) = self.refinement_at(cx, &d.ty) {
             let owner = std::mem::replace(&mut self.cur_fn, d.owner);
             let v = self.eval(cx, value);
             self.refined_obligation(cx, alias, args, v, d.span);
@@ -5236,12 +5264,46 @@ impl Elab {
         self.givens = saved;
     }
 
-    fn settle_arith(&mut self, a: ArithResult) {
-        let t = self.arith_type(a.op, a.left, a.right, &a.operands, &a.left_ty, &a.right_ty);
+    /// What the literals in `ds` and the arithmetic in `results` whose type
+    /// isn't known yet can be, by that type: a hull of the literals' values,
+    /// and how many are arithmetic.
+    fn numbers_by_type(&self, ds: &[Deferred], results: &[ArithResult]) -> HashMap<MetaId, (Option<interval::Range>, usize)> {
+        let mut out: HashMap<MetaId, (Option<interval::Range>, usize)> = HashMap::new();
+        let unknown = |v: &Val| match self.force(v) {
+            Val::Neutral(Head::Meta(m), _) => Some(m),
+            _ => None,
+        };
+        for d in ds {
+            let Some((cx, value)) = &d.lit else { continue };
+            if let Some(m) = unknown(&d.ty) {
+                let r = self.known_int(cx, value).map_or(interval::Range::ANY, interval::Range::exact);
+                let e = out.entry(m).or_default();
+                e.0 = Some(e.0.map_or(r, |h| h.hull(r)));
+            }
+        }
+        for m in results.iter().filter_map(|a| unknown(&a.result)) {
+            out.entry(m).or_default().1 += 1;
+        }
+        out
+    }
+
+    /// Arithmetic's result, its operands' type known: that type, or the
+    /// range they give it. `others`: the numbers whose type its own type is
+    /// too (`numbers_by_type`; itself, where it is one of them).
+    fn settle_arith(&mut self, a: ArithResult, others: &HashMap<MetaId, (Option<interval::Range>, usize)>) {
+        let mut t = self.arith_type(a.op, a.left, a.right, &a.operands, &a.left_ty, &a.right_ty);
+        // A range that isn't also theirs isn't the type they share (`5` in
+        // `1 + 1 == 5` is no `(n~Nat, n == 2)`): its base is.
+        if let Val::Neutral(Head::Meta(m), _) = self.force(&a.result) {
+            let theirs = others.get(&m).is_none_or(|(lits, n)| *n <= 1 && lits.is_none_or(|l| self.type_range(&t).is_none_or(|r| r.holds(l))));
+            if !theirs {
+                t = self.arith_base(&t);
+            }
+        }
         // A use made the result a refinement alias (`let xs = [1 - 1]`, then
         // `xs` as a `List Pos`): every value of its range must be one.
         let saved = std::mem::replace(&mut self.givens, a.givens.clone());
-        if let Some((alias, args)) = self.refined_seen(&a.result) {
+        if let Some((alias, args)) = self.refinement_at(&a.cx, &a.result) {
             let owner = std::mem::replace(&mut self.cur_fn, a.owner);
             let mut cx = a.cx.clone();
             let l = cx.lvl();
@@ -5376,9 +5438,14 @@ impl Elab {
         self.decide_class_operators();
         let mut ds = std::mem::take(&mut self.deferred);
         // A number literal whose type its uses made a refinement alias
-        // satisfies it; one whose type is still unknown is a `Nat` below.
+        // satisfies it; one whose type is still unknown is a `Nat` below,
+        // or what that makes known.
+        let mut unknown_lits: Vec<Deferred> = Vec::new();
         for d in &ds {
-            if let Some((cx, value)) = &d.lit {
+            let Some((cx, value)) = &d.lit else { continue };
+            if matches!(self.force(&d.ty), Val::Neutral(Head::Meta(_), _)) {
+                unknown_lits.push(d.clone());
+            } else {
                 self.literal_refined(d, cx, value);
             }
         }
@@ -5402,8 +5469,10 @@ impl Elab {
             }
         }
         self.default_numeric(&ds, &results);
-        for a in std::mem::take(&mut self.arith_results) {
-            self.settle_arith(a);
+        let (later, now): (Vec<ArithResult>, Vec<ArithResult>) = std::mem::take(&mut self.arith_results).into_iter().partition(|a| self.waits_at_top(&a.result));
+        let others = self.numbers_by_type(&ds, &now);
+        for a in now {
+            self.settle_arith(a, &others);
         }
         self.default_numeric(&ds, &HashSet::new());
         // The operators still waiting: their type is a number's, or one
@@ -5420,6 +5489,17 @@ impl Elab {
         self.solve_instances(true);
         self.retry_waiting(true);
         self.solve_wanted(true);
+        // Those of a class's type, its instance found now.
+        for a in later {
+            self.settle_arith(a, &HashMap::new());
+        }
+        for d in unknown_lits {
+            let Some((cx, value)) = &d.lit else { continue };
+            // Every literal is a `Nat`, itself, not a refinement of it.
+            if self.refinement_at(cx, &d.ty).is_some_and(|(alias, _)| Some(alias) != self.g.well_known.nat) {
+                self.literal_refined(&d, cx, value);
+            }
+        }
         let mut failed: Vec<(Span, Text, Diagnostic)> = Vec::new();
         for d in ds {
             if d.kind == OpClass::Comparable {

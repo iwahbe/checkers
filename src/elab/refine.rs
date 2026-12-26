@@ -59,8 +59,6 @@ pub struct Walk {
     kind: Option<ObKind>,
     /// The whole expected type, for a weakened refinement's help.
     expected: Option<Val>,
-    /// Whether to stop at a class's type whose instance isn't known yet.
-    wait: bool,
     /// How many obligations there were before it.
     from: usize,
 }
@@ -74,6 +72,28 @@ struct Pair {
     via: Via,
     in_result: bool,
     top: bool,
+}
+
+/// A refinement whose type wasn't known where a value was checked against
+/// it (`Elab::refinement_waits`), compared once it is.
+#[derive(Clone)]
+pub struct LateRefinement {
+    pub cx: Cx,
+    pub expected: Val,
+    pub found: Option<Val>,
+    pub span: Span,
+    pub check: LateCheck,
+    pub arg_of: Option<Text>,
+    pub givens: Vec<super::tyeq::Given>,
+    pub owner: Option<DefId>,
+}
+
+#[derive(Clone)]
+pub enum LateCheck {
+    /// What the type asks of its values at its top (`Elab::check_top`).
+    Top { own: Option<Val>, tm: Tm },
+    /// The refinements inside it (`Elab::refined_mismatch`).
+    Parts,
 }
 
 /// `gain`'s work, done last pushed first: a pair to compare, or a function's
@@ -112,6 +132,173 @@ impl Elab {
             }
             _ => None,
         }
+    }
+
+    /// The refinement a value checked against type `v` at `cx` must satisfy:
+    /// `v`'s own, or that of the type it computes to, a class's type at a
+    /// known instance (`Seq.Elem (List Small)`), one a function gives
+    /// (`pick False`, or `pick b` where `b` is known), an alias of either.
+    pub fn refinement_at(&self, cx: &Cx, v: &Val) -> Option<(DefId, Vec<Val>)> {
+        self.refined_alias(&self.computed_at(cx, v))
+    }
+
+    /// `v` itself if it is a refinement alias, else what it computes to at
+    /// `cx`: the refinement alias it is, if it is one (`refinement_at`).
+    pub(super) fn computed_at(&self, cx: &Cx, v: &Val) -> Val {
+        match self.refined_alias(v) {
+            Some(_) => v.clone(),
+            None => {
+                let p = self.peel(v);
+                // A type constructor's, a function's or a type parameter:
+                // computed already.
+                let done = match &p {
+                    Val::TyCon(..) | Val::Pi(..) => true,
+                    Val::Neutral(Head::Var(_), sp) => sp.is_empty(),
+                    _ => self.refined_alias(&p).is_some(),
+                };
+                if done {
+                    return p;
+                }
+                self.known_type(cx, v).map_or(p, |k| self.peel(&k))
+            }
+        }
+    }
+
+    /// Does `v` hold, at any depth a refinement is compared at, a type read
+    /// from something not known yet: a class's type at a dictionary not
+    /// found (`Seq.Elem ?s`) or not elaborated, or a type a function gives
+    /// for an unknown (`pick ?b`)? Which refinement is there is then not
+    /// known either, so it can't be compared yet.
+    pub fn refinement_waits(&self, v: &Val, lvl: usize) -> bool {
+        let mut work = vec![(v.clone(), lvl)];
+        while let Some((v, lvl)) = work.pop() {
+            let p = self.peel(&v);
+            if self.dict_unsettled(&p) {
+                return true;
+            }
+            match self.base(&p) {
+                Val::Neutral(Head::Meta(_), sp) if sp.iter().any(|e| matches!(e, Elim::Field(..) | Elim::Case(..))) => return true,
+                Val::TyCon(_, args) => work.extend(args.iter().map(|a| (a.clone(), lvl))),
+                Val::Pi(_, _, _, a, c, _) => {
+                    work.push((apply_closure(&self.g, &c, Val::var(lvl)), lvl + 1));
+                    work.push(((*a).clone(), lvl));
+                }
+                b => {
+                    if let Some((_, args)) = self.applied_args(&b) {
+                        work.extend(args.into_iter().map(|a| (a, lvl)));
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// `refinement_waits` for either of two types compared, after finding
+    /// the dictionaries the types known so far choose.
+    pub(super) fn still_waits(&mut self, lvl: usize, a: &Val, b: Option<&Val>) -> bool {
+        let waits = |e: &Self| e.refinement_waits(a, lvl) || b.is_some_and(|b| e.refinement_waits(b, lvl));
+        if !waits(self) {
+            return false;
+        }
+        if !self.inst_reqs.is_empty() {
+            self.solve_instances(false);
+            self.retry_waiting(false);
+        }
+        waits(self)
+    }
+
+    /// `tm`, of type `found` if that was inferred, checked against
+    /// `expected` at `span`: what `expected` asks of its values at its top,
+    /// a class's type with a base type (#360) or a refinement (#554), which
+    /// a value whose own type has it (`own`) satisfies already. Its parts
+    /// are `refined_mismatch`'s. A type not known yet is asked once it is.
+    pub fn check_top(&mut self, cx: &Cx, expected: &Val, found: Option<&Val>, own: Option<&Val>, tm: &Tm, span: Span) {
+        // At its top only: what is inside it is `refined_mismatch`'s.
+        if self.waits_at_top(expected) && self.still_waits(cx.lvl(), expected, None) && self.waits_at_top(expected) {
+            let check = LateCheck::Top { own: own.cloned(), tm: tm.clone() };
+            self.check_late(cx, expected, found, span, check);
+            return;
+        }
+        self.check_based(cx, expected, found, span);
+        if let Some((d, args)) = self.refinement_at(cx, expected) {
+            let already = own.is_some_and(|ty| self.gives_refinement(cx, ty, expected));
+            if !already {
+                let v = self.eval(cx, tm);
+                self.refined_obligation(cx, d, args, v, span);
+            }
+        }
+    }
+
+    /// Is `v` itself, not a part of it, a type not known yet
+    /// (`refinement_waits`)?
+    pub(super) fn waits_at_top(&self, v: &Val) -> bool {
+        let p = self.peel(v);
+        self.dict_unsettled(&p) || matches!(self.base(&p), Val::Neutral(Head::Meta(_), sp) if sp.iter().any(|e| matches!(e, Elim::Field(..) | Elim::Case(..))))
+    }
+
+    /// Is the refinement type `ty` is at `cx` the one `expected` is?
+    pub fn gives_refinement(&self, cx: &Cx, ty: &Val, expected: &Val) -> bool {
+        self.same_refinement(cx.lvl(), &self.computed_at(cx, ty), &self.computed_at(cx, expected))
+    }
+
+    fn check_late(&mut self, cx: &Cx, expected: &Val, found: Option<&Val>, span: Span, check: LateCheck) {
+        self.late_refinements.push(LateRefinement {
+            cx: cx.clone(),
+            expected: expected.clone(),
+            found: found.cloned(),
+            span,
+            check,
+            arg_of: self.arg_of.clone(),
+            givens: self.givens.clone(),
+            owner: self.cur_fn,
+        });
+    }
+
+    /// The refinements that waited for a type (`refinement_waits`), those
+    /// whose types are known now: compared as they would have been where
+    /// they are.
+    pub fn retry_refinements(&mut self) {
+        for r in std::mem::take(&mut self.late_refinements) {
+            let l = r.cx.lvl();
+            let givens = std::mem::replace(&mut self.givens, r.givens.clone());
+            let waits = match &r.check {
+                LateCheck::Top { .. } => self.waits_at_top(&r.expected),
+                LateCheck::Parts => [Some(&r.expected), r.found.as_ref()].into_iter().flatten().any(|t| self.refinement_waits(t, l)),
+            };
+            if waits {
+                self.givens = givens;
+                self.late_refinements.push(r);
+                continue;
+            }
+            let owner = std::mem::replace(&mut self.cur_fn, r.owner);
+            let arg_of = std::mem::replace(&mut self.arg_of, r.arg_of.clone());
+            // Two types that turned out to differ: E0201, reported where
+            // the comparison waited (`retry_waiting`).
+            let fits = r.found.as_ref().is_none_or(|f| self.unifies(&r.cx, &r.expected, f));
+            if fits {
+                match &r.check {
+                    LateCheck::Top { own, tm } => self.check_top(&r.cx, &r.expected, r.found.as_ref(), own.as_ref(), tm, r.span),
+                    LateCheck::Parts => {
+                        let found = r.found.clone().unwrap_or(Val::Error);
+                        if let Some(g) = self.refined_mismatch(&r.cx, &r.expected, &found, r.span) {
+                            self.report_gained(&r.cx, &r.expected, &found, &g, r.span, "this expression");
+                        }
+                    }
+                }
+            }
+            self.arg_of = arg_of;
+            self.cur_fn = owner;
+            self.givens = givens;
+        }
+    }
+
+    /// Whether `a` and `b` are one type, their refinements aside, with the
+    /// type equations and the values known at `cx`.
+    fn unifies(&self, cx: &Cx, a: &Val, b: &Val) -> bool {
+        let l = cx.lvl();
+        let same = |a: &Val, b: &Val| unify(&self.g, l, a, b).is_ok();
+        let known = |v: &Val| self.known_type(cx, v).unwrap_or_else(|| v.clone());
+        same(a, b) || !self.givens.is_empty() && same(&self.rep_deep(l, a), &self.rep_deep(l, b)) || !cx.known_as.is_empty() && same(&known(a), &known(b))
     }
 
     /// `v` as a type applied to arguments at a head that declares no
@@ -187,30 +374,6 @@ impl Elab {
             (Some((d1, a1)), Some((d2, a2))) => d1 == d2 && a1.len() == a2.len() && a1.iter().zip(&a2).all(|(x, y)| unify(&self.g, lvl, x, y).is_ok()),
             _ => false,
         }
-    }
-
-    /// Does `v` mention a class's type with a base type (#360)?
-    pub fn based_inside(&self, v: &Val, lvl: usize) -> bool {
-        if self.g.type_bases.is_empty() {
-            return false;
-        }
-        let mut stack = vec![(quote(&self.g, lvl, v), lvl)];
-        while let Some((t, l)) = stack.pop() {
-            if self.based_class_type(&self.eval_closed_at(l, &t)) {
-                return true;
-            }
-            t.any_sub(|x, k| {
-                stack.push((x.clone(), l + k));
-                false
-            });
-        }
-        false
-    }
-
-    /// `t`, over `lvl` locals, as a value over the same locals.
-    fn eval_closed_at(&self, lvl: usize, t: &Tm) -> Val {
-        let env = (0..lvl).map(Val::var).collect::<crate::core::Env>();
-        crate::core::eval(&self.g, &env, t)
     }
 
     /// Is `v` a class's type at a dictionary not found yet? Compared with
@@ -318,29 +481,25 @@ impl Elab {
 
     fn peel_by(&self, v: &Val, givens: bool) -> Val {
         let mut v = force_meta(&self.g, v.clone());
-        loop {
-            if self.refined_alias(&v).is_some() {
-                return v;
-            }
+        // Steps of its own, as reading a class's type takes: which
+        // refinement a type has never depends on how much of the
+        // declaration's fuel was spent before it.
+        let saved = self.g.fuel.replace(crate::core::DEFAULT_FUEL);
+        while self.refined_alias(&v).is_none() {
             if let Some(r) = givens.then(|| self.rep_of(&v)).flatten() {
                 v = force_meta(&self.g, r);
                 continue;
             }
             if self.based_class_type(&v) {
-                return v;
+                break;
             }
             match unfold(&self.g, &v) {
                 Some(u) => v = force_meta(&self.g, u),
-                None => return v,
+                None => break,
             }
         }
-    }
-
-    /// The refinement alias a value of type `v` satisfies at its top, seen
-    /// through plain aliases, a class's type and the type equations in
-    /// scope (`peel`).
-    pub fn refined_seen(&self, v: &Val) -> Option<(DefId, Vec<Val>)> {
-        self.refined_alias(v).or_else(|| self.refined_alias(&self.peel(v)))
+        self.g.fuel.set(saved);
+        v
     }
 
     /// A refinement alias's base, with all aliases unfolded at the head.
@@ -413,19 +572,23 @@ impl Elab {
     /// obligation for any value, whether or not the one that must imply
     /// has one: `List Int` is a `List (n~Int, n >= 0 or n < 0)`. The first
     /// place that would have to be a class's type of its own is returned
-    /// (E0262). With `wait`, so is one whose class's instance isn't known
-    /// yet, to be looked at again once it is.
+    /// (E0262). Types with one whose class's instance isn't known yet are
+    /// compared once it is (`check_late`).
     pub fn refined_mismatch(&mut self, cx: &Cx, expected: &Val, found: &Val, span: Span) -> Option<Gained> {
-        self.refined_mismatch_at(cx, expected, found, span, false)
-    }
-
-    pub fn refined_mismatch_at(&mut self, cx: &Cx, expected: &Val, found: &Val, span: Span, wait: bool) -> Option<Gained> {
         // The same type on both sides gains nothing; most types have no
         // refinement inside them. Either way: nothing to walk, and no need
         // to copy the context (most of the time this took).
         if self.same_type(expected, found) {
             return None;
         }
+        if self.still_waits(cx.lvl(), expected, Some(found)) {
+            self.check_late(cx, expected, Some(found), span, LateCheck::Parts);
+            return None;
+        }
+        // As computed with the values known here (§5.2), as they were found
+        // to be one type.
+        let (e, f) = (self.known_type(cx, expected), self.known_type(cx, found));
+        let (expected, found) = (e.as_ref().unwrap_or(expected), f.as_ref().unwrap_or(found));
         if !self.refined_inside(expected, cx.lvl()) && !self.refined_inside(found, cx.lvl()) {
             return None;
         }
@@ -435,7 +598,7 @@ impl Elab {
             Some(inner) if !inner.contains(['(', ')']) => text.part(1..text.len() - 1),
             _ => text,
         };
-        let w = Walk { span, value, callee: self.arg_of.clone(), kind: None, expected: Some(expected.clone()), wait, from: self.obligations.len() };
+        let w = Walk { span, value, callee: self.arg_of.clone(), kind: None, expected: Some(expected.clone()), from: self.obligations.len() };
         self.gain(&mut cx2, expected, found, true, &w)
     }
 
@@ -451,7 +614,7 @@ impl Elab {
             return false;
         }
         let mut cx2 = cx.clone();
-        let w = Walk { span, value: Text::new(), callee: None, kind: Some(kind), expected: None, wait: false, from: self.obligations.len() };
+        let w = Walk { span, value: Text::new(), callee: None, kind: Some(kind), expected: None, from: self.obligations.len() };
         // Not as the top: a refinement at the top is compared too.
         self.gain(&mut cx2, expected, found, false, &w).is_none()
     }
@@ -463,7 +626,7 @@ impl Elab {
     /// false where one is a class's type of its own.
     pub fn refined_both_ways(&mut self, cx: &Cx, a: &Val, b: &Val, span: Span, kind: ObKind) -> bool {
         let mut cx2 = cx.clone();
-        let w = Walk { span, value: Text::new(), callee: None, kind: Some(kind), expected: None, wait: false, from: self.obligations.len() };
+        let w = Walk { span, value: Text::new(), callee: None, kind: Some(kind), expected: None, from: self.obligations.len() };
         self.gain_from(&mut cx2, a, b, Variance::Inv, false, &w).is_none()
     }
 
@@ -477,7 +640,7 @@ impl Elab {
             return None;
         }
         let mut cx2 = cx.clone();
-        let w = Walk { span, value: Text::new(), callee: None, kind: Some(kind), expected: None, wait: false, from: self.obligations.len() };
+        let w = Walk { span, value: Text::new(), callee: None, kind: Some(kind), expected: None, from: self.obligations.len() };
         self.gain(&mut cx2, expected, found, true, &w)
     }
 
@@ -630,9 +793,6 @@ impl Elab {
             for (sub, sup) in pairs {
                 if self.refined_alias(sup).is_none() {
                     continue;
-                }
-                if w.wait && self.class_type_pending(sub) {
-                    return Some(Gained { expected: exp.clone(), found: found.clone(), variance: pol, cx: cx.clone() });
                 }
                 self.weaken_obligation(cx, sub, sup, role, w, exact.clone());
             }
