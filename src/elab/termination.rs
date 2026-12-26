@@ -347,7 +347,10 @@ impl Elab {
                 here(&self.g.defs[d.0 as usize].module) && (self.alias_preds.contains_key(d) || self.specs.contains_key(d))
             }
             Tm::TyCon(t) | Tm::TyConApp(t, _) => here(&self.g.tys[t.0 as usize].module) && self.ty_conds.contains_key(t),
-            Tm::Con(c) | Tm::ConApp(c, _) => here(&self.g.tys[self.g.cons[c.0 as usize].ty.0 as usize].module) && self.con_invs.contains_key(c),
+            Tm::Con(c) | Tm::ConApp(c, _) => {
+                let t = self.g.cons[c.0 as usize].ty;
+                here(&self.g.tys[t.0 as usize].module) && (self.con_invs.contains_key(c) || self.ty_conds.contains_key(&t))
+            }
             _ => false,
         }
     }
@@ -405,7 +408,13 @@ impl Elab {
             Tm::TyCon(tid) if env.len() >= self.g.tys[tid.0 as usize].params.len() => {
                 inst(self, &self.ty_conds.get(tid).cloned().unwrap_or_default(), &env)
             }
-            Tm::Con(c) if env.len() >= self.g.arity_con(*c) => inst(self, &self.con_invs.get(c).cloned().unwrap_or_default(), &env),
+            Tm::Con(c) if env.len() >= self.g.arity_con(*c) => {
+                // Its type's too, at the parameters it is given.
+                let tid = self.g.cons[c.0 as usize].ty;
+                let mut out = inst(self, &self.ty_conds.get(&tid).cloned().unwrap_or_default(), &env[..self.g.arity_ty(tid)]);
+                out.extend(inst(self, &self.con_invs.get(c).cloned().unwrap_or_default(), &env));
+                out
+            }
             _ => Vec::new(),
         }
     }

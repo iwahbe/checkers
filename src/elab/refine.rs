@@ -94,6 +94,9 @@ pub enum LateCheck {
     Top { own: Option<Val>, tm: Tm },
     /// The refinements inside it (`Elab::refined_mismatch`).
     Parts,
+    /// A value found for a parameter, against the parameter's type
+    /// (`Elab::check_inferred`).
+    Inferred { v: Val, asked: Box<super::inferred::Asked> },
 }
 
 /// `gain`'s work, done last pushed first: a pair to compare, or a function's
@@ -241,7 +244,7 @@ impl Elab {
         self.same_refinement(cx.lvl(), &self.computed_at(cx, ty), &self.computed_at(cx, expected))
     }
 
-    fn check_late(&mut self, cx: &Cx, expected: &Val, found: Option<&Val>, span: Span, check: LateCheck) {
+    pub(super) fn check_late(&mut self, cx: &Cx, expected: &Val, found: Option<&Val>, span: Span, check: LateCheck) {
         self.late_refinements.push(LateRefinement {
             cx: cx.clone(),
             expected: expected.clone(),
@@ -263,6 +266,7 @@ impl Elab {
             let givens = std::mem::replace(&mut self.givens, r.givens.clone());
             let waits = match &r.check {
                 LateCheck::Top { .. } => self.waits_at_top(&r.expected),
+                LateCheck::Inferred { v, .. } => has_meta(&crate::core::zonk_metas(&self.g, l, &quote(&self.g, l, v))),
                 LateCheck::Parts => [Some(&r.expected), r.found.as_ref()].into_iter().flatten().any(|t| self.refinement_waits(t, l)),
             };
             if waits {
@@ -278,6 +282,10 @@ impl Elab {
             if fits {
                 match &r.check {
                     LateCheck::Top { own, tm } => self.check_top(&r.cx, &r.expected, r.found.as_ref(), own.as_ref(), tm, r.span),
+                    LateCheck::Inferred { v, asked } => {
+                        let has = r.found.clone().unwrap_or(Val::Error);
+                        self.check_inferred(&r.cx, v, &has, &r.expected, asked);
+                    }
                     LateCheck::Parts => {
                         let found = r.found.clone().unwrap_or(Val::Error);
                         if let Some(g) = self.refined_mismatch(&r.cx, &r.expected, &found, r.span) {
@@ -1274,7 +1282,7 @@ impl Elab {
     pub fn refined_fn_type(&mut self, cx: &Cx, t: &Tm, ty: Val) -> Val {
         let d = match t.head() {
             Tm::Def(d) => d,
-            Tm::Con(_) => return self.spec_fn_type(cx, t, ty),
+            Tm::Con(_) | Tm::TyCon(_) => return self.spec_fn_type(cx, t, ty),
             _ => return ty,
         };
         // A class's function at a known instance: the instance's function,
@@ -1364,7 +1372,8 @@ impl Elab {
     /// What applying a function value with head `h` owes and gives: the
     /// number of binders, and predicates over them and the result. A named
     /// function's specification, or a constructor's invariants, which are
-    /// its preconditions (§7.1).
+    /// its preconditions (§7.1), or a type's conditions on its parameters,
+    /// a type constructor's.
     pub(super) fn value_spec(&self, h: &Tm) -> Option<(usize, Vec<Pred>)> {
         match h {
             Tm::Def(d) => self.specs.get(d).map(|s| (s.n_binders, s.preds.clone())),
@@ -1375,6 +1384,22 @@ impl Elab {
                 // Over the constructor's arguments; no result binder.
                 let preds = invs.iter().map(|p| Pred { tm: crate::core::rename_free(&p.tm, 0, &|i| i + 1), ..p.clone() }).collect();
                 Some((self.g.arity_con(*c), preds))
+            }
+            // A type's conditions on its parameters (#136), over its
+            // arguments in the order it takes them.
+            Tm::TyCon(t) => {
+                let conds = self.ty_conds.get(t)?;
+                let order = self.g.ty_order(*t);
+                let n = order.len();
+                let mut pos = vec![0; n];
+                for (j, k) in order.iter().enumerate() {
+                    pos[*k] = j;
+                }
+                let preds = conds
+                    .iter()
+                    .map(|p| Pred { tm: crate::core::rename_free(&p.tm, 0, &|i| n - pos[n - 1 - i]), alias: p.alias.map(|(k, d)| (pos[k], d)), ..p.clone() })
+                    .collect();
+                Some((n, preds))
             }
             _ => None,
         }

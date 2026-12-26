@@ -31,6 +31,7 @@ mod qualify;
 pub use qualify::{collect_unmarked, take_unmarked};
 pub use pattern::BINDING_HELP;
 mod reach;
+mod inferred;
 mod refine;
 pub mod settle;
 mod template;
@@ -764,6 +765,12 @@ pub enum ObKind {
     /// A condition on a type's parameters, where the type is applied (#136):
     /// the type's name and the application as written.
     TypeParams { ty: Text, written: Text },
+    /// The same where a constructor of the type is used, its parameters
+    /// found, not written: the type's name (`KeptOb::built`).
+    BuiltParams { ty: Text },
+    /// What a part of such a parameter's value must satisfy: the type's
+    /// name and the parameter's type (`ns~List Nat`, `Elab::check_inferred`).
+    BuiltInside { ty: Text, want: Text },
     /// A behaviour must hand back contents of the cown's refinement (§8.5).
     CownInvariant { alias: Text },
     /// A value checked against a refinement alias from a type argument (#554).
@@ -1053,6 +1060,8 @@ pub struct Obligation {
     /// Of a measure that is a parameter's `len`: the goal for its `size`
     /// (§5.3), over `ctx`, and that measure, suggested if it does hold.
     pub by_size: Option<Box<(Tm, Text)>>,
+    /// Of `ObKind::BuiltParams`: the type built, shown once it is known.
+    pub built: Option<Box<Built>>,
     /// Only an obligation if this type turns out to be `Nat` (subtraction).
     pub only_if_nat: Option<Val>,
     pub owner: Option<DefId>,
@@ -1072,6 +1081,17 @@ pub struct Obligation {
     pub post_types: Vec<PostAt>,
     /// What its facts' free types are known at (`verify::free`).
     pub free: FreeFacts,
+}
+
+/// The type a constructor builds a value of, at parameters found from its
+/// arguments or the type expected (`ObKind::BuiltParams`).
+#[derive(Clone)]
+pub struct Built {
+    pub ty: TyId,
+    /// Its parameters, over the obligation's locals.
+    pub args: Vec<Val>,
+    /// Those the condition is about, by position.
+    pub about: Vec<usize>,
 }
 
 /// An obligation's facts whose statements have free types (§7.2), for its
@@ -1249,6 +1269,8 @@ pub struct KeptOb {
     pub text: Text,
     pub goal: Val,
     pub by_size: Option<Box<(Tm, Text)>>,
+    /// Of `ObKind::BuiltParams`: the type built, shown once it is known.
+    pub built: Option<Box<Built>>,
     /// Only an obligation if this type turns out to be `Nat` (subtraction).
     pub only_if_nat: Option<Val>,
     /// Facts given it after it was made (`Elab::rely_on_conditions`), as
@@ -4351,6 +4373,8 @@ impl Elab {
                 kind,
                 ObKind::Pre { .. }
                     | ObKind::TypeParams { .. }
+                    | ObKind::BuiltParams { .. }
+                    | ObKind::BuiltInside { .. }
                     | ObKind::Invariant { .. }
                     | ObKind::Refined { .. }
                     | ObKind::Weaken { .. }
@@ -4389,6 +4413,86 @@ impl Elab {
                 })
                 && o.cx.facts.iter().zip(n.cx.facts.iter()).all(|(a, b)| a.lvl == b.lvl && a.by == b.by && same(lvl, &a.v, &b.v))
         })
+    }
+
+    /// A constructor's use asks its type's conditions (`con_ty_conds`), but
+    /// not where the type is written with them, which asks them there: in
+    /// the signature of the function it is in (`r~Ordered lo hi`), or
+    /// around it (`the (V 3) (V t)`). Those asked with the same goal, where
+    /// no more was known, are left out, once every type is.
+    pub(super) fn drop_known_conds(&mut self) {
+        let built = |o: &KeptOb| matches!(o.kind, ObKind::BuiltParams { .. });
+        if !self.obligations.iter().any(|o| o.module == self.cur && built(o)) {
+            return;
+        }
+        let asked: Vec<(usize, &KeptOb)> = self
+            .obligations
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| o.module == self.cur && matches!(o.kind, ObKind::BuiltParams { .. } | ObKind::TypeParams { .. }))
+            .collect();
+        // By the declaration it is in: each reports its own.
+        let decls = self.decl_spans.get(&self.cur);
+        let decl = |o: &KeptOb| {
+            let at = self.real_span(&self.cur, o.span).start;
+            decls.into_iter().flatten().position(|(d, _)| d.start <= at && at < d.end)
+        };
+        let mut dropped = HashSet::new();
+        for &(i, o) in &asked {
+            // One left out isn't what another relies on.
+            if built(o) && asked.iter().any(|&(j, a)| i != j && !dropped.contains(&j) && decl(a) == decl(o) && self.asked_with_less(a, o)) {
+                dropped.insert(i);
+            }
+        }
+        let mut k = 0;
+        self.obligations.retain(|_| {
+            k += 1;
+            !dropped.contains(&(k - 1))
+        });
+    }
+
+    /// Whether `a` asks what `o` does, knowing nothing `o` doesn't: the
+    /// locals its goal and facts are about are the same ones.
+    fn asked_with_less(&self, a: &KeptOb, o: &KeptOb) -> bool {
+        let q = |l: usize, v: &Val| crate::core::zonk_metas(&self.g, l, &quote(&self.g, l, v));
+        let (la, lo) = (a.cx.lvl(), o.cx.lvl());
+        let mut used = Vec::new();
+        let same = |x: &Val, y: &Val, used: &mut Vec<usize>| {
+            let (x, y) = (q(la, x), q(lo, y));
+            // Each local at its level, in whichever scope.
+            let common = la.max(lo);
+            let up = |t: &Tm, l: usize| crate::core::rename_free(t, 0, &|i| i + (common - l));
+            let eq = tm_eq(&up(&x, la), &up(&y, lo));
+            if eq {
+                free_levels(&x, la, 0, used);
+            }
+            eq
+        };
+        // Computed with what has been solved since (`?n > 0`, `?n` now `-1`).
+        let now = |l: usize, v: &Val| eval(&self.g, &self.g.id_env(l), &q(l, v));
+        if !same(&now(la, &a.goal), &now(lo, &o.goal), &mut used) || !a.reps.is_empty() || !a.givens.is_empty() {
+            return false;
+        }
+        for f in a.cx.facts.iter().map(|f| &f.v).chain(&a.facts) {
+            if !o.cx.facts.iter().map(|g| &g.v).chain(&o.facts).any(|g| same(f, g, &mut used)) {
+                return false;
+            }
+        }
+        // What is known of a local is its type and its value.
+        let mut seen = HashSet::new();
+        while let Some(l) = used.pop() {
+            if !seen.insert(l) {
+                continue;
+            }
+            if l >= la || l >= lo {
+                return false;
+            }
+            let (x, y) = (&a.cx.locals[l], &o.cx.locals[l]);
+            if x.name != y.name || !same(&x.ty, &y.ty, &mut used) || !same(&a.cx.env[l], &o.cx.env[l], &mut used) {
+                return false;
+            }
+        }
+        true
     }
 
     /// A call in a typing (`r~Box (grow 1 k)`) may rely on every condition
@@ -4493,6 +4597,7 @@ impl Elab {
             text,
             goal,
             by_size: None,
+            built: None,
             only_if_nat: None,
             facts: Vec::new(),
             notes: Vec::new(),
@@ -4537,7 +4642,7 @@ impl Elab {
     /// context's locals and facts, shared with it.
     pub fn kept_obligation(&self, k: &KeptOb) -> Obligation {
         let k = if k.givens.is_empty() { std::borrow::Cow::Borrowed(k) } else { std::borrow::Cow::Owned(self.with_reps(k.clone())) };
-        let KeptOb { cx, module, owner, span, kind, text, goal, by_size, only_if_nat, facts, notes, labels, reps, .. } = k.as_ref();
+        let KeptOb { cx, module, owner, span, kind, text, goal, by_size, built, only_if_nat, facts, notes, labels, reps, .. } = k.as_ref();
         Obligation {
             module: module.clone(),
             span: *span,
@@ -4547,6 +4652,7 @@ impl Elab {
             facts: ObFacts::new(cx.facts.clone(), facts.clone()),
             goal: goal.clone(),
             by_size: by_size.clone(),
+            built: built.clone(),
             only_if_nat: only_if_nat.clone(),
             owner: *owner,
             reps: reps.clone(),

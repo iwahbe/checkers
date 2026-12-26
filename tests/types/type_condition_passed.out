@@ -1,0 +1,35 @@
+error[E0450]: cannot prove that `Ab` can be called here
+  --> type_condition_passed.ck:21:23
+   |
+21 | fn bare y -> r : y~at Ab, r~Int
+   |                       ^^ `at` may call this with any `Int`
+   = note: it needs `n > 0`
+   = note: counterexample: n = 0
+   = help: pass a function that accepts every `Int`
+
+error[E0450]: cannot prove that `Two 4` can be called here
+  --> type_condition_passed.ck:24:31
+   |
+24 | fn partly y -> r : y~at_large (Two 4), r~Int
+   |                               ^^^^^^^ `at_large` may call this with any `(k~Int, k > 3)`
+   = note: it needs `b > 4`
+   = note: counterexample: b = 4
+   = help: pass a function that accepts every `(k~Int, k > 3)`
+
+error[E0450]: cannot prove `a > 0`, required to write the type `(Two (-1))`
+  --> type_condition_passed.ck:27:30
+   |
+27 | fn given y -> r : y~at_large (Two (-1)), r~Int
+   |                              ^^^^^^^^^^ `Two` requires `a > 0`
+   = help: give arguments for which it holds, or require it where the type is written: in the function's preconditions, or in a condition on the enclosing type's parameters
+
+error[E0450]: cannot prove that `Ab` can be called here
+  --> type_condition_passed.ck:30:30
+   |
+30 | fn in_a_type y -> r : y~Hold Ab, r~Int
+   |                              ^^ `Hold` may call this with any `Int`
+   = note: it needs `n > 0`
+   = note: counterexample: n = 0
+   = help: pass a function that accepts every `Int`
+
+type_condition_passed.ck: 4 errors, 0 warnings
