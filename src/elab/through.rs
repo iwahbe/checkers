@@ -550,21 +550,26 @@ impl Elab {
             errors.push((chain, dict, at));
         }
         for (chain, dict, at) in errors {
-            let name = self.named_sym(chain[0]);
-            let msg = if chain.len() <= 2 {
-                text!("`{name}` depends on itself")
-            } else {
-                text!("`{name}` depends on itself: {}", chain.iter().map(|s| text!("`{}`", self.named_sym(*s))).collect::<Vec<_>>().joined(" → "))
-            };
-            let mut d = Diagnostic::error("E0225", msg, self.needing_span(chain[0])).with_help(text!(
-                "a type, signature or constant can't need its own value; break the chain (recursion between function bodies is fine)"
-            ));
+            let mut d = self.depends_on_itself(&chain);
             if let Some(at) = at {
                 d = d.with_secondary(at, text!("uses `instance {}` here", self.named_def(dict)));
             }
             self.err(d);
         }
         told
+    }
+
+    /// E0225: `chain`'s first, which needs itself by the others.
+    pub(super) fn depends_on_itself(&self, chain: &[Sym]) -> Diagnostic {
+        let name = self.named_sym(chain[0]);
+        let msg = if chain.len() <= 2 {
+            text!("`{name}` depends on itself")
+        } else {
+            text!("`{name}` depends on itself: {}", chain.iter().map(|s| text!("`{}`", self.named_sym(*s))).collect::<Vec<_>>().joined(" → "))
+        };
+        Diagnostic::error("E0225", msg, self.needing_span(chain[0])).with_help(text!(
+            "a type, signature or constant can't need its own value; break the chain (recursion between function bodies is fine)"
+        ))
     }
 
     /// Where `s`, of this module, is named; an instance's header for a

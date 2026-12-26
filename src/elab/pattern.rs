@@ -1671,6 +1671,7 @@ impl Elab {
         self.name_span = span;
         let (f, fty) = self.insert(cx, f, fty);
         let (call, rty) = self.apply_tm(cx, f, fty, cx.var(occ), &occ_ty, span);
+        self.implied_call(cx, &call, span);
         // At a known instance its dictionary, found now, gives the element
         // type (`Char` for a string), which the patterns' variables have.
         self.solve_instances(false);

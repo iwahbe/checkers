@@ -5329,7 +5329,7 @@ impl Elab {
             self.inst_member_of.insert(*d, def);
             // Using the dictionary may rely on the lemmas (termination, #615).
             if self.def_class.get(d) == Some(&"lemma") {
-                self.calls.push(CallRec { caller: def, callee: *d, args: Vec::new(), same: Vec::new(), span: p.span, conds: Vec::new(), through: None, used: Vec::new(), code: true });
+                self.calls.push(CallRec { caller: def, callee: *d, args: Vec::new(), same: Vec::new(), span: p.span, conds: Vec::new(), through: None, used: Vec::new(), code: true, compared: None });
             }
         }
         if let (true, t, Some(f)) = (is_debug, key, members.get("debug")) {
@@ -5620,7 +5620,7 @@ impl Elab {
         if inst.module == self.cur && !req.delayed {
             if let Some(caller) = req.owner.filter(|c| !(req.logic && self.dict_defs.contains(c))) {
                 let used = req.used_by.into_iter().chain(self.dict_for.iter().copied()).collect();
-                self.calls.push(CallRec { caller, callee: inst.def, args: Vec::new(), same: Vec::new(), span: req.span, conds: Vec::new(), through: None, used, code: !req.logic || req.used_by.is_none() });
+                self.calls.push(CallRec { caller, callee: inst.def, args: Vec::new(), same: Vec::new(), span: req.span, conds: Vec::new(), through: None, used, code: !req.logic || req.used_by.is_none(), compared: None });
             }
         }
         Ok(t)

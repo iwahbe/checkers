@@ -3351,8 +3351,10 @@ impl Elab {
             let Some(Sym::Def(did)) = id else { continue };
             self.g.fuel.set(DEFAULT_FUEL);
             let mut cx = Cx::default();
+            self.cur_const = Some(*did);
             let (mut t, ty) = self.infer(&mut cx, value);
             self.solve_deferred();
+            self.cur_const = None;
             if name.name == "main" && d.export != Export::No && !d.internal && self.root.as_deref() == Some(self.cur.as_str()) {
                 t = self.check_main_const(t, &ty, name.span);
             }

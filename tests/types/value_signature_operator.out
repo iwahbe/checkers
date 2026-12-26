@@ -1,0 +1,44 @@
+error[E0301]: cannot show that `by_later`, `by_section`, `by_add` terminate: no measure found that every recursive call makes smaller
+  --> value_signature_operator.ck:13:5
+   |
+13 |     (Num n + Num 0).v
+   |     ^^^^^^^^^^^^^^^ recursive call
+   = note: the signature of `Add Num.add` calls `by_add n` here
+   = note: measures tried, none shown smaller here: `n` and `n` and `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+error[E0301]: cannot show that `by_neg` terminates: no measure found that every recursive call makes smaller
+  --> value_signature_operator.ck:31:5
+   |
+31 |     (-(Num n)).v
+   |     ^^^^^^^^^^ recursive call
+   = note: the signature of `Neg Num.neg` calls `by_neg n` here
+   = note: measures tried, none shown smaller here: `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+error[E0301]: cannot show that `by_le` terminates: no measure found that every recursive call makes smaller
+  --> value_signature_operator.ck:38:8
+   |
+38 |     if Num n <= Num 0 then 0 else 1
+   |        ^^^^^^^^^^^^^^ recursive call
+   = note: the signature of `Ord Num.le` calls `by_le n` here
+   = note: measures tried, none shown smaller here: `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+error[E0301]: `by_pattern` uses `instance Seq Two` itself, so it can't be shown to terminate
+  --> value_signature_operator.ck:51:5
+   |
+51 |     match Two n
+   |     ^^^^^^^^^^^ the class's function at this instance's own type
+   = note: the signature of `Seq Two.uncons` calls `by_pattern n` here
+
+error[E0301]: cannot show that `by_line` terminates: no measure found that every recursive call makes smaller
+  --> value_signature_operator.ck:83:14
+   |
+83 |         x <- Som n
+   |              ^^^^^ recursive call
+   = note: the signature of `Monad Opt.bind` calls `by_line 0` here
+   = note: measures tried, none shown smaller here: `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+value_signature_operator.ck: 5 errors, 0 warnings
