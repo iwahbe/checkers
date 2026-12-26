@@ -4,6 +4,7 @@
 //! narrowest layout that holds it (#624 e).
 
 use super::*;
+use crate::native::called::{Called, Reach, Reached};
 pub use crate::range::{combine, Range};
 use checkers_rt::array::Layout;
 
@@ -323,10 +324,8 @@ impl Elab {
             self.known_cache.borrow_mut().insert(key, Some(Tm::Lit(l.clone())));
             return Some(Tm::Lit(l));
         }
-        if !self.runnable(t) {
-            // Not known yet: a function it needs may be checked later.
-            return None;
-        }
+        // Not known yet otherwise: a function it needs may be checked later.
+        let called = self.runnable(t)?;
         if !self.preconditions_hold(t, 0, work) {
             // A total function ends where its preconditions hold: outside
             // them its value isn't known, and the call's precondition is
@@ -344,6 +343,7 @@ impl Elab {
             eprintln!("known value computed: {}", crate::core::show(&self.g, &[], t));
         }
         let ev = ev.get_or_insert_with(|| crate::native::eval::Evaluator::new(&self.g));
+        ev.may_call(called);
         let k = match ev.eval_limited(t, work) {
             Ok(v) => {
                 let r = match ty {
@@ -438,10 +438,15 @@ impl Elab {
             _ => {}
         }
         let Some(t) = &runtime_closed(&self.g, t) else { return Truth::Unknown };
-        if depth > 8 || !self.runnable(t) || !self.preconditions_hold(t, depth + 1, work) {
+        if depth > 8 {
+            return Truth::Unknown;
+        }
+        let Some(called) = self.runnable(t) else { return Truth::Unknown };
+        if !self.preconditions_hold(t, depth + 1, work) {
             return Truth::Unknown;
         }
         let mut ev = crate::native::eval::Evaluator::new(&self.g);
+        ev.may_call(called);
         match ev.eval_limited(t, work) {
             Ok(v) => {
                 let b = !ev.is_false(v);
@@ -471,15 +476,22 @@ impl Elab {
     /// that module is proved with no errors (`module_proved`).
     pub fn def_proved(&self, d: DefId) -> bool {
         let m = &self.g.defs[d.0 as usize].module;
-        if (**m == *self.cur && self.loading.iter().any(|l| *l == **m)) || self.proving.borrow().contains(&**m) {
+        if self.on_demand(m) {
             return self.settle(d);
         }
         self.module_proved(m)
     }
 
+    /// Is module `m` being checked or proved, so that what is proved of it
+    /// is proved on demand (`settle`)?
+    pub(super) fn on_demand(&self, m: &str) -> bool {
+        (*m == *self.cur && self.loading.iter().any(|l| l == m)) || self.proving.borrow().contains(m)
+    }
+
     /// Is every function `t` reaches, through constants and functions'
     /// bodies, proved (`def_proved`, §8.9)? Constants, and
-    /// builtins, which have no body, needn't be.
+    /// builtins, which have no body, needn't be. Nor what the runtime calls
+    /// (`runnable`): the type checker's own evaluation runs no builtin.
     fn functions_proved(&self, t: &Tm) -> bool {
         let mut todo = Vec::new();
         crate::core::defs_in(t, &mut todo);
@@ -489,7 +501,6 @@ impl Elab {
                 continue;
             }
             let Some(info) = self.g.defs.get(d.0 as usize) else { return false };
-            todo.extend(self.g.runtime_callees(d));
             let Some(b) = &info.body else { continue };
             if matches!(info.ty, Tm::Pi(..)) && !self.def_proved(d) {
                 return false;
@@ -502,53 +513,58 @@ impl Elab {
     /// Can `t` run at compile time now? Every definition it reaches has
     /// code (a body, or a builtin of the runtime), is total (not
     /// `partial`), and is proved (`def_proved`), so it ends and calls only
-    /// what its callees accept; and nothing in it waits on a cown.
+    /// what its callees accept; and nothing in it waits on a cown. So for
+    /// what the runtime calls to show and measure the values it does
+    /// (`Reach`), which is returned for the evaluator to give it.
     /// Nor does it reach code with a type error, whether or not one is
     /// reported (§12).
-    fn runnable(&self, t: &Tm) -> bool {
-        let mut todo = Vec::new();
-        crate::core::defs_in(t, &mut todo);
+    fn runnable(&self, t: &Tm) -> Option<Called> {
         if has_when(t) {
-            return false;
+            return None;
         }
-        let mut seen = HashSet::new();
-        while let Some(d) = todo.pop() {
-            if self.runnable_defs.borrow().contains(&d) || !seen.insert(d) {
+        let mut reach = Reach::new(&self.g, Default::default());
+        reach.run(t);
+        while let Some(x) = reach.next_reached() {
+            let d = match x {
+                Reached::Def(d) => d,
+                Reached::Field(c, k) if self.field_proved(c, k) => continue,
+                Reached::Field(..) => return None,
+            };
+            if self.runnable_defs.borrow().contains(&d) {
+                reach.pass(d);
                 continue;
             }
-            let Some(info) = self.g.defs.get(d.0 as usize) else { return false };
+            let info = self.g.defs.get(d.0 as usize)?;
             // A `partial` function has a body and is opaque; a builtin has
             // none (its code is the runtime's).
             if info.opaque && info.body.is_some() || self.g.run_time_only.borrow().contains(&d) || !self.def_proved(d) {
-                return false;
+                return None;
             }
-            todo.extend(self.g.runtime_callees(d));
             match &info.body {
                 Some(b) => {
                     if has_when(b) {
-                        return false;
+                        return None;
                     }
-                    crate::core::defs_in(b, &mut todo);
                 }
                 None => {
                     let full = format!("{}.{}", info.module, info.name);
                     if checkers_rt::builtins::symbol(&full).is_none() && !is_type_former(&info.ty) {
-                        return false;
+                        return None;
                     }
                 }
             }
-        }
-        if self.reaches_errors(t) {
-            return false;
+            reach.enter(d);
         }
         // Each definition reached is in a proved module: it stays runnable.
-        // Unless one reached is called from the runtime's code, as a module
-        // loaded later may add to those (its own `Debug` instances), and
-        // then each that reaches it is asked about again.
-        if seen.iter().all(|d| self.g.runtime_callees(*d).is_empty()) {
-            self.runnable_defs.borrow_mut().extend(seen);
+        // Unless one reached is the printer or `size`: what those call
+        // depends on what else runs.
+        let stays = (!reach.calls()).then(|| reach.defs().clone());
+        let called = reach.called();
+        if self.reaches_errors(t, &called) {
+            return None;
         }
-        true
+        self.runnable_defs.borrow_mut().extend(stays.into_iter().flatten());
+        Some(called)
     }
 
     /// An operand's bounds: a constant's own, else its type's.

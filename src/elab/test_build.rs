@@ -5,6 +5,11 @@
 //! plans (`$make.T`), as the check of the test did. Nothing here is checked
 //! or proved: it is the compiler's own code, built from what was.
 //!
+//! The refinements in a test's result's type are checked by functions made
+//! the same way, one for each type of the plan of the check (`$check.T`):
+//! from a value, and the checks of the types the plan gives it, to whether
+//! every part of it meets what is to be checked.
+//!
 //! A generator is given a size and makes a value of at most as many parts
 //! (elements, characters, constructors with fields), or as many as the
 //! type's smallest value has where that is more. So a constructor is one
@@ -67,10 +72,10 @@ pub struct Build<'e> {
     /// How many parts the smallest value of each has, where that depends on
     /// the makers it is given: a function of the same.
     leasts: Vec<Option<DefId>>,
-    /// Each type's check of the refinements its parameters bring (a
-    /// result's, §17.1), made or to be made.
-    checkers: HashMap<TyId, DefId>,
-    check_todo: Vec<TyId>,
+    /// How results are checked (§17.1), and the check of each of its `made`
+    /// so far.
+    checks: Plan,
+    checkers: Vec<DefId>,
 }
 
 fn app(f: Tm, a: Tm) -> Tm {
@@ -93,6 +98,7 @@ fn lam(x: &str, body: Tm) -> Tm {
 fn binder(slot: &Slot, k: usize) -> (Name, Mult, Icit) {
     match slot {
         Slot::Value(_) => (Rc::from(format!("value{k}")), Mult::Many, Icit::Expl),
+        Slot::Ghost(_) => (Rc::from(format!("value{k}")), Mult::Zero, Icit::Impl),
         Slot::Type(..) => (Rc::from(format!("type{k}")), Mult::Zero, Icit::Impl),
         Slot::Maker => (Rc::from(format!("make{k}")), Mult::Many, Icit::Expl),
     }
@@ -100,6 +106,11 @@ fn binder(slot: &Slot, k: usize) -> (Name, Mult, Icit) {
 
 fn var(depth: usize, level: usize) -> Tm {
     Tm::Var(depth - 1 - level)
+}
+
+/// `t` under one more binder.
+fn lift(t: &Tm) -> Tm {
+    crate::core::rename_free(t, 0, &|i| i + 1)
 }
 
 fn string(s: &str) -> Tm {
@@ -173,7 +184,7 @@ impl Elab {
         };
         let saved = self.cur.clone();
         self.cur = user.to_string();
-        let mut b = Build { e: self, std, plan: Plan::default(), makers: Vec::new(), leasts: Vec::new(), checkers: HashMap::new(), check_todo: Vec::new() };
+        let mut b = Build { e: self, std, plan: Plan::default(), makers: Vec::new(), leasts: Vec::new(), checks: Plan::default(), checkers: Vec::new() };
         // A field's type computed by the module's own function computes, as
         // it did when the test was checked.
         let open = b.e.g.open_module.replace(Some(Rc::from(user)));
@@ -245,6 +256,19 @@ impl Build<'_> {
         Tm::Case(Rc::new(c), Rc::new(CaseTm { branches: vec![(fc, 0, f), (tc, 0, t)], lits: vec![], default: None, moot: Vec::new(), arms: Vec::new(), names: Default::default() }))
     }
 
+    /// A `match` on `on`, with these arms.
+    fn case<'a>(&self, on: Tm, arms: impl Iterator<Item = (&'a Arm, Tm)>) -> Tm {
+        let mut c = CaseTm { branches: vec![], lits: vec![], default: None, moot: Vec::new(), arms: Vec::new(), names: Default::default() };
+        for (arm, body) in arms {
+            match arm {
+                Arm::Con(con, n) => c.branches.push((*con, *n, body)),
+                Arm::Lit(l) => c.lits.push((l.clone(), body)),
+                Arm::Default => c.default = Some(body),
+            }
+        }
+        Tm::Case(Rc::new(on), Rc::new(c))
+    }
+
     /// The type of a generator of `a` (a type at `depth`), at `depth`.
     fn draw_ty(&self, a: &Val, depth: usize) -> Tm {
         let src = Tm::TyConApp(self.std.source, Vec::new());
@@ -259,25 +283,30 @@ impl Build<'_> {
         tys.iter().fold(Tm::Def(f), |t, a| app_ty(t, self.quote(depth, a)))
     }
 
+    /// A definition for `node`, its body to come.
+    fn new_part(&mut self, what: &str, node: Node) -> DefId {
+        let name = match node {
+            Node::Ty(t) => self.e.g.tys[t.0 as usize].name.clone(),
+            Node::Fn(d) => self.e.g.defs[d.0 as usize].name.clone(),
+            Node::Applied => Rc::from(""),
+        };
+        let def = self.e.new_def(&format!("${what}.{name}"));
+        self.e.g.defs[def.0 as usize].opaque = true;
+        def
+    }
+
     /// How an input of type `v` is made, over `scope`, and the generator of
     /// each type it holds.
     fn input(&mut self, v: &Val, scope: &[Slot], range: Option<crate::range::Range>) -> Maker {
         let m = self.plan.input(self.e, v, scope, range);
         let start = self.makers.len();
-        for made in &self.plan.made[start..] {
-            let name = match made.node {
-                Node::Ty(t) => self.e.g.tys[t.0 as usize].name.clone(),
-                Node::Fn(d) => self.e.g.defs[d.0 as usize].name.clone(),
-                Node::Applied => Rc::from(""),
-            };
-            let mut new = |what: &str| {
-                let def = self.e.new_def(&format!("${what}.{name}"));
-                self.e.g.defs[def.0 as usize].opaque = true;
-                def
-            };
-            self.makers.push(new("make"));
-            let given = matches!(self.plan.facts[self.leasts.len()].least, Some(Fewest::Given(_)));
-            self.leasts.push(given.then(|| new("least")));
+        for i in start..self.plan.made.len() {
+            let node = self.plan.made[i].node;
+            let made = self.new_part("make", node);
+            self.makers.push(made);
+            let given = matches!(self.plan.facts[i].least, Some(Fewest::Given(_)));
+            let least = given.then(|| self.new_part("least", node));
+            self.leasts.push(least);
         }
         for i in start..self.makers.len() {
             self.fill_maker(i);
@@ -305,17 +334,10 @@ impl Build<'_> {
             How::Made(i, args) => self.given(Tm::Def(self.makers[*i]), args, depth),
             How::Given(l, args) => app(app_ty(Tm::Def(self.std.made_with), self.quote(depth, &m.ty)), self.given(var(depth, *l), args, depth)),
             How::Match(on, arms) => {
-                let mut c = CaseTm { branches: vec![], lits: vec![], default: None, moot: Vec::new(), arms: Vec::new(), names: Default::default() };
-                for (arm, m) in arms {
-                    match arm {
-                        Arm::Con(con, n) => c.branches.push((*con, *n, self.made_by(m, depth + n))),
-                        Arm::Lit(l) => c.lits.push((l.clone(), self.made_by(m, depth))),
-                        Arm::Default => c.default = Some(self.made_by(m, depth)),
-                    }
-                }
-                Tm::Case(Rc::new(self.quote(depth, on)), Rc::new(c))
+                let on = self.quote(depth, on);
+                self.case(on, arms.iter().map(|(arm, m)| (arm, self.made_by(m, depth + arm.binds()))))
             }
-            How::Unmade => Tm::Error,
+            How::Unmade | How::Holds | How::Cant(..) => Tm::Error,
         };
         // Each predicate, from the outermost alias's in.
         let ty = self.quote(depth, &m.ty);
@@ -343,7 +365,7 @@ impl Build<'_> {
                     },
                     How::Given(l, args) => app(app_ty(Tm::Def(self.std.least_of), self.quote(depth, &m.ty)), self.given(var(depth, *l), args, depth)),
                     How::Match(_, arms) => {
-                        let of = |(a, m): &(Arm, Maker)| self.least(m, depth + if let Arm::Con(_, n) = a { *n } else { 0 }, depth);
+                        let of = |(a, m): &(Arm, Maker)| self.least(m, depth + a.binds(), depth);
                         app(Tm::Def(self.std.largest), self.list_of(&self.nat_ty(), arms.iter().map(of).collect()))
                     }
                     _ => Tm::Error,
@@ -399,25 +421,37 @@ impl Build<'_> {
             };
             defs.push((def, least, self.nat_ty()));
         }
+        let of = |t: &Val, depth: usize| Tm::TyConApp(self.std.maker, vec![self.quote(depth, t)]);
         for (_, body, ty) in &mut defs {
-            for (k, slot) in m.scope.iter().enumerate().rev() {
-                let (x, mult, icit) = binder(slot, k);
-                let dom = match slot {
-                    Slot::Value(t) | Slot::Type(t, _) => self.quote(k, t),
-                    Slot::Maker => match &m.scope[k - 1] {
-                        Slot::Type(kind, _) => self.maker_ty(&Val::var(k - 1), kind, k),
-                        _ => Tm::Error,
-                    },
-                };
-                *body = Tm::Lam(x.clone(), mult, icit, Rc::new(std::mem::replace(body, Tm::Error)));
-                *ty = Tm::Pi(x, mult, icit, Rc::new(dom), Rc::new(std::mem::replace(ty, Tm::Error)), false);
-            }
+            (*body, *ty) = self.over(&m.scope, &of, std::mem::replace(body, Tm::Error), std::mem::replace(ty, Tm::Error));
         }
         for (def, body, ty) in defs {
-            let info = &mut self.e.g.defs[def.0 as usize];
-            info.body = Some(body);
-            info.ty = ty;
+            self.define(def, body, ty);
         }
+    }
+
+    fn define(&mut self, def: DefId, body: Tm, ty: Tm) {
+        let info = &mut self.e.g.defs[def.0 as usize];
+        info.body = Some(body);
+        info.ty = ty;
+    }
+
+    /// `body`, of type `ty`, as a function of `scope`: `of` is the type of
+    /// the maker (or check) of a type, at a depth.
+    fn over(&self, scope: &[Slot], of: &dyn Fn(&Val, usize) -> Tm, mut body: Tm, mut ty: Tm) -> (Tm, Tm) {
+        for (k, slot) in scope.iter().enumerate().rev() {
+            let (x, mult, icit) = binder(slot, k);
+            let dom = match slot {
+                Slot::Value(t) | Slot::Ghost(t) | Slot::Type(t, _) => self.quote(k, t),
+                Slot::Maker => match &scope[k - 1] {
+                    Slot::Type(kind, _) => self.maker_ty(of, &Val::var(k - 1), kind, k),
+                    _ => Tm::Error,
+                },
+            };
+            body = Tm::Lam(x.clone(), mult, icit, Rc::new(body));
+            ty = Tm::Pi(x, mult, icit, Rc::new(dom), Rc::new(ty), false);
+        }
+        (body, ty)
     }
 
     /// A `std.testing.Maker` of `ty`.
@@ -427,12 +461,17 @@ impl Build<'_> {
 
     /// Generator `f`, or what else is a function of the same, given `args`.
     fn given(&self, f: Tm, args: &[Arg], depth: usize) -> Tm {
-        args.iter().fold(f, |f, a| match a {
+        self.given_with(f, args, depth, &|_, m, inner| self.maker(self.quote(inner, &m.ty), self.least(m, inner, inner), self.made_by(m, inner)))
+    }
+
+    /// `f` given `args`, where `made` is what is given for the maker of one
+    /// of a number, at a depth.
+    fn given_with(&self, f: Tm, args: &[Arg], depth: usize, made: &dyn Fn(usize, &Maker, usize) -> Tm) -> Tm {
+        args.iter().enumerate().fold(f, |f, (k, a)| match a {
             Arg::Value(v) => app(f, self.quote(depth, v)),
-            Arg::Type(t) => app_ty(f, self.quote(depth, t)),
+            Arg::Ghost(v) | Arg::Type(v) => app_ty(f, self.quote(depth, v)),
             Arg::Maker(over, m) => {
-                let inner = depth + over.len();
-                let made = self.maker(self.quote(inner, &m.ty), self.least(m, inner, inner), self.made_by(m, inner));
+                let made = made(k, m, depth + over.len());
                 app(f, over.iter().enumerate().rev().fold(made, |b, (k, slot)| {
                     let (x, mult, icit) = binder(slot, depth + k);
                     Tm::Lam(x, mult, icit, Rc::new(b))
@@ -441,21 +480,21 @@ impl Build<'_> {
         })
     }
 
-    /// The type of the maker given for `t`, of kind `kind`, at `depth`:
-    /// a type constructor's is a function of its arguments, and of the
+    /// The type of the maker given for `t`, of kind `kind`, at `depth`,
+    /// where `of` is the type of a type's maker: a type constructor's is a function of its arguments, and of the
     /// makers of those that are types.
-    fn maker_ty(&self, t: &Val, kind: &Val, depth: usize) -> Tm {
+    fn maker_ty(&self, of: &dyn Fn(&Val, usize) -> Tm, t: &Val, kind: &Val, depth: usize) -> Tm {
         let g = &self.e.g;
-        let Val::Pi(x, _, icit, dom, c, _) = force(g, kind.clone()) else { return Tm::TyConApp(self.std.maker, vec![self.quote(depth, t)]) };
+        let Val::Pi(x, _, icit, dom, c, _) = force(g, kind.clone()) else { return of(t, depth) };
         let a = Val::var(depth);
         let applied = crate::core::app(g, t.clone(), a.clone(), icit);
         let rest = apply_closure(g, &c, a.clone());
         let dom_tm = self.quote(depth, &dom);
         let pi = |m, i, d: Tm, b: Tm| Tm::Pi(x.clone(), m, i, Rc::new(d), Rc::new(b), false);
         if !crate::core::is_type_former(&dom_tm) {
-            return pi(Mult::Many, Icit::Expl, dom_tm, self.maker_ty(&applied, &rest, depth + 1));
+            return pi(Mult::Many, Icit::Expl, dom_tm, self.maker_ty(of, &applied, &rest, depth + 1));
         }
-        let made = pi(Mult::Many, Icit::Expl, self.maker_ty(&a, &dom, depth + 1), self.maker_ty(&applied, &rest, depth + 2));
+        let made = pi(Mult::Many, Icit::Expl, self.maker_ty(of, &a, &dom, depth + 1), self.maker_ty(of, &applied, &rest, depth + 2));
         pi(Mult::Zero, Icit::Impl, dom_tm, made)
     }
 
@@ -522,9 +561,6 @@ impl Build<'_> {
         let mut made = Vec::new();
         for t in tests {
             made.push(self.test(t)?);
-        }
-        while let Some(t) = self.check_todo.pop() {
-            self.fill_checker(t);
         }
         // Each test's key: what its code reaches.
         let made: Vec<Tm> = made.into_iter().map(|(t, mk)| mk(self.key(&t))).collect();
@@ -635,20 +671,23 @@ impl Build<'_> {
             let call = apps(Tm::Def(d), (0..n).map(|k| var(depth, 2 + k)));
             let rv = self.eval(&env, &result);
             let io = matches!(force(&self.e.g, rv.clone()), Val::TyCon(t, _) if Some(t) == self.wk().io);
+            // What its scope holds: `inputs` and `caps`, then the binders.
+            let mut scope = vec![Slot::Value(Val::Error); 2];
+            scope.extend(binders.iter().enumerate().map(|(k, b)| Slot::Value(self.eval(&env[..k], &b.3))));
             let posts: Vec<&super::Pred> = spec.preds.iter().filter(|p| p.is_post).collect();
             let verdict = if io {
                 // What the action gives, and its type's predicates.
                 let Val::TyCon(_, a) = force(&self.e.g, rv.clone()) else { unreachable!() };
                 let a = a[0].clone();
-                let check = self.checker(&a, depth + 1, &HashMap::new(), true);
-                let ok = self.all_of(check.map(|c| app(c, Tm::Var(0))).into_iter().collect());
+                let check = self.result(&a, &scope);
+                let ok = self.all_of(check.into_iter().collect());
                 let f = app_ty(Tm::Def(self.std.verdict_of), self.quote(depth, &a));
                 apps(f, [call, lam("given", ok)])
             } else {
                 let mut env_r = env.clone();
                 env_r.push(Val::var(depth));
                 let mut checks: Vec<Tm> = posts.iter().map(|p| self.quote(depth + 1, &self.eval(&env_r, &p.tm))).collect();
-                checks.extend(self.checker(&rv, depth + 1, &HashMap::new(), true).map(|c| app(c, Tm::Var(0))));
+                checks.extend(self.result(&rv, &scope));
                 let ok = self.all_of(checks);
                 Tm::Let(Rc::from("result"), Mult::Many, Rc::new(self.quote(depth, &rv)), Rc::new(call), Rc::new(app(Tm::Def(self.std.verdict), ok)))
             };
@@ -728,145 +767,96 @@ impl Build<'_> {
         apps(f, [m, lam(&binders[k].0, rest)])
     }
 
-    /// A check that a value of type `v` meets the refinements in its type,
-    /// at any depth, as a function to `Bool` at `depth`; `None` if there is
-    /// nothing to check. `gens` gives the level of the check of each type
-    /// parameter in scope; `preds`: whether `v`'s own refinements are checked
-    /// (a field's, declared in its type, hold by construction: only what
-    /// its type's parameters bring is checked).
-    fn checker(&mut self, v: &Val, depth: usize, gens: &HashMap<usize, usize>, preds: bool) -> Option<Tm> {
-        let mut v = force_meta(&self.e.g, v.clone());
-        let mut links: Vec<(DefId, Vec<Val>)> = Vec::new();
-        loop {
-            if let Some(link) = self.e.refined_alias(&v) {
-                links.push(link);
-            }
-            match unfold(&self.e.g, &v) {
-                Some(u) => v = force_meta(&self.e.g, u),
-                None => break,
-            }
+    /// Whether the value bound last, just after `scope`, meets the
+    /// refinements in its type `v` that a run is to check; `None` if there
+    /// are none.
+    fn result(&mut self, v: &Val, scope: &[Slot]) -> Option<Tm> {
+        let m = self.checks.check(self.e, v, &self.e.unrefined(v), scope);
+        let start = self.checkers.len();
+        for i in start..self.checks.made.len() {
+            let def = self.new_part("check", self.checks.made[i].node);
+            self.checkers.push(def);
         }
-        let wk = self.wk().clone();
-        // Under `\x ->`: the value at level `depth`.
-        let inner = depth + 1;
-        let base: Option<Tm> = match force(&self.e.g, v.clone()) {
-            Val::TyCon(t, args) if (Some(t) == wk.array || Some(t) == wk.list) && args.len() == 1 => {
-                let f = if Some(t) == wk.array { self.std.all_array } else { self.std.all_list };
-                self.checker(&args[0], inner, gens, preds).map(|c| app(app(self.at_types(f, &[&args[0]], inner), c), Tm::Var(0)))
-            }
-            Val::TyCon(t, args) if !self.e.g.tys[t.0 as usize].is_abstract => {
-                let ti = &self.e.g.tys[t.0 as usize];
-                let kinds: Vec<bool> = ti.params.iter().map(|(_, ty)| matches!(ty, Tm::Univ(_))).collect();
-                let mut checks = Vec::new();
-                for (a, ty_param) in args.iter().zip(&kinds) {
-                    if *ty_param {
-                        checks.push(self.checker(a, inner, gens, preds));
-                    }
-                }
-                if checks.iter().all(Option::is_none) {
-                    None
-                } else {
-                    let def = self.checker_def(t);
-                    let mut call = Tm::Def(def);
-                    for (a, ty_param) in args.iter().zip(&kinds) {
-                        call = if *ty_param { app_ty(call, self.quote(inner, a)) } else { Tm::App(Rc::new(call), Rc::new(self.quote(inner, a)), Icit::Impl, Mult::Many, Pos::NONE) };
-                    }
-                    let tru = self.all_of(Vec::new());
-                    for c in checks {
-                        call = app(call, c.unwrap_or_else(|| lam("_", tru.clone())));
-                    }
-                    Some(app(call, Tm::Var(0)))
-                }
-            }
-            Val::Neutral(Head::Var(l), sp) if sp.is_empty() => gens.get(&l).map(|gl| app(var(inner, *gl), Tm::Var(0))),
-            _ => None,
-        };
-        let mut conds = Vec::new();
-        if preds {
-            for (d, args) in links {
-                for p in self.e.alias_preds.get(&d).cloned().into_iter().flatten() {
-                    let mut env = args.clone();
-                    env.push(Val::var(depth));
-                    conds.push(self.quote(inner, &self.eval(&env, &p.tm)));
-                }
-            }
+        for i in start..self.checkers.len() {
+            self.fill_check(i);
         }
-        conds.extend(base);
-        if conds.is_empty() {
+        self.check(&m, scope.len()).map(|c| app(lift(&c), Tm::Var(0)))
+    }
+
+    /// Check `m`, a function to `Bool`, at `depth`; `None` if it has nothing
+    /// to check.
+    fn check(&self, m: &Maker, depth: usize) -> Option<Tm> {
+        if !self.checks.checks(m) {
             return None;
         }
+        let base = match &m.how {
+            How::Seq(array, ty, elem) => self.check(elem, depth).map(|c| {
+                let f = if *array { self.std.all_array } else { self.std.all_list };
+                app(self.at_types(f, &[ty], depth), c)
+            }),
+            How::Made(i, args) if self.checks.made_checks(*i) => {
+                Some(self.given_with(Tm::Def(self.checkers[*i]), args, depth, &|k, m, inner| if self.checks.uses(*i, k) { self.check_or_true(m, inner) } else { self.no_check() }))
+            }
+            How::Given(l, args) => Some(self.given_with(var(depth, *l), args, depth, &|_, m, inner| self.check_or_true(m, inner))),
+            How::Match(on, arms) => {
+                let on = self.quote(depth, on);
+                Some(self.case(on, arms.iter().map(|(arm, m)| (arm, self.check_or_true(m, depth + arm.binds())))))
+            }
+            _ => None,
+        };
+        if m.links.is_empty() {
+            return base;
+        }
+        let mut conds = Vec::new();
+        for (d, args) in &m.links {
+            for p in self.e.alias_preds.get(d).cloned().into_iter().flatten() {
+                let mut env = args.clone();
+                env.push(Val::var(depth));
+                conds.push(self.quote(depth + 1, &self.eval(&env, &p.tm)));
+            }
+        }
+        conds.extend(base.map(|c| app(lift(&c), Tm::Var(0))));
         Some(lam("x", self.all_of(conds)))
     }
 
-    /// The check of type `t`'s values, made once.
-    fn checker_def(&mut self, t: TyId) -> DefId {
-        if let Some(d) = self.checkers.get(&t) {
-            return *d;
-        }
-        let name = format!("$check.{}", self.e.g.tys[t.0 as usize].name);
-        let d = self.e.new_def(&name);
-        self.e.g.defs[d.0 as usize].opaque = true;
-        self.checkers.insert(t, d);
-        self.check_todo.push(t);
-        d
+    fn check_or_true(&self, m: &Maker, depth: usize) -> Tm {
+        self.check(m, depth).unwrap_or_else(|| self.no_check())
     }
 
-    /// The body of type `t`'s check: its parameters (implicit), a check for
-    /// each type parameter, the value; each field whose type mentions a type
-    /// parameter checked, by constructor.
-    fn fill_checker(&mut self, t: TyId) {
-        let def = self.checkers[&t];
-        let ti = &self.e.g.tys[t.0 as usize];
-        let params: Vec<(Name, Tm)> = ti.params.clone();
-        let ctors = ti.ctors.clone();
-        let n = params.len();
-        let kinds: Vec<bool> = params.iter().map(|(_, ty)| matches!(ty, Tm::Univ(_))).collect();
-        let ty_params: Vec<usize> = (0..n).filter(|k| kinds[*k]).collect();
-        let mut gens = HashMap::new();
-        for (j, k) in ty_params.iter().enumerate() {
-            gens.insert(*k, n + j);
-        }
-        // The value, at this level.
-        let depth = n + ty_params.len() + 1;
-        let param_vals: Vec<Val> = (0..n).map(Val::var).collect();
-        let mut branches = Vec::new();
-        for c in ctors {
-            let fields = self.e.g.cons[c.0 as usize].fields.clone();
-            let mut env = param_vals.clone();
-            let mut conds = Vec::new();
-            for (k, f) in fields.iter().enumerate() {
-                let fv = self.eval(&env, &f.3);
-                env.push(Val::var(depth + k));
-                if f.1 == Mult::Zero || !mentions_vars(&self.e.g, &fv, &ty_params) {
-                    continue;
-                }
-                let inner = depth + fields.len();
-                if let Some(check) = self.checker(&fv, inner, &gens, false) {
-                    conds.push(app(check, var(inner, depth + k)));
-                }
+    /// The check that has nothing to check.
+    fn no_check(&self) -> Tm {
+        lam("_", self.all_of(Vec::new()))
+    }
+
+    /// The check of the plan's type `i`, a function of its scope and the
+    /// value: of each field of the constructor it has, or as the type it
+    /// gives is checked.
+    fn fill_check(&mut self, i: usize) {
+        let m = &self.checks.made[i];
+        let depth = m.scope.len();
+        let body = match &m.how {
+            Parts::Todo => self.all_of(Vec::new()),
+            Parts::Is(of) => app(lift(&self.check_or_true(of, depth)), Tm::Var(0)),
+            Parts::Ctors(ctors) => {
+                let branches = ctors.iter().map(|(c, fields)| {
+                    let n = fields.len();
+                    let conds = fields.iter().enumerate().filter_map(|(k, m)| {
+                        // Over the scope and the fields before it; here the
+                        // value comes between those, and all of the fields.
+                        let check = crate::core::rename_free(&self.check(m, depth + k)?, 0, &|i| if i < k { i + n - k } else { i + n - k + 1 });
+                        Some(app(check, var(n, k)))
+                    });
+                    (*c, n, self.all_of(conds.collect()))
+                });
+                Tm::Case(Rc::new(Tm::Var(0)), Rc::new(CaseTm { branches: branches.collect(), lits: vec![], default: None, moot: Vec::new(), arms: Vec::new(), names: Default::default() }))
             }
-            branches.push((c, fields.len(), self.all_of(conds)));
-        }
-        let body = Tm::Case(Rc::new(Tm::Var(0)), Rc::new(CaseTm { branches, lits: vec![], default: None, moot: Vec::new(), arms: Vec::new(), names: Default::default() }));
-        let mut body = lam("value", body);
-        let bool_ty = self.wk().bool_ty.map(|b| Tm::TyConApp(b, Vec::new())).unwrap_or(Tm::Error);
-        let self_ty = Val::TyCon(t, Rc::from(param_vals.clone()));
-        let pi = |x: &str, d: Tm, c: Tm| Tm::Pi(Rc::from(x), Mult::Many, Icit::Expl, Rc::new(d), Rc::new(c), false);
-        let mut ty = pi("value", self.quote(depth - 1, &self_ty), bool_ty.clone());
-        for (j, k) in ty_params.iter().enumerate().rev() {
-            let d = n + j;
-            body = lam(&format!("check_{}", params[*k].0), body);
-            let dom = pi("x", self.quote(d, &Val::var(*k)), bool_ty.clone());
-            ty = Tm::Pi(Rc::from(format!("check_{}", params[*k].0)), Mult::Many, Icit::Expl, Rc::new(dom), Rc::new(ty), false);
-        }
-        for k in (0..n).rev() {
-            let m = if kinds[k] { Mult::Zero } else { Mult::Many };
-            body = Tm::Lam(params[k].0.clone(), m, Icit::Impl, Rc::new(body));
-            ty = Tm::Pi(params[k].0.clone(), m, Icit::Impl, Rc::new(params[k].1.clone()), Rc::new(ty), false);
-        }
-        let info = &mut self.e.g.defs[def.0 as usize];
-        info.body = Some(body);
-        info.ty = ty;
+        };
+        let of = |t: &Val, depth: usize| {
+            let bool_ty = self.wk().bool_ty.map(|b| Tm::TyConApp(b, Vec::new())).unwrap_or(Tm::Error);
+            Tm::Pi(Rc::from("value"), Mult::Many, Icit::Expl, Rc::new(self.quote(depth, t)), Rc::new(bool_ty), false)
+        };
+        let (body, ty) = self.over(&m.scope, &of, lam("value", body), of(&m.ty, depth));
+        self.define(self.checkers[i], body, ty);
     }
 
     /// Every one of `conds`, in order.
@@ -961,13 +951,4 @@ fn shown_known(g: &Globals, t: &Tm) -> Tm {
         Tm::Known(v) => Tm::Lit(Lit::Str(Rc::from(v.show(g, 0)))),
         _ => t.map_sub(|x, _| shown_known(g, x)),
     }
-}
-
-/// Whether type `v` mentions a variable of `levels` (a type's parameters).
-fn mentions_vars(g: &Globals, v: &Val, levels: &[usize]) -> bool {
-    // Quoted under more binders than any level, each index names a level.
-    const ABOVE: usize = 1 << 20;
-    let mut free = std::collections::BTreeSet::new();
-    crate::core::free_vars(&quote(g, ABOVE, v), 0, &mut free);
-    free.iter().any(|i| ABOVE.checked_sub(1 + i).is_some_and(|l| levels.contains(&l)))
 }
