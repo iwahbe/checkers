@@ -51,7 +51,7 @@ fn elements n ys -> r : n~Int, ys~List Small, r~Int
     inside [n] ys                               # error E0450
 
 fn existing xs ys -> r : xs~List Int, ys~List Small, r~Int
-    inside xs ys                                # error E0262
+    inside xs ys                                # error E0450
 
 fn takes f xs -> r : Seq s, f~(Seq.Elem s -> Int), xs~s, r~Int
     0
@@ -69,7 +69,7 @@ fn argument xs -> r : xs~List Small, r~Int
     takes below xs + takes negative xs          # error E0450
 
 fn returned f xs -> r : f~(Int -> Int), xs~List Small, r~Int
-    gives f xs                                  # error E0262
+    gives f xs                                  # error E0450
 
 lemma about x xs : Seq s, x~Seq.Elem s, xs~s
     ensures param x xs == x

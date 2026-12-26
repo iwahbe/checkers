@@ -35,7 +35,7 @@ fn literal n -> r : n~Int, r~Int
     elements False [0, n]                       # error E0450
 
 fn existing xs -> r : xs~List Int, r~Int
-    elements False xs                           # error E0262
+    elements False xs                           # error E0450
 
 record Field b : b~Bool
     v~pick b
