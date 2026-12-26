@@ -2369,8 +2369,11 @@ impl Elab {
             let Some(Sym::Def(did)) = id else { continue };
             self.g.fuel.set(DEFAULT_FUEL);
             let mut cx = Cx::default();
+            self.cur_const = Some(*did);
             let (mut t, ty) = self.infer(&mut cx, value);
             self.solve_deferred();
+            self.owners_spec_calls(*did);
+            self.cur_const = None;
             if name.name == "main" && d.export != Export::No && !d.internal && self.root.as_deref() == Some(self.cur.as_str()) {
                 t = self.check_main_const(t, &ty, name.span);
             }
@@ -3298,6 +3301,7 @@ impl Elab {
                     self.fn_result = false;
                     self.tail_owes = None;
                     self.solve_deferred();
+                    self.owners_spec_calls(*did);
                     if let Some(asked) = self.type_defaults.get(&k).cloned() {
                         let t = self.eval(&sig.cx, &bt);
                         self.check_type_default(&mut sig.cx.clone(), &asked, t);
@@ -3418,6 +3422,7 @@ impl Elab {
                             self.in_proof -= 1;
                             self.proof_goal = saved;
                             self.solve_deferred();
+                            self.owners_spec_calls(*did);
                         }
                     }
                     self.cur_fn = None;

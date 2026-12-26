@@ -1,10 +1,8 @@
 module own_known_cycle
 
-# A value whose computation needs, through the functions it calls, the
-# declaration being checked is not known: `outer` calls `inner`, whose body
-# uses `LIMIT`, so `LIMIT` is checked before `inner`'s body and its value
-# can't be computed then. That is no error, but `by_constant` must then prove
-# its result a `Nat`, and the prover doesn't see `count`'s value.
+# A constant whose value needs itself, through the bodies of two functions,
+# only on arguments it doesn't call them with. It is an error even so, and
+# the only one: `by_constant` isn't asked to prove `LIMIT`, unknown, a `Nat`.
 
 import std.collection.array
 

@@ -1,0 +1,10 @@
+error[E0301]: cannot show that `bare` terminates: no measure found that every recursive call makes smaller
+ --> value_signature_proof.ck:9:11
+  |
+9 |     apply via n
+  |           ^^^ recursive call
+  = note: the signature of `via` calls `bare n` here, for any `n`
+  = note: measures tried, none shown smaller here: `n`
+  = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+value_signature_proof.ck: 1 error, 0 warnings

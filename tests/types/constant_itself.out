@@ -1,0 +1,24 @@
+error[E0225]: `BODY` depends on itself: `BODY` → `body` → `next` → `BODY`
+ --> constant_itself.ck:5:5
+  |
+5 | let BODY = body 0
+  |     ^^^^
+  = help: a type, signature or constant can't need its own value; break the chain (recursion between function bodies is fine)
+
+error[E0225]: `SIGNATURE` depends on itself: `SIGNATURE` → `signature` → `SIGNATURE`
+  --> constant_itself.ck:13:5
+   |
+13 | let SIGNATURE = by_signature 0
+   |     ^^^^^^^^^
+   |                 -------------- the signature of `by_signature` calls `signature 0` here
+   = help: a type, signature or constant can't need its own value; break the chain (recursion between function bodies is fine)
+
+error[E0225]: `VALUE` depends on itself: `VALUE` → `value` → `VALUE`
+  --> constant_itself.ck:21:5
+   |
+21 | let VALUE = by_value
+   |     ^^^^^
+   |             -------- the signature of `by_value` calls `value n` here, for any `n`
+   = help: a type, signature or constant can't need its own value; break the chain (recursion between function bodies is fine)
+
+constant_itself.ck: 3 errors, 0 warnings

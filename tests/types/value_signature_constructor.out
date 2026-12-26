@@ -1,0 +1,19 @@
+error[E0301]: cannot show that `by_constructor` terminates: no measure found that every recursive call makes smaller
+  --> value_signature_constructor.ck:12:11
+   |
+12 |     (make Same n).v
+   |           ^^^^ recursive call
+   = note: the invariants of `Same` call `by_constructor v` here, for any `v`
+   = note: measures tried, none shown smaller here: `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+error[E0301]: cannot show that `by_type` terminates: no measure found that every recursive call makes smaller
+  --> value_signature_constructor.ck:17:17
+   |
+17 |     let x = the Whole n
+   |                 ^^^^^ recursive call
+   = note: the type `Whole` calls `by_type _` here
+   = note: measures tried, none shown smaller here: `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+value_signature_constructor.ck: 2 errors, 0 warnings
