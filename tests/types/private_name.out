@@ -5,13 +5,6 @@ error[E0221]: module `private.shapes` has no export named `perimeter`
   |                              ^^^^^^^^^
   = help: `private.shapes` keeps `perimeter` private; mark it `internal` there to use it here
 
-error[E0204]: unknown name `perimeter`
-  --> private_name.ck:14:13
-   |
-14 |     ensures perimeter 2 3 == 10
-   |             ^^^^^^^^^ not found
-   = help: `private.shapes` keeps `perimeter` private; mark it `internal` there to use it here
-
 error[E0206]: module `private.shapes` has no export named `perimeter`
   --> private_name.ck:16:15
    |
@@ -61,4 +54,4 @@ error[E0206]: module `private.shapes` has no export named `Square`
    |                             ^^^^^^
    = help: `private.shapes` keeps `Shape` private; mark it `internal` there to use its constructor `Square` here
 
-private_name.ck: 9 errors, 0 warnings
+private_name.ck: 8 errors, 0 warnings

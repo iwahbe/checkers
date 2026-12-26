@@ -1,0 +1,19 @@
+error[E0100]: expected a name after `.`, found `.`
+ --> broken_import_qualifier.ck:5:23
+  |
+5 | import broken_imports.. shapes
+  |                       ^ expected a name after `.`
+
+error[E0204]: unknown name `missing`
+  --> broken_import_qualifier.ck:18:5
+   |
+18 |     missing.area 1
+   |     ^^^^^^^ not found
+
+error[E0204]: unknown name `area`
+  --> broken_import_qualifier.ck:21:5
+   |
+21 |     area 1
+   |     ^^^^ not found
+
+broken_import_qualifier.ck: 3 errors, 0 warnings

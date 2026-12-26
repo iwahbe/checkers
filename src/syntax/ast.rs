@@ -13,11 +13,54 @@ pub struct Ident {
 #[derive(Clone, Debug)]
 pub struct Module {
     pub name: Option<QName>,
-    pub imports: Vec<Import>,
+    pub imports: Imports,
     pub decls: Vec<Decl>,
     /// It has a template (#132): `std.string`, which declares the classes
     /// templates are built through, is loaded for it.
     pub templates: bool,
+}
+
+/// A module's imports: those read, which it stands for as a list, and what
+/// those with syntax errors may bring besides.
+#[derive(Clone, Debug, Default)]
+pub struct Imports {
+    pub read: Vec<Import>,
+    pub unread: Unread,
+}
+
+impl std::ops::Deref for Imports {
+    type Target = Vec<Import>;
+    fn deref(&self) -> &Vec<Import> {
+        &self.read
+    }
+}
+
+impl std::ops::DerefMut for Imports {
+    fn deref_mut(&mut self) -> &mut Vec<Import> {
+        &mut self.read
+    }
+}
+
+impl<'a> IntoIterator for &'a Imports {
+    type Item = &'a Import;
+    type IntoIter = std::slice::Iter<'a, Import>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.read.iter()
+    }
+}
+
+/// What imports with syntax errors may bring besides what is read of them
+/// (§12 *Errors that follow from an error*).
+#[derive(Clone, Debug, Default)]
+pub struct Unread {
+    /// The names written where they aren't read, each of which may be a
+    /// name or a qualifier they bring.
+    pub names: Vec<String>,
+    /// They may bring any name: one isn't written (`x as` and nothing), or
+    /// the list is cut off and its module isn't read.
+    pub any_name: bool,
+    /// They may bring any qualifier: it isn't written (`import geo.`).
+    pub any_qualifier: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -37,6 +80,8 @@ pub struct Import {
     pub path: QName,
     /// The names it lists: exactly what it brings in (§6 rule 15).
     pub items: Option<Vec<ImportItem>>,
+    /// Its list has a syntax error: it may bring any name of the module's.
+    pub unfinished: bool,
     /// `as`'s, for the qualifier an import without a list brings.
     pub alias: Option<Ident>,
     pub span: Span,
@@ -472,8 +517,10 @@ mod kept {
 
     persist_struct!(Ident { name, span });
     persist_struct!(Module { name, imports, decls, templates });
+    persist_struct!(Imports { read, unread });
+    persist_struct!(Unread { names, any_name, any_qualifier });
     persist_struct!(QName { parts, span });
-    persist_struct!(Import { path, items, alias, span, reexport });
+    persist_struct!(Import { path, items, unfinished, alias, span, reexport });
     persist_struct!(ImportItem { name, alias });
     persist_enum!(Reexport { Export, Internal });
     persist_enum!(Export { No, Yes, Abstract, Transparent });

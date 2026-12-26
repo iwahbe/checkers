@@ -1,0 +1,15 @@
+error[E0204]: unknown name `perimeter`
+  --> private_name_unlisted.ck:10:5
+   |
+10 |     perimeter 2 3
+   |     ^^^^^^^^^ not found
+   = help: `private.shapes` keeps `perimeter` private; mark it `internal` there to use it here
+
+error[E0204]: unknown name `reverse_onto`
+  --> private_name_unlisted.ck:13:5
+   |
+13 |     reverse_onto [1] []
+   |     ^^^^^^^^^^^^ not found
+   = note: `reverse_onto` is private to `std.collection.list`
+
+private_name_unlisted.ck: 2 errors, 0 warnings

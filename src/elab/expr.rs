@@ -996,7 +996,7 @@ impl Elab {
                     self.err(Diagnostic::error("E0213", text!("`{}` is a module, not a value", module_named(n)), span).with_help(help));
                 } else if let Some(h) = class_help {
                     self.err(Diagnostic::error("E0204", text!("unknown name `{}`", verbatim(n)), span).with_label(text!("not found")).with_help(h));
-                } else {
+                } else if !self.unread_name(n) {
                     // A value is wanted: a declaration of that name before
                     // a module.
                     let mut d = Diagnostic::error("E0204", text!("unknown name `{}`", verbatim(n)), span).with_label(text!("not found"));
@@ -3883,7 +3883,7 @@ impl Elab {
                     };
                 }
                 if self.resolve(q, false).is_none()
-                    && (self.module().failed_imports.contains(q.as_str())
+                    && (self.may_be_qualifier(&self.cur, q)
                         || self.list_qualifier_help(q, Some(&name.name)).or_else(|| self.std_module_help(q)).is_some())
                 {
                     self.unknown_qualified(q, x.span, name, cx.type_pos);
@@ -3999,8 +3999,12 @@ impl Elab {
         }
     }
 
-    /// Report `n`, a type's or constructor's name that names nothing here.
+    /// Report `n`, a type's or constructor's name that names nothing here,
+    /// unless an import with an error may have brought it.
     pub fn unknown_con(&mut self, n: &str, span: Span) {
+        if self.unread_name(n) {
+            return;
+        }
         let mut d = Diagnostic::error("E0204", text!("unknown name `{}`", verbatim(n)), span).with_label(text!("not found"));
         if let Some(h) = self.listed_help(n) {
             d = d.with_help(h);
@@ -4015,7 +4019,8 @@ impl Elab {
     /// import failed, which is reported.
     pub fn unknown_qualified(&mut self, q: &str, at: Span, name: &Ident, type_pos: bool) {
         let Some(m) = self.qualifier(q) else {
-            if self.module().failed_imports.contains(q) {
+            if self.may_be_qualifier(&self.cur, q) {
+                self.note_error();
                 return;
             }
             // A qualifier: a module of that name before a declaration.

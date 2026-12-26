@@ -1,0 +1,7 @@
+error[E0103]: imports must come before all declarations
+ --> late_import.ck:7:1
+  |
+7 | import broken_imports.shapes (Shape, area)
+  | ^^^^^^
+
+late_import.ck: 1 error, 0 warnings

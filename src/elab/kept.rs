@@ -711,10 +711,11 @@ persist_struct!(ModuleInfo {
     import_types,
     import_values,
     qualifiers,
-    failed_imports,
+    unread,
     instances,
     broken
 });
+persist_struct!(Unread { names, qualifiers, modules, any_name, any_qualifier });
 persist_struct!(Listed { module, path, names });
 persist_struct!(ListedName { name, at, local });
 persist_struct!(FnMeta { name, span, partial, decreasing, is_fn, member, params, n_implicit, inner, builtin, result });
