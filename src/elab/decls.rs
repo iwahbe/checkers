@@ -2122,6 +2122,7 @@ impl Elab {
         }
         let is_class = self.class_defs.contains_key(&tid);
         let methods = self.class_defs.get(&tid).map(|c| c.methods()).unwrap_or_default();
+        self.holder = is_class.then(|| super::classes::Holder { class: tid, fields: cx.lvl() });
         for n in names {
             let (ty, mult) = match Self::typed_constraint(cs, &n.name) {
                 Some((e, m)) if is_class => {
@@ -2176,6 +2177,13 @@ impl Elab {
             let at = cx.lvl();
             let l = cx.bind(&n.name, v, mult);
             cx.local_mut(l).span = Some(n.span);
+            // A class's type (`$Elem`) is shown as its functions' signatures
+            // show it (`Seq.Elem s`).
+            if let Some(&d) = n.name.strip_prefix('$').filter(|_| is_class).and_then(|t| self.assoc_defs.get(&(tid, t.to_string()))) {
+                let params = self.g.tys[tid.0 as usize].params.len();
+                let read = (0..params).fold(Tm::Def(d), |f, i| Tm::App(Rc::new(f), Rc::new(Tm::Var(l - 1 - i)), Icit::Expl, Mult::Many, crate::core::Pos::NONE));
+                cx.say_of(l, crate::core::Of::Is(Rc::new(read)));
+            }
             // A refinement-alias field type is an invariant (§7.1).
             for (fact, text, alias, via) in self.alias_facts(&cx, at, &ty, Val::var(l)) {
                 let tm = quote(&self.g, cx.lvl(), &fact);
@@ -2184,6 +2192,7 @@ impl Elab {
             fields.push((Rc::from(n.name.as_str()), mult, Icit::Expl, ty));
             types_at.push(Self::typed_constraint(cs, &n.name).map(|(e, _)| e.span));
         }
+        self.holder = None;
         // A field's typings after the first: their refinements are
         // invariants too.
         let facts = self.combine_typings(&mut cx, cs, &|cx, n| {
@@ -4130,38 +4139,48 @@ impl Elab {
         sigs
     }
 
-    /// The types an instance gives for its class's types, known before its
-    /// dictionary (`did`, declared by `d`) has a body: what reads one from it
-    /// (`Seq.Elem Bits`, in a signature) computes it (`Globals::inst_types`).
+    /// What an instance gives for its class's types and clauses, known
+    /// before its dictionary (`did`, declared by `d`) has a body: what reads
+    /// a type from it (`Seq.Elem Bits`, in a signature), or from the
+    /// dictionary of a clause it holds, computes it (`Globals::inst_types`).
     /// Elaborated as a trial, since the dictionary's body, which holds them,
-    /// reports what is wrong with them; where something is, they aren't known.
+    /// reports what is wrong with them; where something is, it isn't known.
     fn phase_instance_types(&mut self, d: &ast::Decl, did: DefId, sig: &Sig) {
-        let given = super::order::types_given(d);
-        if given.is_empty() {
+        let args = super::order::dict_args(d);
+        let Val::TyCon(class, params) = self.eval(&sig.cx, &sig.result) else { return };
+        let Some(&con) = self.g.tys[class.0 as usize].ctors.first() else { return };
+        let Some(cd) = self.class_defs.get(&class) else { return };
+        // The dictionary's fields before its functions.
+        let given = cd.method_offset();
+        if given == 0 || args.len() < given {
             return;
         }
         self.g.fuel.set(DEFAULT_FUEL);
         let saved_givens = std::mem::take(&mut self.givens);
         let saved_fn = self.cur_fn.replace(did);
-        let types = self.trial(|e| {
-            let errors = e.diags.len();
+        let known = self.trial(|e| {
             let mut cx = sig.cx.clone();
             let mut env = cx.env.to_vec();
             env.push(Val::var(cx.lvl()));
             e.assume_sig_teqs(sig, &mut cx, &crate::core::Env::from(env));
-            let types: Vec<Tm> = given.iter().map(|t| e.check(&mut cx, t, &Val::Univ(0), false)).collect();
-            e.solve_deferred();
-            let types: Vec<Tm> = types.into_iter().map(|t| crate::core::zonk_metas(&e.g, 0, &Self::lam_of(&sig.binders, t))).collect();
-            let mut unknown = HashSet::new();
-            types.iter().for_each(|t| crate::core::metas_in(t, &mut unknown));
-            let good = !e.diags[errors..].iter().any(|(_, d)| d.is_error()) && unknown.is_empty();
-            good.then_some(types)
+            // The class's parameters, then its fields so far.
+            let mut fields = params.to_vec();
+            let mut known = Vec::new();
+            for (k, arg) in args[..given].iter().enumerate() {
+                let ty = eval(&e.g, &crate::core::Env::from(fields.clone()), &e.g.cons[con.0 as usize].fields[k].3);
+                let errors = e.diags.len();
+                let t = e.check(&mut cx, arg, &ty, false);
+                e.solve_deferred();
+                fields.push(e.eval(&cx, &t));
+                let t = crate::core::zonk_metas(&e.g, 0, &Self::lam_of(&sig.binders, t));
+                let good = !e.diags[errors..].iter().any(|(_, d)| d.is_error()) && !super::has_meta(&t);
+                known.push(good.then_some(t));
+            }
+            known
         });
         self.cur_fn = saved_fn;
         self.givens = saved_givens;
-        if let Some(types) = types {
-            self.g.inst_types.insert(did, types);
-        }
+        self.g.inst_types.insert(did, known);
     }
 
     /// Declaration `id` of this module, by qualified name, as unknowns

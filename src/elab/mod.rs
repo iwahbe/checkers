@@ -1619,6 +1619,8 @@ pub struct Elab {
     pub ty_cond_defer: Option<Vec<DeferredCond>>,
     /// Elaborating a signature's types (`ty_cond_defer` is then set too).
     pub sig_types: bool,
+    /// The class whose dictionary's fields' types are being elaborated.
+    pub holder: Option<classes::Holder>,
     /// Refinement aliases' predicates, over the alias's parameters then its binder.
     pub alias_preds: HashMap<DefId, Vec<Pred>>,
     /// Functions' bounds from their signatures, for `Globals::bounds` once
@@ -2196,6 +2198,7 @@ impl Elab {
             ty_param_typings: HashMap::new(),
             ty_cond_defer: None,
             sig_types: false,
+            holder: None,
             ty_teqs: HashMap::new(),
             alias_preds: HashMap::new(),
             bounds: HashMap::new(),
