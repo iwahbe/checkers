@@ -1,0 +1,183 @@
+error[E0382]: `Takes` is not of kind `+Type -> Type`
+  --> kind_marks_errors.ck:13:22
+   |
+11 |     run~(a -> Nat)
+   |     --- `run` has `a` to the left of an `->`
+12 | 
+13 | fn field x : x~Holds Takes
+   |                      ^^^^^
+   = note: `+` asks that a type constructor only holds values of its argument: none is to the left of an `->`
+
+error[E0382]: `Twice` is not of kind `+Type -> Type`
+  --> kind_marks_errors.ck:20:22
+   |
+18 |     run~((a -> Nat) -> Nat)
+   |     --- `run` has `a` to the left of an `->`
+19 | 
+20 | fn twice x : x~Holds Twice
+   |                      ^^^^^
+   = note: `+` asks that a type constructor only holds values of its argument: none is to the left of an `->`
+
+error[E0382]: `List` is not of kind `-Type -> Type`
+  --> kind_marks_errors.ck:24:21
+   |
+24 | fn held x : x~Taken List
+   |                     ^^^^
+   = note: `-` asks that a type constructor only takes values of its argument: they are to the left of an `->`
+
+error[E0382]: `Which` is not of kind `+Type -> Type`
+  --> kind_marks_errors.ck:31:22
+   |
+31 | fn fixed x : x~Holds Which
+   |                      ^^^^^
+   = note: constructor `AtInt` of `Which` fixes its parameter with `a == Int`, so a value says which type the argument is, and it must match exactly
+
+error[E0382]: `Both Int` is not of kind `+Type -> Type`
+  --> kind_marks_errors.ck:38:23
+   |
+36 |     run~(b -> a)
+   |     --- `run` has `b` to the left of an `->`
+37 | 
+38 | fn partly x : x~Holds (Both Int)
+   |                       ^^^^^^^^^^
+   = note: `+` asks that a type constructor only holds values of its argument: none is to the left of an `->`
+
+error[E0382]: `\y -> Both y y` is not of kind `+Type -> Type`
+  --> kind_marks_errors.ck:41:23
+   |
+36 |     run~(b -> a)
+   |     --- `run` has `b` to the left of an `->`
+...
+41 | fn lambda x : x~Holds (\y -> Both y y)
+   |                       ^^^^^^^^^^^^^^^^
+   = note: `+` asks that a type constructor only holds values of its argument: none is to the left of an `->`
+
+error[E0382]: `Fn` is not of kind `+Type -> Type`
+  --> kind_marks_errors.ck:46:22
+   |
+46 | fn alias x : x~Holds (\y -> Fn y)
+   |                      ^^^^^^^^^^^^
+   = note: `+` asks that a type constructor only holds values of its argument: none is to the left of an `->`
+
+error[E0382]: `Wraps` is not of kind `+Type -> Type`
+  --> kind_marks_errors.ck:53:24
+   |
+11 |     run~(a -> Nat)
+   |     --- `run` has `a` to the left of an `->`
+...
+51 |     inside~List (Takes a)
+   |     ------ `inside` gives `a` to `Takes`
+52 | 
+53 | fn through x : x~Holds Wraps
+   |                        ^^^^^
+   = note: `+` asks that a type constructor only holds values of its argument: none is to the left of an `->`
+
+error[E0382]: `Sealed` is not of kind `+Type -> Type`
+  --> kind_marks_errors.ck:59:30
+   |
+59 | fn abstract_type x : x~Holds Sealed
+   |                              ^^^^^^
+   = note: `Sealed` is abstract, and its parameter has no mark, so it may use it in any way
+   = help: `Sealed`'s module can mark its parameter `+`, if its fields allow it
+
+error[E0382]: `f` is of kind `Type -> Type`, but `+Type -> Type` is needed here
+  --> kind_marks_errors.ck:63:51
+   |
+63 | fn unmarked f x : f~ghost (Type -> Type), x~Holds f
+   |                                                   ^
+   = note: a type constructor of kind `Type -> Type` may use its argument in any way
+   = help: give `f` the kind `+Type -> Type` where it is declared
+
+error[E0382]: `Compose List Option` is not of kind `+Type -> Type`
+  --> kind_marks_errors.ck:69:25
+   |
+67 |     of~f (g a)
+   |     -- `of` gives `a` to `f`, whose kind has no mark
+68 | 
+69 | fn composed x : x~Holds (Compose List Option)
+   |                         ^^^^^^^^^^^^^^^^^^^^^
+   = note: `f`'s kind has no mark, so it may use its argument in any way
+
+error[E0382]: `Takes` is not of kind `+Type -> Type`
+  --> kind_marks_errors.ck:80:5
+   |
+11 |     run~(a -> Nat)
+   |     --- `run` has `a` to the left of an `->`
+...
+80 |     holds_all x
+   |     ^^^^^^^^^ `Takes` is given as `f` of `holds_all`
+   = note: `+` asks that a type constructor only holds values of its argument: none is to the left of an `->`
+
+error[E0382]: `Holds` is not of kind `(Type -> Type) -> Type`
+  --> kind_marks_errors.ck:86:29
+   |
+86 | fn asks_mark x : x~AnyShape Holds
+   |                             ^^^^^
+   = note: it asks a mark of the type constructor it is given, and this kind promises none
+
+error[E0360]: `+` marks the argument of a kind, but this is a function type
+  --> kind_marks_errors.ck:90:19
+   |
+90 | fn function x : x~(+Int -> Int)
+   |                   ^^^^^ its result is a value, not a type
+   = help: remove the `+`
+
+error[E0354]: `Rose` occurs in field `kids` as an argument of `f`, a parameter, which may use it in a negative position
+  --> kind_marks_errors.ck:95:32
+   |
+95 |     Rose x kids : x~a, kids~f (Rose f a)
+   |                                ^^^^
+   = help: a recursive type may appear only directly or as an argument of a type that holds only values of it, like `List`; `f` could be any type constructor, unless its kind says that it only holds values of its argument: `f~(+Type -> Type)`
+
+error[E0354]: `Neg` occurs in field `run` as an argument of `f`, whose kind says `-`: it takes values of it
+  --> kind_marks_errors.ck:98:22
+   |
+98 |     Neg run : run~f (Neg f)
+   |                      ^^^
+   = help: a recursive type may be an argument only of a type constructor that holds values of it: `f~(+Type -> Type)`
+
+error[E0382]: `Takes` is not of kind `+Type -> Type`
+   --> kind_marks_errors.ck:100:18
+    |
+ 11 |     run~(a -> Nat)
+    |     --- `run` has `a` to the left of an `->`
+...
+100 | instance Functor Takes
+    |                  ^^^^^
+    = note: `+` asks that a type constructor only holds values of its argument: none is to the left of an `->`
+
+error[E0382]: `Takes` is not of kind `+Type -> Type`
+   --> kind_marks_errors.ck:106:13
+    |
+ 11 |     run~(a -> Nat)
+    |     --- `run` has `a` to the left of an `->`
+...
+106 |     let h = Holds (Takes (\n -> 0))
+    |             ^^^^^ `Takes` is given as `f` of `Holds`
+    = note: `+` asks that a type constructor only holds values of its argument: none is to the left of an `->`
+
+error[E0450]: cannot prove that every `Int` is a `Nat`
+   --> kind_marks_errors.ck:111:5
+    |
+111 |     x
+    |     ^ `x` holds `Int` values where `Nat` values are expected
+    = note: it needs `n >= 0`
+    = note: a refinement inside a type is gained only where every `Int` meets it: what is known of the values `x` holds doesn't count
+    = note: counterexample: n = -1
+    = help: give the values the type `Nat` where they are built, so that each is checked there
+
+error[E0450]: cannot prove lemma `no_values`
+   --> kind_marks_errors.ck:119:13
+    |
+119 |     ensures False
+    |             ^^^^^ `False`
+    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0301]: cannot show that `count` terminates: no argument gets structurally smaller in this recursive call
+   --> kind_marks_errors.ck:124:38
+    |
+124 |             let counts = fmap (\y -> count y) out
+    |                                      ^^^^^ recursive call
+    = help: `fmap` isn't known to call `count` only with parts of `out`: it uses `g` other than by calling it with a part of `xs` or passing it on to a function that does
+
+kind_marks_errors.ck: 21 errors, 0 warnings

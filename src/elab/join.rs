@@ -461,30 +461,30 @@ impl Elab {
                 cx.bind(&x, dom.clone(), Mult::Zero);
                 let cod = self.join_at(cx, &cods, pol, None);
                 cx.pop();
-                let once = forced.iter().any(|f| matches!(f, Val::Pi(.., true)));
+                let arrow = join_arrows(forced.iter().map(|f| if let Val::Pi(.., o) = f { *o } else { Arrow::Fn }), pol)?;
                 let cod = quote(&self.g, l + 1, &cod?);
                 // Named only where its result mentions it, as written types are.
                 let mut fv = std::collections::BTreeSet::new();
                 crate::core::free_vars(&cod, 0, &mut fv);
                 let x = if fv.contains(&0) { x } else { "_".to_string() };
-                let pi = Tm::Pi(Rc::from(x.as_str()), m, i, Rc::new(quote(&self.g, l, &dom)), Rc::new(cod), once);
+                let pi = Tm::Pi(Rc::from(x.as_str()), m, i, Rc::new(quote(&self.g, l, &dom)), Rc::new(cod), arrow);
                 Some(self.eval(cx, &pi))
             }
             f0 if forced.iter().all(|f| self.applied_pairs(f0, f).is_some()) => {
-                // A head of unknown variance (`m` in `m Int`): each argument
-                // invariant (§7.5), the same in every branch.
+                // A type constructor parameter (`m` in `m Int`): each argument
+                // by what the parameter's kind says of it (§7.5).
                 let (head, args) = self.applied_args(f0)?;
                 let mut out = Vec::new();
-                for k in 0..args.len() {
+                for (k, v) in self.head_variances(cx, &head, args.len()).into_iter().enumerate() {
                     let parts: Vec<Side> = forced.iter().enumerate().map(|(j, f)| with(j, &self.applied_args(f).expect("checked above").1[k])).collect();
-                    out.push(self.join_at(cx, &parts, Variance::Inv, None)?);
+                    out.push(self.join_at(cx, &parts, pol.then(v), None)?);
                 }
-                let (Val::Neutral(h, _), Val::Neutral(_, sp)) = (head, f0) else { unreachable!() };
-                let sp = sp.iter().zip(out).map(|(e, a)| match e {
+                let (Val::Neutral(h, prefix), Val::Neutral(_, sp)) = (head, f0) else { unreachable!() };
+                let applied = sp[prefix.len()..].iter().zip(out).map(|(e, a)| match e {
                     Elim::App(_, i) => Elim::App(a, *i),
                     _ => unreachable!(),
                 });
-                Some(Val::Neutral(h, Rc::new(sp.collect())))
+                Some(Val::Neutral(h, Rc::new(prefix.iter().cloned().chain(applied).collect())))
             }
             f0 => {
                 // No parts: the same type, but for aliases without refinements.
@@ -493,6 +493,19 @@ impl Elab {
             }
         }
     }
+}
+
+/// The arrow of the join (or, in a contravariant place, the meet) of
+/// function types with these: a function is used once if any is; a kind
+/// has the marks they all have, or in a meet those any has. `None` for
+/// two that no kind is between.
+fn join_arrows(arrows: impl Iterator<Item = Arrow>, pol: Variance) -> Option<Arrow> {
+    arrows.map(Some).reduce(|x, y| match (x?, y?) {
+        (x, y) if x == y => Some(x),
+        (x, y) if x.once() || y.once() => Some(Arrow::Once),
+        (Arrow::Fn, m) | (m, Arrow::Fn) if pol == Variance::Contra => Some(m),
+        _ => (pol == Variance::Co).then_some(Arrow::Fn),
+    })?
 }
 
 /// Is the union of `rs` one range, so that their hull holds no other number?

@@ -98,6 +98,8 @@ impl Elab {
         self.decl_spans.insert(name.to_string(), m.decls.iter().zip(&ids).map(|(d, id)| (d.span, *id)).collect());
         self.note_decls(name, m, &ids);
         self.phase_type_params(m, &ids);
+        let tys: Vec<TyId> = ids.iter().flatten().filter_map(|s| if let Sym::Ty(t) = s { Some(*t) } else { None }).collect();
+        self.mark_class_params(&tys);
         self.declaring = None;
         self.register_module_type_bases();
         // Declarations in the order of what they use, not of the file (#557).
@@ -226,6 +228,7 @@ impl Elab {
                 super::order::Node::Dicts(_) | super::order::Node::TypeDicts(_) => unreachable!("a plan's groups don't hold the dictionaries' node"),
             }
             self.declaring = None;
+            self.check_marks(false);
         }
         // Each dictionary has its body.
         for (k, _) in &dicts {
@@ -237,6 +240,7 @@ impl Elab {
         self.phase_positivity(m, &ids);
         let all: Vec<(usize, Option<Sym>)> = ids.iter().copied().enumerate().collect();
         self.phase_bodies(m, &all, HashMap::new(), true);
+        self.check_marks(true);
         self.g.meta_scope(format!("{name}#end").into());
         self.retry_late();
         for (did, binders, result, preds) in std::mem::take(&mut self.pending_bounds) {
@@ -1802,7 +1806,7 @@ impl Elab {
             self.g.fuel.set(DEFAULT_FUEL);
             let mut cx = self.bind_type_params(*tid);
             let mut preds = Vec::new();
-            let ptys = self.g.tys[tid.0 as usize].params.clone();
+            let mut ptys = self.g.tys[tid.0 as usize].params.clone();
             // Its class clauses (#385): the type's last parameters, its
             // dictionaries, implicit; the conditions after them may use them.
             let mut dicts = Vec::new();
@@ -1824,8 +1828,12 @@ impl Elab {
                 }
                 let v = self.eval(&cx, &ty);
                 let name = format!("$d{}", dicts.len());
-                cx.bind(&name, v, Mult::Many);
+                cx.bind(&name, v.clone(), Mult::Many);
                 dicts.push((Rc::from(name.as_str()), ty));
+                for l in self.mark_by_clause(&mut cx, &v, &|_, l| l < ptys.len()) {
+                    ptys[l].1 = self.local_kind(&cx, l);
+                    self.g.tys[tid.0 as usize].params[l].1 = ptys[l].1.clone();
+                }
             }
             if !dicts.is_empty() {
                 // The type takes each dictionary right after the last
@@ -1918,6 +1926,7 @@ impl Elab {
             let Some(Sym::Def(did)) = id else { continue };
             self.g.fuel.set(DEFAULT_FUEL);
             let mut cx = Cx::default();
+            let marks_from = self.mark_wants.len();
             let mut ptys = Vec::new();
             // A parameter's type is what the alias's definition makes it
             // (`lo <= n` with `n~Int` makes `lo` an `Int`), and a type when
@@ -1968,6 +1977,9 @@ impl Elab {
             cx.facts.truncate(facts_before);
             self.iface = None;
             self.solve_deferred();
+            for l in self.mark_by_uses(&mut cx, marks_from, &|l| l < params.len()) {
+                ptys[l] = self.local_kind(&cx, l);
+            }
             // Whether its predicates can all hold, with its type's (E0457).
             let mut all = cx.clone();
             let mut conds = Vec::new();
@@ -1996,7 +2008,7 @@ impl Elab {
             let mut ty = Tm::Univ(0);
             for (p, pt) in params.iter().zip(pty_terms).rev() {
                 body = Tm::Lam(Rc::from(p.name.as_str()), Mult::Zero, Icit::Expl, Rc::new(body));
-                ty = Tm::Pi(Rc::from(p.name.as_str()), Mult::Zero, Icit::Expl, Rc::new(pt), Rc::new(ty), false);
+                ty = Tm::Pi(Rc::from(p.name.as_str()), Mult::Zero, Icit::Expl, Rc::new(pt), Rc::new(ty), Arrow::Fn);
             }
             let info = &mut self.g.defs[did.0 as usize];
             info.body = Some(body);
@@ -2315,7 +2327,7 @@ impl Elab {
                     out.push(n.clone());
                 }
             }
-            ExprKind::App(a, b) | ExprKind::Arrow(a, b) | ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+            ExprKind::App(a, b) | ExprKind::Arrow(_, a, b) | ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
                 self.collect_free(cx, a, declared, out);
                 self.collect_free(cx, b, declared, out);
             }
@@ -2560,7 +2572,9 @@ impl Elab {
     }
 
     /// Parameter polarity (used for nested occurrences, e.g. `List Json`
-    /// inside `Json`): start optimistic and compute a fixpoint.
+    /// inside `Json`): start optimistic and compute a fixpoint. Which are
+    /// strictly positive first, as which occur only negatively is worked
+    /// out from it.
     fn polarity_fixpoint(&mut self, tys: &[TyId]) {
         for t in tys {
             if !self.g.tys[t.0 as usize].ctors.is_empty() {
@@ -2578,6 +2592,29 @@ impl Elab {
                 self.compute_polarity(*t);
                 if now(self) != before {
                     changed = true;
+                }
+            }
+        }
+        let own: Vec<TyId> = tys.iter().copied().filter(|t| !self.g.tys[t.0 as usize].ctors.is_empty()).collect();
+        for t in &own {
+            self.g.tys[t.0 as usize].negative = vec![true; self.g.arity_ty(*t)];
+        }
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for t in &own {
+                let np = self.g.arity_ty(*t);
+                let mut neg = vec![true; np];
+                for c in &self.g.tys[t.0 as usize].ctors {
+                    let fields = self.fields_with_eqs(*c);
+                    for (p, slot) in neg.iter_mut().enumerate() {
+                        let idx = np + fields.len() - 1 - p;
+                        *slot &= fields.iter().all(|f| self.var_negative(f, idx, true));
+                    }
+                }
+                if self.g.tys[t.0 as usize].negative != neg {
+                    changed = true;
+                    self.g.tys[t.0 as usize].negative = neg;
                 }
             }
         }
@@ -2686,7 +2723,7 @@ impl Elab {
     /// variable an equation relates stands for the tuple of every type it
     /// equals, itself included, so each of them is where the variable is:
     /// `f~(t -> Int)` with `t == Bad` is `f~((t, Bad) -> Int)`.
-    fn fields_with_eqs(&self, c: ConId) -> Vec<Tm> {
+    pub(super) fn fields_with_eqs(&self, c: ConId) -> Vec<Tm> {
         let ci = &self.g.cons[c.0 as usize];
         let n = ci.fields.len();
         let depth = self.g.arity_ty(ci.ty) + n;
@@ -2713,11 +2750,14 @@ impl Elab {
                 (None, None) => classes.push(vec![a, b]),
             }
         }
+        let mut tys = self.con_tys(c);
+        classes.iter_mut().flatten().for_each(|t| *t = self.open_marks(t, &mut tys));
         ci.fields
             .iter()
             .enumerate()
             .map(|(i, f)| {
                 let t = self.unfold_types(&crate::core::rename_free(&f.3, 0, &|j| j + (n - i)), depth, &mut Vec::new());
+                let t = self.open_marks(&t, &mut tys);
                 if classes.is_empty() { t } else { put_classes(&self.g, &t, 0, &classes, &mut Vec::new()) }
             })
             .collect()
@@ -2732,7 +2772,7 @@ impl Elab {
     /// type function stuck on a variable is left as it is inside its own
     /// unfolding, so the unfolding ends; the checks take its arguments
     /// where its parameters put them (`def_polarity`).
-    fn unfold_types(&self, t: &Tm, depth: usize, open: &mut Vec<DefId>) -> Tm {
+    pub(super) fn unfold_types(&self, t: &Tm, depth: usize, open: &mut Vec<DefId>) -> Tm {
         if let Some(d) = crate::core::head_def(t) {
             let info = &self.g.defs[d.0 as usize];
             // A class's type is what an instance gives, not known while the
@@ -2820,7 +2860,14 @@ impl Elab {
                     ty = b;
                     k += 1;
                 }
-                (n, self.unfold_types(&t, n, &mut Vec::new()))
+                let mut tys = Vec::new();
+                let mut kind = eval(&self.g, &crate::core::Env::new(), &self.g.defs[e.0 as usize].ty);
+                while let Val::Pi(_, _, _, a, c, _) = force(&self.g, kind) {
+                    kind = apply_closure(&self.g, &c, Val::var(tys.len()));
+                    tys.push((*a).clone());
+                }
+                tys.truncate(n);
+                (n, self.open_marks(&self.unfold_types(&t, n, &mut Vec::new()), &mut tys))
             })
             .collect();
         for ((n, _), e) in bodies.iter().zip(&group) {
@@ -2993,12 +3040,16 @@ impl Elab {
                     let at = field_ty_ast(d, ci, fname).map_or(d.span, |e| self.positivity_blame(e, me, &decl_locals(d)));
                     let fname = field_named(fname);
                     let field = if me == *tid { text!("field `{fname}`") } else { text!("field `{fname}` of `{holder}`") };
+                    let mut before = self.con_tys(*c);
+                    before.truncate(self.g.arity_ty(*tid) + fi);
+                    let whole = self.unfold_types(written, before.len(), &mut Vec::new());
+                    let taker = self.marked_taker(&whole, &mut before, me, &self.g.tys[tid.0 as usize].params);
                     let diag = if let Some(a) = self.assoc_holder(t, me) {
                         Diagnostic::error("E0354", text!("`{name}` occurs in {field} as the argument of `{a}`, a type each instance gives, which may use it in a negative position"), at)
                             .with_help(text!("a recursive type can't hold a class's type at itself: the instance's type isn't known while `{name}` is checked; write that type in the field"))
                     } else if let Some(f) = self.param_holder(t, me, &self.g.tys[tid.0 as usize].params.clone(), n) {
                         Diagnostic::error("E0354", text!("`{name}` occurs in {field} as an argument of `{f}`, a parameter, which may use it in a negative position"), at)
-                            .with_help(text!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `{}`; `{f}` could be any type constructor, so nothing is known of how it uses its argument", self.prelude_named("List")))
+                            .with_help(text!("a recursive type may appear only directly or as an argument of a type that holds only values of it, like `{}`; `{f}` could be any type constructor, unless its kind says that it only holds values of its argument: `{}`", self.prelude_named("List"), self.prelude_example(&text!("{f}~(+Type -> Type)"), true)))
                     } else if let Some(f) = self.def_holder(t, me) {
                         let f = self.named_def(f);
                         Diagnostic::error("E0354", text!("`{name}` occurs in {field} as an argument of `{f}`, which may use it in a negative position"), at)
@@ -3019,6 +3070,11 @@ impl Elab {
                                     diag
                                 }
                             }
+                        }
+                        None if taker.is_some() => {
+                            let f = taker.unwrap();
+                            Diagnostic::error("E0354", text!("`{name}` occurs in {field} as an argument of `{f}`, whose kind says `-`: it takes values of it"), at)
+                                .with_help(text!("a recursive type may be an argument only of a type constructor that holds values of it: `{}`", self.prelude_example(&text!("{f}~(+Type -> Type)"), true)))
                         }
                         None if me == *tid => Diagnostic::error("E0354", text!("`{name}` occurs in a negative position in {field}"), at)
                             .with_help(text!("a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent")),
@@ -3055,7 +3111,7 @@ impl Elab {
 
     /// Does variable `idx` occur in `t` only strictly positively (never to
     /// the left of an `->`)? `pos` is false under such an arrow.
-    fn var_positive(&self, t: &Tm, idx: usize, pos: bool) -> bool {
+    pub(super) fn var_positive(&self, t: &Tm, idx: usize, pos: bool) -> bool {
         match t {
             Tm::Var(i) => pos || *i != idx,
             Tm::Pi(_, _, _, a, b, _) => !occurs_var(a, idx) && self.var_positive(b, idx + 1, pos),
@@ -3083,6 +3139,8 @@ impl Elab {
             }
             // A type computed by a `match` or an `if` may be any of its arms.
             Tm::Case(s, c) => !occurs_var(s, idx) && case_arms(c).all(|(n, b)| self.var_positive(b, idx + n, pos)),
+            // What holds a type constructor's values only holds it applied.
+            Tm::Lam(_, _, _, b) => self.var_positive(b, idx + 1, pos),
             // Any other form promises nothing about what it holds.
             other => !occurs_var(other, idx),
         }
@@ -3091,7 +3149,7 @@ impl Elab {
     /// Does `t` hold variable `idx` in a parameter that a value fixes
     /// (`TyInfo::fixed`), at any depth? A position `var_positive` and
     /// `var_negative` both refuse is invariant already.
-    fn var_fixed(&self, t: &Tm, idx: usize) -> bool {
+    pub(super) fn var_fixed(&self, t: &Tm, idx: usize) -> bool {
         let held = |a: &Tm, fixed: bool| if fixed { occurs_var(a, idx) } else { self.var_fixed(a, idx) };
         match t {
             Tm::Pi(_, _, _, a, b, _) => self.var_fixed(a, idx) || self.var_fixed(b, idx + 1),
@@ -3108,13 +3166,14 @@ impl Elab {
                 args.iter().enumerate().any(|(k, a)| held(a, fixed.get(k).copied().unwrap_or(false)))
             }
             Tm::Case(_, c) => case_arms(c).any(|(n, b)| self.var_fixed(b, idx + n)),
+            Tm::Lam(_, _, _, b) => self.var_fixed(b, idx + 1),
             _ => false,
         }
     }
 
     /// Does variable `idx` occur in `t` only negatively (#511 `-`)? `pos` is
     /// the polarity of the current position.
-    fn var_negative(&self, t: &Tm, idx: usize, pos: bool) -> bool {
+    pub(super) fn var_negative(&self, t: &Tm, idx: usize, pos: bool) -> bool {
         match t {
             Tm::Var(i) => !pos || *i != idx,
             Tm::Pi(_, _, _, a, b, _) => self.var_negative(a, idx, !pos) && self.var_negative(b, idx + 1, pos),
@@ -3148,6 +3207,7 @@ impl Elab {
                 self.var_negative(h, idx, pos) && args.iter().all(|a| !occurs_var(a, idx))
             }
             Tm::Case(s, c) => !occurs_var(s, idx) && case_arms(c).all(|(n, b)| self.var_negative(b, idx + n, pos)),
+            Tm::Lam(_, _, _, b) => self.var_negative(b, idx + 1, pos),
             other => !occurs_var(other, idx),
         }
     }
@@ -3171,6 +3231,7 @@ impl Elab {
                 }
                 Tm::Pi(_, _, _, a, b, _) => go(a, me, depth, params, extra).or_else(|| go(b, me, depth + 1, params, extra)),
                 Tm::TyConApp(_, args) => args.iter().find_map(|a| go(a, me, depth, params, extra)),
+                Tm::Case(_, c) => case_arms(c).find_map(|(n, b)| go(b, me, depth + n, params, extra)),
                 _ => None,
             }
         }
@@ -3210,6 +3271,7 @@ impl Elab {
                 })
             }
             Tm::Pi(_, _, _, a, b, _) if !occurs_ty(a, me) => self.unmarked_holder(b, me),
+            Tm::Case(_, c) => case_arms(c).find_map(|(_, b)| self.unmarked_holder(b, me)),
             _ => None,
         }
     }
@@ -3239,7 +3301,7 @@ impl Elab {
         // The parts that are types: not an `if`'s condition, a `match`'s
         // scrutinee or a refinement's predicates.
         let parts: Vec<&Expr> = match &e.kind {
-            ExprKind::Arrow(a, b) | ExprKind::App(a, b) => vec![a, b],
+            ExprKind::Arrow(_, a, b) | ExprKind::App(a, b) => vec![a, b],
             ExprKind::Refine(r) => r.types(),
             ExprKind::Own(x) => vec![x],
             ExprKind::Tuple(ts) | ExprKind::List(ts) => ts.iter().collect(),
@@ -3255,7 +3317,7 @@ impl Elab {
     fn positivity_culprit<'e>(&self, e: &'e Expr, me: TyId, locals: &[&str]) -> Option<&'e Expr> {
         self.first_mention(e, me)?;
         match &e.kind {
-            ExprKind::Arrow(a, b) => if self.first_mention(a, me).is_some() { Some(a) } else { self.positivity_culprit(b, me, locals) },
+            ExprKind::Arrow(_, a, b) => if self.first_mention(a, me).is_some() { Some(a) } else { self.positivity_culprit(b, me, locals) },
             ExprKind::Refine(r) => match &r.arrow {
                 Some((_, b)) if self.first_mention(&r.dom, me).is_none() => self.positivity_culprit(b, me, locals),
                 Some(_) => Some(&r.dom),
@@ -3336,6 +3398,8 @@ impl Elab {
             }
             // A type computed by a `match` or an `if` may be any of its arms.
             Tm::Case(s, c) => !occurs_ty(s, me) && case_arms(c).all(|(_, b)| self.ty_positive(b, me)),
+            // What holds a type constructor's values only holds it applied.
+            Tm::Lam(_, _, _, b) => self.ty_positive(b, me),
             Tm::TyCon(_) => true,
             // Any other form promises nothing about what it holds.
             other => !occurs_ty(other, me),
@@ -3378,6 +3442,30 @@ impl Elab {
         let m = self.dict_mult(&ty);
         cx.bind(&name, v, m);
         binders.push((Rc::from(name.as_str()), m, Icit::Impl, ty));
+        self.mark_binders(cx, binders);
+    }
+
+    /// The last binder, a class clause's dictionary, says of the type
+    /// constructors it is about what the class's kinds do.
+    fn mark_binders(&mut self, cx: &mut Cx, binders: &mut [(Name, Mult, Icit, Tm)]) {
+        let ty = cx.locals[cx.lvl() - 1].ty.clone();
+        for l in self.mark_by_clause(cx, &ty, &|_, _| true) {
+            binders[l].3 = self.local_kind(cx, l);
+        }
+    }
+
+    /// Bind `name`, a class function's own type variable of kind `a`, or
+    /// the dictionary of its own `clause`. The dictionary's type is given
+    /// back; a variable's kind is read once what follows is elaborated,
+    /// with the marks its clauses ask.
+    pub(super) fn bind_own_var(&mut self, cx: &mut Cx, name: &str, a: Tm, av: Val, m: Mult, clause: bool) -> Option<Tm> {
+        cx.bind(name, av.clone(), m);
+        if clause {
+            // Not the class's own parameters', which are its header's.
+            self.mark_by_clause(cx, &av, &|cx, l| cx.locals[l].name.starts_with('\''));
+        }
+        let kind = !clause && matches!(self.force(&av), Val::Pi(..));
+        (!kind).then_some(a)
     }
 
     /// The class clauses of the types `e` writes (#385), a parameter's or
@@ -3391,6 +3479,13 @@ impl Elab {
             inner.push(binders.len());
             binders.push((name, self.dict_mult(&ty), Icit::Impl, ty));
         }
+        // Each clause marks those it is about, once all are bound.
+        for k in inner.clone() {
+            let ty = cx.locals[k].ty.clone();
+            for l in self.mark_by_clause(cx, &ty, &|_, _| true) {
+                binders[l].3 = self.local_kind(cx, l);
+            }
+        }
     }
 
     /// A class's function's field type (`'a ~ Type -> {'$c0 ~ C a} -> x~A ->
@@ -3403,11 +3498,13 @@ impl Elab {
                 if p.name.starts_with('\'') {
                     let a = self.elab_type(cx, &r.dom);
                     let av = self.eval(cx, &a);
-                    let m = if self.class_clause(&r.dom).is_some() { self.dict_mult(&a) } else { Mult::Zero };
-                    cx.bind(&p.name, av, m);
+                    let clause = self.class_clause(&r.dom).is_some();
+                    let m = if clause { self.dict_mult(&a) } else { Mult::Zero };
+                    let a = self.bind_own_var(cx, &p.name, a, av, m, clause);
                     let b = self.member_type(cx, rest);
+                    let a = a.unwrap_or_else(|| self.local_kind(cx, cx.lvl() - 1));
                     cx.pop();
-                    return Tm::Pi(Rc::from(&p.name[1..]), m, Icit::Impl, Rc::new(a), Rc::new(b), false);
+                    return Tm::Pi(Rc::from(&p.name[1..]), m, Icit::Impl, Rc::new(a), Rc::new(b), Arrow::Fn);
                 }
             }
         }
@@ -3416,7 +3513,7 @@ impl Elab {
         for (name, ty) in implied.into_iter().rev() {
             cx.pop();
             let m = self.dict_mult(&ty);
-            t = Tm::Pi(name, m, Icit::Impl, Rc::new(ty), Rc::new(t), false);
+            t = Tm::Pi(name, m, Icit::Impl, Rc::new(ty), Rc::new(t), Arrow::Fn);
         }
         t
     }
@@ -3488,6 +3585,7 @@ impl Elab {
         let saved_defer = self.ty_cond_defer.replace(Vec::new());
         let saved_sig_types = std::mem::replace(&mut self.sig_types, true);
         let obligations_from = self.obligations.len();
+        let marks_from = self.mark_wants.len();
         let mut cx = Cx::default();
         let mut binders = Vec::new();
         let mut declared: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
@@ -3541,7 +3639,7 @@ impl Elab {
                 let ty = |sp| Expr { kind: ExprKind::Con("Type".into()), span: sp };
                 let mut kind = ty(sp);
                 for _ in 0..arity {
-                    kind = Expr { kind: ExprKind::Arrow(Box::new(ty(sp)), Box::new(kind)), span: sp };
+                    kind = Expr { kind: ExprKind::Arrow(None, Box::new(ty(sp)), Box::new(kind)), span: sp };
                 }
                 self.elab_type(&mut cx, &kind)
             };
@@ -3561,9 +3659,7 @@ impl Elab {
         // comes right before the first that needs it, below.
         if self.inst_fn_sig {
             for e in params.iter().chain(result).filter_map(|p| Self::typed_constraint(cs, &p.name)).map(|(e, _)| e) {
-                for (name, ty) in self.implied_into(&mut cx, e) {
-                    binders.push((name, self.dict_mult(&ty), Icit::Impl, ty));
-                }
+                self.bind_implied(&mut cx, &mut binders, &mut Vec::new(), e);
             }
         }
         let n_implicit = binders.len();
@@ -3663,6 +3759,11 @@ impl Elab {
         });
         let deferred = std::mem::replace(&mut self.ty_cond_defer, saved_defer).unwrap_or_default();
         self.sig_types = saved_sig_types;
+        // Type constructors named only in the signature have the marks it
+        // asks of them.
+        for l in self.mark_by_uses(&mut cx, marks_from, &|l| l < autos.len()) {
+            binders[l].3 = self.local_kind(&cx, l);
+        }
         // Types' equations on their parameters (#209): where a parameter's
         // type has one, at any depth, it holds (a value of it exists).
         let mut ty_givens = Vec::new();
@@ -3921,7 +4022,7 @@ impl Elab {
     pub fn pi_of(binders: &[(Name, Mult, Icit, Tm)], result: Tm) -> Tm {
         let mut t = result;
         for (n, m, i, ty) in binders.iter().rev() {
-            t = Tm::Pi(n.clone(), *m, *i, Rc::new(ty.clone()), Rc::new(t), false);
+            t = Tm::Pi(n.clone(), *m, *i, Rc::new(ty.clone()), Rc::new(t), Arrow::Fn);
         }
         t
     }
@@ -4629,7 +4730,7 @@ fn strip_refinements(e: &Expr) -> Expr {
             preds: Vec::new(),
         })),
         ExprKind::App(a, b) => ExprKind::App(go(a), go(b)),
-        ExprKind::Arrow(a, b) => ExprKind::Arrow(go(a), go(b)),
+        ExprKind::Arrow(m, a, b) => ExprKind::Arrow(*m, go(a), go(b)),
         ExprKind::Tuple(xs) => ExprKind::Tuple(xs.iter().map(strip_refinements).collect()),
         ExprKind::List(xs) => ExprKind::List(xs.iter().map(strip_refinements).collect()),
         ExprKind::Par(xs) => ExprKind::Par(xs.iter().map(strip_refinements).collect()),
@@ -4658,7 +4759,7 @@ pub(crate) fn mentions_free(e: &Expr, name: &str) -> bool {
             }
             !bound.iter().any(|b| b == name) && r.preds.iter().any(|p| mentions(p, name))
         }
-        ExprKind::App(a, b) | ExprKind::Arrow(a, b) => mentions_free(a, name) || mentions_free(b, name),
+        ExprKind::App(a, b) | ExprKind::Arrow(_, a, b) => mentions_free(a, name) || mentions_free(b, name),
         ExprKind::Tuple(v) | ExprKind::List(v) | ExprKind::Par(v) => v.iter().any(|x| mentions_free(x, name)),
         _ => mentions(e, name),
     }
@@ -4861,7 +4962,7 @@ pub(crate) fn ghost_kind<'c>(cs: &'c [Constraint], name: &str) -> Option<&'c Exp
 /// Is `e` a kind: `Type`, `Type -> Type`, and so on?
 pub(crate) fn is_kind(e: &Expr) -> bool {
     match &e.kind {
-        ExprKind::Arrow(a, b) => is_kind(a) && is_kind(b),
+        ExprKind::Arrow(_, a, b) => is_kind(a) && is_kind(b),
         _ => is_type_con(e),
     }
 }
@@ -4870,7 +4971,7 @@ pub(crate) fn is_kind(e: &Expr) -> bool {
 /// one); `None` for a kind taking a type constructor.
 pub(crate) fn kind_arity(e: &Expr) -> Option<usize> {
     match &e.kind {
-        ExprKind::Arrow(a, b) if is_type_con(a) => kind_arity(b).map(|n| n + 1),
+        ExprKind::Arrow(_, a, b) if is_type_con(a) => kind_arity(b).map(|n| n + 1),
         _ => is_type_con(e).then_some(0),
     }
 }

@@ -231,6 +231,43 @@ impl std::fmt::Debug for ArmNames {
     }
 }
 
+/// What a function type (`Tm::Pi`) says besides its parameter and result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrow {
+    /// Nothing more. In a kind: nothing of how the type constructor uses
+    /// that argument.
+    Fn,
+    /// `own (a -> b)`, used exactly once: a closure that holds a resource
+    /// (§8.4).
+    Once,
+    /// `+Type -> Type`, a kind: that argument is strictly positive in what
+    /// the type constructor gives (§9.8).
+    Pos,
+    /// `-Type -> Type`, a kind: that argument is only negative.
+    Neg,
+}
+
+impl Arrow {
+    pub fn once(self) -> bool {
+        self == Arrow::Once
+    }
+
+    /// `Once` if `once`, else a plain function type.
+    pub fn of_once(once: bool) -> Arrow {
+        if once { Arrow::Once } else { Arrow::Fn }
+    }
+
+    /// `Once` if either is, else `self`.
+    pub fn or_once(self, other: Arrow) -> Arrow {
+        if other.once() { other } else { self }
+    }
+
+    /// The mark of a kind's argument, if it has one.
+    pub fn is_mark(self) -> bool {
+        matches!(self, Arrow::Pos | Arrow::Neg)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Tm {
     Var(usize),
@@ -239,9 +276,8 @@ pub enum Tm {
     Con(ConId),
     Meta(MetaId),
     Univ(u32),
-    /// A function type. The `bool` says the function is used exactly once
-    /// (`own (a -> b)`): a closure that holds a resource (§8.4).
-    Pi(Name, Mult, Icit, Rc<Tm>, Rc<Tm>, bool),
+    /// A function type, or a kind (`Type -> Type`).
+    Pi(Name, Mult, Icit, Rc<Tm>, Rc<Tm>, Arrow),
     Lam(Name, Mult, Icit, Rc<Tm>),
     /// The `Mult` is the multiplicity of the function's parameter (for usage checking).
     /// The `Pos` is the source expression the call came from, for
@@ -436,8 +472,8 @@ pub enum Elim {
 pub enum Val {
     Neutral(Head, Rc<Vec<Elim>>),
     Lam(Name, Mult, Icit, Closure),
-    /// A function type; the `bool`: used exactly once (`Tm::Pi`).
-    Pi(Name, Mult, Icit, Rc<Val>, Closure, bool),
+    /// A function type, or a kind (`Tm::Pi`).
+    Pi(Name, Mult, Icit, Rc<Val>, Closure, Arrow),
     Univ(u32),
     TyCon(TyId, Rc<[Val]>),
     Con(ConId, Rc<[Val]>),
@@ -492,8 +528,8 @@ pub struct TyInfo {
     /// Per parameter: occurs only strictly positively in constructor fields
     /// (for an abstract type: marked `+`, #511).
     pub positive: Vec<bool>,
-    /// Per parameter of an abstract type: marked `-`, so it occurs only
-    /// negatively (#511).
+    /// Per parameter: occurs only negatively in constructor fields (for an
+    /// abstract type: marked `-`, #511).
     pub negative: Vec<bool>,
     /// Per parameter: a value says which type it is, as a type equation
     /// mentions it, of this type or of one its fields hold it in. Such a
@@ -3889,7 +3925,7 @@ fn bool_op<'a>(g: &Globals, t: &'a Tm) -> Option<(u8, &'a Tm, &'a Tm)> {
 /// exactly once, the arrows after the first that are too are written in
 /// the same `own (a -> b -> c)`; one that isn't is in parentheses.
 fn show_arrow<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm) -> String {
-    let Tm::Pi(x, m, i, a, b, once) = t else { return show_prec(g, ns, t, 0) };
+    let Tm::Pi(x, m, i, a, b, arrow) = t else { return show_prec(g, ns, t, 0) };
     let x2 = fresh(ns, x);
     let anon = head_def(a).filter(|d| is_anon_alias(g, *d));
     let dom = match anon {
@@ -3900,8 +3936,8 @@ fn show_arrow<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm) -> String 
     };
     ns.push(x2.clone());
     let cod = match &**b {
-        Tm::Pi(.., true) if *once => show_arrow(g, ns, b),
-        Tm::Pi(..) if *once => format!("({})", show_prec(g, ns, b, 0)),
+        Tm::Pi(.., Arrow::Once) if arrow.once() => show_arrow(g, ns, b),
+        Tm::Pi(..) if arrow.once() => format!("({})", show_prec(g, ns, b, 0)),
         _ => show_prec(g, ns, b, 0),
     };
     ns.pop();
@@ -3910,14 +3946,19 @@ fn show_arrow<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm) -> String 
         // An action to run exactly once says so itself.
         Mult::One if matches!(&**a, Tm::TyConApp(t, _) if Some(*t) == g.well_known.io_once) => "",
         Mult::One => "own ",
-        Mult::Many => "",
+        // A kind's marked argument (§9.8).
+        Mult::Many => match arrow {
+            Arrow::Pos => "+",
+            Arrow::Neg => "-",
+            Arrow::Fn | Arrow::Once => "",
+        },
     };
     match i {
         Icit::Expl if anon.is_some() => format!("{mul}{dom} -> {cod}"),
         // A dictionary (`$d0`, #615): its class clause alone.
         Icit::Impl if x.starts_with("$d") => format!("{{{dom}}} -> {cod}"),
         Icit::Impl => format!("{{{}~{mul}{dom}}} -> {cod}", local_shown(&x2)),
-        Icit::Expl if x.as_ref() == "_" && *m == Mult::Many => format!("{dom} -> {cod}"),
+        Icit::Expl if x.as_ref() == "_" && *m == Mult::Many => format!("{mul}{dom} -> {cod}"),
         Icit::Expl => format!("({}~{mul}{dom}) -> {cod}", local_shown(&x2)),
     }
 }
@@ -3998,10 +4039,10 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
         },
         Tm::Univ(0) => "Type".into(),
         Tm::Univ(u) => format!("Type {u}"),
-        Tm::Pi(_, _, _, _, _, once) => {
+        Tm::Pi(_, _, _, _, _, arrow) => {
             let s = show_arrow(g, ns, t);
             // A function used exactly once (§8.4), with its arrows after the first.
-            if *once { paren(p > 1, format!("own ({s})")) } else { paren(p > 0, s) }
+            if arrow.once() { paren(p > 1, format!("own ({s})")) } else { paren(p > 0, s) }
         }
         Tm::Lam(x, _, _, b) => {
             let x2 = fresh(ns, x);
@@ -4519,6 +4560,7 @@ mod kept {
 
     persist_enum!(Mult { Zero, One, Many });
     persist_enum!(Icit { Expl, Impl });
+    persist_enum!(Arrow { Fn, Once, Pos, Neg });
     persist_newtype!(DefId(a));
     persist_newtype!(TyId(a));
     persist_newtype!(ConId(a));

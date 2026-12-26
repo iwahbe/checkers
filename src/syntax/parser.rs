@@ -989,18 +989,25 @@ impl Parser {
         while matches!(self.tok().tok, Tok::LName(_)) {
             params.push(self.ident("a type parameter")?);
         }
-        // Clauses on its parameters (#1272), as an instance's context.
-        let mut context = Vec::new();
+        // Its parameters' kinds, as a type's header gives them (§9.8), and
+        // clauses on them (#1272), as an instance's context.
+        let (mut kinds, mut context) = (Vec::new(), Vec::new());
         if self.eat(&Tok::Colon) {
-            context.push(self.expr()?);
-            while self.eat(&Tok::Comma) {
-                context.push(self.expr()?);
+            loop {
+                if self.at_ident() && *self.peek_at(1) == Tok::Tilde {
+                    kinds.push(self.constraint()?);
+                } else {
+                    context.push(self.expr()?);
+                }
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
             }
         }
         // A class with no functions (`Eq`): no block.
         if !(self.at(&Tok::Newline) && *self.peek_at(1) == Tok::Indent) {
             self.end_line()?;
-            return Ok(DeclKind::Class { name, params, context, members: Vec::new() });
+            return Ok(DeclKind::Class { name, params, kinds, context, members: Vec::new() });
         }
         self.open_block("list of the class's functions and lemmas")?;
         // A member that fails to parse is reported and skipped; the class
@@ -1014,13 +1021,13 @@ impl Parser {
                     self.recover_stmt(level);
                     if self.indent < level {
                         self.last_dedent = true;
-                        return Ok(DeclKind::Class { name, params, context, members });
+                        return Ok(DeclKind::Class { name, params, kinds, context, members });
                     }
                 }
             }
         }
         self.bump(); // dedent
-        Ok(DeclKind::Class { name, params, context, members })
+        Ok(DeclKind::Class { name, params, kinds, context, members })
     }
 
     /// One member of a class: a type, a function (with its default, #338)
@@ -1655,15 +1662,38 @@ impl Parser {
     }
 
     /// Function type `a -> b`, right-associative, just above `$`.
+    /// A kind's argument may have a mark, `+Type -> Type` (§9.8).
     fn arrow(&mut self) -> PResult<Expr> {
+        let start = self.span();
+        if self.at(&Tok::Op(Op::Add)) && !self.no_arrow {
+            let (pos, ndiags, indent, last) = (self.pos, self.diags.len(), self.indent, self.last_dedent);
+            self.bump();
+            if let Ok(lhs) = self.binary(1) {
+                if self.at(&Tok::Arrow) {
+                    return self.arrow_rest(start, Some(Polarity::Pos), lhs);
+                }
+            }
+            // No kind's: an expression can't start with it.
+            (self.pos, self.indent, self.last_dedent) = (pos, indent, last);
+            self.diags.truncate(ndiags);
+        }
+        let signed = self.at(&Tok::Op(Op::Sub)) || self.at(&Tok::Neg);
         let lhs = self.binary(1)?;
         if self.at(&Tok::Arrow) && !self.no_arrow {
-            self.bump();
-            let rhs = self.arrow()?;
-            let span = lhs.span.to(rhs.span);
-            return Ok(Expr { kind: ExprKind::Arrow(Box::new(lhs), Box::new(rhs)), span });
+            return match lhs.kind {
+                ExprKind::Neg(x) if signed => self.arrow_rest(start, Some(Polarity::Neg), *x),
+                _ => self.arrow_rest(start, None, lhs),
+            };
         }
         Ok(lhs)
+    }
+
+    /// The rest of a function type or a kind, from its `->`.
+    fn arrow_rest(&mut self, start: Span, mark: Option<Polarity>, lhs: Expr) -> PResult<Expr> {
+        self.bump(); // ->
+        let rhs = self.arrow()?;
+        let span = start.to(rhs.span);
+        Ok(Expr { kind: ExprKind::Arrow(mark, Box::new(lhs), Box::new(rhs)), span })
     }
 
     fn if_expr(&mut self) -> PResult<Expr> {
@@ -2070,13 +2100,20 @@ impl Parser {
                 self.bump();
                 let e = self.expr()?;
                 let end = self.expect(Tok::RParen, "`)`")?.span;
-                return Ok(Expr { kind: ExprKind::SectionR(op, Box::new(e)), span: start.to(end) });
+                // `(+Type -> Type)` is a kind (§9.8), and `(+ (a -> b))`
+                // a section: an arrow in parentheses starts before its
+                // argument does.
+                let kind = match e.kind {
+                    ExprKind::Arrow(None, a, b) if op == Op::Add && a.span.start == e.span.start => ExprKind::Arrow(Some(Polarity::Pos), a, b),
+                    kind => ExprKind::SectionR(op, Box::new(Expr { kind, span: e.span })),
+                };
+                return Ok(Expr { kind, span: start.to(end) });
             }
         }
         let first = self.expr()?;
         // `(A -> y~B, …)`: a refined function type with an unnamed parameter.
         if self.at(&Tok::Tilde) {
-            if let ExprKind::Arrow(dom, res) = &first.kind {
+            if let ExprKind::Arrow(None, dom, res) = &first.kind {
                 if let ExprKind::Var(y) = &res.kind {
                     let name = Ident { name: y.clone(), span: res.span };
                     self.bump(); // ~
@@ -2330,7 +2367,7 @@ fn expr_mentions(e: &Expr, names: &[String]) -> bool {
     match &e.kind {
         ExprKind::Var(n) => names.contains(n),
         ExprKind::Tuple(xs) | ExprKind::List(xs) | ExprKind::Par(xs) => xs.iter().any(go),
-        ExprKind::App(a, b) | ExprKind::Binary(_, a, b) | ExprKind::Arrow(a, b) | ExprKind::Index(a, b) => go(a) || go(b),
+        ExprKind::App(a, b) | ExprKind::Binary(_, a, b) | ExprKind::Arrow(_, a, b) | ExprKind::Index(a, b) => go(a) || go(b),
         ExprKind::Neg(a) | ExprKind::Own(a) | ExprKind::SectionL(_, a) | ExprKind::SectionR(_, a) | ExprKind::Field(a, _) => go(a),
         ExprKind::If(a, b, c) => go(a) || go(b) || go(c),
         ExprKind::Match(a, arms) => go(a) || arms.iter().any(|arm| go(&arm.body) || arm.guard.as_ref().is_some_and(go)),

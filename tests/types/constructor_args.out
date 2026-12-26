@@ -1,0 +1,31 @@
+error[E0450]: cannot prove that every `Int` is a `Nat`
+ --> constructor_args.ck:8:5
+  |
+8 |     x
+  |     ^ `x` holds `Int` values where `Nat` values are expected
+  = note: it needs `n >= 0`
+  = note: a refinement inside a type is gained only where every `Int` meets it: what is known of the values `x` holds doesn't count
+  = note: counterexample: n = -1
+  = help: give the values the type `Nat` where they are built, so that each is checked there
+
+error[E0450]: cannot prove that every `Int` is a `Nat`
+  --> constructor_args.ck:11:5
+   |
+11 |     x
+   |     ^ `x` holds `Int` values where `Nat` values are expected
+   = note: it needs `n >= 0`
+   = note: a refinement inside a type is gained only where every `Int` meets it: what is known of the values `x` holds doesn't count
+   = note: counterexample: n = -1
+   = help: give the values the type `Nat` where they are built, so that each is checked there
+
+error[E0450]: cannot prove that every `Int` is a `Nat`
+  --> constructor_args.ck:21:5
+   |
+21 |     x
+   |     ^ `x` holds `Int` values where exactly `Nat` values are expected
+   = note: nothing says how `b.f` uses its argument, so `Int` and `Nat` must match exactly
+   = note: it needs `n >= 0`
+   = note: counterexample: n = -1
+   = help: give the value the type `b.f Nat` where it is built, or say by its kind that `b.f` only holds values of its argument: `+Type -> Type`
+
+constructor_args.ck: 3 errors, 0 warnings

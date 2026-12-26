@@ -254,6 +254,7 @@ impl Elab {
                     work.push((lvl, (*a1).clone(), (*a2).clone()));
                 }
                 (Val::Lit(l1), Val::Lit(l2)) if l1 == l2 => {}
+                (x @ Val::Lam(..), y @ Val::Lam(..)) => work.extend(self.applied_to_any(&x, &y, Val::var(lvl)).map(|(x, y)| (lvl + 1, x, y))),
                 (x, y) => match self.applied_pairs(&x, &y) {
                     Some((_, args)) => work.extend(args.into_iter().map(|(x, y)| (lvl, x, y))),
                     None if self.same_type(&x, &y) => {}
@@ -283,6 +284,7 @@ impl Elab {
                     work.push((lvl + 1, apply_closure(&self.g, &c1, Val::var(lvl)), apply_closure(&self.g, &c2, Val::var(lvl))));
                     work.push((lvl, (*a1).clone(), (*a2).clone()));
                 }
+                (x @ Val::Lam(..), y @ Val::Lam(..)) => work.extend(self.applied_to_any(&x, &y, Val::var(lvl)).map(|(x, y)| (lvl + 1, x, y))),
                 (x, y) => match self.applied_pairs(&x, &y) {
                     Some((_, args)) => work.extend(args.into_iter().map(|(x, y)| (lvl, x, y))),
                     None if self.identical(&x, &y) => {}
@@ -575,7 +577,7 @@ impl Elab {
                     (p, q) => p.or(q),
                 };
                 if let Some(says) = says {
-                    let over = |body: Tm, (x, dom): (crate::core::Name, Tm)| Tm::Pi(x, Mult::Many, Icit::Expl, Rc::new(dom), Rc::new(body), false);
+                    let over = |body: Tm, (x, dom): (crate::core::Name, Tm)| Tm::Pi(x, Mult::Many, Icit::Expl, Rc::new(dom), Rc::new(body), Arrow::Fn);
                     let all = std::iter::once((x, quote(&self.g, l, &ba))).chain(binders.iter().rev().cloned()).fold(says, over);
                     out.push(Tm::PrimApp(Prim::SameValues, vec![all], crate::core::Pos::NONE));
                 }
@@ -777,6 +779,7 @@ impl Elab {
                     work.push((lvl, (*a1).clone(), (*a2).clone()));
                 }
                 (x, y) => {
+                    work.extend(self.applied_to_any(&x, &y, Val::var(lvl)).map(|(x, y)| (lvl + 1, x, y)));
                     if let Some((_, args)) = self.applied_pairs(&x, &y) {
                         work.extend(args.into_iter().map(|(x, y)| (lvl, x, y)));
                     }
@@ -880,7 +883,7 @@ impl Elab {
         self.rollback(&mark);
         self.ctx_missing = None;
         self.eq_missing = None;
-        if !r || unify(&self.g, lvl, &s, &j).is_err() || self.exact(lvl, &s, &base) || !self.above(lvl, &s, &j) {
+        if !r || unify(&self.g, lvl, &s, &j).is_err() || self.exact(lvl, &s, &base) || !self.above(cx, &s, &j) {
             return j;
         }
         s
@@ -969,7 +972,19 @@ impl Elab {
                     .collect();
                 any.then(|| Val::TyCon(t, args.into()))
             }
-            _ => None,
+            v => self.applied_args(&v).and_then(|(head, args)| {
+                let vs = self.head_variances(cx, &head, args.len());
+                if !vs.contains(&Variance::Co) {
+                    return None;
+                }
+                let (Val::Neutral(h, prefix), Val::Neutral(_, sp)) = (head, &v) else { return None };
+                let n = prefix.len();
+                let sp = sp.iter().enumerate().map(|(k, e)| match e {
+                    Elim::App(_, i) if k >= n && vs[k - n] == Variance::Co => Elim::App(self.fresh_meta_val(cx), *i),
+                    e => e.clone(),
+                });
+                Some(Val::Neutral(h, Rc::new(sp.collect())))
+            }),
         };
         match open {
             Some(v) => Some((v, base)),
@@ -982,7 +997,8 @@ impl Elab {
     /// dropped where `sup` has a type that `sub`'s refines (through its
     /// aliases: `Name`, `String`), at its top and where a type constructor
     /// is covariant, at any depth?
-    fn above(&self, lvl: usize, sup: &Val, sub: &Val) -> bool {
+    fn above(&self, cx: &Cx, sup: &Val, sub: &Val) -> bool {
+        let lvl = cx.lvl();
         if self.exact(lvl, sup, sub) {
             return true;
         }
@@ -995,9 +1011,18 @@ impl Elab {
                 (Val::TyCon(t1, x1), Val::TyCon(t2, x2)) if plain && t1 == t2 && x1.len() == x2.len() && self.refined_alias(&v).is_none() => {
                     let vs = self.variance(t1);
                     return x1.iter().zip(x2.iter()).enumerate().all(|(k, (a, b))| match vs.get(k) {
-                        Some(Variance::Co) => self.above(lvl, a, b),
+                        Some(Variance::Co) => self.above(cx, a, b),
                         _ => self.exact(lvl, a, b),
                     });
+                }
+                (x, y) if plain && self.refined_alias(&v).is_none() => {
+                    if let Some((head, args)) = self.applied_pairs(&x, &y) {
+                        let vs = self.head_variances(cx, &head, args.len());
+                        return args.iter().zip(vs).all(|((a, b), v)| match v {
+                            Variance::Co => self.above(cx, a, b),
+                            _ => self.exact(lvl, a, b),
+                        });
+                    }
                 }
                 _ => {}
             }

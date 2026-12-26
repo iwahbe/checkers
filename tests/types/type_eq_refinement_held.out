@@ -24,7 +24,7 @@ error[E0450]: cannot prove that every `(n~Int, n > 0)` is a `(n~Int, n > 1)`
    = note: nothing says how `f` uses its argument, so `(n~Int, n > 0)` and `(n~Int, n > 1)` must match exactly
    = note: it needs `n > 1`
    = note: counterexample: n = 1
-   = help: give the value the type `f (n~Int, n > 1)` where it is built
+   = help: give the value the type `f (n~Int, n > 1)` where it is built, or say by its kind that `f` only holds values of its argument: `+Type -> Type`
 
 error[E0359]: `Marked` marks `+t`, but a value of field `w` says which type `t` is
   --> type_eq_refinement_held.ck:31:32

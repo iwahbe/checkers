@@ -148,7 +148,7 @@ impl Elab {
                     None => self.check_exposed_expr(x),
                 }
             }
-            ExprKind::App(a, b) | ExprKind::Arrow(a, b) | ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+            ExprKind::App(a, b) | ExprKind::Arrow(_, a, b) | ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
                 self.check_exposed_expr(a);
                 self.check_exposed_expr(b);
             }

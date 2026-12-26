@@ -46,6 +46,12 @@ impl Elab {
                     let mv = self.eval(cx, &mt);
                     // A dictionary (#615): found once its type is known.
                     let span = self.name_span;
+                    let head = match t.head() {
+                        Tm::Def(d) => Some(self.named_def(*d)),
+                        Tm::Con(c) => Some(self.named_con(*c)),
+                        _ => None,
+                    };
+                    self.want_marks(cx, &mv, &dom, span, head.map(|h| text!("`{}` of `{h}`", local_named(&x))));
                     let asked = self.inst_reqs.len();
                     self.note_dict(cx, &mv, &dom, span);
                     // A type's header's (#385).
@@ -704,15 +710,32 @@ impl Elab {
                     }
                 }
             }
-            ExprKind::Arrow(a, b) => {
+            ExprKind::Arrow(mark, a, b) => {
                 let at = self.elab_type(cx, a);
                 let av = self.eval(cx, &at);
                 // A function taking a resource takes it exactly once (#533).
                 let m = if self.type_linear(&at) { Mult::One } else { Mult::Many };
                 cx.bind("_", av, m);
                 let bt = self.elab_type(cx, b);
+                // `+Type -> Type`: how a type constructor of this kind uses
+                // its argument (§5.2).
+                let arrow = match mark {
+                    None => Arrow::Fn,
+                    Some(_) if !matches!(bt, Tm::Error) && !self.is_kind(&self.eval(cx, &bt), cx.lvl()) => {
+                        let mark = if *mark == Some(ast::Polarity::Neg) { text!("-") } else { text!("+") };
+                        let at = Span { start: a.span.start.min(e.span.start), end: a.span.end };
+                        self.err(
+                            Diagnostic::error("E0360", text!("`{mark}` marks the argument of a kind, but this is a function type"), at)
+                                .with_label(text!("its result is a value, not a type"))
+                                .with_help(text!("remove the `{mark}`")),
+                        );
+                        Arrow::Fn
+                    }
+                    Some(ast::Polarity::Pos) => Arrow::Pos,
+                    Some(ast::Polarity::Neg) => Arrow::Neg,
+                };
                 cx.pop();
-                (Tm::Pi(Rc::from("_"), m, Icit::Expl, Rc::new(at), Rc::new(bt), false), Val::Univ(0))
+                (Tm::Pi(Rc::from("_"), m, Icit::Expl, Rc::new(at), Rc::new(bt), arrow), Val::Univ(0))
             }
             ExprKind::Neg(x) => {
                 let int = self.int();
@@ -888,7 +911,7 @@ impl Elab {
                     let mut fv = std::collections::BTreeSet::new();
                     crate::core::free_vars(&ty, 0, &mut fv);
                     let x = if once && !fv.contains(&0) { Rc::from("_") } else { x };
-                    ty = Tm::Pi(x, Mult::Many, Icit::Expl, Rc::new(a), Rc::new(ty), once);
+                    ty = Tm::Pi(x, Mult::Many, Icit::Expl, Rc::new(a), Rc::new(ty), Arrow::of_once(once));
                 }
                 let tyv = self.eval(cx, &ty);
                 (t, tyv)
@@ -1309,7 +1332,7 @@ impl Elab {
             return None;
         }
         let once = match self.force(&idom) {
-            Val::Pi(.., true) => self.fn_type(cx, &quote(&self.g, cx.lvl(), &dom))?,
+            Val::Pi(.., Arrow::Once) => self.fn_type(cx, &quote(&self.g, cx.lvl(), &dom))?,
             Val::TyCon(id, _) if Some(id) == self.g.well_known.io_once => self.action_type(cx, &quote(&self.g, cx.lvl(), &dom))?,
             // Any other parameter the instance takes `own`: a resource may
             // be given to it.
@@ -1764,7 +1787,7 @@ impl Elab {
     /// (§8.4). `applied`: how many arguments the function had before this
     /// call, and its type.
     fn partial_once(&mut self, cx: &Cx, t: &Tm, applied: (usize, Val), ty: Val) -> Val {
-        let Val::Pi(.., false) = self.force(&ty) else { return ty };
+        let Val::Pi(.., Arrow::Fn) = self.force(&ty) else { return ty };
         let (n, mut cur) = applied;
         let args = t.spine().1;
         let mut once = false;
@@ -2000,7 +2023,7 @@ impl Elab {
                 if exact {
                     continue;
                 }
-                if !matches!(v, Val::Neutral(Head::Meta(_), _)) && self.holds_invariantly(&a.dom, m) {
+                if !matches!(v, Val::Neutral(Head::Meta(_), _)) && self.holds_invariantly(cx, &a.dom, m) {
                     found = Some(v);
                     constants.clear();
                     exact = true;
@@ -2658,7 +2681,7 @@ impl Elab {
             body = self.if_tm(p, body, self.bool_lit(true));
         }
         for (n, ty) in tys.into_iter().rev() {
-            body = Tm::Pi(n, Mult::Many, Icit::Expl, Rc::new(ty), Rc::new(body), false);
+            body = Tm::Pi(n, Mult::Many, Icit::Expl, Rc::new(ty), Rc::new(body), Arrow::Fn);
         }
         let bound = crate::core::Bound::new(&self.cur, vs.iter().map(|v| v.span.start).collect());
         (Tm::PrimApp(Prim::Forall(bound), vec![body], crate::core::Pos::NONE), b)
@@ -3234,7 +3257,7 @@ impl Elab {
                     cod = Tm::App(Rc::new(cod), Rc::new(vt), Icit::Expl, Mult::Many, crate::core::Pos::NONE);
                 }
                 cod = Tm::App(Rc::new(cod), Rc::new(Tm::Var(0)), Icit::Expl, Mult::Many, crate::core::Pos::NONE);
-                let pi = Val::Pi(Rc::from("x"), Mult::Many, Icit::Expl, Rc::new(dom.clone()), Closure { env: cx.env(), body: Rc::new(cod) }, false);
+                let pi = Val::Pi(Rc::from("x"), Mult::Many, Icit::Expl, Rc::new(dom.clone()), Closure { env: cx.env(), body: Rc::new(cod) }, Arrow::Fn);
                 self.unify_at(cx, &pi, &ty, a.span, "the function");
                 self.apply_one(cx, t, pi, from, a)
             }
@@ -4228,8 +4251,8 @@ impl Elab {
     /// exactly once). `body` is the lambda's, or the rest of a `do` block
     /// after a bind (one pattern).
     #[allow(clippy::too_many_arguments)]
-    fn lambda_against(&mut self, cx: &mut Cx, span: Span, pats: &[ast::Pattern], body: ArmBody, pi: (Mult, &Val, &Closure, bool), exp: &Val, tail: bool) -> Tm {
-        let (m, a, c, once) = pi;
+    fn lambda_against(&mut self, cx: &mut Cx, span: Span, pats: &[ast::Pattern], body: ArmBody, pi: (Mult, &Val, &Closure, Arrow), exp: &Val, tail: bool) -> Tm {
+        let (m, a, c, arrow) = pi;
         let do_line = matches!(body, ArmBody::Rest(..));
         let given = if do_line { self.do_line_given.take() } else { None };
         let calls = if do_line { self.do_line_calls.take() } else { None };
@@ -4349,7 +4372,7 @@ impl Elab {
         // A closure that holds what must be used exactly once, where
         // a function that may be called any number of times is
         // expected (§8.4).
-        if !once && do_line {
+        if !arrow.once() && do_line {
             if let Some(x) = self.holds_once(cx, &lam, 0) {
                 // A resource live across a `do` block's line, at a monad
                 // whose `bind` may run the rest of the block any number of
@@ -4375,14 +4398,14 @@ impl Elab {
         }
         // What it holds, and its result: the lambda's type has `own` where
         // either needs it.
-        let holds = !once && self.holds_once(cx, &lam, 0).is_some();
+        let holds = !arrow.once() && self.holds_once(cx, &lam, 0).is_some();
         match (quote(&self.g, cx.lvl(), exp), result) {
             (Tm::Pi(x, m, i, a, b, o), result) if holds || result.is_some() => {
                 let (b, results) = match result {
                     Some((r, results)) => (Rc::new(r), results),
                     None => (b, Vec::new()),
                 };
-                let given = self.eval(cx, &Tm::Pi(x, m, i, a, b, o || holds));
+                let given = self.eval(cx, &Tm::Pi(x, m, i, a, b, o.or_once(Arrow::of_once(holds))));
                 if results.is_empty() {
                     self.once_into_many(cx, exp, &given, &lam, span, tail);
                 } else {
@@ -4907,7 +4930,7 @@ fn any_forall(e: &Expr) -> Option<Span> {
         match &e.kind {
             ExprKind::Forall(..) => *found = Some(e.span),
             ExprKind::Tuple(xs) | ExprKind::List(xs) | ExprKind::Par(xs) => xs.iter().for_each(|x| go(x, found)),
-            ExprKind::App(a, b) | ExprKind::Binary(_, a, b) | ExprKind::Arrow(a, b) | ExprKind::Index(a, b) => {
+            ExprKind::App(a, b) | ExprKind::Binary(_, a, b) | ExprKind::Arrow(_, a, b) | ExprKind::Index(a, b) => {
                 go(a, found);
                 go(b, found);
             }

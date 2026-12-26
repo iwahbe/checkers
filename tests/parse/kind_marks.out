@@ -1,0 +1,16 @@
+(module kind_marks)
+(enum Free (f a)
+  (: (f~(-> +Type Type)) (a~Type))
+  (ctor Done (x)
+    (: (x~a))))
+(record Two (f g h)
+  (: (f~(-> +Type (-> -Type Type))) (g~(-> +(-> Type Type) Type)) (h~(-> -Type Type))))
+(class Functor f (: (f~(-> +Type Type)))
+  (fn fmap (g xs) -> ys
+    (: (g~(-> a b)) (xs~(f a)) (ys~(f b)))))
+(class Monad m (: (m~(-> +Type Type)) (Applicative m))
+  (fn bind (x k) -> r
+    (: (x~(m a)) (k~(-> a (m b))) (r~(m b)))))
+(fn others (n) -> r
+  (: (n~Int) (r~Int))
+  (+ (+ ((section + _ n) 1) (+ n 1)) (neg n)))

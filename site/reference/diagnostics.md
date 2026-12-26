@@ -125,13 +125,13 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0351` | a type alias constraint after the first that isn't a predicate |
 | `E0352` | a constructor field without a type |
 | `E0353` | a constructor's constraint gives a type to a name that isn't its field |
-| `E0354` | a type occurring negatively in its own constructors, or a recursive type as the argument of a type constructor parameter |
+| `E0354` | a type occurring negatively in its own constructors, or a recursive type as the argument of a type constructor parameter whose kind isn't marked `+` |
 | `E0355` | a constraint gives a type to a name that isn't a parameter or the result (a type's header: one of its parameters) |
 | `E0356` | `__builtin` outside the standard library |
 | `E0357` | a lemma's `let` binding more than a name |
 | `E0358` | `own` on a type that can't be a resource |
 | `E0359` | an abstract type's polarity mark contradicted by its fields |
-| `E0360` | a polarity mark on a type that isn't abstract |
+| `E0360` | a polarity mark on a type that isn't abstract, or on a function type that isn't a kind |
 | `E0361` | a standard-library builtin the runtime doesn't implement |
 | `E0362` | a class function without a type for each parameter and its result |
 | `E0363` | an instance member the class doesn't have |
@@ -153,6 +153,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0379` | a test's precondition that can't run (`forall`) |
 | `E0380` | a test that states nothing of its result: no postcondition, and no refinement of its result's type |
 | `E0381` | a refinement in a test's result type that no run can check: inside a function type or an abstract type, of a `ghost` value, or with `forall`; also where a field of the type puts it there (`Fun Nat`, with a field `f~(Int -> a)`) |
+| `E0382` | a type constructor that doesn't keep a mark of the kind it is given for: `Takes`, with a field `run~(a -> Nat)`, for `f~(+Type -> Type)` |
 
 ## Usage: resources and `ghost`
 

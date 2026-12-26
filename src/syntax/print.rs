@@ -117,10 +117,11 @@ fn decl(d: &Decl) -> String {
             s + ")"
         }
         DeclKind::Const { name, value } => format!("({ex}const {} {})", name.name, expr(value, 1)),
-        DeclKind::Class { name, params, context, members } => {
+        DeclKind::Class { name, params, kinds, context, members } => {
             let mut s = format!("({ex}class {} {}", name.name, names(params));
-            if !context.is_empty() {
-                s += &format!(" (: {})", list(context, 1));
+            let clauses: Vec<String> = kinds.iter().map(|c| constraint(c, 1)).chain(context.iter().map(|e| expr(e, 1))).collect();
+            if !clauses.is_empty() {
+                s += &format!(" (: {})", clauses.join(" "));
             }
             for m in members {
                 match m {
@@ -205,16 +206,17 @@ fn decl(d: &Decl) -> String {
 
 fn pnames(ps: &[Param]) -> String {
     ps.iter()
-        .map(|p| {
-            let pol = match p.polarity {
-                Some(Polarity::Pos) => "+",
-                Some(Polarity::Neg) => "-",
-                None => "",
-            };
-            format!("{pol}{}", p.name.name)
-        })
+        .map(|p| format!("{}{}", mark(p.polarity), p.name.name))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+fn mark(p: Option<Polarity>) -> &'static str {
+    match p {
+        Some(Polarity::Pos) => "+",
+        Some(Polarity::Neg) => "-",
+        None => "",
+    }
 }
 
 fn mult(m: Mult) -> &'static str {
@@ -229,16 +231,18 @@ fn cons(cs: &[Constraint], depth: usize) -> String {
     if cs.is_empty() {
         return String::new();
     }
-    let items: Vec<String> = cs
-        .iter()
-        .map(|c| match c {
-            Constraint::Typed { name, mult: m, ty, .. } => format!("({}~{} {})", name.name, mult(*m).trim(), expr(ty, depth))
-                .replace("~ ", "~"),
-            Constraint::Pred(e) => expr(e, depth),
-            Constraint::Named(n, e) => format!("({}: {})", n.name, expr(e, depth)),
-        })
-        .collect();
+    let items: Vec<String> = cs.iter().map(|c| constraint(c, depth)).collect();
     format!("\n{}(: {})", ind(depth), items.join(" "))
+}
+
+fn constraint(c: &Constraint, depth: usize) -> String {
+    match c {
+        Constraint::Typed { name, mult: m, ty, .. } => {
+            format!("({}~{} {})", name.name, mult(*m).trim(), expr(ty, depth)).replace("~ ", "~")
+        }
+        Constraint::Pred(e) => expr(e, depth),
+        Constraint::Named(n, e) => format!("({}: {})", n.name, expr(e, depth)),
+    }
 }
 
 fn block(b: &Block, depth: usize) -> String {
@@ -321,7 +325,7 @@ pub fn expr(e: &Expr, depth: usize) -> String {
             format!("({} {})", expr(head, depth), args.join(" "))
         }
         ExprKind::Binary(op, l, r) => format!("({} {} {})", op.as_str(), expr(l, depth), expr(r, depth)),
-        ExprKind::Arrow(a, b) => format!("(-> {} {})", expr(a, depth), expr(b, depth)),
+        ExprKind::Arrow(m, a, b) => format!("(-> {}{} {})", mark(*m), expr(a, depth), expr(b, depth)),
         ExprKind::Refine(r) => {
             let name = |n: &Option<Ident>| n.as_ref().map_or("_".to_string(), |i| i.name.clone());
             let mut s = format!("(refine {}~{}", name(&r.param), expr(&r.dom, depth));

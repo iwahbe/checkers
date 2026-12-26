@@ -25,7 +25,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::core::{eval, unfold_all, force_meta, quote, CaseTm, ConId, DefId, Elim, Env, Globals, Head, Icit, Lit, Mult, Prim, Tm, TyId, Val};
+use crate::core::{eval, Arrow, unfold_all, force_meta, quote, CaseTm, ConId, DefId, Elim, Env, Globals, Head, Icit, Lit, Mult, Prim, Tm, TyId, Val};
 use crate::known::{Builder, Code, Known, Node, Value};
 use crate::native::ir::{Ir, Lit as IrLit};
 use crate::native::lower::{LamCode, SNode, Static};
@@ -1005,8 +1005,15 @@ impl KnownCache {
             Tm::Meta(_) => return None,
             Tm::Univ(u) => tok(out, &format!("u{u}")),
             Tm::Pi(x, m, i, a, b, once) => {
-                // `O`: a function used exactly once (`own (a -> b)`).
-                for s in [if *once { "O" } else { "P" }, &self.binder(x), mult(*m), icit(*i)] {
+                // `O`: a function used exactly once (`own (a -> b)`); `P+`,
+                // `P-`: a kind's marked argument.
+                let head = match once {
+                    Arrow::Fn => "P",
+                    Arrow::Once => "O",
+                    Arrow::Pos => "P+",
+                    Arrow::Neg => "P-",
+                };
+                for s in [head, &self.binder(x), mult(*m), icit(*i)] {
                     tok(out, s);
                 }
                 self.write_tm(g, a, out)?;
@@ -1115,11 +1122,17 @@ impl KnownCache {
             "d" => Tm::Def(def(self, toks.next()?)?),
             "T" => Tm::TyCon(ty(self, toks.next()?)?),
             "C" => Tm::Con(con(self, toks.next()?)?),
-            "P" | "O" | "L" => {
+            "P" | "O" | "P+" | "P-" | "L" => {
                 let (x, m, i) = (unescape(toks.next()?), mult(toks.next()?)?, icit(toks.next()?)?);
                 if t != "L" {
                     let a = self.read_tm(g, toks)?;
-                    Tm::Pi(x.into(), m, i, Rc::new(a), Rc::new(self.read_tm(g, toks)?), t == "O")
+                    let arrow = match t {
+                        "O" => Arrow::Once,
+                        "P+" => Arrow::Pos,
+                        "P-" => Arrow::Neg,
+                        _ => Arrow::Fn,
+                    };
+                    Tm::Pi(x.into(), m, i, Rc::new(a), Rc::new(self.read_tm(g, toks)?), arrow)
                 } else {
                     Tm::Lam(x.into(), m, i, Rc::new(self.read_tm(g, toks)?))
                 }

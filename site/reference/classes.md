@@ -231,7 +231,20 @@ lemma doubled_option
     ensures doubled (Some 5) == Some 10
 ```
 
-`f a` is matched against a type such as `List Int` with `f` as `List` and `a` as `Int`. A recursive type can't be passed as the argument of a type constructor parameter (E0354): nothing says how `f` uses its argument, so it could use it negatively.
+`f a` is matched against a type such as `List Int` with `f` as `List` and `a` as `Int`.
+
+A class's header may write its parameter's kind, with marks that say how the type constructor uses its argument ([Types](types.md#type-parameters)). The prelude's `Functor` is declared `class Functor f : f~(+Type -> Type)`: a functor only holds values of its argument, so an instance for a type that takes them is E0382, and code generic in a functor may use an `f Nat` as an `f Int`:
+
+```checkers
+fn shifted xs by -> ys : Functor f, xs~f Nat, by~Int, ys~f Int
+    let wide = the (f Int) xs
+    fmap (\x -> x - by) wide
+
+lemma shifted_list
+    ensures shifted [1, 2] 5 == [-4, -3]
+```
+
+A recursive type may be the argument of a type constructor parameter only where its kind is marked `+`, by itself or by such a clause (E0354): one with no mark could use it negatively.
 
 ## Clauses on a class's parameters
 
