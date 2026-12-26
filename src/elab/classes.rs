@@ -2065,9 +2065,18 @@ impl Elab {
             let origins = vec![Origin::Written; m.decls.len()];
             return (m, origins);
         }
+        // The module's own types, which aren't registered yet.
+        let own: HashMap<String, Span> = m
+            .decls
+            .iter()
+            .filter_map(|d| match &d.kind {
+                DeclKind::Enum { name, .. } | DeclKind::Record { name, .. } | DeclKind::Alias { name, .. } | DeclKind::Const { name, .. } => Some((name.name.clone(), name.span)),
+                _ => None,
+            })
+            .collect();
         for d in &mut m.decls {
             if let DeclKind::Class { name, members, .. } = &mut d.kind {
-                self.break_circles(name, members);
+                self.break_circles(name, members, &own);
             }
         }
         let mut decls = Vec::new();
@@ -2167,20 +2176,69 @@ impl Elab {
         Some(at)
     }
 
+    /// Where a class has a type `name` and `name` is a type outside it too,
+    /// one of the module's `own` or an imported one: the place of that one
+    /// in this module, labelled, and a `help:` saying how to name it.
+    fn outside_class(&self, name: &str, own: &HashMap<String, Span>) -> Option<(Option<(Span, Text)>, Text)> {
+        let shown = field_named(name);
+        let inside = text!("in a class that has a type `{shown}`, `{shown}` is always that one");
+        if let Some(at) = own.get(name) {
+            return Some((Some((*at, text!("the module's `{shown}`"))), text!("{inside}: to use the module's, rename one of them")));
+        }
+        let m = self.module();
+        let sym = *m.import_types.get(name)?;
+        if matches!(sym, Sym::Ty(t) if self.class_defs.contains_key(&t)) {
+            return None;
+        }
+        // The module it is imported from, and its name there; one no import
+        // lists is the prelude's, from the module declaring it.
+        let listed = m.listed.iter().find_map(|l| Some((l.module.clone(), l.path.clone(), l.names.iter().find(|n| n.local == name)?.name.clone())));
+        let (module, path, theirs) = listed.or_else(|| {
+            let home = match sym {
+                Sym::Ty(t) => self.g.tys[t.0 as usize].module.to_string(),
+                Sym::Def(d) => self.g.defs[d.0 as usize].module.to_string(),
+                _ => return None,
+            };
+            Some((home.clone(), home, name.to_string()))
+        })?;
+        let mut quals: Vec<&String> = m.qualifiers.iter().filter(|(_, p)| **p == module).map(|(q, _)| q).collect();
+        quals.sort_by_key(|q| (q.len(), *q));
+        let (q, add) = match quals.first() {
+            Some(q) => (q.as_str(), Text::new()),
+            None => (path.rsplit('.').next().unwrap_or(&path), text!(", with `import {}`", module_named(&path))),
+        };
+        let place = m.imported_at.get(&(name.to_string(), true)).map(|at| (*at, text!("the imported `{shown}`")));
+        Some((place, text!("{inside}: for the other one, write `{}.{}`{add}", module_named(q), local_named(&theirs))))
+    }
+
     /// The defaults of a class's types that name themselves, through others
     /// or not, stand for no type (E0225): each is an error's from here on.
-    fn break_circles(&mut self, class: &Ident, members: &mut [ClassMember]) {
+    /// `own`: the module's own types. A name that means a type outside the
+    /// class too may have been meant as that one.
+    fn break_circles(&mut self, class: &Ident, members: &mut [ClassMember], own: &HashMap<String, Span>) {
         let cur = self.cur.clone();
         for circle in circular_defaults(members) {
             let shown: Vec<Text> = circle.iter().map(|(t, _)| self.mark_written(&cur, &format!("{}.{t}", class.name), true, &[])).collect();
             let names = |k: usize| field_named(&circle[(k + 1) % circle.len()].0);
+            // The first name that is a type's outside the class too.
+            let outside = (0..circle.len()).find_map(|k| Some((k, self.outside_class(&circle[(k + 1) % circle.len()].0, own)?)));
+            let says = |k: usize| match &outside {
+                Some((o, _)) if *o == k => text!(", the class's own type"),
+                _ => Text::new(),
+            };
             let mut d = Diagnostic::error("E0225", text!("the default of `{}` depends on itself", shown[0]), circle[0].1)
-                .with_label(text!("this names `{}`", names(0)))
-                .with_help(text!("a default stands for the type it is given, so this would never end; write the type itself, or leave the default out"));
+                .with_label(text!("this names `{}`{}", names(0), says(0)));
             for (k, (_, at)) in circle.iter().enumerate().skip(1) {
-                d = d.with_secondary(*at, text!("`{}`'s default names `{}`", field_named(&circle[k].0), names(k)));
+                d = d.with_secondary(*at, text!("`{}`'s default names `{}`{}", field_named(&circle[k].0), names(k), says(k)));
             }
-            self.err(d);
+            self.err(match outside {
+                None => d.with_help(text!("a default stands for the type it is given, so this would never end; write the type itself, or leave the default out")),
+                Some((_, (place, help))) => match place {
+                    Some((at, label)) => d.with_secondary(at, label),
+                    None => d,
+                }
+                .with_help(help),
+            });
             for m in members.iter_mut() {
                 if let ClassMember::Type { name, default: Some(e), .. } = m {
                     if circle.iter().any(|(t, _)| *t == name.name) {
