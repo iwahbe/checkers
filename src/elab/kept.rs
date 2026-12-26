@@ -149,6 +149,8 @@ impl Persist for Elab {
             body_elems,
             memberships,
             def_polarity,
+            dict_tys,
+            dict_ty_at,
             match_span,
             match_binding,
             pm,
@@ -384,6 +386,8 @@ impl Persist for Elab {
         body_elems.put(w);
         memberships.put(w);
         def_polarity.put(w);
+        dict_tys.put(w);
+        dict_ty_at.put(w);
         match_span.put(w);
         match_binding.put(w);
         if !pm.is_initial() { w.refuse("pm") }
@@ -625,6 +629,8 @@ impl Persist for Elab {
         e.body_elems = Persist::get(r)?;
         e.memberships = Persist::get(r)?;
         e.def_polarity = Persist::get(r)?;
+        e.dict_tys = Persist::get(r)?;
+        e.dict_ty_at = Persist::get(r)?;
         e.match_span = Persist::get(r)?;
         e.match_binding = Persist::get(r)?;
         e.class_defs = Persist::get(r)?;
@@ -855,6 +861,8 @@ persist_struct!(classes::AliasDict { meta, cx, span, owner, class, tys, pos, dic
 persist_struct!(classes::SigInst { class, heads });
 persist_struct!(classes::PendingInst { class, class_name, heads, head_names, vars, context, span, text, members });
 persist_enum!(classes::Origin { Written, ClassRecord, ClassMethod, ClassLemma, ClassDefault, InstType, InstDict(a), InstMember(a), ClassLeftOut });
+persist_struct!(dict_tys::DictTy { inst, read, module, uses });
+persist_struct!(dict_tys::Uses { positive, phantom, links, fixed });
 persist_struct!(classes::InstInfo { class, def, module, span, n_vars, pats, context, members, text });
 persist_enum!(classes::InstPat { Head(a, b), Var(a) });
 persist_struct!(classes::Refill { own, given, default });

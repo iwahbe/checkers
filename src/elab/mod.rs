@@ -27,6 +27,7 @@ pub use interval::CODEGEN_WORK;
 pub mod index;
 pub(crate) mod order;
 mod pattern;
+mod dict_tys;
 mod positivity;
 mod qualify;
 pub use qualify::{collect_unmarked, take_unmarked};
@@ -1613,6 +1614,10 @@ pub struct Elab {
     /// An instance's dictionary's definition, by name: its header, and
     /// where it gives each of its class's types (§9.8).
     pub inst_type_spans: HashMap<String, (Span, Vec<(String, Span)>)>,
+    /// The types that instances give, as types of their own (`dict_tys`), and
+    /// each one's place: by the instance's function and the class's type.
+    pub dict_tys: Vec<dict_tys::DictTy>,
+    pub dict_ty_at: HashMap<(DefId, Option<usize>), usize>,
     /// The type equations that hold where elaboration is (#209).
     pub givens: Vec<tyeq::Given>,
     /// Type equations uses must meet, waiting for their types (#209).
@@ -2201,6 +2206,8 @@ impl Elab {
             field_types_at: HashMap::new(),
             con_teqs: HashMap::new(),
             class_teqs: HashMap::new(),
+            dict_tys: Vec::new(),
+            dict_ty_at: HashMap::new(),
             inst_type_spans: HashMap::new(),
             givens: Vec::new(),
             wanted: Vec::new(),
