@@ -741,6 +741,15 @@ fn give_back() {
     }
 }
 
+/// A file removed when the case using it is done.
+struct Removed(PathBuf);
+
+impl Drop for Removed {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
 /// A directory removed, with everything in it, when what uses it is done.
 struct RemovedDir(PathBuf);
 
