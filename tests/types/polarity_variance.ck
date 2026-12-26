@@ -4,7 +4,7 @@ module polarity_variance
 
 import std.future (Future)
 
-type Small = n~Nat, n < 10
+export type Small = n~Nat, n < 10
 
 export abstract record Box +v : v~Type
     item~v
@@ -15,17 +15,17 @@ export abstract record Sink -v : v~Type
 export abstract record Cell v : v~Type
     item~v
 
-fn box_forget b -> c : b~Box Small, c~Box Nat
+export fn box_forget b -> c : b~Box Small, c~Box Nat
     b
 
-fn sink_gain s -> t : s~Sink Nat, t~Sink Small
+export fn sink_gain s -> t : s~Sink Nat, t~Sink Small
     s                                           # fine: takes any `Nat`, so any `Small`
 
-fn future_forget f -> g : f~Future Small, g~Future Nat
+export fn future_forget f -> g : f~Future Small, g~Future Nat
     f
 
-fn sink_bad s -> t : s~Sink Small, t~Sink Nat
-    s                                           # error E0262: needs a `Small`
+export fn sink_bad s -> t : s~Sink Small, t~Sink Nat
+    s                                           # error E0450: needs a `Small`
 
-fn cell_bad c -> d : c~Cell Small, d~Cell Nat
+export fn cell_bad c -> d : c~Cell Small, d~Cell Nat
     c                                           # error E0450: unmarked, so invariant

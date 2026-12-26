@@ -6,7 +6,8 @@ error[E0371]: `get`'s result `r` doesn't promise what class `Get`'s does
 ...
 13 |     fn get w -> r : w~Box, r~Option Int
    |                              ^^^^^^^^^^ `Option Int` here, `Option Nat` in the class
-   = note: its `Int` values aren't known to be `Nat`, as class `Get` promises: a refinement inside a type is never gained from an existing value
+   = note: it needs `n >= 0`
+   = note: counterexample: n = -1
    = help: give `r` the class's type `Option Nat`, or a type implying it
 
 error[E0371]: `first` requires more of `xs` than class `First` does
@@ -17,8 +18,9 @@ error[E0371]: `first` requires more of `xs` than class `First` does
 ...
 20 |     fn first w xs -> r : w~Box, xs~List Nat, r~Nat
    |                                    ^^^^^^^^ `List Nat` here, `List Int` in the class
-   = note: a call through class `First` may pass any `List Int`, whose `Int` values aren't known to be `Nat`: a refinement inside a type is never gained from an existing value
-   = help: give `xs` the class's type `List Int`, or a type it implies, and check its values in the body
+   = note: it needs `n >= 0`
+   = note: counterexample: n = -1
+   = help: a call through class `First` may pass any `List Int`: give `xs` that type, or a type it implies
 
 error[E0371]: `call` requires more of `f` than class `Call` does
   --> instance_refines_inside.ck:29:33
@@ -40,8 +42,9 @@ error[E0371]: `gives` requires more of `f` than class `Gives` does
 ...
 36 |     fn gives w f -> r : w~Box, f~(Nat -> Nat), r~Int
    |                                  ^^^^^^^^^^^^ `Nat -> Nat` here, `Nat -> Int` in the class
-   = note: a call through class `Gives` may pass any `Nat -> Int`, whose `Int` values aren't known to be `Nat`: a refinement inside a type is never gained from an existing value
-   = help: give `f` the class's type `Nat -> Int`, or a type it implies, and check its values in the body
+   = note: it needs `n >= 0`
+   = note: counterexample: n = -1
+   = help: a call through class `Gives` may pass any `Nat -> Int`: give `f` that type, or a type it implies
 
 error[E0371]: `pairs`'s result `r` doesn't promise what class `Pairs`'s does
   --> instance_refines_inside.ck:43:32

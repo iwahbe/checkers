@@ -4237,8 +4237,10 @@ impl Elab {
         let (name, short) = self.class_type_named(&self.cur.clone(), &full);
         let given = self.show_val(cx, &cx.locals[l].ty);
         // Its values must be the base's: a refinement inside it (`List U8`)
-        // may not be dropped (`List Int`).
-        let fits = unify(&self.g, cx.lvl(), &base, &t).is_ok() && (!own || self.refined_mismatch(cx, &base, &t, span).is_none());
+        // must hold of every value there.
+        let shown = self.show_written(cx, &base);
+        let kind = ObKind::ClassType { name: name.clone(), given: given.clone(), base: Some(shown) };
+        let fits = unify(&self.g, cx.lvl(), &base, &t).is_ok() && (!own || self.refined_implies_inside(cx, &base, &t, span, kind).is_none());
         if !fits {
             if own {
                 let b = self.show_written(cx, &base);
@@ -4263,7 +4265,7 @@ impl Elab {
                 let mut env = c.args;
                 env.push(Val::var(l));
                 let goal = self.inst_pred(&c.pred, env);
-                self.oblige_noted(cx, span, ObKind::ClassType { name: name.clone(), given: given.clone() }, text, goal, notes);
+                self.oblige_noted(cx, span, ObKind::ClassType { name: name.clone(), given: given.clone(), base: None }, text, goal, notes);
             }
         }
         }
@@ -5937,10 +5939,9 @@ impl Elab {
 }
 
 impl Elab {
-    /// E0371 for a refinement inside an instance's signature's type that
-    /// its class's type doesn't imply, and no proof could give: it would be
-    /// gained (an unrefined type where the class's is refined, or the
-    /// reverse for a parameter). `at`: the parameter (`pre`) or result, its
+    /// E0371 for a place inside an instance's signature's type that would
+    /// have to be a class's type of its own (#360), which no proof could
+    /// give. `at`: the parameter (`pre`) or result, its
     /// type in the instance and in the class.
     #[allow(clippy::too_many_arguments)]
     fn inside_gained(&mut self, g: &super::refine::Gained, at: &(Text, Text, Text), pre: bool, class: &Text, member: &Text, span: Span, declared: &(String, Span)) {
@@ -5963,7 +5964,7 @@ impl Elab {
             Diagnostic::error("E0371", msg, span)
                 .with_label(text!("`{mine}` here, `{theirs}` in the class"))
                 .with_secondary_in(declared.0.clone(), declared.1, text!("declared in class `{class}`"))
-                .with_note(text!("{why}: a refinement inside a type is never gained from an existing value"))
+                .with_note(why)
                 .with_help(help),
         );
     }
@@ -6481,17 +6482,25 @@ impl Elab {
                     // The instance's signature gives it a type that implies
                     // the class's at the alias (#579): `List Nat`, `Tree Small`,
                     // `(x~Int -> y~Int, y >= 0)` for `Int -> Nat`.
-                    if let (Some(t), Some(i)) = (&t, &inst) {
-                        let n = self.obligations.len();
-                        if self.refined_implies(&cx, t, i, span, kind(None, inside, whole.clone())) {
-                            continue;
-                        }
-                        self.obligations.truncate(n);
+                    // Without one, the class's type at the alias's base.
+                    let n = self.obligations.len();
+                    let implied = match (&t, inst.as_ref().or(b.as_ref())) {
+                        (Some(t), Some(i)) => self.refined_implies(&cx, t, i, span, kind(None, inside, whole.clone())),
+                        _ => false,
+                    };
+                    if implied && each.is_none() {
+                        continue;
                     }
-                    // A list: `list.all` of its elements, from what the
-                    // prover knows of it (the instance's postconditions).
+                    let asked = self.obligations.split_off(n);
+                    // A list: that, or `list.all` of its elements, from what
+                    // the prover knows of it (the instance's postconditions).
                     if let Some((gs, text)) = each {
+                        let every = if implied { self.every_value(cx.lvl(), &asked) } else { None };
                         for g in gs {
+                            let g = match &every {
+                                Some(e) => self.if_tm(e.clone(), self.bool_lit(true), g),
+                                None => g,
+                            };
                             let goal = self.eval(&cx, &g);
                             self.oblige(&cx, span, kind(None, inside, whole.clone()), text.clone(), goal, None);
                         }
@@ -6520,6 +6529,26 @@ impl Elab {
             }
         }
         self.cur_fn = saved;
+    }
+
+    /// What the obligations `obs` say together, over the first `lvl` of their
+    /// locals: each for every value of its other locals' types. What the
+    /// facts among those say is left out, so it may ask more than they do.
+    fn every_value(&self, lvl: usize, obs: &[KeptOb]) -> Option<Tm> {
+        let mut all: Option<Tm> = None;
+        for o in obs {
+            let mut body = quote(&self.g, o.cx.lvl(), &o.goal);
+            for l in (lvl..o.cx.lvl()).rev() {
+                let x = &o.cx.locals[l];
+                body = Tm::Pi(x.name.clone(), Mult::Many, Icit::Expl, Rc::new(quote(&self.g, l, &x.ty)), Rc::new(body), false);
+            }
+            let one = Tm::PrimApp(Prim::Forall(crate::core::Bound::new(&self.cur, Vec::new())), vec![body], crate::core::Pos::NONE);
+            all = Some(match all {
+                None => one,
+                Some(a) => self.if_tm(a, one, self.bool_lit(false)),
+            });
+        }
+        all
     }
 
     /// The places in `t` where it has a refinement alias that `b`, the same

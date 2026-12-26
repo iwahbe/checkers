@@ -3496,9 +3496,17 @@ pub fn article(word: &Text) -> Text {
     if word.contains(MARK) {
         return Text::with_marks(ARTICLE.to_string());
     }
-    match word.trim_start_matches('(').chars().next() {
-        Some(c) if "AEIOUaeiou".contains(c) => wording("an"),
-        _ => wording("a"),
+    wording(if vowel_sound(word.trim_start_matches('(')) { "an" } else { "a" })
+}
+
+/// Whether `word` is said with a vowel first. A `U` that isn't followed by a
+/// small letter is said as the letter, "you" (`U8`).
+fn vowel_sound(word: &str) -> bool {
+    let mut cs = word.chars().filter(|c| !matches!(c, ' ' | '`' | '(' | '\u{1}'..='\u{4}'));
+    match cs.next() {
+        Some('U') => cs.next().is_some_and(|c| c.is_lowercase()),
+        Some(c) => "AEIOaeiou".contains(c),
+        None => false,
     }
 }
 
@@ -3512,8 +3520,7 @@ pub fn articles(s: &str) -> String {
     while let Some(i) = rest.find(ARTICLE) {
         out.push_str(&rest[..i]);
         rest = &rest[i + ARTICLE.len()..];
-        let first = rest.chars().find(|c| !matches!(c, ' ' | '`' | '(' | '\u{1}'..='\u{4}'));
-        out.push_str(if first.is_some_and(|c| "AEIOUaeiou".contains(c)) { "an" } else { "a" });
+        out.push_str(if vowel_sound(rest) { "an" } else { "a" });
     }
     out.push_str(rest);
     out
