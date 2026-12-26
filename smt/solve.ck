@@ -1012,14 +1012,8 @@ fn walked sig t entries budget -> r : sig~term.Sig, t~Term, entries~List Entry, 
             if mine.cost > parts.left - here
                 Shaped mine.sort [] parts.left False
             else
-                # What `exact` asks of the new entry, from the parts' walk.
-                have parts.sorts == list.map (sort_at sig) ps
-                have mine.sort == sort_at sig t
-                have exact sig parts.entries
                 let e = Entry t (is_bool mine.sort) bools (n + 4) (clause_work s n lets)
-                have e.bool == is_bool (sort_at sig e.term)
-                have e.parts_bool == list.all is_bool (list.map (sort_at sig) (cert.parts (term.structure e.term)))
-                have exact sig (e :: parts.entries)
+                have exact_cons sig e parts.entries
                 Shaped mine.sort (e :: parts.entries) (parts.left - here - mine.cost) True
 
 # Whether each entry of `es` says exactly whether `term.sort_of` gives
@@ -1031,6 +1025,13 @@ fn exact sig es -> r : sig~term.Sig, es~List Entry, r~Bool
             e.bool == is_bool (sort_at sig e.term)
                 and e.parts_bool == list.all is_bool (list.map (sort_at sig) (cert.parts (term.structure e.term)))
                 and exact sig rest
+
+# An entry that says exactly whether its term and its parts are `Bool`s,
+# before entries that do.
+lemma exact_cons sig e es : sig~term.Sig, e~Entry, es~List Entry, exact sig es,
+                            e.bool == is_bool (sort_at sig e.term),
+                            e.parts_bool == list.all is_bool (list.map (sort_at sig) (cert.parts (term.structure e.term)))
+    ensures exact sig (e :: es)
 
 # `true` and `false` are `Bool`s.
 lemma constant_sort sig t : sig~term.Sig, t~Term
