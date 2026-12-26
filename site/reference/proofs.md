@@ -58,7 +58,7 @@ fn max_of xs -> m : xs~List Int, xs != [], m~Int
 
 **Constants** are known by their value. A constant array's length and elements are known as facts.
 
-**Values.** Numbers are Z3's integers; `String`s are their UTF-8 bytes, so `len`, `++` and encoding are exact; `Array`s and `Bytes` are sequences; enums, records, lists and tuples are datatypes; function values are functions Z3 can apply, and a lambda is known by its body.
+**Values.** Numbers are Z3's integers; `String`s are sequences of their characters, so `len` and `++` are exact, and `s.bytes` is a function of them that Z3 knows as UTF-8; `Array`s and `Bytes` are sequences; enums, records, lists and tuples are datatypes; function values are functions Z3 can apply, and a lambda is known by its body.
 
 **Outside what Z3 handles**: what behaviours and futures do (`when`, `fork`, `join`) and polymorphic function values. An obligation that needs one is E0451; state what is needed as a lemma instead.
 

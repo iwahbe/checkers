@@ -11,7 +11,8 @@ import std.collection.list
 import std.parse (Parsable, Token, consumed, suffix, suffix_refl, suffix_size, token)
 
 # Text: immutable bytes that are valid UTF-8. A string is stored as its
-# bytes, so `s.bytes` costs nothing, and the prover sees it as them.
+# bytes, so `s.bytes` costs nothing. The prover sees it as its characters, and
+# `s.bytes` as a function of them.
 export record String
     bytes~Bytes, valid_utf8 bytes
 
@@ -45,12 +46,12 @@ instance Seq String
     type Elem = Char
     type Piece = String
     transparent fn uncons s
-        if builtin_len s.bytes == 0 then None else Some (string_first s, string_rest s)
+        if s == "" then None else Some (string_first s, string_rest s)
     transparent fn len s
         builtin_len s
     lemma len_uncons s
         proof
-            if builtin_len s.bytes == 0
+            if s == ""
                 auto
             else
                 have len (string_rest s) + 1 == builtin_len s
@@ -155,9 +156,9 @@ export fn from_utf8 b -> r : b~Bytes, r~Option String
     __builtin
 
 # ── Axioms about these builtins ─────────────────────────────────────────────
-# A string is the characters it is made of, one after another. The prover
-# sees a string as its UTF-8 bytes (§7.3), so these say how characters and
-# bytes relate.
+# A string is the characters it is made of, one after another, and that is
+# how the prover sees it (§7.3). What a list of characters makes, and what
+# `concat` does, it is told here.
 
 # No characters make the empty string.
 export lemma from_chars_nil
@@ -173,7 +174,7 @@ export lemma from_chars_cons c cs : c~Char, cs~List Char
 export lemma from_char_uncons s c rest : s~String, c~Char, rest~String, uncons s == Some (c, rest)
     ensures from_char c ++ rest == s
     proof
-        __builtin
+        auto
 
 # A string is made of its characters: `list.from s`, one after another.
 export lemma from_chars_from s : s~String
@@ -185,7 +186,6 @@ export lemma from_chars_from s : s~String
                 have list.from s == c :: list.from rest
                 have from_chars_from rest
                 have from_chars_cons c (list.from rest)
-                have from_char_uncons s c rest
             []        ->
                 have list.from s == []
                 have from_chars_nil
@@ -209,7 +209,7 @@ export lemma from_char_bytes c : c~Char
     ensures len b > 0
         and (if char.code c < 128 then len b == 1 and b[0] == char.code c else b[0] >= 0xC2)
     proof
-        __builtin
+        auto
 
 # The axioms on a few strings, against the builtins themselves.
 lemma from_char_prepends
@@ -511,7 +511,6 @@ lemma digits_first n : n~Nat
 # The digit `d`: `0` to `9`, then `a` to `z`.
 fn digit d -> s : d~Nat, d < 36, s~String, len s.bytes == 1, d < 10 implies s.bytes[0] == '0' + d
     let c = char.from_ascii (if d < 10 then '0' + d else 'a' + (d - 10))
-    have from_char_bytes c
     from_char c
 
 # Bytes after `a` don't change what `a`'s bytes from `i` to `j` write.
