@@ -284,6 +284,43 @@ When a `match` takes apart a variable, each arm is checked with the variable rep
 
 A type computed by a `match` on something unknown may be a resource if one of the `match`'s arms may be one. `proc.pipe_end s` is a `File` for `Pipe` and a `Unit` otherwise, so a value of it is used exactly once, except in an arm of `match s` that makes it a `Unit`.
 
+## Types that hold types
+
+A field may be a type, and other fields may use it:
+
+```checkers
+record Any
+    t~Type
+    x~t
+
+let NUMBER = Any Int 3
+let NESTED = Any Any NUMBER
+```
+
+A type that holds a type is larger than every type it can hold, so it can't hold itself: if it could, a value could be written of a type that has none, and proofs would mean nothing. Each use of such a type may be of a different size, which the compiler finds and never shows: in `Any Any NUMBER`, the `Any` it holds is a smaller one than it is itself. Where no sizes fit, it is E0236. Here `nest` takes and returns `Any`s of one size, but what it is given is larger each time around:
+
+```checkers,compile_fail,E0236
+record Any
+    t~Type
+    x~t
+
+fn nest n v -> r : n~Int, n >= 0, v~Any, r~Any
+    decreasing n
+    if n == 0 then v else nest (n - 1) (Any Any v)
+```
+
+A function whose result has no such type in it may call itself with larger types, as what it returns is the same whatever their size:
+
+```checkers
+record Any
+    t~Type
+    x~t
+
+fn depth n v -> r : n~Int, n >= 0, v~Any, r~Int
+    decreasing n
+    if n == 0 then 0 else 1 + depth (n - 1) (Any Any v)
+```
+
 ## Multiplicities
 
 Every variable has a multiplicity: how many times it is used when the program runs.

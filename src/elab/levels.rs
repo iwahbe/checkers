@@ -406,21 +406,7 @@ impl Kernel<'_> {
         if let Some(Sym::Ty(c)) = self.copies.get(&(Sym::Ty(t), by)) {
             return *c;
         }
-        let i = &self.e.g.tys[t.0 as usize];
-        let copy = TyInfo {
-            name: i.name.clone(),
-            module: i.module.clone(),
-            params: i.params.clone(),
-            ctors: i.ctors.clone(),
-            is_record: i.is_record,
-            is_abstract: i.is_abstract,
-            positive: i.positive.clone(),
-            negative: i.negative.clone(),
-            fixed: i.fixed.clone(),
-            dicts: i.dicts,
-            order: i.order.clone(),
-            plain: i.plain,
-        };
+        let copy = self.e.g.tys[t.0 as usize].clone();
         let c = TyId(self.e.g.tys.len() as u32);
         self.e.g.tys.push(copy);
         self.copied(Sym::Ty(t), by, Sym::Ty(c));

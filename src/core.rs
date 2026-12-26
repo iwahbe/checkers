@@ -485,6 +485,7 @@ pub struct DefInfo {
     pub measure: Option<Vec<Tm>>,
 }
 
+#[derive(Clone)]
 pub struct TyInfo {
     pub name: Name,
     pub module: Name,
