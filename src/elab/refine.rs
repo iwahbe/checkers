@@ -531,7 +531,9 @@ impl Elab {
         let ti = &self.g.tys[t.0 as usize];
         (0..ti.params.len())
             .map(|j| {
-                if ti.fixed.get(j).copied().unwrap_or(false) {
+                // A dictionary about it is its instance's: what that gives
+                // may be anything of it.
+                if ti.fixed.get(j).copied().unwrap_or(false) || self.reads_dict_about(t, j) {
                     Variance::Inv
                 } else if ti.positive.get(j).copied().unwrap_or(false) {
                     Variance::Co

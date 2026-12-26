@@ -1,0 +1,25 @@
+error[E0359]: `Holds` marks `+t`, but holds a type that a class gives for `t`
+ --> class_type_mark.ck:9:31
+  |
+9 | export abstract record Holds +t : Carrier t
+  |                               ^ declared `+` here
+  = note: an instance may give any type, so `t` must match exactly
+  = help: remove the mark
+
+error[E0359]: `Takes` marks `-t`, but holds a type that a class gives for `t`
+  --> class_type_mark.ck:12:31
+   |
+12 | export abstract record Takes -t : Carrier t
+   |                               ^ declared `-` here
+   = note: an instance may give any type, so `t` must match exactly
+   = help: remove the mark
+
+error[E0359]: `Deep` marks `+t`, but holds a type that a class gives for `t`
+  --> class_type_mark.ck:18:30
+   |
+18 | export abstract record Deep +t : Carrier t
+   |                              ^ declared `+` here
+   = note: an instance may give any type, so `t` must match exactly
+   = help: remove the mark
+
+class_type_mark.ck: 3 errors, 0 warnings

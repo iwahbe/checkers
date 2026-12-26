@@ -483,8 +483,9 @@ impl Elab {
                 self.breach(&tys, &same, &w.kind).map(|_| b)
             });
             match breach {
-                // Told at the end, if nothing written in its declaration is.
-                Some(_) if !end && w.asked.is_some() => self.mark_wants.push(w.clone()),
+                // How some types hold their parameters is known only at the
+                // end: what the module's instances give is part of it.
+                Some(_) if !end => self.mark_wants.push(w.clone()),
                 Some(b) => self.report_breach(&w, b),
                 None => {}
             }
@@ -512,7 +513,8 @@ impl Elab {
             kind = force(&self.g, apply_closure(&self.g, &c, x));
         }
         let lvl = tys.len();
-        let body = quote(&self.g, lvl, &body);
+        // A class's type that an instance gives is the type it gives.
+        let body = self.given_types(&quote(&self.g, lvl, &body), lvl);
         let arm = self.arm_of(&body, &tys);
         let body = self.unfold_types(&body, lvl, &mut Vec::new());
         // Its parameter that is a type constructor is of the kind asked,
@@ -603,13 +605,20 @@ impl Elab {
                         return self.fixed_by(*id, k).map_or(Why::Place, Why::Fixed);
                     }
                     match side(is(&ti.positive), is(&ti.negative)) {
+                        // No value of the type holds it.
+                        _ if is(&ti.positive) && is(&ti.negative) => {}
                         Some(pos) if broken(a, tys, idx, pos) => return self.why_breaks(a, tys, idx, mark, pos),
                         Some(_) => {}
                         None if ti.ctors.is_empty() || ti.is_abstract => return Why::Abstract(*id),
                         None => return self.why_field(*id, k, mark),
                     }
                 }
-                Why::Place
+                // Else in a type that one of its dictionaries gives.
+                let inst = |a: &Tm| match a.spine().0 {
+                    Tm::Def(d) if occurs_var(a, idx) && self.dict_class(*d).is_some() => Some(*d),
+                    _ => None,
+                };
+                args.iter().find_map(inst).map_or(Why::Place, Why::Def)
             }
             Tm::App(..) => {
                 let (h, args) = t.spine();
@@ -778,6 +787,7 @@ impl Elab {
                 Why::Head(Some(l)) if *l < names.len() => text!("`{f}` gives `{x}` to `{}`, whose kind has no mark", names[*l]),
                 Why::Head(_) => text!("`{f}` gives `{x}` to a type constructor whose kind has no mark"),
                 Why::Abstract(t) => text!("`{f}` gives `{x}` to `{}`, whose parameter has no mark", self.named_ty(*t)),
+                Why::Def(d) if self.dict_class(*d).is_some() => text!("`{f}` holds a type that `instance {}` gives", self.named_def(*d)),
                 Why::Def(d) => text!("`{f}` gives `{x}` to `{}`", self.named_def(*d)),
                 Why::Field { con, .. } => text!("`{f}` gives `{x}` to `{}`", self.named_ty(self.g.cons[con.0 as usize].ty)),
                 Why::Fixed(_) | Why::Inner => text!("`{f}` holds `{x}` here"),
@@ -802,6 +812,10 @@ impl Elab {
                     diag = diag.with_help(text!("`{name}`'s module can mark its parameter `{sign}`, if its fields allow it"));
                 }
                 text!("`{name}` is abstract, and its parameter has no mark, so it may use it in any way")
+            }
+            Why::Def(d) if self.dict_class(*d).is_some() => {
+                let does = if mark == Arrow::Neg { text!("take") } else { text!("hold") };
+                text!("a type that `instance {}` gives doesn't only {does} values of the argument", self.named_def(*d))
             }
             Why::Def(d) => text!("`{}` may use its argument in any way", self.named_def(*d)),
             Why::Fixed(by) => text!("{by}, so a value says which type the argument is, and it must match exactly"),
