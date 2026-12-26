@@ -246,7 +246,8 @@ impl Elab {
         for d in self.module_fns.clone() {
             self.settle_type_fn(d);
         }
-        self.check_termination();
+        let told = self.check_needs();
+        self.check_termination(&told);
         self.settle_default_copies();
         // A transparent function's private helpers are visible to the prover
         // too, or its body would say nothing (#537): close the set over calls.
@@ -2048,7 +2049,7 @@ impl Elab {
     /// refinement alias's binder has.
     fn rely_on_typings(
         &mut self,
-        from: usize,
+        from: &super::Mark,
         cs: &[Constraint],
         cx: &Cx,
         preds: &[Pred],
@@ -2085,7 +2086,7 @@ impl Elab {
 
     fn elab_fields(&mut self, tid: TyId, cid: ConId, con: (&Ident, Span), names: &[&Ident], cs: &[Constraint], extra_preds: &[&Expr]) {
         self.g.fuel.set(DEFAULT_FUEL);
-        let obligations_from = self.obligations.len();
+        let made_from = self.mark();
         let mut cx = self.bind_type_params(tid);
         // Its type equations hold in its fields (#209).
         let env = cx.env.clone();
@@ -2121,6 +2122,7 @@ impl Elab {
         }
         let is_class = self.class_defs.contains_key(&tid);
         let methods = self.class_defs.get(&tid).map(|c| c.methods()).unwrap_or_default();
+        self.holder = is_class.then(|| super::classes::Holder { class: tid, fields: cx.lvl() });
         for n in names {
             let (ty, mult) = match Self::typed_constraint(cs, &n.name) {
                 Some((e, m)) if is_class => {
@@ -2175,6 +2177,13 @@ impl Elab {
             let at = cx.lvl();
             let l = cx.bind(&n.name, v, mult);
             cx.local_mut(l).span = Some(n.span);
+            // A class's type (`$Elem`) is shown as its functions' signatures
+            // show it (`Seq.Elem s`).
+            if let Some(&d) = n.name.strip_prefix('$').filter(|_| is_class).and_then(|t| self.assoc_defs.get(&(tid, t.to_string()))) {
+                let params = self.g.tys[tid.0 as usize].params.len();
+                let read = (0..params).fold(Tm::Def(d), |f, i| Tm::App(Rc::new(f), Rc::new(Tm::Var(l - 1 - i)), Icit::Expl, Mult::Many, crate::core::Pos::NONE));
+                cx.say_of(l, crate::core::Of::Is(Rc::new(read)));
+            }
             // A refinement-alias field type is an invariant (§7.1).
             for (fact, text, alias, via) in self.alias_facts(&cx, at, &ty, Val::var(l)) {
                 let tm = quote(&self.g, cx.lvl(), &fact);
@@ -2183,6 +2192,7 @@ impl Elab {
             fields.push((Rc::from(n.name.as_str()), mult, Icit::Expl, ty));
             types_at.push(Self::typed_constraint(cs, &n.name).map(|(e, _)| e.span));
         }
+        self.holder = None;
         // A field's typings after the first: their refinements are
         // invariants too.
         let facts = self.combine_typings(&mut cx, cs, &|cx, n| {
@@ -2253,7 +2263,7 @@ impl Elab {
         // The fields' types' calls, from the invariants (§7.1).
         let base = |n: &str, first: bool| cx.lookup(n).filter(|_| declared.contains(n)).map(|l| if first { l } else { total });
         let named = |k: usize| Some(cx.locals[k].name.to_string());
-        self.rely_on_typings(obligations_from, cs, &cx, &preds, &base, &named);
+        self.rely_on_typings(&made_from, cs, &cx, &preds, &base, &named);
         // Whether the invariants can all hold, with the type's conditions
         // (E0457).
         let mut all = cx.clone();
@@ -2486,7 +2496,7 @@ impl Elab {
         // precondition known, wherever it is written (#136).
         let saved_defer = self.ty_cond_defer.replace(Vec::new());
         let saved_sig_types = std::mem::replace(&mut self.sig_types, true);
-        let obligations_from = self.obligations.len();
+        let made_from = self.mark();
         let mut cx = Cx::default();
         let mut binders = Vec::new();
         let mut declared: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
@@ -2778,7 +2788,7 @@ impl Elab {
         // parameter; the others with every parameter in scope.
         let base = |n: &str, first: bool| cx.lookup(n).map(|l| if !first || late_at.contains(&l) { nb } else { l });
         let named = |k: usize| if k < nb { Some(binders[k].0.to_string()) } else { result.map(|r| r.name.clone()) };
-        self.rely_on_typings(obligations_from, cs, &cx, &preds, &base, &named);
+        self.rely_on_typings(&made_from, cs, &cx, &preds, &base, &named);
         // A precondition never mentions the result, which the body doesn't
         // bind; an unknown left open in one, elaborated with the result in
         // scope, is made not to depend on it, as a function type's
@@ -3129,38 +3139,48 @@ impl Elab {
         sigs
     }
 
-    /// The types an instance gives for its class's types, known before its
-    /// dictionary (`did`, declared by `d`) has a body: what reads one from it
-    /// (`Seq.Elem Bits`, in a signature) computes it (`Globals::inst_types`).
+    /// What an instance gives for its class's types and clauses, known
+    /// before its dictionary (`did`, declared by `d`) has a body: what reads
+    /// a type from it (`Seq.Elem Bits`, in a signature), or from the
+    /// dictionary of a clause it holds, computes it (`Globals::inst_types`).
     /// Elaborated as a trial, since the dictionary's body, which holds them,
-    /// reports what is wrong with them; where something is, they aren't known.
+    /// reports what is wrong with them; where something is, it isn't known.
     fn phase_instance_types(&mut self, d: &ast::Decl, did: DefId, sig: &Sig) {
-        let given = super::order::types_given(d);
-        if given.is_empty() {
+        let args = super::order::dict_args(d);
+        let Val::TyCon(class, params) = self.eval(&sig.cx, &sig.result) else { return };
+        let Some(&con) = self.g.tys[class.0 as usize].ctors.first() else { return };
+        let Some(cd) = self.class_defs.get(&class) else { return };
+        // The dictionary's fields before its functions.
+        let given = cd.method_offset();
+        if given == 0 || args.len() < given {
             return;
         }
         self.g.fuel.set(DEFAULT_FUEL);
         let saved_givens = std::mem::take(&mut self.givens);
         let saved_fn = self.cur_fn.replace(did);
-        let types = self.trial(|e| {
-            let errors = e.diags.len();
+        let known = self.trial(|e| {
             let mut cx = sig.cx.clone();
             let mut env = cx.env.to_vec();
             env.push(Val::var(cx.lvl()));
             e.assume_sig_teqs(sig, &mut cx, &crate::core::Env::from(env));
-            let types: Vec<Tm> = given.iter().map(|t| e.check(&mut cx, t, &Val::Univ(0), false)).collect();
-            e.solve_deferred();
-            let types: Vec<Tm> = types.into_iter().map(|t| crate::core::zonk_metas(&e.g, 0, &Self::lam_of(&sig.binders, t))).collect();
-            let mut unknown = HashSet::new();
-            types.iter().for_each(|t| crate::core::metas_in(t, &mut unknown));
-            let good = !e.diags[errors..].iter().any(|(_, d)| d.is_error()) && unknown.is_empty();
-            good.then_some(types)
+            // The class's parameters, then its fields so far.
+            let mut fields = params.to_vec();
+            let mut known = Vec::new();
+            for (k, arg) in args[..given].iter().enumerate() {
+                let ty = eval(&e.g, &crate::core::Env::from(fields.clone()), &e.g.cons[con.0 as usize].fields[k].3);
+                let errors = e.diags.len();
+                let t = e.check(&mut cx, arg, &ty, false);
+                e.solve_deferred();
+                fields.push(e.eval(&cx, &t));
+                let t = crate::core::zonk_metas(&e.g, 0, &Self::lam_of(&sig.binders, t));
+                let good = !e.diags[errors..].iter().any(|(_, d)| d.is_error()) && !super::has_meta(&t);
+                known.push(good.then_some(t));
+            }
+            known
         });
         self.cur_fn = saved_fn;
         self.givens = saved_givens;
-        if let Some(types) = types {
-            self.g.inst_types.insert(did, types);
-        }
+        self.g.inst_types.insert(did, known);
     }
 
     /// Declaration `id` of this module, by qualified name, as unknowns
@@ -3225,14 +3245,14 @@ impl Elab {
                     let rty = if test { self.test_result_base(&rty) } else { rty };
                     // A class's function: each instance proves its postconditions (#615).
                     let checked = !posts.is_empty() && !self.class_methods.contains(did) && !test;
-                    self.post_target =
-                        checked.then(|| PostTarget { posts, func: fname, binders: sig.cx.env.to_vec(), result: sig.result_name.clone(), invariants: Vec::new() });
+                    self.tail_owes =
+                        checked.then(|| TailOwes::Posts(PostTarget { posts, func: fname, binders: sig.cx.env.to_vec(), result: sig.result_name.clone(), invariants: Vec::new() }));
                     let _ = decreasing;
                     self.own_tyvars = self.own_tyvars(&sig);
                     self.fn_result = true;
                     let bt = self.check_block(&mut sig.cx, body, &rty, true);
                     self.fn_result = false;
-                    self.post_target = None;
+                    self.tail_owes = None;
                     self.solve_deferred();
                     if let Some(asked) = self.type_defaults.get(&k).cloned() {
                         let t = self.eval(&sig.cx, &bt);
@@ -3336,6 +3356,10 @@ impl Elab {
                             let text = self.text_marked(&sig.cx, sig.cx.lvl(), &ens.text, false, &[]);
                             self.oblige(&sig.cx, ensures.span, kind, text, goal, None);
                         }
+                        // An axiom (#552), and a class's lemma, which each
+                        // instance proves (#615): nothing to prove here.
+                        Some(block) if self.stdlib_mode && is_builtin(block) => {}
+                        Some(_) if self.class_lemmas.contains(did) => {}
                         Some(block) => {
                             // Concluding a `forall` (#635): its variables are
                             // in scope in the proof, its premises facts.
@@ -3343,7 +3367,9 @@ impl Elab {
                             let saved = self.proof_goal.replace((goal, ens.text.clone()));
                             let unit = self.unit();
                             self.in_proof += 1;
+                            self.tail_owes = Some(TailOwes::Goal);
                             let _ = self.check_block(&mut sig.cx, block, &unit, true);
+                            self.tail_owes = None;
                             self.in_proof -= 1;
                             self.proof_goal = saved;
                             self.solve_deferred();
@@ -3362,6 +3388,7 @@ impl Elab {
         // Once every body in the module is checked, every dictionary its
         // instances build is known (#225).
         if checks {
+            self.pending_spec_calls();
             self.class_call_obligations();
             self.alias_dict_obligations();
             self.distinct_cown_obligations();

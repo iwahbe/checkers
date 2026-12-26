@@ -1,0 +1,15 @@
+error[E0284]: no instance of `Has` for `s`
+ --> header_class_type_no_clause.ck:9:25
+  |
+9 |     fn param x -> r : x~Has.Elem s, r~s
+  |                         ^^^^^^^^^^ `s` is a type parameter
+  = help: add `Has s` to the function's signature
+
+error[E0284]: no instance of `Has` for `OfType.Part s`
+  --> header_class_type_no_clause.ck:13:24
+   |
+13 |     fn part x -> r : x~Has.Elem Part, r~s
+   |                        ^^^^^^^^^^^^^ `OfType.Part s` is a type parameter
+   = help: add `Has (OfType.Part s)` to the function's signature
+
+header_class_type_no_clause.ck: 2 errors, 0 warnings

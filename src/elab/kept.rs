@@ -54,7 +54,8 @@ impl Persist for Elab {
             fn_meta,
             cur_fn,
             calls,
-            ghost_dict_uses,
+            dict_for,
+            pending_uses,
             def_refs,
             module_fns,
             obligations,
@@ -86,6 +87,7 @@ impl Persist for Elab {
             ty_param_typings,
             ty_cond_defer,
             sig_types,
+            holder,
             alias_preds,
             bounds,
             known_cache,
@@ -117,7 +119,7 @@ impl Persist for Elab {
             app_use,
             in_app_head,
             poly_use,
-            post_target,
+            tail_owes,
             proof_goal,
             admits,
             app_expected,
@@ -292,7 +294,8 @@ impl Persist for Elab {
         fn_meta.put(w);
         cur_fn.put(w);
         calls.put(w);
-        ghost_dict_uses.put(w);
+        dict_for.put(w);
+        pending_uses.put(w);
         def_refs.put(w);
         module_fns.put(w);
         obligations.put(w);
@@ -324,6 +327,7 @@ impl Persist for Elab {
         ty_param_typings.put(w);
         ty_cond_defer.put(w);
         sig_types.put(w);
+        holder.put(w);
         alias_preds.put(w);
         bounds.put(w);
         known_cache.put(w);
@@ -354,7 +358,7 @@ impl Persist for Elab {
         app_use.put(w);
         in_app_head.put(w);
         poly_use.put(w);
-        post_target.put(w);
+        tail_owes.put(w);
         proof_goal.put(w);
         admits.put(w);
         app_expected.put(w);
@@ -536,7 +540,8 @@ impl Persist for Elab {
         e.fn_meta = Persist::get(r)?;
         e.cur_fn = Persist::get(r)?;
         e.calls = Persist::get(r)?;
-        e.ghost_dict_uses = Persist::get(r)?;
+        e.dict_for = Persist::get(r)?;
+        e.pending_uses = Persist::get(r)?;
         e.def_refs = Persist::get(r)?;
         e.module_fns = Persist::get(r)?;
         e.obligations = Persist::get(r)?;
@@ -568,6 +573,7 @@ impl Persist for Elab {
         e.ty_param_typings = Persist::get(r)?;
         e.ty_cond_defer = Persist::get(r)?;
         e.sig_types = Persist::get(r)?;
+        e.holder = Persist::get(r)?;
         e.alias_preds = Persist::get(r)?;
         e.bounds = Persist::get(r)?;
         e.known_cache = Persist::get(r)?;
@@ -598,7 +604,7 @@ impl Persist for Elab {
         e.app_use = Persist::get(r)?;
         e.in_app_head = Persist::get(r)?;
         e.poly_use = Persist::get(r)?;
-        e.post_target = Persist::get(r)?;
+        e.tail_owes = Persist::get(r)?;
         e.proof_goal = Persist::get(r)?;
         e.admits = Persist::get(r)?;
         e.app_expected = Persist::get(r)?;
@@ -762,7 +768,8 @@ persist_struct!(Listed { module, path, names });
 persist_struct!(ListedName { name, at, local });
 persist_struct!(FnMeta { name, span, partial, decreasing, is_fn, member, params, n_implicit, inner, builtin, result });
 persist_struct!(ClosedLemma { module, span, def, pres, tm, sides, open });
-persist_struct!(CallRec { caller, callee, args, same, span, conds, through });
+persist_struct!(CallRec { caller, callee, args, same, span, conds, through, used, code });
+persist_struct!(PendingUse { cx, call, span, head, owner, ghost });
 persist_struct!(ElemSub { p, cond });
 persist_struct!(ElemPromise { k, j, pred, c, s });
 persist_struct!(Local { name, ty, mult, bound, param, sub, sub_cond, span, refined, def, part_of, known, in_place });
@@ -817,6 +824,7 @@ persist_struct!(Pred { tm, text, span, is_post, alias, via });
 persist_struct!(Spec { preds, n_binders, n_implicit, lets, ensures, measure, sized, late, elems, inner, teqs, ty_teqs, binder_names });
 persist_struct!(Late { binder, ty, deps, n });
 persist_struct!(PendingPre { cx, call, span, owner, in_spec, typed });
+persist_enum!(TailOwes { Posts(a), Goal });
 persist_struct!(PostTarget { posts, func, binders, result, invariants });
 persist_struct!(CownInv { alias, preds, proj });
 persist_struct!(Admit { module, span, what });
@@ -857,7 +865,7 @@ persist_enum!(exposed::Part { Signature, Pre, Post, Statement, Fields, Invariant
 persist_struct!(classes::ClassDef { module, name, params, members, tid, span, clauses, supers });
 persist_struct!(classes::InstRefine { class, member, result, constraints, declared });
 persist_struct!(classes::DefaultCopy { key, inst, class, module, at, header, name, hidden });
-persist_struct!(classes::AliasDict { meta, cx, span, owner, class, tys, pos, dict, members });
+persist_struct!(classes::AliasDict { meta, cx, span, owner, in_spec, class, tys, pos, dict, members });
 persist_struct!(classes::SigInst { class, heads });
 persist_struct!(classes::PendingInst { class, class_name, heads, head_names, vars, context, span, text, members });
 persist_enum!(classes::Origin { Written, ClassRecord, ClassMethod, ClassLemma, ClassDefault, InstType, InstDict(a), InstMember(a), ClassLeftOut });
@@ -867,6 +875,7 @@ persist_struct!(classes::InstInfo { class, def, module, span, n_vars, pats, cont
 persist_enum!(classes::InstPat { Head(a, b), Var(a) });
 persist_struct!(classes::Refill { own, given, default });
 persist_struct!(classes::TypeDefault { key, class, name, span, value, bases, preds, relied });
+persist_struct!(classes::Holder { class, fields });
 persist_struct!(classes::InstReq {
     meta,
     class,
@@ -879,6 +888,7 @@ persist_struct!(classes::InstReq {
     in_spec,
     ghost,
     given,
+    holder,
     assoc,
     fallback,
     cx,
@@ -886,7 +896,8 @@ persist_struct!(classes::InstReq {
     instance_sig,
     delayed,
     taken,
-    ghost_of
+    used_by,
+    logic
 });
 
 /// A context: which locals hold which shared values and applications is

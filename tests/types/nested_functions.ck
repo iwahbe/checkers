@@ -23,7 +23,7 @@ lemma same c : c~Nest a
     ensures depth c == height c
     proof
         match c
-            End         -> ()
+            End         -> auto
             More _ next -> have same next
 
 # The prover unfolds `depth` only as far in as the types it is asked about.
@@ -34,5 +34,5 @@ lemma seen c : c~Nest Int, depth c == 2
     ensures height c == 2
     proof
         match c
-            More _ (More _ _) -> ()
-            _                 -> ()
+            More _ (More _ _) -> auto
+            _                 -> auto
