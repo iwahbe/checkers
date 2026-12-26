@@ -1,0 +1,50 @@
+error[E0236]: `Any` would have to hold itself
+  --> universe_functions.ck:12:45
+   |
+12 |     if n == 0 then v else pong (n - 1) (Any Any v)
+   |                                             ^^^ this `Any` must be smaller than the one it is put in
+...
+16 |     if n == 0 then v else ping (n - 1) v
+   |                           -------------- but `ping` takes and returns the same `Any`
+   = note: `Any` holds a type, and a type that holds types can't hold itself
+
+error[E0236]: `Any` would have to hold itself
+  --> universe_functions.ck:19:51
+   |
+19 |     if n == 0 then v else by_partial (n - 1) (Any Any v)
+   |                           ------------------------------ but `by_partial` takes and returns the same `Any`
+   |                                                   ^^^ this `Any` must be smaller than the one it is put in
+   = note: `Any` holds a type, and a type that holds types can't hold itself
+
+error[E0236]: `Any` would have to hold itself
+  --> universe_functions.ck:23:70
+   |
+23 |     if n == 0 then k (Any Int 0) else by_function (n - 1) (\v -> Any Any (k v))
+   |                                       ----------------------------------------- but `by_function` takes and returns the same `Any`
+   |                                                                      ^^^ this `Any` must be smaller than the one it is put in
+   = note: `Any` holds a type, and a type that holds types can't hold itself
+
+error[E0236]: `Any` would have to hold itself
+  --> universe_functions.ck:29:58
+   |
+29 |     if n == 0 then k v else by_continuation (n - 1) (Any Any v) k
+   |                             ------------------------------------- but `by_continuation` takes the same `Any` here as where it is called
+   |                                                          ^^^ this `Any` must be smaller than the one it is put in
+   = note: `Any` holds a type, and a type that holds types can't hold itself
+
+error[E0236]: `Holder` would have to hold itself
+  --> universe_functions.ck:37:58
+   |
+37 |     if n == 0 then h else by_holder (n - 1) (Holder (Any Holder h))
+   |                           ----------------------------------------- but `by_holder` takes and returns the same `Holder`
+   |                                                          ^^^^^^ this `Holder` must be smaller than the one it is put in
+   = note: `Holder` holds a type, and a type that holds types can't hold itself
+
+error[E0236]: `Change` would have to hold itself
+  --> universe_functions.ck:43:12
+   |
+43 |     f (Any Change f)
+   |            ^^^^^^ this `Change` must be smaller than the one it is put in
+   = note: a type whose values hold, take or give types can't be one of those types
+
+universe_functions.ck: 6 errors, 0 warnings

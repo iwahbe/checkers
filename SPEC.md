@@ -85,7 +85,7 @@ A `ghost` field is a binder of multiplicity 0 too, and so is a pattern's name fo
 
 ```
 ρ, π ∈ {0, 1, ω}                         multiplicities
-ℓ    ∈ ℕ (+ level variables, later)       universe levels
+ℓ    ∈ ℕ                                 universe levels (inferred, never written: §4, *Levels*)
 
 t, A, B ::= x                             variable
           | c                             global constant (definition, inductive, constructor, recursor)
@@ -136,7 +136,30 @@ Judgment: `Γ ⊢ t :σ A` with σ ∈ {0, 1}. σ = 1 checks `t` as a runtime te
             Γ' ⊢ t :σ A
 ```
 
-Σ, let, and equality follow the same pattern (Atkey 2018 §2 for Σ/⊗). Universes are cumulative and predicative: `Type ℓ : Type (ℓ+1)`. `Holds φ : Type 0` for `φ : Bool` (#596).
+Σ, let, and equality follow the same pattern (Atkey 2018 §2 for Σ/⊗). Universes are cumulative and predicative: `Type ℓ : Type (ℓ+1)`, and a `Type ℓ` is a `Type ℓ'` for every `ℓ' ≥ ℓ` (*Levels*, below). `Holds φ : Type 0` for `φ : Bool` (#596).
+
+**Levels** (#1617). A type that holds a type, as a field or as the parameter of a function it holds, is larger than the types it can hold, so it can't hold itself. Were it allowed to, a value could be written of a type without values, without recursion (Hurkens 1995), and every proof would be worth nothing. A program writes `Type` and never a level: the compiler infers them, and no message shows one.
+
+- *A declaration's levels.* Each `Type` a declaration writes, and each use it makes of a declaration that holds one, has a level of its own. A type is at least as large as each of its fields' types and, for a function type, as its parameters' and its result: `record Any`, with fields `t~Type` and `x~t`, is larger than any type its `t` can be. The levels are the least that meet the typing rules. Declarations that depend on each other are checked together, and use each other at one level.
+- *Each use has one level.* A declaration is checked once, at its least levels, and is generic in them: at each use all are raised by one number, the least that fits. So `Any Any (Any Int 3)` is allowed: its outer `Any` is used one level above the `Any` it holds. As one number raises all of a declaration's levels, a type with two parameters that each hold types can't be used with one raised and not the other, where the declaration relates them.
+- *Subtypes.* A type that holds types in fields and in functions' results is a subtype of itself at a higher level, one that takes them only as functions' parameters at a lower one, and one that does both only at the same level. Type arguments vary as §7.5 says. Two types that are equal only by a type equation (§9.3) have equal levels. An equation's variable is given a level at which it can be what the equation says it is, where there is one: `a` in `enum IsAny a`, with `MkIsAny : a == Any`, can be `Any`. Where there is none, the declaration stands, and no value can be made by what asks for the equation.
+- *A function may call itself at a higher level.* Where one level for a function and its calls of itself doesn't fit, its signature's levels are fixed first, the least its types allow, and each call of itself in its body is then a use like any other. `depth (n - 1) (Any Any v)` is allowed in `fn depth n v -> r : n~Int, n >= 0, v~Any, r~Int`. The same holds of functions that call each other. It holds only where no result type mentions a type that has a level, as what such a function returns is the same at every level. The function must still end (§5.3), as its arguments or its measure shrink whatever their levels are, so its values at every level are defined at once, by the same recursion.
+- *What is said of every type.* A `forall` over `Type`, in a named precondition or a lemma, is said of types of every level, and what is proved of a declaration is proved of it at every level: neither has a level of its own.
+- *Everything is checked:* types, signatures, bodies, conditions, measures, type equations, lemmas' proofs, and what a `have` states, each at the levels of the declaration it is in. A declaration that has an error, or mentions one that has, is not checked for this too.
+- *The error.* Levels that don't fit are E0236, at the inner of the two uses, once for each group of declarations that depend on each other: "`Any` would have to hold itself". The declaration is then one with an error (§12): it isn't run, nor is what uses it.
+- *Before it is computed with.* A declaration's levels are checked as soon as it and everything it refers to are, before a type is computed with it (§8.9): one that has none may never end. Then what uses it has an error's type (§12).
+
+```
+record Any
+    t~Type
+    x~t
+
+fn nest n v -> r : n~Int, n >= 0, v~Any, r~Any
+    decreasing n
+    if n == 0 then v else nest (n - 1) (Any Any v)   -- E0236: `Any` would have to hold itself
+```
+
+`List Type` can't be written: `Type` holds the types, and isn't one of those it holds, so it can't be given where a type is expected (E0201). A type parameter that isn't written may be found to be `Type`, as in `[Int, Bool]`, and has a level as any type does.
 
 **A call checked against a type.** Where a call (a function's or a constructor's) is checked against a type, and its result type doesn't depend on its explicit arguments, the result type is unified with the expected type before any argument is checked: the expected type decides the type parameters and indices it fixes, and each argument is then checked against its parameter's type with them in place. So with `enum Box i : i~Index` and `Wrap x : x~At i.key`, `Wrap x` checked against `Box i` checks `x` against `At i.key`, a field of the index the expected type gives (an index is never found from one of its fields). Where the expected type disagrees with an argument, the error is at that argument: `Some x` against `Option Int`, with `x` a `String`, is E0201 at `x`, which is no `Int`.
 

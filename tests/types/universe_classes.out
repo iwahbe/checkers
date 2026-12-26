@@ -1,0 +1,25 @@
+error[E0236]: `Any` would have to hold itself
+  --> universe_classes.ck:24:48
+   |
+24 |     if n == 0 then v else by_base (n - 1) (Any Any (as_base v))
+   |                           ------------------------------------- but `by_base` takes and returns the same `Any`
+   |                                                ^^^ this `Any` must be smaller than the one it is put in
+   = note: `Any` holds a type, and a type that holds types can't hold itself
+
+error[E0236]: `Any` would have to hold itself
+  --> universe_classes.ck:31:1
+   |
+31 | instance Default Int
+   | ^^^^^^^^^^^^^^^^^^^^ takes the default `by_default`, where `Any` must be smaller than itself
+   = note: `Any` holds a type, and a type that holds types can't hold itself
+   = help: give `by_default` in the instance
+
+error[E0236]: `Any` would have to hold itself
+  --> universe_classes.ck:39:58
+   |
+39 |         if n == 0 then v else by_instance (n - 1) x (Any Any v)
+   |                               --------------------------------- but `Given Int.by_instance` takes and returns the same `Any`
+   |                                                          ^^^ this `Any` must be smaller than the one it is put in
+   = note: `Any` holds a type, and a type that holds types can't hold itself
+
+universe_classes.ck: 3 errors, 0 warnings

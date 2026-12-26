@@ -36,3 +36,11 @@ instance Named Any
 fn by_class n v -> r : n~Int, n >= 0, v~Any, r~Any
     decreasing n
     if n == 0 then v else by_class (n - 1) (Any Any (mine v))
+
+# Through a function given a type.
+fn same x -> r : x~a, r~a
+    x
+
+fn by_argument n v -> r : n~Int, n >= 0, v~Any, r~Any
+    decreasing n
+    if n == 0 then v else by_argument (n - 1) (Any (same Any) v)

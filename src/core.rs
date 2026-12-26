@@ -163,6 +163,11 @@ pub enum Prim {
     /// a `forall`, of the same shape, only ever a fact, given to the prover
     /// as it is; never written, evaluated or compiled.
     SameValues,
+    /// What a `have` states, and what follows it, which is its value: only
+    /// for the check of levels (`elab::levels`), which types the statement at
+    /// the levels of the code around it. No term kept has one
+    /// (`levels::without_haves`).
+    Have,
 }
 
 /// Where a `forall`'s variables are bound in the source: the module, and
@@ -2386,6 +2391,7 @@ fn prim_value(g: &Globals, p: &Prim, args: &[Val], forcing: bool) -> Option<Val>
             _ => None,
         },
         Prim::Par => Some(args[0].clone()),
+        Prim::Have => Some(args[1].clone()),
         _ => None,
     };
     r
@@ -3996,8 +4002,8 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
                 None => "_".into(),
             },
         },
-        Tm::Univ(0) => "Type".into(),
-        Tm::Univ(u) => format!("Type {u}"),
+        // Its level is never shown (SPEC §4).
+        Tm::Univ(_) => "Type".into(),
         Tm::Pi(_, _, _, _, _, once) => {
             let s = show_arrow(g, ns, t);
             // A function used exactly once (§8.4), with its arrows after the first.
@@ -4537,7 +4543,7 @@ mod kept {
     persist_newtype!(Pos(a));
     persist_newtype!(Bound(a));
     persist_enum!(Lit { Num(a), Big(a), Str(a), Bytes(a) });
-    persist_enum!(Prim { Add, Sub, Mul, Div, Rem, Neg, Eq, Ne, Lt, Le, Gt, Ge, Concat, Len, Index, Par, When, Builtin(a), Forall(a), SameValues });
+    persist_enum!(Prim { Add, Sub, Mul, Div, Rem, Neg, Eq, Ne, Lt, Le, Gt, Ge, Concat, Len, Index, Par, When, Builtin(a), Forall(a), SameValues, Have });
     persist_enum!(Tm {
         Var(a),
         Def(a),
