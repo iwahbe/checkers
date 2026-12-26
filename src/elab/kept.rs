@@ -191,6 +191,7 @@ impl Persist for Elab {
             inst_implied,
             waiting,
             waiting_late,
+            late_refinements,
             pending_classes,
             local_class_supers,
             class_mults,
@@ -226,6 +227,17 @@ impl Persist for Elab {
             inst_member_of,
             instances,
             inst_reqs,
+            type_checks,
+            type_uses,
+            after_type_checks,
+            wrong_types,
+            taken_defaults,
+            type_defaults,
+            taken_checks,
+            refills,
+            refill_at,
+            left_to_instances,
+            default_dict,
             type_dict_reqs,
             forall_ok,
             cur_hyps,
@@ -417,6 +429,7 @@ impl Persist for Elab {
         inst_implied.put(w);
         waiting.put(w);
         waiting_late.put(w);
+        late_refinements.put(w);
         pending_classes.put(w);
         local_class_supers.put(w);
         class_mults.put(w);
@@ -452,6 +465,17 @@ impl Persist for Elab {
         inst_member_of.put(w);
         instances.put(w);
         inst_reqs.put(w);
+        type_checks.put(w);
+        type_uses.put(w);
+        after_type_checks.put(w);
+        wrong_types.put(w);
+        taken_defaults.put(w);
+        type_defaults.put(w);
+        taken_checks.put(w);
+        refills.put(w);
+        refill_at.put(w);
+        left_to_instances.put(w);
+        default_dict.put(w);
         type_dict_reqs.put(w);
         forall_ok.put(w);
         cur_hyps.put(w);
@@ -638,6 +662,7 @@ impl Persist for Elab {
         e.inst_implied = Persist::get(r)?;
         e.waiting = Persist::get(r)?;
         e.waiting_late = Persist::get(r)?;
+        e.late_refinements = Persist::get(r)?;
         e.pending_classes = Persist::get(r)?;
         e.local_class_supers = Persist::get(r)?;
         e.class_mults = Persist::get(r)?;
@@ -673,6 +698,17 @@ impl Persist for Elab {
         e.inst_member_of = Persist::get(r)?;
         e.instances = Persist::get(r)?;
         e.inst_reqs = Persist::get(r)?;
+        e.type_checks = Persist::get(r)?;
+        e.type_uses = Persist::get(r)?;
+        e.after_type_checks = Persist::get(r)?;
+        e.wrong_types = Persist::get(r)?;
+        e.taken_defaults = Persist::get(r)?;
+        e.type_defaults = Persist::get(r)?;
+        e.taken_checks = Persist::get(r)?;
+        e.refills = Persist::get(r)?;
+        e.refill_at = Persist::get(r)?;
+        e.left_to_instances = Persist::get(r)?;
+        e.default_dict = Persist::get(r)?;
         e.type_dict_reqs = Persist::get(r)?;
         e.forall_ok = Persist::get(r)?;
         e.cur_hyps = Persist::get(r)?;
@@ -708,10 +744,11 @@ persist_struct!(ModuleInfo {
     import_types,
     import_values,
     qualifiers,
-    failed_imports,
+    unread,
     instances,
     broken
 });
+persist_struct!(Unread { names, qualifiers, modules, any_name, any_qualifier });
 persist_struct!(Listed { module, path, names });
 persist_struct!(ListedName { name, at, local });
 persist_struct!(FnMeta { name, span, partial, decreasing, is_fn, member, params, n_implicit, inner, builtin, result });
@@ -777,6 +814,8 @@ persist_struct!(ArgDest { span, callee, param, head, k });
 persist_struct!(OnceLift { k, span, given, cx, lost, dest, fn_result, at });
 
 persist_struct!(refine::Chain { names, at });
+persist_struct!(refine::LateRefinement { cx, expected, found, span, check, arg_of, givens, owner });
+persist_enum!(refine::LateCheck { Top { own, tm }, Parts });
 persist_struct!(tyeq::TyEq { lhs, rhs, text, span });
 persist_struct!(tyeq::ClassTeq { on, sides });
 persist_struct!(tyeq::Given { a, b, text, dict });
@@ -811,9 +850,11 @@ persist_struct!(classes::DefaultCopy { key, inst, class, module, at, header, nam
 persist_struct!(classes::AliasDict { meta, cx, span, owner, in_spec, class, tys, pos, dict, members });
 persist_struct!(classes::SigInst { class, heads });
 persist_struct!(classes::PendingInst { class, class_name, heads, head_names, vars, context, span, text, members });
-persist_enum!(classes::Origin { Written, ClassRecord, ClassMethod, ClassLemma, ClassDefault, InstDict(a), InstMember(a), ClassLeftOut });
+persist_enum!(classes::Origin { Written, ClassRecord, ClassMethod, ClassLemma, ClassDefault, InstType, InstDict(a), InstMember(a), ClassLeftOut });
 persist_struct!(classes::InstInfo { class, def, module, span, n_vars, pats, context, members, text });
 persist_enum!(classes::InstPat { Head(a, b), Var(a) });
+persist_struct!(classes::Refill { own, given, default });
+persist_struct!(classes::TypeDefault { key, class, name, span, value, bases, preds, relied });
 persist_struct!(classes::InstReq {
     meta,
     class,
@@ -832,6 +873,7 @@ persist_struct!(classes::InstReq {
     of_type,
     instance_sig,
     delayed,
+    taken,
     ghost_of
 });
 

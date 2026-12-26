@@ -3,7 +3,7 @@ module class_type_default_param_errors
 import std.collection.list
 
 # A default using the class's parameter is taken at each instance that
-# doesn't give the type, with the type's constraints checked there.
+# doesn't give the type.
 
 class Wrapped a
     type Items = List a
@@ -14,7 +14,8 @@ class Wrapped a
 fn generic x -> is : Wrapped a, x~a, is~List a
     wrap x
 
-# A clause on the type: each instance's must have it.
+# A clause on the type: the default must have it for every type the class
+# allows.
 class Sorted a
     type Keys = List a : Ord Keys
     fn keys x -> ks : x~a, ks~Keys

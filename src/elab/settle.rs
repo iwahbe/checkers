@@ -163,7 +163,8 @@ impl Elab {
                 || self.class_local_calls.iter().any(|(_, p)| owned(&p.owner, p.span))
                 || self.alias_dicts.iter().any(|a| owned(&a.owner, a.span))
                 || self.class_value_uses.iter().any(|u| inside(u.2))
-                || self.waiting.iter().any(|w| inside(w.3));
+                || self.waiting.iter().any(|w| inside(w.3))
+                || self.late_refinements.iter().any(|r| owned(&r.owner, r.span));
             if waiting {
                 return false;
             }

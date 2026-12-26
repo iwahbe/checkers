@@ -58,6 +58,17 @@ pub struct Plan {
     pub unchecked: Vec<usize>,
 }
 
+/// The types given for classes' types, by an instance or as a default (§9.8).
+pub struct ClassTypes<'a> {
+    /// Declarations with such a type, each with the one checking the type,
+    /// which comes first.
+    pub typed: &'a [(usize, usize)],
+    /// What a class asks of a default, by the declaration checking it.
+    pub asked: HashMap<usize, Vec<&'a Expr>>,
+    /// The declarations checking that such a type is one.
+    pub checks: HashSet<usize>,
+}
+
 /// `dicts`: the declarations building instances' dictionaries (#615), each
 /// with its class's record where the class is the module's. Instances
 /// aren't named, so any function or lemma may need an instance of another
@@ -68,7 +79,10 @@ pub struct Plan {
 /// so that `C.f` needs `f` as `f` does. `after`: bodies checked after
 /// others' (a default's copy at an instance after the default, #338).
 /// `members`: each instance's functions and lemmas, with its dictionary.
-pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(String, Vec<String>)], after: &[(usize, usize)], members: &[(usize, usize)]) -> Plan {
+/// `types`: the checks of the types given for classes' types.
+pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(String, Vec<String>)], after: &[(usize, usize)], members: &[(usize, usize)], types: &ClassTypes) -> Plan {
+    let ClassTypes { typed, asked, checks } = types;
+    let is_type_check = |k: usize| checks.contains(&k);
     // Module-level names → declaration index (constructors → their type).
     let mut names: HashMap<&str, usize> = HashMap::new();
     for (k, d) in m.decls.iter().enumerate() {
@@ -134,6 +148,9 @@ pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(Strin
                     head.expr(e, &bound, false);
                 }
                 body.block(b, &bound);
+                for e in asked.get(&k).into_iter().flatten() {
+                    body.expr(e, &bound, false);
+                }
                 need(Node::Head(k), &head, false);
                 need(Node::Body(k), &body, false);
             }
@@ -204,13 +221,17 @@ pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(Strin
     for &(k, d) in members {
         edges.entry(Node::Head(k)).or_default().insert(Node::Types(d));
     }
+    for &(k, j) in *typed {
+        let from = if dicts.iter().any(|(d, _)| *d == k) { Node::Types(k) } else { Node::Head(k) };
+        edges.entry(from).or_default().insert(Node::Body(j));
+    }
     // A function or lemma may use an instance (#615), except a builtin,
     // whose body is in the runtime: the prelude's `valid_utf8`, which
     // `String`'s field uses, comes before `String`'s own instances (#170).
     // A dictionary's own needs are its body's.
     let builtin = |k: usize| matches!(&m.decls[k].kind, DeclKind::Fn { body, .. } if super::decls::is_builtin(body));
     let is_dict: HashSet<usize> = dicts.iter().map(|(d, _)| *d).collect();
-    let uses_dicts = |k: usize| has_body(k) && !is_dict.contains(&k) && !builtin(k);
+    let uses_dicts = |k: usize| has_body(k) && !is_dict.contains(&k) && !is_type_check(k) && !builtin(k);
     // An instance of another module's class is found by its types: only
     // what has a value of one of them can need it, so only what reaches
     // one of the module's types it is at (`instance Ord Digit`: `Digit`).

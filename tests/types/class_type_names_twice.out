@@ -1,0 +1,28 @@
+error[E0350]: `n` is defined twice in this function type
+ --> class_type_names_twice.ck:8:27
+  |
+8 |     type Held = (n~Int -> n~Int, List)
+  |                  - first defined here
+  |                           ^
+
+error[E0201]: type mismatch: expected `Bool`, found `(a~Type) -> Type`
+ --> class_type_names_twice.ck:8:34
+  |
+8 |     type Held = (n~Int -> n~Int, List)
+  |                                  ^^^^ this expression has type `(a~Type) -> Type`
+
+error[E0204]: unknown name `Missing`
+  --> class_type_names_twice.ck:13:17
+   |
+13 |     type Held = Missing
+   |                 ^^^^^^^ not found
+
+error[E0350]: `Held` is defined twice in `instance Holder Bool`
+  --> class_type_names_twice.ck:14:10
+   |
+13 |     type Held = Missing
+   |          ---- first defined here
+14 |     type Held = Int
+   |          ^^^^
+
+class_type_names_twice.ck: 4 errors, 0 warnings

@@ -17,6 +17,27 @@ impl Elab {
         self.runnable_defs.get_mut().clear();
     }
 
+    /// Is `e` a type given for a class's type, or a class's default for one,
+    /// whose own check found an error (`Elab::type_checks`)? What names it
+    /// has an error's type, and errors set aside with it.
+    pub(super) fn wrong_class_type(&mut self, e: &crate::syntax::ast::Expr) -> bool {
+        let wrong = !self.wrong_types.is_empty() && self.wrong_types.contains(&e.span);
+        if wrong {
+            self.note_error();
+        }
+        wrong
+    }
+
+    /// The check of a class's type is done, `failed` if it found an error:
+    /// each use of the type is then an error's.
+    pub(super) fn class_type_checked(&mut self, k: usize, failed: bool) {
+        let Some(at) = self.type_checks.get(&k).copied() else { return };
+        if failed {
+            self.wrong_types.extend(self.type_uses.remove(&at).into_iter().flatten().chain([at]));
+            self.failed_defaults.extend(self.default_decls.get(&k).cloned());
+        }
+    }
+
     /// The declarations with errors, those of `module` or of every module:
     /// elaborated with one, or with one reported in them. `extra` adds
     /// errors not in `diags`.
@@ -69,6 +90,37 @@ impl Elab {
             Sym::Con(_) | Sym::Len | Sym::Univ => {}
         }
         out
+    }
+
+    /// Does type `v`, at level `lvl`, hold a reported error's type, at any
+    /// depth: written in it, or what a part of it is computed to (a class's
+    /// type, `Option (C.Part (List Int))`, whose instance gives a type with
+    /// an error)? What would be wrong with it follows from that error (§12).
+    pub(super) fn type_in_error(&self, lvl: usize, v: &Val) -> bool {
+        fn written(t: &Tm) -> bool {
+            matches!(t, Tm::Error) || t.any_sub(|x, _| written(x))
+        }
+        if !self.reported_error() {
+            return false;
+        }
+        if written(&crate::core::zonk_metas(&self.g, lvl, &quote(&self.g, lvl, v))) {
+            return true;
+        }
+        let mut work = vec![(lvl, v.clone())];
+        while let Some((lvl, v)) = work.pop() {
+            match self.force(&v) {
+                Val::Error => return true,
+                Val::TyCon(_, args) => work.extend(args.iter().map(|a| (lvl, a.clone()))),
+                Val::Pi(_, _, _, a, c, _) => {
+                    work.push((lvl, (*a).clone()));
+                    work.push((lvl + 1, apply_closure(&self.g, &c, Val::var(lvl))));
+                }
+                Val::Lam(_, _, _, c) => work.push((lvl + 1, apply_closure(&self.g, &c, Val::var(lvl)))),
+                Val::Neutral(_, sp) => work.extend(sp.iter().filter_map(|e| if let Elim::App(a, _) = e { Some((lvl, a.clone())) } else { None })),
+                _ => {}
+            }
+        }
+        false
     }
 
     /// Does closed term `t`, or what running it reaches, hold code with a

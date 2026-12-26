@@ -1,0 +1,20 @@
+error[E0221]: module `broken_imports.shapes` has no export named `Shpae`
+ --> broken_import_name.ck:4:31
+  |
+4 | import broken_imports.shapes (Shpae, volume as size_of)
+  |                               ^^^^^
+
+error[E0221]: module `broken_imports.shapes` has no export named `volume`
+ --> broken_import_name.ck:4:38
+  |
+4 | import broken_imports.shapes (Shpae, volume as size_of)
+  |                                      ^^^^^^
+
+error[E0204]: unknown name `volume`
+  --> broken_import_name.ck:10:5
+   |
+10 |     volume 1
+   |     ^^^^^^ not found
+   = help: it is imported here as `size_of`: write `size_of`
+
+broken_import_name.ck: 3 errors, 0 warnings
