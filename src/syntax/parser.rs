@@ -28,6 +28,7 @@ pub fn parse_with_place(tokens: Vec<Token>, text: &str) -> (Module, Vec<Diagnost
         in_type: 0,
         keyword_params: Vec::new(),
         templates: false,
+        unread: Unread::default(),
         brackets: 0,
         do_block: false,
     };
@@ -111,6 +112,8 @@ struct Parser {
     keyword_params: Vec<String>,
     /// A template was parsed (#132).
     templates: bool,
+    /// What the imports with errors may bring besides what is read of them.
+    unread: Unread,
     /// How many brackets the parser is inside: lines continue there
     /// (§9.1), so no block can start.
     brackets: usize,
@@ -192,7 +195,18 @@ impl Parser {
         self.eat(&Tok::Kw(k))
     }
 
+    /// At the bracket the lexer puts where one that is never closed, which
+    /// it reports, is cut off (E0004).
+    fn at_cut_off(&self) -> bool {
+        let at = self.span();
+        at.start == at.end && matches!(self.peek(), Tok::RParen | Tok::RBracket | Tok::RBrace)
+    }
+
     fn error_here(&mut self, expected: Text) -> Failed {
+        // What is missing there follows from the bracket's error (§12).
+        if self.at_cut_off() {
+            return Failed;
+        }
         let found = verbatim(self.peek());
         let span = self.span();
         self.diags.push(
@@ -336,10 +350,7 @@ impl Parser {
         };
         let mut imports = Vec::new();
         while self.at_import() {
-            match self.import() {
-                Ok(i) => imports.push(i),
-                Err(_) => self.recover_top(),
-            }
+            imports.extend(self.import());
         }
         let mut decls = Vec::new();
         while !self.at(&Tok::Eof) {
@@ -360,7 +371,7 @@ impl Parser {
                     text!("imports must come before all declarations"),
                     span,
                 ));
-                let _ = self.import();
+                imports.extend(self.import());
                 continue;
             }
             self.mark(PlaceKind::Top { first: decls.is_empty() });
@@ -369,7 +380,7 @@ impl Parser {
                 Err(_) => self.recover_top(),
             }
         }
-        Module { name, imports, decls, templates: self.templates }
+        Module { name, imports: Imports { read: imports, unread: std::mem::take(&mut self.unread) }, decls, templates: self.templates }
     }
 
     fn qname(&mut self) -> PResult<QName> {
@@ -391,7 +402,10 @@ impl Parser {
         self.at_kw(Kw::Import) || matches!(self.peek(), Tok::Kw(Kw::Export | Kw::Internal)) && *self.peek_at(1) == Tok::Kw(Kw::Import)
     }
 
-    fn import(&mut self) -> PResult<Import> {
+    /// An import, if the module it names is read. With a syntax error, what
+    /// is read is kept, and what else it may bring is noted (`unread`), so
+    /// that the error is reported alone (§12).
+    fn import(&mut self) -> Option<Import> {
         let reexport = match self.peek() {
             Tok::Kw(Kw::Export) => Some((Reexport::Export, self.bump().span)),
             Tok::Kw(Kw::Internal) => Some((Reexport::Internal, self.bump().span)),
@@ -399,35 +413,38 @@ impl Parser {
         };
         let start = self.bump().span; // import
         let start = reexport.map_or(start, |(_, k)| k);
-        // The path, noting the parts before the cursor (#626).
-        self.mark(PlaceKind::Import(Vec::new()));
-        let first = self.ident("a module name")?;
-        let mut span = first.span;
-        let mut parts = vec![first];
-        while self.at(&Tok::Op(Op::Dot)) && !self.tok().space_before {
-            self.bump();
-            self.mark(PlaceKind::Import(parts.iter().map(|p| p.name.clone()).collect()));
-            let p = self.ident("a name after `.`")?;
-            span = span.to(p.span);
-            parts.push(p);
-        }
-        let path = QName { parts, span };
-        let mut items = None;
-        if self.eat(&Tok::LParen) {
-            let mut v = Vec::new();
-            if !self.at(&Tok::RParen) {
-                loop {
-                    self.mark(PlaceKind::ImportItem(path.parts.iter().map(|p| p.name.clone()).collect()));
-                    v.push(self.import_item()?);
-                    if !self.eat(&Tok::Comma) {
-                        break;
-                    }
+        let path = match self.import_path() {
+            Ok(p) if self.at(&Tok::LParen) || self.at_kw(Kw::As) || self.at_import_end() => p,
+            path => {
+                // More follows the path (`import a-b`): it may not be the
+                // module's.
+                if let Ok(p) = &path {
+                    self.unread.names.extend(p.parts.iter().map(|p| p.name.clone()));
+                    let _ = self.end_line();
+                }
+                self.unread_import(path.is_ok());
+                return None;
+            }
+        };
+        let (items, unfinished) = if self.at(&Tok::LParen) {
+            let (v, unfinished) = self.import_list(Some(&path));
+            (Some(v), unfinished)
+        } else {
+            (None, false)
+        };
+        let alias = if self.eat_kw(Kw::As) {
+            match self.ident("an alias") {
+                Ok(a) => Some(a),
+                Err(_) => {
+                    self.unread_import(false);
+                    // Only its qualifier would be used, which isn't read.
+                    items.as_ref()?;
+                    return Some(Import { path, items, unfinished, alias: None, span: start.to(self.prev_span()), reexport });
                 }
             }
-            self.expect(Tok::RParen, "`)`")?;
-            items = Some(v);
-        }
-        let alias = if self.eat_kw(Kw::As) { Some(self.ident("an alias")?) } else { None };
+        } else {
+            None
+        };
         // A list brings no qualifier, so there is none to rename (§6 rule 15).
         if let (Some(list), Some(a)) = (&items, &alias) {
             let kw = reexport.map_or_else(Text::new, |(r, _)| text!("{} ", if r == Reexport::Export { Kw::Export } else { Kw::Internal }));
@@ -446,8 +463,116 @@ impl Parser {
             self.diags.push(d);
         }
         let span = start.to(self.prev_span());
-        self.end_line()?;
-        Ok(Import { path, items, alias, span, reexport })
+        if self.end_line().is_err() {
+            self.skip_names(|t| t == &Tok::Newline);
+            self.recover_top();
+        }
+        Some(Import { path, items, unfinished, alias, span, reexport })
+    }
+
+    /// The path of an import's module, noting the parts before the cursor
+    /// (#626).
+    fn import_path(&mut self) -> PResult<QName> {
+        self.mark(PlaceKind::Import(Vec::new()));
+        let first = self.ident("a module name")?;
+        let mut span = first.span;
+        let mut parts = vec![first];
+        while self.at(&Tok::Op(Op::Dot)) && !self.tok().space_before {
+            self.bump();
+            self.mark(PlaceKind::Import(parts.iter().map(|p| p.name.clone()).collect()));
+            match self.ident("a name after `.`") {
+                Ok(p) => {
+                    span = span.to(p.span);
+                    parts.push(p);
+                }
+                Err(e) => {
+                    self.unread.names.extend(parts.into_iter().map(|p| p.name));
+                    return Err(e);
+                }
+            }
+        }
+        Ok(QName { parts, span })
+    }
+
+    /// The end of an import's line.
+    fn at_import_end(&self) -> bool {
+        matches!(self.peek(), Tok::Newline | Tok::Eof)
+    }
+
+    /// The rest of an import whose module, or whose qualifier, isn't read,
+    /// after the error: it may bring the names its list gives, if that is
+    /// read, and any qualifier unless one is written: before the error
+    /// (`named`), or after it.
+    fn unread_import(&mut self, named: bool) {
+        let before = self.unread.names.len();
+        self.skip_names(|t| matches!(t, Tok::Newline | Tok::LParen));
+        if self.at(&Tok::LParen) {
+            let (items, unfinished) = self.import_list(None);
+            self.unread.any_name |= unfinished;
+            self.unread.names.extend(items.iter().map(|i| i.local().name.clone()));
+            self.skip_names(|t| t == &Tok::Newline);
+        } else {
+            self.unread.any_qualifier |= !named && self.unread.names.len() == before;
+        }
+        self.recover_top();
+    }
+
+    /// The list of an import of `path` (`None`: that isn't read), at its
+    /// `(`: the names read, and whether it has an error. One in an item
+    /// leaves the others.
+    fn import_list(&mut self, path: Option<&QName>) -> (Vec<ImportItem>, bool) {
+        self.bump(); // (
+        let of: Option<Vec<String>> = path.map(|p| p.parts.iter().map(|p| p.name.clone()).collect());
+        let mut items = Vec::new();
+        let mut unfinished = false;
+        if !self.at(&Tok::RParen) {
+            loop {
+                if let Some(of) = &of {
+                    self.mark(PlaceKind::ImportItem(of.clone()));
+                }
+                let read = self.import_item().and_then(|i| {
+                    items.push(i);
+                    if self.at(&Tok::Comma) || self.at(&Tok::RParen) { Ok(()) } else { Err(self.error_here(text!("`)`"))) }
+                });
+                if read.is_err() {
+                    unfinished = true;
+                    self.skip_item();
+                }
+                // One error for `(,)`: what is missing is one name.
+                if !self.eat(&Tok::Comma) || read.is_err() && self.at(&Tok::RParen) {
+                    break;
+                }
+            }
+        }
+        unfinished |= self.at_cut_off() || !self.at(&Tok::RParen);
+        self.eat(&Tok::RParen);
+        (items, unfinished)
+    }
+
+    /// Skip an import's item with an error, to the `,` or `)` after it.
+    fn skip_item(&mut self) {
+        let mut depth = 0;
+        self.skip_names(|t| {
+            match t {
+                Tok::LParen => depth += 1,
+                Tok::RParen if depth > 0 => {
+                    depth -= 1;
+                    return false;
+                }
+                _ => {}
+            }
+            matches!(t, Tok::Newline) || depth == 0 && matches!(t, Tok::Comma | Tok::RParen)
+        });
+    }
+
+    /// Skip to the first token `end` says ends what isn't read of an
+    /// import, noting the names in it.
+    fn skip_names(&mut self, mut end: impl FnMut(&Tok) -> bool) {
+        while !self.at(&Tok::Eof) && !end(self.peek()) {
+            if let Tok::LName(n) | Tok::UName(n) = self.bump().tok {
+                self.unread.names.push(n);
+            }
+        }
     }
 
     /// A name in an import's list, `x` or `x as y`: `y` spelled as `x` is,
@@ -455,7 +580,13 @@ impl Parser {
     /// where they are used (§9.1).
     fn import_item(&mut self) -> PResult<ImportItem> {
         let name = self.ident("an imported name")?;
-        let alias = if self.eat_kw(Kw::As) { Some(self.ident("a name after `as`")?) } else { None };
+        let alias = if self.eat_kw(Kw::As) {
+            let a = self.ident("a name after `as`");
+            self.unread.any_name |= a.is_err();
+            Some(a?)
+        } else {
+            None
+        };
         let upper = |i: &Ident| i.name.starts_with(|c: char| c.is_ascii_uppercase());
         if let Some(a) = alias.as_ref().filter(|a| upper(a) != upper(&name)) {
             let (is, should) = if upper(&name) { (text!("is"), text!("with a capital letter")) } else { (text!("isn't"), text!("with a lower-case letter")) };
@@ -1812,6 +1943,7 @@ impl Parser {
             in_type: 0,
             keyword_params: Vec::new(),
             templates: false,
+            unread: Unread::default(),
             // A hole is inside its `{…}`.
             brackets: 1,
             do_block: false,

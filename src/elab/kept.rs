@@ -191,6 +191,7 @@ impl Persist for Elab {
             inst_implied,
             waiting,
             waiting_late,
+            late_refinements,
             pending_classes,
             local_class_supers,
             class_mults,
@@ -417,6 +418,7 @@ impl Persist for Elab {
         inst_implied.put(w);
         waiting.put(w);
         waiting_late.put(w);
+        late_refinements.put(w);
         pending_classes.put(w);
         local_class_supers.put(w);
         class_mults.put(w);
@@ -638,6 +640,7 @@ impl Persist for Elab {
         e.inst_implied = Persist::get(r)?;
         e.waiting = Persist::get(r)?;
         e.waiting_late = Persist::get(r)?;
+        e.late_refinements = Persist::get(r)?;
         e.pending_classes = Persist::get(r)?;
         e.local_class_supers = Persist::get(r)?;
         e.class_mults = Persist::get(r)?;
@@ -708,10 +711,11 @@ persist_struct!(ModuleInfo {
     import_types,
     import_values,
     qualifiers,
-    failed_imports,
+    unread,
     instances,
     broken
 });
+persist_struct!(Unread { names, qualifiers, modules, any_name, any_qualifier });
 persist_struct!(Listed { module, path, names });
 persist_struct!(ListedName { name, at, local });
 persist_struct!(FnMeta { name, span, partial, decreasing, is_fn, member, params, n_implicit, inner, builtin, result });
@@ -777,6 +781,8 @@ persist_struct!(ArgDest { span, callee, param, head, k });
 persist_struct!(OnceLift { k, span, given, cx, lost, dest, fn_result, at });
 
 persist_struct!(refine::Chain { names, at });
+persist_struct!(refine::LateRefinement { cx, expected, found, span, check, arg_of, givens, owner });
+persist_enum!(refine::LateCheck { Top { own, tm }, Parts });
 persist_struct!(tyeq::TyEq { lhs, rhs, text, span });
 persist_struct!(tyeq::ClassTeq { on, sides });
 persist_struct!(tyeq::Given { a, b, text, dict });

@@ -498,7 +498,7 @@ fn every_import(text: &str) -> Vec<crate::syntax::ast::Import> {
             import.push_str(&code(l));
         }
         import.push('\n');
-        out.extend(crate::syntax::parse_module(&import).0.imports);
+        out.extend(crate::syntax::parse_module(&import).0.imports.read);
     }
     out
 }

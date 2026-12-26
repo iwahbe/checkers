@@ -1,0 +1,14 @@
+error[E0004]: `(` is never closed
+ --> broken_import_unclosed.ck:4:30
+  |
+4 | import broken_imports.shapes (Shape, Named,
+  |                              ^ opened here
+  = help: add the `)` that closes it
+
+error[E0204]: unknown name `missing`
+  --> broken_import_unclosed.ck:28:5
+   |
+28 |     missing x
+   |     ^^^^^^^ not found
+
+broken_import_unclosed.ck: 2 errors, 0 warnings

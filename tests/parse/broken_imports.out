@@ -1,0 +1,109 @@
+(module broken_imports)
+(import a (x y))
+(import a (x z))
+(import a (X w))
+(import a (x y))
+(import a (y))
+(import a (x))
+(import a (x))
+(import b (x))
+(import b (y))
+(fn f () -> n
+  (: (n~Int))
+  0)
+(fn g () -> n
+  (: (n~Int))
+  0)
+
+error[E0100]: expected an imported name, found `3`
+ --> broken_imports.ck:4:14
+  |
+4 | import a (x, 3, y)
+  |              ^ expected an imported name
+
+error[E0100]: expected `)`, found `y`
+ --> broken_imports.ck:5:13
+  |
+5 | import a (x y, z)
+  |             ^ expected `)`
+
+error[E0100]: expected `)`, found `(`
+ --> broken_imports.ck:6:13
+  |
+6 | import a (X (Y, Z), w)
+  |             ^ expected `)`
+
+error[E0100]: expected an imported name, found `,`
+ --> broken_imports.ck:7:14
+  |
+7 | import a (x, , y)
+  |              ^ expected an imported name
+
+error[E0100]: expected a name after `as`, found `,`
+ --> broken_imports.ck:8:15
+  |
+8 | import a (x as, y)
+  |               ^ expected a name after `as`
+
+error[E0100]: expected an imported name, found `)`
+ --> broken_imports.ck:9:13
+  |
+9 | import a (x,)
+  |             ^ expected an imported name
+
+error[E0100]: expected end of line, found `y`
+  --> broken_imports.ck:10:14
+   |
+10 | import a (x) y
+   |              ^ expected end of line
+
+error[E0100]: expected an alias, found end of line
+  --> broken_imports.ck:11:12
+   |
+11 | import a as
+   |            ^ expected an alias
+
+error[E0100]: expected a name after `.`, found end of line
+  --> broken_imports.ck:12:10
+   |
+12 | import a.
+   |          ^ expected a name after `.`
+
+error[E0100]: expected a name after `.`, found `.`
+  --> broken_imports.ck:13:10
+   |
+13 | import a..b (x)
+   |          ^ expected a name after `.`
+
+error[E0100]: expected end of line, found `-`
+  --> broken_imports.ck:14:9
+   |
+14 | import a-b
+   |         ^ expected end of line
+
+error[E0100]: expected end of line, found `{`
+  --> broken_imports.ck:15:10
+   |
+15 | import a {x}
+   |          ^ expected end of line
+
+error[E0103]: imports must come before all declarations
+  --> broken_imports.ck:20:1
+   |
+20 | import b (x)
+   | ^^^^^^
+
+error[E0103]: imports must come before all declarations
+  --> broken_imports.ck:21:1
+   |
+21 | import b (y
+   | ^^^^^^
+
+error[E0004]: `(` is never closed
+  --> broken_imports.ck:21:10
+   |
+21 | import b (y
+   |          ^ opened here
+   = help: add the `)` that closes it
+
+broken_imports.ck: 15 errors, 0 warnings

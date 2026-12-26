@@ -1984,6 +1984,9 @@ impl Elab {
                 continue;
             }
             if !self.is_class_clause(c, local) {
+                if self.unread_class(f) {
+                    continue;
+                }
                 let shown = self.mark_written(&self.cur.clone(), self.src_text(f.span).trim(), true, &[]);
                 self.err(Diagnostic::error("E0280", text!("`{shown}` is not a class"), f.span).with_help(text!("a clause on a class's parameters names a class declared with `class`")));
                 continue;
@@ -2514,6 +2517,7 @@ impl Elab {
                                 let ExprKind::Var(q) = &x.kind else { continue };
                                 self.unknown_qualified(q, x.span, n, true);
                             }
+                            _ if self.unread_class(f) => {}
                             _ => {
                                 let shown = self.mark_written(&self.cur.clone(), self.src_text(f.span).trim(), true, &[]);
                                 self.err(
@@ -3000,9 +3004,29 @@ impl Elab {
         }
     }
 
+    /// Whether an import with an error may have brought the class written
+    /// `e` (`C`, `m.C`), which names nothing here.
+    fn unread_class(&mut self, e: &Expr) -> bool {
+        match &e.kind {
+            // This module's names aren't registered yet.
+            ExprKind::Con(n) => !self.local_ty_params.contains_key(n) && !self.local_names.contains_key(n) && self.resolve(n, true).is_none() && self.unread_name(n),
+            ExprKind::Field(q, _) => match &q.kind {
+                ExprKind::Var(q) if self.qualifier(q).is_none() && self.may_be_qualifier(&self.cur, q) => {
+                    self.note_error();
+                    true
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     /// An instance's class that isn't one: `C`, or `m.C`, reported as any
     /// qualified name is when `m` or its export `C` isn't found.
     fn not_a_class(&mut self, written: &Expr, class: &Ident) {
+        if self.unread_class(written) {
+            return;
+        }
         if let ExprKind::Field(x, n) = &written.kind {
             if let ExprKind::Var(q) = &x.kind {
                 if self.type_named(written, None).is_none() {
@@ -4781,11 +4805,13 @@ impl Elab {
             self.dict_insts.push((use_, meta));
         }
         // Through a refinement alias, where the instance names the type
-        // constructor (`Make Nat` is `Make Int`'s): checked once the
-        // module's bodies are (#226).
+        // constructor (`Make Nat` is `Make Int`'s), or a type that computes
+        // to one (`Make (Seq.Elem (List Nat))`): checked once the module's
+        // bodies are (#226).
         if let (false, Some(cx)) = (req.in_spec, &req.cx) {
             for (k, (p, a)) in inst.pats.iter().zip(&asked).enumerate() {
-                if matches!(p, InstPat::Head(..)) && self.refined_alias(a).is_some() {
+                let alias = self.computed_at(cx, a);
+                if matches!(p, InstPat::Head(..)) && self.refined_alias(&alias).is_some() {
                     let meta = match (outer.len(), force_meta(&self.g, req.meta.clone())) {
                         // The request itself, not one in an instance's context.
                         (1, Val::Neutral(Head::Meta(m), _)) => Some(m),
@@ -4797,7 +4823,7 @@ impl Elab {
                         span: req.span,
                         owner: req.owner,
                         class,
-                        tys: asked.clone(),
+                        tys: asked.iter().enumerate().map(|(i, t)| if i == k { alias.clone() } else { t.clone() }).collect(),
                         pos: k,
                         dict: t.clone(),
                         members: inst.members.clone(),
@@ -5247,6 +5273,10 @@ impl Elab {
         // Still waiting: a dictionary never elaborated (its instance has
         // errors, reported there).
         self.waiting_late.clear();
+        // A type never known was reported where it was compared (E0201), or
+        // as a class's instance not found (E0285).
+        debug_assert!(self.late_refinements.is_empty() || self.reported_error(), "a type never known is an error");
+        self.late_refinements.clear();
     }
 
     /// `t` with each class's type at a known instance replaced by the
@@ -5312,16 +5342,6 @@ impl Elab {
                         self.waiting.push((l, a, b, span, names, directed));
                     }
                 }
-                // Expected and found: which way a value may go between a
-                // class's type with a base type and others (#360), now
-                // that its dictionary is known.
-                Ok(()) if directed.is_some() && (self.based_inside(&a, l) || self.based_inside(&b, l)) => {
-                    let cx = Cx::of_names(&names);
-                    match self.refined_mismatch(&cx, &a, &b, span) {
-                        Some(g) => self.report_gained(&cx, &a, &b, &g, span, "this expression"),
-                        None => self.check_based(&cx, &a, Some(&b), span),
-                    }
-                }
                 Ok(()) => {}
                 // A dictionary whose body isn't elaborated yet (an instance's
                 // own, in its members' signatures): compared again at the
@@ -5341,6 +5361,8 @@ impl Elab {
                 }
             }
         }
+        // The refinements in types that are known now (§7.5).
+        self.retry_refinements();
     }
 
     /// A class's dictionary is built only by its instances (#615).

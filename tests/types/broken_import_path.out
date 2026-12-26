@@ -1,0 +1,19 @@
+error[E0100]: expected a name after `.`, found `.`
+ --> broken_import_path.ck:4:23
+  |
+4 | import broken_imports.. shapes (Shape, Named, area as area_of)
+  |                       ^ expected a name after `.`
+
+error[E0204]: unknown name `area`
+  --> broken_import_path.ck:28:5
+   |
+28 |     area x
+   |     ^^^^ not found
+
+error[E0204]: unknown name `Missing`
+  --> broken_import_path.ck:30:21
+   |
+30 | fn unknown -> r : r~Missing
+   |                     ^^^^^^^ not found
+
+broken_import_path.ck: 3 errors, 0 warnings

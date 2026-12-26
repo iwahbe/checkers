@@ -1,0 +1,15 @@
+error[E0221]: module `import_lists_errors.again` has no export named `Circle`
+ --> import_lists_reexported.ck:5:35
+  |
+5 | import import_lists_errors.again (Circle, area)
+  |                                   ^^^^^^
+  = help: `Circle` is a constructor of `Shape`, which `import_lists_errors.again` gives without its constructors' names: import `Shape` and write `Shape.Circle`
+
+error[E0221]: module `import_lists_errors.again` has no export named `area`
+ --> import_lists_reexported.ck:5:43
+  |
+5 | import import_lists_errors.again (Circle, area)
+  |                                           ^^^^
+  = help: `import_lists_errors.again` re-exports `area` as `surface`: import `surface`
+
+import_lists_reexported.ck: 2 errors, 0 warnings

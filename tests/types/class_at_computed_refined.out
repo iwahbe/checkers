@@ -1,0 +1,37 @@
+error[E0456]: cannot prove that `Make.make x` is a `Small` (`(Make.make x) < 3`)
+  --> class_at_computed_refined.ck:21:5
+   |
+21 |     Make.make x                                 # error E0456
+   |     ^^^^^^^^^^^ `Make` at `Small` runs `Int`'s instance, and its `make` isn't shown to give a `Small` here
+   = note: facts in scope: `x < 3`
+   = note: counterexample: x = 0
+   = help: use `Int` here and check the result where a `Small` is needed; or promise it in a signature of `instance Make Int`'s `make`
+
+error[E0456]: cannot prove that `Make.make x` is a `Small` (`(Make.make x) < 3`)
+  --> class_at_computed_refined.ck:24:5
+   |
+24 |     Make.make x                                 # error E0456
+   |     ^^^^^^^^^^^ `Make` at `Small` runs `Int`'s instance, and its `make` isn't shown to give a `Small` here
+   = note: counterexample: x = 0
+   = help: use `Int` here and check the result where a `Small` is needed; or promise it in a signature of `instance Make Int`'s `make`
+
+error[E0456]: cannot prove that `Make.make x` is a `Small` (`(Make.make x) < 3`)
+  --> class_at_computed_refined.ck:27:5
+   |
+27 |     Make.make x                                 # error E0456
+   |     ^^^^^^^^^^^ `Make` at `Small` runs `Int`'s instance, and its `make` isn't shown to give a `Small` here
+   = note: counterexample: x = 0
+   = help: use `Int` here and check the result where a `Small` is needed; or promise it in a signature of `instance Make Int`'s `make`
+
+error[E0456]: `Make` at `Small` runs `Int`'s instance, whose `make` isn't shown to return a `Small` (`n < 3`)
+  --> class_at_computed_refined.ck:33:5
+   |
+32 | fn passed x xs -> r : x~Small, xs~List Small, r~Small
+   |           - `x1` is this `x`
+33 |     generic x xs                                # error E0456
+   |     ^^^^^^^ `Make` is used at `Small` here, by code that may call `make` with any arguments
+   = note: facts in scope: `x1 < 3`
+   = note: counterexample: x1 = 0, x = 0
+   = help: use `Int` here instead of `Small`; or promise it, for every argument, in a signature of `instance Make Int`'s `make`
+
+class_at_computed_refined.ck: 4 errors, 0 warnings
