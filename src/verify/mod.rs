@@ -2798,7 +2798,7 @@ fn check_model<'a>(o: &Obligation, asked: &smt::Query, weak: bool, new: &dyn Fn(
     let why = |broken: bool| {
         if asked.foralls {
             text!(
-                "no counterexample: the one Z3 found {} a `forall` in scope, which the prover uses only by name, with `have`",
+                "no counterexample: the one Z3 found {} a `forall` in scope, which the prover uses only at values given with `have`",
                 if broken { text!("breaks") } else { text!("could not be checked against") }
             )
         } else {

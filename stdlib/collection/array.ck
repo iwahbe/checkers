@@ -241,7 +241,8 @@ export fn repeat n x -> r : n~Nat, x~a, r~Array a, len r == n
 # `xs` with element `i` replaced by `x`; every other element is `xs`'s,
 # which the prover knows without a lemma. When nothing else refers to `xs`,
 # it is updated in place; otherwise this copies it.
-export fn set xs i x -> r : xs~Array a, i~Nat, i < len xs, x~a, r~Array a, len r == len xs, r[i] == x
+export fn set xs i x -> r : xs~Array a, i~Nat, i < len xs, x~a, r~Array a, len r == len xs, r[i] == x,
+                            forall j : j~Nat, j < len xs, j != i, r[j] == xs[j]
     __builtin
 
 # The elements from `i` up to (not including) `j`.

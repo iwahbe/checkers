@@ -918,7 +918,7 @@ impl Build<'_> {
 
 /// Whether `t` has an error in it: a part of a type that depended on a value
 /// not at hand.
-fn mentions_error(t: &Tm) -> bool {
+pub fn mentions_error(t: &Tm) -> bool {
     let mut todo = vec![t.clone()];
     while let Some(t) = todo.pop() {
         if matches!(t, Tm::Error) {

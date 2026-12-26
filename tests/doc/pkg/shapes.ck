@@ -34,6 +34,11 @@ export fn double_area s -> a : s~Shape,
         Circle r -> 6 * r * r
         Rect w h -> 2 * w * h
 
+# Whether each number is larger than `n`.
+export fn above n -> f : n~Int, f~(Int -> Bool),
+                         forall x : x~Int, f x == (x > n)
+    \x -> x > n
+
 # Counts down; `decreasing` isn't part of the signature.
 export fn down n -> r : n~Nat, r~Nat
     decreasing n
