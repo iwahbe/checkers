@@ -1555,11 +1555,22 @@ impl Elab {
         if super::has_meta(&tm) {
             return None;
         }
+        let locals = |t: &Tm| {
+            let mut free = std::collections::BTreeSet::new();
+            crate::core::free_vars(t, 0, &mut free);
+            free
+        };
+        let mut free = locals(&tm);
         let mut changed = false;
         for (v, c) in cx.known_as.iter() {
+            // A value read from a local the type doesn't mention isn't in it.
+            if matches!(v, Val::Neutral(Head::Var(x), _) if lvl.checked_sub(x + 1).is_some_and(|i| !free.contains(&i))) {
+                continue;
+            }
             let (w, by) = (quote(&self.g, lvl, v), quote(&self.g, lvl, c));
             if let Some(t) = replace_value(&tm, &w, &by) {
                 tm = t;
+                free = locals(&tm);
                 changed = true;
             }
         }

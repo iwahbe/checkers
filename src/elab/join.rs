@@ -74,11 +74,8 @@ impl Elab {
         for b in &branches[1..] {
             if let Some(g) = self.refined_mismatch(&b.cx, &ty, &b.ty, b.span) {
                 self.report_gained(&b.cx, &ty, &b.ty, &g, b.span, "this expression");
-            } else if let Some((d, args)) = self.refined_seen(&ty) {
-                if !self.same_refinement(b.cx.lvl(), &b.ty, &ty) {
-                    let v = self.eval(&b.cx, &b.tm);
-                    self.refined_obligation(&b.cx, d, args, v, b.span);
-                }
+            } else {
+                self.check_top(&b.cx, &ty, Some(&b.ty), Some(&b.ty), &b.tm, b.span);
             }
         }
         ty
