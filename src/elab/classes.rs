@@ -2353,6 +2353,9 @@ impl Elab {
                 continue;
             }
             if !self.is_class_clause(c, local) {
+                if self.unread_class(f) {
+                    continue;
+                }
                 let shown = self.mark_written(&self.cur.clone(), self.src_text(f.span).trim(), true, &[]);
                 self.err(Diagnostic::error("E0280", text!("`{shown}` is not a class"), f.span).with_help(text!("a clause on a class's parameters names a class declared with `class`")));
                 continue;
@@ -2952,6 +2955,7 @@ impl Elab {
                                 let ExprKind::Var(q) = &x.kind else { continue };
                                 self.unknown_qualified(q, x.span, n, true);
                             }
+                            _ if self.unread_class(f) => {}
                             _ => {
                                 let shown = self.mark_written(&self.cur.clone(), self.src_text(f.span).trim(), true, &[]);
                                 self.err(
@@ -3489,9 +3493,29 @@ impl Elab {
         }
     }
 
+    /// Whether an import with an error may have brought the class written
+    /// `e` (`C`, `m.C`), which names nothing here.
+    fn unread_class(&mut self, e: &Expr) -> bool {
+        match &e.kind {
+            // This module's names aren't registered yet.
+            ExprKind::Con(n) => !self.local_ty_params.contains_key(n) && !self.local_names.contains_key(n) && self.resolve(n, true).is_none() && self.unread_name(n),
+            ExprKind::Field(q, _) => match &q.kind {
+                ExprKind::Var(q) if self.qualifier(q).is_none() && self.may_be_qualifier(&self.cur, q) => {
+                    self.note_error();
+                    true
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     /// An instance's class that isn't one: `C`, or `m.C`, reported as any
     /// qualified name is when `m` or its export `C` isn't found.
     fn not_a_class(&mut self, written: &Expr, class: &Ident) {
+        if self.unread_class(written) {
+            return;
+        }
         if let ExprKind::Field(x, n) = &written.kind {
             if let ExprKind::Var(q) = &x.kind {
                 if self.type_named(written, None).is_none() {

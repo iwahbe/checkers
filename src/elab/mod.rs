@@ -96,8 +96,8 @@ pub struct ModuleInfo {
     pub import_values: HashMap<String, Sym>,
     /// Qualifier (module name or alias) → module name.
     pub qualifiers: HashMap<String, String>,
-    /// Qualifiers of imports that failed: their uses are already reported.
-    pub failed_imports: HashSet<String>,
+    /// What its imports with errors may have brought.
+    pub unread: Unread,
     /// The widest visibility of its instances (§6 rule 11), an
     /// instance's being the narrowest of its class's and its types'
     /// (`None`: it declares none). Until its instances are registered,
@@ -106,6 +106,20 @@ pub struct ModuleInfo {
     pub instances: Option<Vis>,
     /// It didn't parse: its errors are reported, and importers see it empty.
     pub broken: bool,
+}
+
+/// What a module's imports with errors, which are reported, may have
+/// brought: a name among it that means nothing here isn't another error
+/// (§12 *Errors that follow from an error*).
+#[derive(Default)]
+pub struct Unread {
+    pub names: HashSet<String>,
+    pub qualifiers: HashSet<String>,
+    /// Modules any of whose names a list may have, having an error.
+    pub modules: Vec<String>,
+    /// Any name, and any qualifier (`ast::Unread`).
+    pub any_name: bool,
+    pub any_qualifier: bool,
 }
 
 /// An import with a list (§6 rule 15): the module it is of, its path as

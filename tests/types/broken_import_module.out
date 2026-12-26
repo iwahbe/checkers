@@ -1,0 +1,13 @@
+error[E0100]: expected an expression, found end of line
+ --> tests/types/broken_imports/broken.ck:4:8
+  |
+4 |     x +
+  |        ^ expected an expression
+
+error[E0204]: unknown name `area`
+  --> broken_import_module.ck:15:5
+   |
+15 |     area 1
+   |     ^^^^ not found
+
+broken_import_module.ck: 2 errors, 0 warnings

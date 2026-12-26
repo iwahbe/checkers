@@ -1,0 +1,13 @@
+error[E0100]: expected an alias, found end of line
+ --> broken_import_alias.ck:4:32
+  |
+4 | import broken_imports.shapes as
+  |                                ^ expected an alias
+
+error[E0204]: unknown name `area`
+  --> broken_import_alias.ck:10:5
+   |
+10 |     area 1
+   |     ^^^^ not found
+
+broken_import_alias.ck: 2 errors, 0 warnings

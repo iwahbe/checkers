@@ -452,7 +452,7 @@ fn resolve(e: &Elab, user: &str, parts: &[&str]) -> Option<bool> {
         if m.import_values.contains_key(n) || m.import_types.contains_key(n) {
             return Some(true);
         }
-        return None;
+        return e.may_be_imported(user, n).then_some(true);
     }
     // A qualifier or a module's full name, then what is in it.
     for k in (1..parts.len()).rev() {
@@ -477,7 +477,7 @@ fn resolve(e: &Elab, user: &str, parts: &[&str]) -> Option<bool> {
             }
         }
     }
-    None
+    (e.may_be_qualifier(user, parts[0]) && !m.qualifiers.contains_key(parts[0]) || !m.types.contains_key(parts[0]) && !m.import_types.contains_key(parts[0]) && e.may_be_imported(user, parts[0])).then_some(true)
 }
 
 fn resolve_in(e: &Elab, module: &str, rest: &[&str]) -> Option<bool> {
