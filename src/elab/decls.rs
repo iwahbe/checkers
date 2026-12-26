@@ -4226,14 +4226,14 @@ impl Elab {
                     let rty = if test { self.test_result_base(&rty) } else { rty };
                     // A class's function: each instance proves its postconditions (#615).
                     let checked = !posts.is_empty() && !self.class_methods.contains(did) && !test;
-                    self.post_target =
-                        checked.then(|| PostTarget { posts, func: fname, binders: sig.cx.env.to_vec(), result: sig.result_name.clone(), invariants: Vec::new() });
+                    self.tail_owes =
+                        checked.then(|| TailOwes::Posts(PostTarget { posts, func: fname, binders: sig.cx.env.to_vec(), result: sig.result_name.clone(), invariants: Vec::new() }));
                     let _ = decreasing;
                     self.own_tyvars = self.own_tyvars(&sig);
                     self.fn_result = true;
                     let bt = self.check_block(&mut sig.cx, body, &rty, true);
                     self.fn_result = false;
-                    self.post_target = None;
+                    self.tail_owes = None;
                     self.solve_deferred();
                     if let Some(asked) = self.type_defaults.get(&k).cloned() {
                         let t = self.eval(&sig.cx, &bt);
@@ -4337,6 +4337,10 @@ impl Elab {
                             let text = self.text_marked(&sig.cx, sig.cx.lvl(), &ens.text, false, &[]);
                             self.oblige(&sig.cx, ensures.span, kind, text, goal, None);
                         }
+                        // An axiom (#552), and a class's lemma, which each
+                        // instance proves (#615): nothing to prove here.
+                        Some(block) if self.stdlib_mode && is_builtin(block) => {}
+                        Some(_) if self.class_lemmas.contains(did) => {}
                         Some(block) => {
                             // Concluding a `forall` (#635): its variables are
                             // in scope in the proof, its premises facts.
@@ -4344,7 +4348,9 @@ impl Elab {
                             let saved = self.proof_goal.replace((goal, ens.text.clone()));
                             let unit = self.unit();
                             self.in_proof += 1;
+                            self.tail_owes = Some(TailOwes::Goal);
                             let _ = self.check_block(&mut sig.cx, block, &unit, true);
+                            self.tail_owes = None;
                             self.in_proof -= 1;
                             self.proof_goal = saved;
                             self.solve_deferred();
