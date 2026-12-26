@@ -34,12 +34,13 @@ error[E0450]: cannot prove that `x` is a `Above` (`x > 10`)
    = note: counterexample: x = 1
    = help: make it true first, e.g. with an `if`, or start from a value that is already a `Above`
 
-error[E0450]: cannot prove that every `Above 0` is a `Above 10`
+error[E0450]: cannot prove that every `Above 0` is an `Above 10`
   --> alias_args_inside.ck:32:5
    |
 32 |     xs
    |     ^^ `xs` holds `Above 0` values where `Above 10` values are expected
    = note: it needs `n > 10`
+   = note: a refinement inside a type is gained only where every `Above 0` meets it: what is known of the values `xs` holds doesn't count
    = note: counterexample: n = 1
    = help: give the values the type `Above 10` where they are built, so that each is checked there
 

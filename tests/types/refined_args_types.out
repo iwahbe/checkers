@@ -1,33 +1,41 @@
-error[E0262]: type mismatch: expected `List Small`, found `List Nat`
+error[E0450]: cannot prove that every `Nat` is a `Small`
   --> refined_args_types.ck:16:17
    |
 16 |     takes_small xs                              # error: `List Nat` is not `List Small`
-   |                 ^^ this expression has type `List Nat`, so its `Nat` values aren't known to be `Small`
-   = note: a refinement inside a type is never gained from an existing value: that would need a proof about every element
-   = help: give the value the type `List Small` where it is built, so that each part is checked there
+   |                 ^^ `xs` holds `Nat` values where `Small` values are expected
+   = note: it needs `n < 10`
+   = note: a refinement inside a type is gained only where every `Nat` meets it: what is known of the values `xs` holds doesn't count
+   = note: counterexample: n = 10
+   = help: give the values the type `Small` where they are built, so that each is checked there
 
-error[E0262]: type mismatch: expected `List Small`, found `List Nat`
+error[E0450]: cannot prove that every `Nat` is a `Small`
   --> refined_args_types.ck:19:5
    |
 19 |     xs                                          # error: `List Nat` is not `List Small`
-   |     ^^ this expression has type `List Nat`, so its `Nat` values aren't known to be `Small`
-   = note: a refinement inside a type is never gained from an existing value: that would need a proof about every element
-   = help: give the value the type `List Small` where it is built, so that each part is checked there
+   |     ^^ `xs` holds `Nat` values where `Small` values are expected
+   = note: it needs `n < 10`
+   = note: a refinement inside a type is gained only where every `Nat` meets it: what is known of the values `xs` holds doesn't count
+   = note: counterexample: n = 10
+   = help: give the values the type `Small` where they are built, so that each is checked there
 
-error[E0262]: type mismatch: expected `List (List Small)`, found `List (List Nat)`
+error[E0450]: cannot prove that every `Nat` is a `Small`
   --> refined_args_types.ck:22:18
    |
 22 |     takes_nested xss                            # error: the inner `Nat`s aren't `Small`
-   |                  ^^^ this expression has type `List (List Nat)`, so its `Nat` values aren't known to be `Small`
-   = note: a refinement inside a type is never gained from an existing value: that would need a proof about every element
-   = help: give the value the type `List (List Small)` where it is built, so that each part is checked there
+   |                  ^^^ `xss` holds `Nat` values where `Small` values are expected
+   = note: it needs `n < 10`
+   = note: a refinement inside a type is gained only where every `Nat` meets it: what is known of the values `xss` holds doesn't count
+   = note: counterexample: n = 10
+   = help: give the values the type `Small` where they are built, so that each is checked there
 
-error[E0262]: type mismatch: expected `Cown Nat`, found `Cown Small`
+error[E0450]: cannot prove that every `Nat` is a `Small`
   --> refined_args_types.ck:29:5
    |
-29 |     c                                           # error: `Cown Small` is not `Cown Nat`
-   |     ^ this expression has type `Cown Small`
+29 |     c                                           # error E0450: `Cown Small` is not `Cown Nat`
+   |     ^ `c` holds `Small` values where exactly `Nat` values are expected
    = note: a cown's contents type must match exactly: `Small` and `Nat` differ, and a behaviour on either side could write a value the other doesn't allow
+   = note: it needs `n < 10`
+   = note: counterexample: n = 10
    = help: create the cown with the type `Cown Nat`
 
 refined_args_types.ck: 4 errors, 0 warnings

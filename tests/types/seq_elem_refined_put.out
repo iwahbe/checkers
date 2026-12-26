@@ -1,16 +1,19 @@
-error[E0294]: `blank` needs `Build.Item t == String`, but here `t` is `List Name`, whose `Build.Item` is `Name`
+error[E0450]: cannot prove that every `String` is a `Name`
   --> seq_elem_refined_put.ck:21:5
    |
 21 |     blank xs
-   |     ^^^^^^^^
-   = help: `Name` and `String` are different types: a `String` needn't satisfy `len s > 0`
+   |     ^^^^^^^^ `blank` needs `Build.Item t == String`, but here `t` is `List Name`, whose `Build.Item` is `Name`
+   = note: two types are equal only if every value of each is a value of the other: a `Name` needs `len s > 0`
+   = note: counterexample: s = ""
 
-error[E0262]: type mismatch: expected `List Name`, found `List String`
+error[E0450]: cannot prove that every `String` is a `Name`
   --> seq_elem_refined_put.ck:25:5
    |
 25 |     ys
-   |     ^^ this expression has type `List String`, so its `String` values aren't known to be `Name`
-   = note: a refinement inside a type is never gained from an existing value: that would need a proof about every element
-   = help: give the value the type `List Name` where it is built, so that each part is checked there
+   |     ^^ `ys` holds `String` values where `Name` values are expected
+   = note: it needs `len s > 0`
+   = note: a refinement inside a type is gained only where every `String` meets it: what is known of the values `ys` holds doesn't count
+   = note: counterexample: s = ""
+   = help: give the values the type `Name` where they are built, so that each is checked there
 
 seq_elem_refined_put.ck: 2 errors, 0 warnings

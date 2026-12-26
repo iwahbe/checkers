@@ -527,8 +527,8 @@ fn another_packages_unmarked_parameter_gets_no_help() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         text(&out.stderr),
-        "error[E0262]: type mismatch: expected `Cell Int`, found `Cell Nat`\n --> <lib>/cell.ck:7:5\n  |\n7 |     c\n  |     ^ this expression has type `Cell Nat`\n  = note: `Cell`'s parameter has no polarity mark, so `Nat` and `Int` must match exactly\n  = help: if `Cell` only holds values of its parameter, its module can mark it `+`\n\n\
-         error[E0262]: type mismatch: expected `Cell Int`, found `Cell Nat`\n --> p.ck:6:5\n  |\n6 |     c\n  |     ^ this expression has type `Cell Nat`\n  = note: `Cell`'s parameter has no polarity mark, so `Nat` and `Int` must match exactly\n\n\
+        "error[E0450]: cannot prove that every `Int` is a `Nat`\n --> <lib>/cell.ck:7:5\n  |\n7 |     c\n  |     ^ `c` holds `Nat` values where exactly `Int` values are expected\n  = note: `Cell`'s parameter has no polarity mark, so `Nat` and `Int` must match exactly\n  = note: it needs `n >= 0`\n  = note: counterexample: n = -1\n  = help: if `Cell` only holds values of its parameter, its module can mark it `+`\n\n\
+         error[E0450]: cannot prove that every `Int` is a `Nat`\n --> p.ck:6:5\n  |\n6 |     c\n  |     ^ `c` holds `Nat` values where exactly `Int` values are expected\n  = note: `Cell`'s parameter has no polarity mark, so `Nat` and `Int` must match exactly\n  = note: it needs `n >= 0`\n  = note: counterexample: n = -1\n\n\
          p.ck: 2 errors, 0 warnings\n"
     );
 }
