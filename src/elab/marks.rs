@@ -416,7 +416,7 @@ impl Elab {
         if let (Tm::Var(i), args) = t.spine() {
             let lvl = tys.len() - 1 - i;
             let arrows = self.kind_arrows(tys[lvl].clone(), tys.len());
-            if let Some((name, _)) = params.get(lvl).filter(|_| args.iter().zip(&arrows).any(|(a, m)| *m == Arrow::Neg && super::decls::occurs_ty(a, me))) {
+            if let Some((name, _)) = params.get(lvl).filter(|_| args.iter().zip(&arrows).any(|(a, m)| *m == Arrow::Neg && super::positivity::occurs_ty(a, me))) {
                 return Some(local_named(name));
             }
         }
@@ -512,17 +512,18 @@ impl Elab {
             kind = force(&self.g, apply_closure(&self.g, &c, x));
         }
         let lvl = tys.len();
-        let body = self.unfold_types(&quote(&self.g, lvl, &body), lvl, &mut Vec::new());
+        let body = quote(&self.g, lvl, &body);
+        let arm = self.arm_of(&body, &tys);
+        let body = self.unfold_types(&body, lvl, &mut Vec::new());
         // Its parameter that is a type constructor is of the kind asked,
         // which may promise less than its own.
         if inner && self.asks_more(&body, &mut tys) {
             let mark = arrows.iter().copied().find(|a| a.is_mark()).unwrap_or(Arrow::Pos);
             return Some(Breach { mark, why: Why::Inner });
         }
-        let open = self.open_marks(&body, &mut tys);
         arrows.iter().enumerate().filter(|(_, a)| a.is_mark()).find_map(|(k, mark)| {
-            let idx = lvl - 1 - (base + k);
-            self.breaks(&open, idx, *mark, true).then(|| Breach { mark: *mark, why: self.why_breaks(&body, &mut tys.clone(), idx, *mark, true) })
+            let v = base + k;
+            self.arm_breaks(&arm, 0, v, *mark, true).then(|| Breach { mark: *mark, why: self.why_breaks(&body, &mut tys.clone(), lvl - 1 - v, *mark, true) })
         })
     }
 
@@ -531,7 +532,7 @@ impl Elab {
     fn breaks(&self, t: &Tm, idx: usize, mark: Arrow, pos: bool) -> bool {
         let keeps = match mark {
             Arrow::Neg => self.var_negative(t, idx, pos),
-            _ => self.var_positive(t, idx, true),
+            _ => self.var_positive(t, idx),
         };
         !keeps || self.var_fixed(t, idx)
     }
@@ -661,12 +662,11 @@ impl Elab {
     /// The field of a constructor of `id`, not abstract, that holds the
     /// type's parameter `p` other than `mark` says.
     fn why_field(&self, id: TyId, p: usize, mark: Arrow) -> Why {
-        let np = self.g.arity_ty(id);
         for c in &self.g.tys[id.0 as usize].ctors {
-            let fields = self.fields_with_eqs(*c);
-            let idx = np + fields.len() - 1 - p;
-            if let Some(k) = fields.iter().position(|t| self.breaks(t, idx, mark, true)) {
+            let arm = self.arm(*c);
+            if let Some(k) = (0..self.g.cons[c.0 as usize].fields.len()).find(|k| self.arm_breaks(&arm, *k, p, mark, false)) {
                 let mut tys = self.con_tys(*c);
+                let idx = tys.len() - 1 - p;
                 let field = self.unfold_types(&self.field_in_all(*c, k), tys.len(), &mut Vec::new());
                 let why = if self.breaks(&self.open_marks(&field, &mut tys), idx, mark, true) { self.why_breaks(&field, &mut tys, idx, mark, true) } else { Why::Place };
                 return Why::Field { con: *c, field: k, param: p, why: Box::new(why) };

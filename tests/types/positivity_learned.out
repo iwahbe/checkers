@@ -1,0 +1,96 @@
+error[E0354]: `Dyn` occurs in a negative position in field `x`
+  --> positivity_learned.ck:11:32
+   |
+11 |     MkDyn rep x : rep~Rep t, x~t                            # error E0354
+   |                                ^
+   = note: in a `match` arm for `MkDyn`, field `rep` can say that `t` is a type that holds `Dyn`, so `Dyn` can be in field `x`'s type: constructor `Fun` of `Rep` fixes its parameter with `t == (Dyn -> Nat)`
+   = help: a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent
+
+error[E0354]: `ByIs` occurs in a negative position in field `f`
+  --> positivity_learned.ck:15:33
+   |
+15 |     MkByIs e f : e~Is t ByIs, f~(t -> Nat)                  # error E0354
+   |                                 ^^^^^^^^^^
+   = note: in a `match` arm for `MkByIs`, field `e` can say that `t` is a type that holds `ByIs`, so `ByIs` can be in field `f`'s type: constructor `Refl` of `Is` fixes its parameter with `a == b`
+   = help: a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent
+
+error[E0354]: `ByChain` occurs in a negative position in field `f`
+  --> positivity_learned.ck:22:51
+   |
+22 |     MkByChain e f : e~Option (Chain t ByChain), f~(t -> Nat)  # error E0354
+   |                                                   ^^^^^^^^^^
+   = note: in a `match` arm for `MkByChain`, field `e` can say that `t` is a type that holds `ByChain`, so `ByChain` can be in field `f`'s type: field `x` of `Chain` holds it in an `Is`, and constructor `Refl` of `Is` fixes its parameter with `a == b`
+   = help: a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent
+
+error[E0354]: `ByTakes` occurs in field `x` as an argument of `Takes`, which may use it in a negative position
+  --> positivity_learned.ck:29:27
+   |
+29 |     MkByTakes x : x~Takes ByTakes                           # error E0354
+   |                           ^^^^^^^
+   = help: a recursive type may appear only where it is strictly positive; `Takes` uses that parameter to the left of an `->`
+
+error[E0354]: `A` occurs in a negative position in field `x` of `Both`
+  --> positivity_learned.ck:37:7
+   |
+37 |     x~t                                                     # error E0354
+   |       ^
+   = note: in a `match` arm for `Both`, field `rep` can say that `t` is a type that holds `A`, so `A` can be in field `x`'s type: constructor `FunA` of `RepA` fixes its parameter with `t == (A -> Nat)`
+   = help: `A` holds `Both`, so it may not appear to the left of `->` in `Both`'s constructors, as in its own; this would make the logic inconsistent
+
+error[E0354]: `B` occurs in a negative position in field `x`
+  --> positivity_learned.ck:48:31
+   |
+48 |     MkB rep x : rep~RepB t, x~t                             # error E0354
+   |                               ^
+   = note: in a `match` arm for `MkB`, field `rep` can say that `t` is a type that holds `B`, so `B` can be in field `x`'s type: constructor `IsFun` of `RepB` fixes its parameter with `t == (u -> v)`
+   = help: a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent
+
+error[E0354]: `C` occurs in a negative position in field `x`
+  --> positivity_learned.ck:54:25
+   |
+54 |     MkC t x : t~Type, x~t, t == TakesC                      # error E0354
+   |                         ^
+   = note: in a `match` arm for `MkC`, `t == TakesC` holds, so `C` is in field `x`'s type
+   = help: a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent
+
+error[E0354]: `ByField` may occur in a negative position in constructor `MkByField`: `s.t == ByField` can say that a type is one that holds `ByField`
+  --> positivity_learned.ck:63:26
+   |
+63 |     MkByField s : s~Any, s.t == ByField                     # error E0354
+   |                          ^^^^^^^^^^^^^^
+   = note: that type isn't a parameter or a field, so nothing says where its values are used
+   = help: say it of a type that is a parameter of `ByField` or a field of `MkByField`
+
+error[E0354]: `ByFn` may occur in a negative position in constructor `MkByFn`: field `f` can say that a type is one that holds `ByFn`
+  --> positivity_learned.ck:67:18
+   |
+67 |     MkByFn f : f~(t~Type -> (t -> Nat), t == ByFn)          # error E0354
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: that type isn't a parameter or a field, so nothing says where its values are used
+   = help: say it of a type that is a parameter of `ByFn` or a field of `MkByFn`
+
+error[E0354]: `D` may occur in a negative position in constructor `MkD`: field `f` can say that a type is one that holds `D`
+  --> positivity_learned.ck:73:15
+   |
+73 |     MkD f : f~(t~Type -> Rep2 t -> t -> Nat)                # error E0354
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: that type isn't a parameter or a field, so nothing says where its values are used
+   = help: say it of a type that is a parameter of `D` or a field of `MkD`
+
+error[E0354]: `E` may occur in a negative position in constructor `MkE`: field `s` can say that a type is one that holds `E`
+  --> positivity_learned.ck:85:15
+   |
+85 |     MkE s : s~Some RepE                                     # error E0354
+   |               ^^^^^^^^^
+   = note: that type isn't a parameter or a field, so nothing says where its values are used
+   = help: say it of a type that is a parameter of `E` or a field of `MkE`
+
+error[E0359]: `Marked` marks `+a`, but an equation in constructor `Marked` relates `a` to a type that isn't a parameter or a field
+  --> positivity_learned.ck:88:32
+   |
+88 | export abstract record Marked +a : a~Type                   # error E0359
+   |                                ^ declared `+` here
+   = note: nothing says where that type's values are used, so `a` must match exactly
+   = help: remove the mark
+
+positivity_learned.ck: 12 errors, 0 warnings

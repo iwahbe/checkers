@@ -2575,24 +2575,31 @@ impl Elab {
         self.saturated_heads.insert(head_span);
         let Some(caller) = self.cur_fn else { return };
         let (Some(cs), Some(ks)) = (self.specs.get(&caller).cloned(), self.specs.get(&callee).cloned()) else { return };
-        let (Some((mine, text, _)), Some((theirs, _, _))) = (cs.measure, ks.measure) else { return };
-        // Measures of different lengths, or a size and a number, can't be
-        // compared: E0304 at the group. A call in a type or a specification is a call too (§5.3):
-        // the prover assumes its postcondition, and the type checker may
-        // run it.
-        if cs.sized != ks.sized {
+        let (Some((mine, text, _)), Some((theirs, their_text, _))) = (cs.measure, ks.measure) else { return };
+        // A size and a number can't be compared: E0304 at the group. A call
+        // in a type or a specification is a call too (§5.3): the prover
+        // assumes its postcondition, and the type checker may run it.
+        if cs.sized.iter().zip(&ks.sized).any(|(a, b)| a != b) {
             return;
         }
-        let by_size = self.measure_by_size(caller, &mine).zip(self.measure_by_size(callee, &theirs));
+        // With a `len` a size instead, still a size against a size.
+        let by_size = self
+            .measure_by_size(caller, &mine)
+            .zip(self.measure_by_size(callee, &theirs))
+            .filter(|(m, t)| m.iter().zip(&cs.sized).zip(t.iter().zip(&ks.sized)).all(|((m, a), (t, b))| (*a || self.is_size_tm(m)) == (*b || self.is_size_tm(t))));
         let here_env = (0..cs.n_binders).map(Val::var).collect::<crate::core::Env>();
         let there_env = crate::core::Env::from(args.to_vec());
         let lvl = cx.lvl();
+        // The parts both have; a part only one has is above its absence.
+        let both = mine.len().min(theirs.len());
+        let last = if theirs.len() < mine.len() { Prim::Le } else { Prim::Lt };
         let smaller = |el: &Self, theirs: &[Tm], mine: &[Tm]| {
-            let a: Vec<Tm> = theirs.iter().map(|t| quote(&el.g, lvl, &eval(&el.g, &there_env, t))).collect();
-            let b: Vec<Tm> = mine.iter().map(|t| quote(&el.g, lvl, &eval(&el.g, &here_env, t))).collect();
-            // (a1, …) < (b1, …): a1 < b1, or a1 == b1 and the rest is smaller.
-            let mut goal = Tm::PrimApp(Prim::Lt, vec![a[a.len() - 1].clone(), b[b.len() - 1].clone()], crate::core::Pos::NONE);
-            for k in (0..a.len() - 1).rev() {
+            let a: Vec<Tm> = theirs[..both].iter().map(|t| quote(&el.g, lvl, &eval(&el.g, &there_env, t))).collect();
+            let b: Vec<Tm> = mine[..both].iter().map(|t| quote(&el.g, lvl, &eval(&el.g, &here_env, t))).collect();
+            // (a1, …) < (b1, …): a1 < b1, or a1 == b1 and the rest is
+            // smaller, as no parts are than any (`last`).
+            let mut goal = Tm::PrimApp(last.clone(), vec![a[both - 1].clone(), b[both - 1].clone()], crate::core::Pos::NONE);
+            for k in (0..both - 1).rev() {
                 let lt = Tm::PrimApp(Prim::Lt, vec![a[k].clone(), b[k].clone()], crate::core::Pos::NONE);
                 let eq = Tm::PrimApp(Prim::Eq, vec![a[k].clone(), b[k].clone()], crate::core::Pos::NONE);
                 let rest = el.if_tm(eq, goal, el.bool_lit(false));
@@ -2608,9 +2615,10 @@ impl Elab {
             Box::new((smaller(self, &theirs, &mine), text))
         });
         let func = self.named_def(caller);
+        let uneven = (mine.len() != theirs.len()).then(|| Uneven { callee: self.named_def(callee), measure: their_text, parts: theirs.len(), of: mine.len() });
         // Written in the signature: its locals as the call's place names them.
         let text = self.text_marked(cx, cs.n_binders, &text, false, &[]);
-        let ob = self.keep_obligation(cx, span, ObKind::Measure { func, measure: text.clone(), via }, text, goal);
+        let ob = self.keep_obligation(cx, span, ObKind::Measure { func, measure: text.clone(), via, uneven }, text, goal);
         let ob = KeptOb { by_size, ..ob };
         self.measure_obs.push((caller, callee, ob));
     }

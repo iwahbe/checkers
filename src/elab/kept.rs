@@ -782,7 +782,7 @@ persist_enum!(ObKind {
     TypeEq { why, sub, sup },
     DistinctCowns { first, second, held, caller, unlike },
     NatSub,
-    Measure { func, measure, via },
+    Measure { func, measure, via, uneven },
     Div,
     Index,
     Lemma { name },
@@ -794,6 +794,7 @@ persist_enum!(ObKind {
     Have,
     Uncovered { case, binding }
 });
+persist_struct!(Uneven { callee, measure, parts, of });
 persist_struct!(Vacuity { ob, kind, name, at, conds, within });
 persist_enum!(VacuityKind { Pre { params, lemma }, TypeParams, Fields, Alias { subject }, ClassType { subject } });
 persist_enum!(ProbeKind { Arm, Then, Else, Types, Body });

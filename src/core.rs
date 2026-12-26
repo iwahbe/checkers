@@ -535,6 +535,14 @@ pub struct TyInfo {
     /// mentions it, of this type or of one its fields hold it in. Such a
     /// parameter is invariant, wherever it occurs.
     pub fixed: Vec<bool>,
+    /// Per parameter: no value holds a value of it (`Rep t`, whose
+    /// constructors only say which type `t` is).
+    pub phantom: Vec<bool>,
+    /// The parameters that values relate, closed over several values: with
+    /// `(p, q, moved)`, what is known of parameter `p` says something of
+    /// `q` (`a == b`). `moved`: a type `p` holds strictly positively may be
+    /// anywhere in `q` (`q == (p -> Int)`).
+    pub links: Vec<(usize, usize, bool)>,
     /// How many of `params`, the last ones, are the dictionaries of its
     /// header's class clauses (#385): implicit arguments, found where the
     /// type is written, never shown, and erased.
@@ -4609,7 +4617,7 @@ mod kept {
     persist_enum!(Elim { App(a, b), Field(a, b), Case(a, b) });
     persist_enum!(Val { Neutral(a, b), Lam(a, b, c, d), Pi(a, b, c, d, e, f), Univ(a), TyCon(a, b), Con(a, b), Lit(a), Known(a), Error });
     persist_struct!(DefInfo { name, module, ty, body, opaque, sealed, free, measure });
-    persist_struct!(TyInfo { name, module, params, ctors, is_record, is_abstract, positive, negative, fixed, dicts, order, plain });
+    persist_struct!(TyInfo { name, module, params, ctors, is_record, is_abstract, positive, negative, fixed, phantom, links, dicts, order, plain });
     persist_struct!(ConInfo { name, ty, tag, fields });
     persist_enum!(MetaEntry { Unsolved, Solved(a), Released });
     persist_struct!(MetaOrigin { name, owner, at, spine, is_type, arity });

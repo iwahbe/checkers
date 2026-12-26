@@ -77,16 +77,36 @@ fn ack m n -> r : m~Nat, n~Nat, r~Nat
         ack (m - 1) (ack m (n - 1))
 ```
 
-Functions that call each other share one measure: each gives its own `decreasing`, and every call between them must make the callee's measure, at the call's arguments, smaller than the caller's at its parameters. So their measures must have the same number of parts (E0304): a `Nat` can't be compared with a pair. Nor can it be compared with a [size](#sizes): each part is a size in all of them, or a number in all.
+Functions that call each other share one measure: each gives its own `decreasing`, and every call between them must make the callee's measure, at the call's arguments, smaller than the caller's at its parameters.
+
+Their measures needn't have the same number of parts. They are compared part by part from the first, and where the parts both have are equal, the one with fewer parts is the smaller. So a function with a helper that has more to count needs no part of its own for it:
+
+```checkers
+# How many cells a triangle of `n` rows has.
+fn rows n -> r : n~Nat, r~Nat
+    decreasing n
+    if n == 0 then 0 else row (n - 1) n 0
+
+# A row's cells counted one at a time, then the `n` rows after it.
+fn row n width sum -> r : n~Nat, width~Nat, sum~Nat, r~Nat
+    decreasing (n, width)
+    if width > 0 then row n (width - 1) (sum + 1) else sum + rows n
+```
+
+`row` may call `rows n` with its own `n`, as `n` is less than `(n, width)` whatever `width` is. `rows` may call `row` only with a smaller `n`.
+
+A `Nat` can't be compared with a [size](#sizes): each part is a size in all the measures that have it, or a number in all (E0304).
 
 ```checkers,compile_fail,E0304
-fn one n -> r : n~Nat, r~Nat
+fn down n xs -> r : n~Nat, xs~List Int, r~Nat
     decreasing n
-    two n 0
+    if n == 0 then 0 else along (n - 1) xs
 
-fn two n m -> r : n~Nat, m~Nat, r~Nat
-    decreasing (n, m)
-    1 + one n
+fn along n xs -> r : n~Nat, xs~List Int, r~Nat
+    decreasing size xs
+    match xs
+        []        -> 0
+        _ :: rest -> down n rest
 ```
 
 A recursive function used as a value inside its own recursion (passed to another function rather than called) can't be checked (E0303).
