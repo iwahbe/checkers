@@ -246,10 +246,7 @@ impl Elab {
             _ => {
                 let Val::TyCon(_, args) = &ty else { return (Tm::Error, Val::Error) };
                 let view = SeqView { ty: ty.clone(), elem: args.last().cloned().unwrap_or(Val::Error), kind: SeqKind::Undecided };
-                let t = self.seq_tm(cx, &view, parts, span);
-                self.g.seq_decided.set(true);
-                self.decide_sequences();
-                (t, ty)
+                (self.seq_tm(cx, &view, parts, span), ty)
             }
         }
     }
@@ -292,6 +289,11 @@ impl Elab {
             parts,
             done: false,
         });
+        // A part of it may have decided its type: `ys` of `x :: ys`.
+        if undecided(&self.g, &self.force(&view.ty)).is_none() {
+            self.g.seq_decided.set(true);
+            self.decide_sequences();
+        }
         t
     }
 
@@ -360,7 +362,11 @@ impl Elab {
         for (lvl, kind) in std::mem::take(&mut self.seq_kinds) {
             any |= self.kind_is_list(lvl, &kind);
         }
+        // All of them, whatever was noted when each was decided: one left
+        // out would be a hole in the program compiled.
+        self.g.seq_decided.set(true);
         self.decide_sequences();
+        assert!(self.seq_sites.iter().all(|s| s.done), "every sequence is built once the undecided ones are lists");
         any
     }
 

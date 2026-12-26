@@ -16,6 +16,11 @@ fn mapped f xs -> r : Seq s, Build t, f~(Seq.Elem s -> Seq.Elem t), xs~s, r~t
         []        -> []
         x :: rest -> f x :: mapped f rest
 
+# `ys` says what the sequence is, once `1 :: ys` is part of it.
+fn before ys -> r : ys~Array Int, r~(Array Int, Int)
+    let xs = 0 :: 1 :: ys
+    (xs, len xs)
+
 export fn main args sys
     do
         let term = sys.term
@@ -28,4 +33,5 @@ export fn main args sys
         terminal.print_line (mapped (\c -> if c == c'a' then c'b' else c) "banana") term
         terminal.print_line (debug (len (the (Array Int) (upto 0 (hint.blackbox 100000))))) term
         terminal.print_line (debug (the (Array (Array Int)) [[], [n], []])) term
+        terminal.print_line (debug (before [n])) term
         pure Success

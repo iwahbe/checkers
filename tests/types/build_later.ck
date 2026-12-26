@@ -25,6 +25,12 @@ fn matched -> n : n~Int
         Nil      -> 0
         Cons x _ -> x
 
+# Decided by its last part.
+lemma by_rest p ys : p~Option (List Int, Int), ys~List Int, p == Some (1 :: 2 :: ys, 0)
+    ensures p != Some (ys, 0)
+    proof
+        auto
+
 # Decided as an array, so it can't be a list too.
 fn both -> r : r~(Bytes, List Int)
     let xs = [1, 2]
