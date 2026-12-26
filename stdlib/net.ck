@@ -646,7 +646,6 @@ lemma listed_chars t : t~List U8, ascii t
                 have string.from_chars_nil
             c :: rest ->
                 have string.from_chars_cons c rest
-                have string.from_char_bytes c
                 have listed_shift (string.from_char c).bytes (from_chars rest).bytes 0
                 have listed_chars rest
 

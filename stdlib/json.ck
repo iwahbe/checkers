@@ -919,10 +919,6 @@ lemma hex4_bytes n : n~Nat, n < 0x10000
         have hex_char_round (n / 256 % 16)
         have hex_char_round (n / 16 % 16)
         have hex_char_round (n % 16)
-        have string.from_char_bytes d0
-        have string.from_char_bytes d1
-        have string.from_char_bytes d2
-        have string.from_char_bytes d3
         have string.from_chars_cons d0 [d1, d2, d3]
         have string.from_chars_cons d1 [d2, d3]
         have string.from_chars_cons d2 [d3]
@@ -1104,6 +1100,12 @@ lemma items_size items at tail : items~List Json, at~Nat, tail~Tokens
                         have items_size rest (e + 1) tail
                         have tokens_size x at (More (Located e ValueSeparator) (items_of rest (e + 1) tail))
 
+# A member's tokens, `"k":` and then `inner`, are more than `inner`.
+lemma member_size at k c inner : at~Nat, k~String, c~Nat, inner~Tokens
+    ensures size inner < size (More (Located at (StringToken k)) (More (Located c NameSeparator) inner))
+    proof
+        auto
+
 lemma fields_size fields at tail : fields~List (String, Json), at~Nat, tail~Tokens
     ensures size (fields_of fields at tail) > size tail
     proof
@@ -1112,6 +1114,7 @@ lemma fields_size fields at tail : fields~List (String, Json), at~Nat, tail~Toke
             (k, x) :: rest ->
                 let c = at + len (utf8.encode (quote k))
                 let e = c + 1 + width x
+                have member_size at k c (tokens_of x (c + 1) (fields_after rest e tail))
                 match rest
                     [] -> have tokens_size x (c + 1) (More (Located e EndObject) tail)
                     _  ->
@@ -1268,6 +1271,7 @@ lemma fields_rest k x rest at tail : k~String, x~Json, rest~List (String, Json),
     ensures size more < size (fields_of ((k, x) :: rest) at tail)
     proof
         have tokens_size x (c + 1) (More (Located e ValueSeparator) more)
+        have member_size at k c (tokens_of x (c + 1) (More (Located e ValueSeparator) more))
 
 lemma build_fields k x rest acc at tail top : k~String, x~Json, rest~List (String, Json), acc~Members,
                                               unique (keys (reverse acc ++ ((k, x) :: rest))), at~Nat, tail~Tokens,
