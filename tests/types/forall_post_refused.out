@@ -1,0 +1,81 @@
+error[E0289]: a type can't have a `forall`
+ --> forall_post_refused.ck:4:28
+  |
+4 | type Zeros = xs~Array Int, forall i : i~Nat, i < len xs, xs[i] == 0
+  |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: say it in the signature of a function: as a named precondition (`name: forall …`), or as a postcondition
+
+error[E0289]: a type can't have a `forall`
+ --> forall_post_refused.ck:6:44
+  |
+6 | fn inside xs -> r : xs~List (ys~Array Int, forall i : i~Nat, i < len ys, ys[i] == 0), r~Nat
+  |                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: say it in the signature of a function: as a named precondition (`name: forall …`), or as a postcondition
+
+error[E0289]: a type can't have a `forall`
+ --> forall_post_refused.ck:9:38
+  |
+9 | fn taken f -> r : f~(x~Int -> y~Int, forall z : z~Int, y >= z), r~Int
+  |                                      ^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: say it in the signature of a function: as a named precondition (`name: forall …`), or as a postcondition
+
+error[E0289]: a type can't have a `forall`
+  --> forall_post_refused.ck:13:22
+   |
+13 |     cells~Array Int, forall i : i~Nat, i < len cells, cells[i] == 0
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: say it in the signature of a function: as a named precondition (`name: forall …`), or as a postcondition
+
+error[E0289]: a precondition with a `forall` needs a name
+  --> forall_post_refused.ck:15:34
+   |
+15 | fn unnamed x -> r : x~Array Int, forall i : i~Nat, i < len x, x[i] == 0, r~Bool
+   |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: write it as a precondition with a name, `name: forall …`, and use it in the body with `have name …`; or say it of the result, `r`, to promise it
+
+error[E0289]: `forall` can only be in a signature
+  --> forall_post_refused.ck:19:5
+   |
+19 |     forall i : i~Nat, i < len xs, xs[i] == 0
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: it says something of every value, which no program can compute: write it as a named precondition (`name: forall …`), in a postcondition, or in a lemma's `ensures`
+
+error[E0289]: this function would have to show a `forall` false, which takes a value it fails for
+  --> forall_post_refused.ck:21:41
+   |
+21 | fn negative n -> r : n~Nat, r~Array U8, (forall i : i~Nat, i < len r, r[i] == 0) implies n == 1
+   |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ a `forall` before `implies` or under `not`
+   = help: promise what holds of that value instead
+
+error[E0289]: no caller could use this `forall`
+  --> forall_post_refused.ck:25:33
+   |
+25 | fn bound n -> r : n~Nat, r~Nat, forall j : j~Nat, j < n, r > j
+   |                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing here reads `r` at `j`
+   = note: a caller has it for each `j` it reads `r` at: with an index, a call or a field, and `j` itself in it, not in arithmetic there
+   = help: say it with such a read; or make it a lemma, whose `forall` is used with `have`
+
+error[E0289]: no caller could use this `forall`
+  --> forall_post_refused.ck:29:38
+   |
+29 | fn after n -> r : n~Nat, r~Array U8, forall j : j~Nat, j + 1 < len r, r[j + 1] == 0
+   |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing here reads `r` at `j`
+   = note: a caller has it for each `j` it reads `r` at: with an index, a call or a field, and `j` itself in it, not in arithmetic there
+   = help: say it with such a read; or make it a lemma, whose `forall` is used with `have`
+
+error[E0289]: no caller could use this `forall`
+  --> forall_post_refused.ck:33:43
+   |
+33 | fn one_of_two n -> r : n~Nat, r~Array U8, forall j k : j~Nat, k~Nat, j < len r, k > 0, r[j] < k
+   |                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing here reads `r` at `k`
+   = note: a caller has it for each `k` it reads `r` at: with an index, a call or a field, and `k` itself in it, not in arithmetic there
+   = help: say it with such a read; or make it a lemma, whose `forall` is used with `have`
+
+error[E0381]: cannot check this postcondition by running the test
+  --> forall_post_refused.ck:36:38
+   |
+36 | test ran n -> r : n~Nat, r~Array U8, forall j : j~Nat, j < len r, r[j] == 0
+   |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `forall` ranges over every value, which no run can check
+   = help: make its variables inputs of the test, or prove the property as a lemma
+
+forall_post_refused.ck: 11 errors, 0 warnings

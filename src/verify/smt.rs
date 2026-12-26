@@ -10697,10 +10697,29 @@ impl<'a> Builder<'a> {
                     self.path = pres;
                     let goals = self.post_goals(&p);
                     self.reached_facts(goals);
+                    let members = self.arg_members(&p);
+                    self.reached_facts(members);
                 }
                 self.path.clear();
             }
         }
+    }
+
+    /// That the arguments of the call `p` are members of its parameters'
+    /// types, which what the calls in its body promise asks of them
+    /// (`body_post_axioms`): bytes given for an `Array U32` aren't known to
+    /// be one by their own type. They are where the call is reached, as is
+    /// checked there.
+    fn arg_members(&mut self, p: &PostUse) -> Vec<String> {
+        let env = &p.env[..p.env.len() - 1];
+        let mut out = Vec::new();
+        for (k, dom) in p.types.iter().enumerate() {
+            let Some(Ent::Term(a, s @ Sort::Seq(_))) = env.get(k) else { continue };
+            let at: Vec<Ent> = p.caller.iter().chain(&env[..k]).cloned().collect();
+            out.extend(self.value_terms(&at, dom, a, s));
+        }
+        out.retain(|t| t.starts_with("(|in-#"));
+        out
     }
 
     /// Say that the variables of a counterexample are values of the shape

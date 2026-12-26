@@ -17,5 +17,5 @@ lemma cleared
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     do
-        terminal.print_line (debug (clear (array.from [1, 2, 3]) 1)) sys.terminal
+        terminal.print_line (debug (clear (array.from [1, 2, 3]) 1)) sys.term
         pure Success

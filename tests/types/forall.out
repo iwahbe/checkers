@@ -6,12 +6,12 @@ error[E0450]: cannot prove `forall a b : a~Int, b~Int, le a b or le b a`, requir
    = note: counterexample: a = 0, b = 0
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
-error[E0289]: `forall` is only allowed in a named precondition or a lemma's `ensures`
+error[E0289]: a precondition with a `forall` needs a name
   --> forall.ck:32:28
    |
 32 | fn unnamed x -> r : x~Int, forall a : a~Int, a == a, r~Bool
    |                            ^^^^^^^^^^^^^^^^^^^^^^^^
-   = help: write it as a precondition with a name, `name: forall …`, and use it in the body with `have name …`
+   = help: write it as a precondition with a name, `name: forall …`, and use it in the body with `have name …`; or say it of the result, `r`, to promise it
 
 error[E0289]: this `forall` would have to be assumed where the function is called
   --> forall.ck:35:30
@@ -34,11 +34,11 @@ error[E0290]: `have h` needs a value for each variable of its `forall`s
    |          ^^^
    = help: a `forall` is used by filling in its variables: the fact is then what it says of those values
 
-error[E0289]: `forall` is only allowed in a named precondition or a lemma's `ensures`
+error[E0289]: `forall` can only be in a signature
   --> forall.ck:47:5
    |
 47 |     forall a : a~Int, a == a
    |     ^^^^^^^^^^^^^^^^^^^^^^^^
-   = help: write it as a precondition with a name, `name: forall …`, and use it in the body with `have name …`
+   = help: it says something of every value, which no program can compute: write it as a named precondition (`name: forall …`), in a postcondition, or in a lemma's `ensures`
 
 forall.ck: 6 errors, 0 warnings

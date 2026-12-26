@@ -4,7 +4,7 @@ error[E0450]: cannot prove lemma `by_function`
 8 |     ensures f x == 0
   |             ^^^^^^^^ `f x == 0`
   = note: facts in scope: `forall ((k~Int) -> (f k) == 0)`
-  = note: no counterexample: the one Z3 found breaks a `forall` in scope, which the prover uses only by name, with `have`
+  = note: no counterexample: the one Z3 found breaks a `forall` in scope, which the prover uses only at values given with `have`
   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `kept`
