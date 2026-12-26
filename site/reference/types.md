@@ -112,7 +112,7 @@ lemma offset_positive
 
 ### Text
 
-A `String` is UTF-8 text; it can't hold invalid UTF-8. It is a record of its bytes, `bytes~Bytes, valid_utf8 bytes`, and is stored as them, so `s.bytes` (or `string.bytes s`) costs nothing. `len s` is its number of **characters**, which takes time linear in its length to count, and `len s.bytes` its number of bytes, at once. Building a string from bytes needs them proven UTF-8: `String b` where `valid_utf8 b` is known, or `string.from_utf8 b`, which checks. The prover knows every string's bytes are UTF-8. A `Char` is one Unicode scalar value, written `c'é'`; a byte literal `'a'` is a `U8`. Joining strings is `++`.
+A `String` is UTF-8 text; it can't hold invalid UTF-8. It is a record of its bytes, `bytes~Bytes, valid_utf8 bytes`, and is stored as them, so `s.bytes` (or `string.bytes s`) costs nothing. `len s` is its number of **characters**, which takes time linear in its length to count, and `len s.bytes` its number of bytes, at once. Building a string from bytes needs them proven UTF-8: `String b` where `valid_utf8 b` is known, or `string.from_utf8 b`, which checks. The prover sees a string as its characters, and knows every string's bytes are UTF-8. A `Char` is one Unicode scalar value, written `c'é'`; a byte literal `'a'` is a `U8`. Joining strings is `++`.
 
 ```checkers
 lemma len_counts_chars
@@ -239,9 +239,9 @@ A refinement inside another type means the same thing: every element of a `List 
 
 Losing it is free and **weakening** it is an obligation: a `List (n~Int, n >= 6)` may be used as a `List (n~Int, n >= 5)` once the compiler proves that `n >= 6` implies `n >= 5`. This follows **variance**: an `Option`, `List`, tuple, record or `Result` is covariant in each parameter used only in its fields, a function type is contravariant in its parameter and covariant in its result, and an abstract type is as its polarity marks say ([Modules](modules.md#abstract-types)).
 
-But a refinement is never gained through a type argument of an existing value: a `List Int` can't be used as a `List Nat` (E0262), since that would take a proof about every element. Give the value the refined type where it is built.
+An existing value gains a refinement inside its type only where every value of the type has it: a `List Int` can't be used as a `List Nat` (E0450), whatever is known of the elements of this list. Give the value the refined type where it is built.
 
-```checkers,compile_fail,E0262
+```checkers,compile_fail,E0450
 fn narrow xs -> ys : xs~List Int, ys~List Nat
     xs
 ```

@@ -1,14 +1,29 @@
-error[E0294]: `first_byte` needs `Seq.Elem s == U8`, but here `s` is `String`, whose `Seq.Elem` is `Char`
+error[E0450]: cannot prove that every `Char` is a `U8`
   --> type_eq_wanted.ck:21:5
    |
 21 |     first_byte s
-   |     ^^^^^^^^^^^^
+   |     ^^^^^^^^^^^^ `first_byte` needs `Seq.Elem s == U8`, but here `s` is `String`, whose `Seq.Elem` is `Char`
+   = note: two types are equal only if every value of each is a value of the other: a `U8` needs `n < 256`
+   = note: counterexample: n = 983296
 
-error[E0294]: `first_byte` needs `Seq.Elem s == U8`, but here `s` is `List Int`, whose `Seq.Elem` is `Int`
+error[E0450]: cannot prove that every `Int` is a `U8`
   --> type_eq_wanted.ck:24:5
    |
 24 |     first_byte xs
-   |     ^^^^^^^^^^^^^
-   = help: `U8` and `Int` are different types: an `Int` needn't satisfy `n < 256`
+   |     ^^^^^^^^^^^^^ `first_byte` needs `Seq.Elem s == U8`, but here `s` is `List Int`, whose `Seq.Elem` is `Int`
+  ::: <std>/core.ck:34:26
+   |
+34 | export type Nat = n~Int, n >= 0
+   |                          ------ `n >= 0` comes from `Nat`, which `U8` refines
+   = note: two types are equal only if every value of each is a value of the other: a `U8` needs `n >= 0`
+   = note: counterexample: n = -1
 
-type_eq_wanted.ck: 2 errors, 0 warnings
+error[E0450]: cannot prove that every `Int` is a `U8`
+  --> type_eq_wanted.ck:24:5
+   |
+24 |     first_byte xs
+   |     ^^^^^^^^^^^^^ `first_byte` needs `Seq.Elem s == U8`, but here `s` is `List Int`, whose `Seq.Elem` is `Int`
+   = note: two types are equal only if every value of each is a value of the other: a `U8` needs `n < 256`
+   = note: counterexample: n = 256
+
+type_eq_wanted.ck: 3 errors, 0 warnings

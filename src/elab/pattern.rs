@@ -170,12 +170,12 @@ impl Elab {
     }
 
     /// A case the arms leave out (#633 e): an obligation that it can't
-    /// occur here, or in a specification (no obligations) an error.
+    /// occur here, in a specification as in a body (SPEC §5.2).
     fn uncovered(&mut self, cx: &Cx, item: Text) {
         if self.pm.unreached {
             return;
         }
-        if self.in_spec > 0 || self.completing.is_some() {
+        if self.completing.is_some() {
             self.note_missing(item);
             return;
         }
@@ -191,7 +191,13 @@ impl Elab {
     fn report_missing(&mut self, span: Span, arms: &[Span]) {
         let uncovered = std::mem::take(&mut self.pm.uncovered);
         if !self.pm.bad {
-            self.obligations.extend(uncovered);
+            for o in uncovered {
+                // A specification elaborated twice obliges once.
+                let again = self.in_spec > 0 && self.obligations.iter().any(|p| p.span == o.span && p.module == o.module && p.kind == o.kind);
+                if !again {
+                    self.obligations.push(o);
+                }
+            }
             // The standard library and dependencies aren't reported (#633).
             let own = self.own_code();
             for a in arms.iter().filter(|_| own) {
@@ -1244,7 +1250,7 @@ impl Elab {
                 fields.iter().zip(&lvls).filter(|(f, _)| f.2 == Icit::Expl).map(|(_, l)| *l).collect();
             let mut rs = Vec::new();
             // Where a row names this constructor.
-            let mut named: Vec<Span> = Vec::new();
+            let mut named: Vec<(Span, Span)> = Vec::new();
             for r in &rows {
                 let mut r = r.clone();
                 let Some(i) = r.pats.iter().position(|(o, _)| *o == occ) else {
@@ -1266,7 +1272,10 @@ impl Elab {
                 if pc != c {
                     continue;
                 }
-                named.push(p.span);
+                named.push((p.span, r.span.to(match r.body {
+                    ArmBody::Expr(e) => e.span,
+                    ArmBody::Rest(_, b) => b.span,
+                })));
                 r.pats.remove(i);
                 let mut sub_pats: Vec<(usize, Pattern)> = match (args, &p.kind) {
                     (Some(args), _) => {
@@ -1359,27 +1368,37 @@ impl Elab {
             if let Some(teqs) = self.con_teqs.get(&c).cloned() {
                 let env = crate::core::Env::from(all.to_vec());
                 let eqs = teqs.iter().map(|q| (eval(&self.g, &env, &q.lhs), eval(&self.g, &env, &q.rhs), q.text.clone())).collect();
-                self.assume_teqs(eqs);
-                if self.contradiction().is_some() {
-                    self.givens.truncate(givens_before);
-                    never = true;
-                    for at in &named {
-                        let built = self.built_type(cx, c, &teqs, &all);
-                        let here = self.show_val(cx, &Val::TyCon(tid, params.clone()));
-                        let cname = self.named_con(c);
-                        self.err(
-                            Diagnostic::warning(
-                                "W022",
-                                text!(
-                                    "this arm never runs: `{cname}` builds {} `{built}`, and this is {} `{here}`",
-                                    super::tyeq::article(&built),
-                                    super::tyeq::article(&here)
-                                ),
-                                *at,
-                            )
-                            .with_label(text!("this case can't occur")),
-                        );
+                let assumed = cx.facts.len();
+                self.assume_teqs_in(cx, eqs);
+                never = self.contradiction().is_some();
+                // Types of one shape whose refinements may still differ: the
+                // prover says (SPEC §5.2).
+                let by_types = !never && cx.facts.len() > assumed;
+                if (never || by_types) && !named.is_empty() {
+                    let built = self.built_type(cx, c, &teqs, &all);
+                    let here = self.show_val(cx, &Val::TyCon(tid, params.clone()));
+                    let cname = self.named_con(c);
+                    let says = text!(
+                        "this arm never runs: `{cname}` builds {} `{built}`, and this is {} `{here}`",
+                        super::tyeq::article(&built),
+                        super::tyeq::article(&here)
+                    );
+                    if never {
+                        for (at, _) in &named {
+                            self.err(Diagnostic::warning("W022", says.clone(), *at).with_label(text!("this case can't occur")));
+                        }
+                    } else {
+                        // By what the equations say and what was known before.
+                        let mut by = cx.clone();
+                        by.facts.truncate(saved);
+                        cx.facts.iter().skip(assumed).for_each(|f| by.assume(f.v.clone()));
+                        for (at, region) in &named {
+                            self.probe_teqs(&by, *at, ProbeKind::Types, *region, self.pm.facts_before, says.clone());
+                        }
                     }
+                }
+                if never {
+                    self.givens.truncate(givens_before);
                 }
             }
             // Dependent matching: where the matched value is a variable, the

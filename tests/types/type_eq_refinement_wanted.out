@@ -1,0 +1,41 @@
+error[E0450]: cannot prove that every `(n~Int, n > 0)` is a `(n~Int, n > 1)`
+  --> type_eq_refinement_wanted.ck:22:5
+   |
+22 |     IsPos                                       # error E0450
+   |     ^^^^^ `IsPos` builds a `W (n~Int, n > 0)`, but a `W (n~Int, n > 1)` is expected here
+   = note: two types are equal only if every value of each is a value of the other: a `(n~Int, n > 1)` needs `n > 1`
+   = note: counterexample: n = 1
+
+error[E0450]: cannot prove that every `Int` is a `(n~Int, n > 0)`
+  --> type_eq_refinement_wanted.ck:25:5
+   |
+25 |     IsPos                                       # error E0450
+   |     ^^^^^ `IsPos` builds a `W (n~Int, n > 0)`, but a `W Int` is expected here
+   = note: two types are equal only if every value of each is a value of the other: a `(n~Int, n > 0)` needs `n > 0`
+   = note: counterexample: n = 0
+
+error[E0450]: cannot prove that every `(n~Int, n >= 0)` is a `(n~Int, n > 0)`
+  --> type_eq_refinement_wanted.ck:28:36
+   |
+28 |     needs (List (n~Int, n >= 1)) + needs (List (n~Int, n >= 0))     # error E0450: the second
+   |                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `needs` needs `t == List (n~Int, n > 0)`, but here `t` is `List (n~Int, n >= 0)`
+   = note: two types are equal only if every value of each is a value of the other: a `(n~Int, n > 0)` needs `n > 0`
+   = note: counterexample: n = 0
+
+error[E0450]: cannot prove that every `(n~Int, n >= 0)` is a `(n~Int, n > 0)`
+  --> type_eq_refinement_wanted.ck:33:26
+   |
+33 | fn header_other -> r : r~Same (n~Int, n > 0) (n~Int, n >= 0)       # error E0450
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Same` needs `a == b`, but here `a` is `(n~Int, n > 0)` and `b` is `(n~Int, n >= 0)`
+   = note: two types are equal only if every value of each is a value of the other: a `(n~Int, n > 0)` needs `n > 0`
+   = note: counterexample: n = 0
+
+error[E0450]: cannot prove that every `(n~Int, n >= 0)` is a `(n~Int, n > 0)`
+  --> type_eq_refinement_wanted.ck:34:5
+   |
+34 |     Same 0                                                         # error E0450
+   |     ^^^^^^ `Same` needs `a == b`, but here `a` is `(n~Int, n > 0)` and `b` is `(n~Int, n >= 0)`
+   = note: two types are equal only if every value of each is a value of the other: a `(n~Int, n > 0)` needs `n > 0`
+   = note: counterexample: n = 0
+
+type_eq_refinement_wanted.ck: 5 errors, 0 warnings

@@ -7,6 +7,7 @@ mod grow;
 use crate::core::{local_named, module_named, verbatim, wording, Joined, Lit, Scope, Text, Tm};
 use std::rc::Rc;
 use crate::diag::Diagnostic;
+use crate::core::article;
 use crate::elab::{Elab, ObKind, Obligation, Probe, ProbeKind, Vacuity, VacuityKind, WeakenRole};
 use crate::source::Span;
 use std::cell::RefCell;
@@ -1946,7 +1947,10 @@ fn unreachable(e: &Elab, user: &str) -> Vec<Diagnostic> {
         |k| {
             // Marked, so a cached answer is never taken for an obligation's.
             let q = smt::Builder::new(e, user).sharing(&defs).query(&e.kept_obligation(&probes[k].ob)).ok();
-            q.map(|q| with_limit(&q.facts_only.as_ref().unwrap_or(q.lean_text()).get(), PROBE_RLIMIT) + ";; reachable?\n")
+            q.map(|q| {
+                let t = q.facts_only.as_ref().unwrap_or(q.lean_text()).get();
+                with_limit(&q.without_lemmas(&t).unwrap_or_else(|| t.into_owned()), PROBE_RLIMIT) + ";; reachable?\n"
+            })
         },
         |_, _| {},
     );
@@ -1964,6 +1968,10 @@ fn unreachable(e: &Elab, user: &str) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for g in &never {
         let (span, kind, _, p) = **g;
+        // An arm its types rule out is reported as that.
+        if kind == ProbeKind::Arm && never.iter().any(|h| h.1 == ProbeKind::Types && inside(h.0, span)) {
+            continue;
+        }
         // Inside a branch already reported.
         if never.iter().any(|h| !(h.0 == span && h.1 == kind) && inside(span, h.3.region) && h.3.region != p.region) {
             continue;
@@ -1988,6 +1996,8 @@ fn unreachable(e: &Elab, user: &str) -> Vec<Diagnostic> {
             ProbeKind::Else => Diagnostic::warning("W022", text!("this condition is always true"), span)
                 .with_label(text!("`{src}` can't be false here"))
                 .with_help(text!("remove the `if`, keeping its first branch")),
+            ProbeKind::Types => Diagnostic::warning("W022", src.clone(), span).with_label(text!("this case can't occur")),
+            ProbeKind::Body => Diagnostic::warning("W022", src.clone(), span).with_label(text!("no call can meet these type equations")),
         };
         let mut before = e.kept_obligation(&p.ob);
         before.facts.truncate(p.before);
@@ -2180,6 +2190,11 @@ fn facts_note(e: &Elab, o: &Obligation) -> Option<Text> {
     let mut taken = vec![false; facts.len()];
     // A copy of a fact at another type says what it says (`free_notes`).
     taken[o.free.copies.0..o.free.copies.1].fill(true);
+    // What a type equation says of values: the equation is what the program
+    // says.
+    for (k, t) in facts.iter().enumerate() {
+        taken[k] |= matches!(t, Tm::PrimApp(crate::core::Prim::SameValues, ..));
+    }
     for (k, t) in facts.iter().enumerate() {
         if taken[k] {
             continue;
@@ -2327,7 +2342,7 @@ fn headline(e: &Elab, o: &Obligation) -> (Text, Text, Text) {
         // Each way, of two that must match (§7.5): what is held, and what
         // is expected, whichever way fails.
         ObKind::Weaken { exact: Some(x), value, sub, sup, .. } => (
-            text!("cannot prove that every `{sub}` is a `{sup}`"),
+            text!("cannot prove that every `{sub}` is {} `{sup}`", article(sup)),
             text!("`{value}` holds `{}` values where exactly `{}` values are expected", x.found, x.expected),
             x.help.clone().unwrap_or_default(),
         ),
@@ -2340,14 +2355,25 @@ fn headline(e: &Elab, o: &Obligation) -> (Text, Text, Text) {
             text!("pass a function that accepts every `{sub}`"),
         ),
         ObKind::Weaken { role: WeakenRole::Result, value, sub, sup, .. } => (
-            text!("cannot prove that `{value}` returns a `{sup}`"),
-            text!("its result is a `{sub}`, which must be a `{sup}`"),
-            text!("pass a function whose result is always a `{sup}`"),
+            text!("cannot prove that `{value}` returns {} `{sup}`", article(sup)),
+            text!("its result is {} `{sub}`, which must be {} `{sup}`", article(sub), article(sup)),
+            text!("pass a function whose result is always {} `{sup}`", article(sup)),
+        ),
+        ObKind::Weaken { role: WeakenRole::Taken, value, sub, sup, .. } => (
+            text!("cannot prove that every `{sub}` is {} `{sup}`", article(sup)),
+            text!("`{value}` accepts only `{sup}` values, but any `{sub}` may be given to it here"),
+            text!("use one that accepts every `{sub}`"),
         ),
         ObKind::Weaken { role: WeakenRole::Element, value, sub, sup, .. } => (
-            text!("cannot prove that every `{sub}` is a `{sup}`"),
+            text!("cannot prove that every `{sub}` is {} `{sup}`", article(sup)),
             text!("`{value}` holds `{sub}` values where `{sup}` values are expected"),
             text!("give the values the type `{sup}` where they are built, so that each is checked there"),
+        ),
+        // Two types are equal where each one's values are the other's (§9.3).
+        ObKind::TypeEq { why, sub, sup } => (
+            text!("cannot prove that every `{sub}` is {} `{sup}`", article(sup)),
+            why.clone(),
+            Text::new(),
         ),
         ObKind::Measure { func, measure, .. } => (
             text!("cannot prove that `{func}` terminates: `{measure}` may not get smaller in this call"),
@@ -2404,7 +2430,12 @@ fn headline(e: &Elab, o: &Obligation) -> (Text, Text, Text) {
             text!("`{}`", o.text),
             text!("add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs"),
         ),
-        ObKind::ClassType { name, given } => (
+        ObKind::ClassType { name, given, base: Some(base) } => (
+            text!("cannot prove that `{given}` is `{base}`, or a refinement of it, as `{name}` must be"),
+            text!("`{}` is `{given}` here", name.part(name.rfind('.').map_or(0, |i| i + 1)..)),
+            text!("give `{}` the type `{base}`, or a refinement of it", name.part(name.rfind('.').map_or(0, |i| i + 1)..)),
+        ),
+        ObKind::ClassType { name, given, base: None } => (
             text!("cannot prove that every `{given}` satisfies `{}`, as `{name}` requires", o.text),
             text!("`{}` is `{given}` here", name.part(name.rfind('.').map_or(0, |i| i + 1)..)),
             text!("give `{}` a type whose values all satisfy it", name.part(name.rfind('.').map_or(0, |i| i + 1)..)),
@@ -2578,11 +2609,20 @@ fn failed(e: &Elab, o: &Obligation, model: Option<Text>) -> Diagnostic {
             d = d.with_note(text!("it needs `{}`", crate::elab::first_line(&o.text)));
         }
     }
+    if let ObKind::ClassType { base: Some(_), .. } = &o.kind {
+        d = d.with_note(text!("it needs `{}`", crate::elab::first_line(&o.text)));
+    }
     if let ObKind::Weaken { exact, .. } = &o.kind {
         if let Some(x) = exact {
             d = d.with_note(x.note.clone());
         }
         d = d.with_note(text!("it needs `{}`", crate::elab::first_line(&o.text)));
+    }
+    if let ObKind::Weaken { role: WeakenRole::Element, exact: None, value, sub, .. } = &o.kind {
+        d = d.with_note(text!("a refinement inside a type is gained only where every `{sub}` meets it: what is known of the values `{value}` holds doesn't count"));
+    }
+    if let ObKind::TypeEq { sup, .. } = &o.kind {
+        d = d.with_note(text!("two types are equal only if every value of each is a value of the other: {} `{sup}` needs `{}`", article(sup), crate::elab::first_line(&o.text)));
     }
     // Where an inherited predicate comes from (`type Mid = n~Small, …`).
     for n in &o.notes {
@@ -2962,8 +3002,8 @@ fn model_text(q: &smt::Query, weak: bool) -> String {
 /// without the quantified axioms; or none, with why, where it is known. It
 /// is made to agree with the definitions a `weak` one lacks (`realized`),
 /// checked against the facts `q` left out (`check_model`), and its strings
-/// made UTF-8, of which Z3 is told little: only what a program can
-/// build is shown.
+/// made of characters, which Z3 may not have been asked for: only what a
+/// program can build is shown.
 fn checked_model<'a>(e: &Elab, o: &Obligation, q: &smt::Query, by: &smt::Shown, weak: bool, new: &dyn Fn() -> smt::Builder<'a>, mut model: String) -> (Option<String>, Option<Text>) {
     let built = |m: &str| shape_of(by, m, true).0.iter().all(Stood::is_built);
     let realize = |m: &str| realized(e, q, by, &model_text(q, weak), m);
@@ -2971,7 +3011,7 @@ fn checked_model<'a>(e: &Elab, o: &Obligation, q: &smt::Query, by: &smt::Shown, 
         Some(if built(m) {
             text!("Z3 gave up (unknown)")
         } else {
-            text!("no counterexample found: the only one Z3 gave holds a string that isn't valid UTF-8, so this may be true though Z3 can't prove it")
+            text!("no counterexample found: the only one Z3 gave holds a string no program can build, so this may be true though Z3 can't prove it")
         })
     };
     if weak {
@@ -3010,15 +3050,15 @@ fn same_values(a: &str, b: &str) -> bool {
 
 /// A model of `text`, a text of `q` with every definition (`model_text`),
 /// from `model`, which may be one of less: without the quantified axioms, a
-/// string's length and what an array's elements hold are functions Z3 knows
-/// nothing of, so the model gives each value one of its own, not the one it
-/// has. Each string in it is UTF-8. `None` where Z3 finds no such model.
+/// string's length and bytes, and what an array's elements hold, are
+/// functions Z3 knows nothing of, so the model gives each value one of its
+/// own, not the one it has. Each string in it is made of characters. `None` where Z3 finds no such model.
 ///
 /// The model's values are kept where they agree with the definitions. Else
 /// Z3 is asked again for a model of the same shape: first how long each
-/// string is, where a string is as many bytes as characters or, failing that,
-/// at most four for each; then, with the definitions, for its bytes, which
-/// are letters or, failing that, any UTF-8. Given how long each string and
+/// string is, where each character is its own one byte or, failing that, up
+/// to four; then, with the definitions, for its characters, which are
+/// letters or, failing that, any. Given how long each string and
 /// array is, Z3 unfolds the definitions only so far. The other values are the
 /// model's or, failing that, any: a number may be a length the model made up.
 fn realized(e: &Elab, q: &smt::Query, by: &smt::Shown, text: &str, model: &str) -> Option<String> {
@@ -3070,9 +3110,9 @@ struct Stood {
 }
 
 impl Stood {
-    /// Whether it is a value a program can build, a string UTF-8.
+    /// Whether it is a value a program can build: a string is characters.
     fn is_built(&self) -> bool {
-        self.sort != Sort::Str || seq_bytes(&self.value).is_some_and(|b| std::str::from_utf8(&b).is_ok())
+        self.sort != Sort::Str || seq_text(&self.value).is_some()
     }
 }
 
@@ -3187,21 +3227,24 @@ fn with_facts(text: &str, facts: &str) -> String {
     format!("{}{facts}{}", &text[..at], &text[at..])
 }
 
-/// How many bytes each of `strings` has in a model of `text`, a query
-/// without the quantified axioms, with `given`: as many as its characters
-/// (`ascii`), or one to four for each.
-fn string_lengths(text: &str, given: &str, strings: &[&str], ascii: bool) -> Option<Vec<usize>> {
-    let chars = smt::CHARS;
+/// How many characters each of `strings` has in a model of `text`, a query
+/// without the quantified axioms, with `given`: each its own one byte
+/// (`letters`), or one to four.
+fn string_lengths(text: &str, given: &str, strings: &[&str], letters: bool) -> Option<Vec<usize>> {
+    let bytes = smt::BYTES;
     if strings.is_empty() {
         return Some(Vec::new());
     }
     let mut facts = given.to_string();
-    if text.contains(&format!("(declare-fun {chars} ")) {
+    if text.contains(&format!("(declare-fun {} ", smt::CHARS)) {
+        facts += &strings.iter().map(|s| format!("(assert (= ({} {s}) (seq.len {s})))\n", smt::CHARS)).collect::<String>();
+    }
+    if text.contains(&format!("(declare-fun {bytes} ")) {
         for s in strings {
-            facts += &if ascii {
-                format!("(assert (= ({chars} {s}) (seq.len {s})))\n")
+            facts += &if letters {
+                format!("(assert (= ({bytes} {s}) {s}))\n")
             } else {
-                format!("(assert (and (<= ({chars} {s}) (seq.len {s})) (<= (seq.len {s}) (* 4 ({chars} {s})))))\n")
+                format!("(assert (<= (seq.len {s}) (seq.len ({bytes} {s})) (* 4 (seq.len {s}))))\n")
             };
         }
     }
@@ -3222,50 +3265,19 @@ fn string_lengths(text: &str, given: &str, strings: &[&str], ascii: bool) -> Opt
         .collect()
 }
 
-/// That string `s` is `n` bytes, each a constant of its own: `letters`, or
-/// together UTF-8 (RFC 3629).
+/// That string `s` is `n` characters, each a constant of its own: `letters`,
+/// or any scalar values.
 fn string_of(s: &str, n: usize, letters: bool) -> String {
-    let b = |i: usize| format!("|{}.{i}|", s.trim_matches('|'));
-    let mut out: String = (0..n).map(|i| format!("(declare-const {} Int)\n", b(i))).collect();
-    let units: Vec<String> = (0..n).map(|i| format!("(seq.unit {})", b(i))).collect();
+    let c = |i: usize| format!("|{}.{i}|", s.trim_matches('|'));
+    let mut out: String = (0..n).map(|i| format!("(declare-const {} Int)\n", c(i))).collect();
+    let units: Vec<String> = (0..n).map(|i| format!("(seq.unit {})", c(i))).collect();
     out += &match &units[..] {
         [] => format!("(assert (= {s} (as seq.empty (Seq Int))))\n"),
         [u] => format!("(assert (= {s} {u}))\n"),
         _ => format!("(assert (= {s} (seq.++ {})))\n", units.join(" ")),
     };
-    let within = |i: usize, lo: u8, hi: u8| format!("(<= {lo} {} {hi})", b(i));
-    for i in 0..n {
-        if letters {
-            out += &format!("(assert {})\n", within(i, b'a', b'z'));
-            continue;
-        }
-        // The character that starts here: its first byte, what its second
-        // may be, and how many bytes it has.
-        const STARTS: [(u8, u8, u8, u8, usize); 9] = [
-            (0x00, 0x7F, 0, 0, 1),
-            (0xC2, 0xDF, 0x80, 0xBF, 2),
-            (0xE0, 0xE0, 0xA0, 0xBF, 3),
-            (0xE1, 0xEC, 0x80, 0xBF, 3),
-            (0xED, 0xED, 0x80, 0x9F, 3),
-            (0xEE, 0xEF, 0x80, 0xBF, 3),
-            (0xF0, 0xF0, 0x90, 0xBF, 4),
-            (0xF1, 0xF3, 0x80, 0xBF, 4),
-            (0xF4, 0xF4, 0x80, 0x8F, 4),
-        ];
-        let mut cases: Vec<String> = STARTS
-            .iter()
-            .filter(|c| i + c.4 <= n)
-            .map(|&(lo, hi, lo2, hi2, len)| {
-                let rest = (1..len).map(|k| if k == 1 { within(i + 1, lo2, hi2) } else { within(i + k, 0x80, 0xBF) });
-                format!("(and true {} {})", within(i, lo, hi), rest.collect::<Vec<_>>().join(" "))
-            })
-            .collect();
-        // Or it continues one: the byte `k` before starts one longer.
-        cases.extend((1..4).filter(|k| *k <= i).map(|k| {
-            let between = (1..k).map(|j| within(i - j, 0x80, 0xBF)).collect::<Vec<_>>().join(" ");
-            format!("(and true {} (<= {} {}) {between})", within(i, 0x80, 0xBF), [0xC2, 0xE0, 0xF0][k - 1], b(i - k))
-        }));
-        out += &format!("(assert (or {}))\n", cases.join(" "));
+    for c in (0..n).map(c) {
+        out += &if letters { format!("(assert (<= 97 {c} 122))\n") } else { format!("(assert (or (<= 0 {c} 55295) (<= 57344 {c} 1114111)))\n") };
     }
     out
 }
@@ -3520,11 +3532,12 @@ impl<'a> Shown<'a> {
         Some(t)
     }
 
-    /// Bytes as text: a `String` where they are UTF-8 (§7.3), else `Bytes`.
-    fn text(b: Vec<u8>) -> Tm {
-        match String::from_utf8(b) {
-            Ok(t) => Tm::Lit(Lit::Str(Rc::from(t))),
-            Err(e) => Tm::Lit(Lit::Bytes(Rc::from(e.into_bytes()))),
+    /// A string's characters (§7.3) as a literal; `…` where they are none a
+    /// program can build.
+    fn text(x: &Sx) -> Tm {
+        match seq_text(x) {
+            Some(t) => Tm::Lit(Lit::Str(Rc::from(t))),
+            None => Tm::Shown(crate::core::Shown::Elided),
         }
     }
 }
@@ -3571,10 +3584,7 @@ fn model_value(x: &Sx, s: Option<&Sort>, m: &Shown) -> Option<Tm> {
     if let Sx::List(l) = x {
         if let [Sx::Atom(h), Sx::Atom(f), v] = &l[..] {
             if let (true, Some((_, s))) = (h == FIELD, m.opened.fields.get(f)) {
-                return match (s, seq_bytes(v)) {
-                    (Sort::Seq(e), Some(b)) if **e == Sort::Int => Some(Tm::Lit(Lit::Bytes(Rc::from(b)))),
-                    _ => model_value(v, Some(s), m),
-                };
+                return model_value(v, Some(s), m);
             }
         }
     }
@@ -3591,13 +3601,14 @@ fn model_value(x: &Sx, s: Option<&Sort>, m: &Shown) -> Option<Tm> {
             let items = seq_items(x)?;
             return m.array(items.iter().map(|x| model_value(x, Some(e), m)).collect::<Option<_>>()?);
         }
+        Some(Sort::Str) => return Some(Shown::text(x)),
         Some(Sort::Bag(e)) => return model_bag(x, e, m),
         Some(Sort::Size) => return Some(Tm::Shown(S::Size)),
         _ => {}
     }
-    // A byte sequence: a `String` (its UTF-8 bytes, §7.3) or `Bytes`.
+    // A byte sequence.
     if let Some(b) = seq_bytes(x) {
-        return Some(Shown::text(b));
+        return Some(Tm::Lit(Lit::Bytes(Rc::from(b))));
     }
     match x {
         // Elements past a byte: no value a program builds.
@@ -3933,6 +3944,11 @@ fn seq_bytes(x: &Sx) -> Option<Vec<u8>> {
     }
 }
 
+/// The text whose characters' scalar values are `x`, in a model.
+fn seq_text(x: &Sx) -> Option<String> {
+    seq_items(x)?.iter().map(|c| matches!(c, Sx::Atom(n) if n.parse::<u32>().is_ok()).then(|| char::from_u32(print_sx(c).parse().ok()?)).flatten()).collect()
+}
+
 /// The elements of a sequence in a model.
 fn seq_items(x: &Sx) -> Option<Vec<Sx>> {
     match x {
@@ -3995,7 +4011,7 @@ fn render_model(e: &Elab, text: &str, query: &str, by: &smt::Shown, hide: &HashS
     let (shown, strings, arrays) = (&by.vars, &by.strings, &by.arrays);
     let from = e.g.defs.iter().position(|d| &*d.module == "std.collection.array" && &*d.name == "from").map(|i| crate::core::DefId(i as u32));
     let not = e.g.defs.iter().position(|d| &*d.module == "std.core" && &*d.name == "not").map(|i| crate::core::DefId(i as u32));
-    let decls = query.lines().filter(|l| l.starts_with("(declare-sort ") || l.starts_with("(declare-datatypes ")).map(|l| format!("{l}\n")).collect();
+    let decls = query.lines().filter(|l| l.starts_with("(declare-sort ") || l.starts_with("(define-sort ") || l.starts_with("(declare-datatypes ")).map(|l| format!("{l}\n")).collect();
     let bag_def = |n: &str| e.g.defs.iter().position(|d| &*d.module == "std.collection.bag" && &*d.name == n).map(|i| crate::core::DefId(i as u32));
     let bag_of = bag_def("empty").zip(bag_def("add"));
     let m = Shown { e, g: &e.g, hide, cons: &by.cons, opened: &by.opened, from, not, decls, bag_of, ev: Default::default() };
@@ -4018,8 +4034,7 @@ fn render_model(e: &Elab, text: &str, query: &str, by: &smt::Shown, hide: &HashS
                             };
                             seq_items(&v).and_then(|items| m.array(items.iter().map(|x| model_value(x, elem, &m)).collect::<Option<_>>()?))
                         }
-                        // A `String` is its UTF-8 bytes to the solver (§7.3).
-                        Some(b) if strings.contains(k) => Some(Shown::text(b)),
+                        _ if strings.contains(k) => Some(Shown::text(&v)),
                         Some(b) => Some(Tm::Lit(Lit::Bytes(Rc::from(b)))),
                         None => model_value(&v, Some(sort), &m),
                     };
@@ -4094,25 +4109,6 @@ mod tests {
             let (e, _) = e.unwrap();
             assert_eq!(super::render_model(&e, model, "", &by, &hide).plain(), "xs = …, ys = …");
         })
-    }
-
-    /// The bytes a counterexample's string may have (`string_of`) are
-    /// exactly those that are UTF-8.
-    #[test]
-    fn a_strings_bytes_are_utf8() {
-        let texts: [&[u8]; 24] = [
-            b"", b"a", b"\x7F", b"\x80", b"\xC2\x80", b"\xC1\x80", b"\xC2", b"\xC2\xC2", b"a\xDF\xBFb", b"\xDF\xBF\x80", b"\xE0\xA0\x80",
-            b"\xE0\x9F\xBF", b"\xED\x9F\xBF", b"\xED\xA0\x80", b"\xEF\xBF\xBF", b"\xE1\x80", b"\xE1\x80\x80\x80", b"\xF0\x90\x80\x80", b"\xF0\x8F\x80\x80",
-            b"\xF4\x8F\xBF\xBF", b"\xF4\x90\x80\x80", b"\xF5\x80\x80\x80", b"\xF1\x80\x80\x80\x80", b"\xF1\x80\x80a",
-        ];
-        for t in texts {
-            let mut q = format!("(declare-const |s| (Seq Int))\n{}", super::string_of("|s|", t.len(), false));
-            for (i, b) in t.iter().enumerate() {
-                q += &format!("(assert (= (seq.nth |s| {i}) {b}))\n");
-            }
-            let found = matches!(super::answer(super::run_z3(&(q + "(check-sat)\n"))), super::Answer::Sat(_));
-            assert_eq!(found, std::str::from_utf8(t).is_ok(), "{t:x?}");
-        }
     }
 
     /// A module verified before (#628) is proved for the compile-time gate

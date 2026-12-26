@@ -737,13 +737,14 @@ persist_enum!(ObKind {
     CownInvariant { alias },
     Refined { alias, value },
     Weaken { role, value, sub, sup, callee, exact },
+    TypeEq { why, sub, sup },
     DistinctCowns { first, second, held, caller, unlike },
     NatSub,
     Measure { func, measure, via },
     Div,
     Index,
     Lemma { name },
-    ClassType { name, given },
+    ClassType { name, given, base },
     Refines { class, member, pre, declared, at },
     AtAlias { class, inst, alias, base, member, call, param, inside, whole },
     KnownResult { call, alias, inside, pres, inst, member },
@@ -753,9 +754,9 @@ persist_enum!(ObKind {
 });
 persist_struct!(Vacuity { ob, kind, name, at, conds, within });
 persist_enum!(VacuityKind { Pre { params, lemma }, TypeParams, Fields, Alias { subject }, ClassType { subject } });
-persist_enum!(ProbeKind { Arm, Then, Else });
+persist_enum!(ProbeKind { Arm, Then, Else, Types, Body });
 persist_struct!(Probe { ob, kind, region, before });
-persist_enum!(WeakenRole { Element, Param, Result });
+persist_enum!(WeakenRole { Element, Param, Result, Taken });
 persist_struct!(Exact { found, expected, note, help });
 persist_struct!(ObLocals { env, locals });
 persist_struct!(Fact { lvl, v, by });
@@ -780,7 +781,7 @@ persist_struct!(refine::Chain { names, at });
 persist_struct!(tyeq::TyEq { lhs, rhs, text, span });
 persist_struct!(tyeq::ClassTeq { on, sides });
 persist_struct!(tyeq::Given { a, b, text, dict });
-persist_struct!(tyeq::Wanted { lvl, names, lhs, rhs, span, text, kind, owner, givens });
+persist_struct!(tyeq::Wanted { lvl, names, lhs, rhs, span, text, kind, owner, givens, cx, in_spec });
 persist_enum!(tyeq::WantedKind {
     Call { callee, params },
     Instance { inst, types, through, label },

@@ -126,7 +126,7 @@ pub(crate) fn descriptor(g: &Globals, p: &lower::Program) -> String {
     d
 }
 
-/// The fields whose types are computed from earlier fields (#170), in the
+/// The fields whose types are computed when their values are shown (#170), in the
 /// order of the runtime's table of functions computing them: constructor,
 /// field, and its type. Not those of types set aside (§12).
 pub(crate) fn field_fns(g: &Globals) -> Vec<(crate::core::ConId, usize, crate::core::Tm)> {
@@ -165,7 +165,6 @@ fn field_template(g: &Globals, c: crate::core::ConId, k: usize, fns: &[(crate::c
             Desc::Var(l) if *l < np => Template::Param(*l),
             // One of the type's own header dictionaries (§9.8).
             Desc::Clause(crate::core::Val::Neutral(crate::core::Head::Var(l), sp)) if sp.is_empty() && *l < np => Template::Param(*l),
-            Desc::Stuck(layout) => Template::Con(checkers_rt::desc::tag(None, *layout), Vec::new()),
             _ => Template::Unknown,
         }
     }
