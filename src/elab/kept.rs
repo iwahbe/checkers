@@ -15,6 +15,7 @@ impl Persist for Elab {
     fn put(&self, w: &mut W) {
         let Elab {
             g,
+            levels,
             modules,
             reexporters,
             sources,
@@ -254,6 +255,7 @@ impl Persist for Elab {
             completing
         } = self;
         g.put(w);
+        levels.put(w);
         modules.put(w);
         reexporters.put(w);
         sources.put(w);
@@ -498,6 +500,7 @@ impl Persist for Elab {
     fn get(r: &mut R) -> Option<Elab> {
         let mut e = Elab::new();
         e.g = Persist::get(r)?;
+        e.levels = Persist::get(r)?;
         e.modules = Persist::get(r)?;
         e.reexporters = Persist::get(r)?;
         e.sources = Persist::get(r)?;

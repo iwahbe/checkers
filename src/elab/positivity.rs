@@ -1604,7 +1604,7 @@ impl Elab {
     }
 
     /// The first place `e` names `me`, in the order of the text.
-    fn first_mention<'e>(&self, e: &'e Expr, me: TyId) -> Option<&'e Expr> {
+    pub(super) fn first_mention<'e>(&self, e: &'e Expr, me: TyId) -> Option<&'e Expr> {
         if self.names_ty(e, me) {
             return Some(e);
         }
@@ -1707,7 +1707,7 @@ struct TypeGroups {
 
 /// The type written for field `fname` of constructor `ci` of the type
 /// `d` declares.
-fn field_ty_ast<'d>(d: &'d ast::Decl, ci: usize, fname: &str) -> Option<&'d Expr> {
+pub(super) fn field_ty_ast<'d>(d: &'d ast::Decl, ci: usize, fname: &str) -> Option<&'d Expr> {
     match &d.kind {
         DeclKind::Enum { ctors, .. } => ctors.get(ci)?.constraints.iter().find_map(|c| match c {
             Constraint::Typed { name, ty, .. } if name.name == fname => Some(ty),

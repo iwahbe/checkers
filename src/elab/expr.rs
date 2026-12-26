@@ -488,8 +488,10 @@ impl Elab {
                 // A lambda as a branch of an `if` or `match` whose type is
                 // inferred: its type says, at each arrow, whether it holds
                 // what must be used exactly once (§8.4); its parameters'
-                // types are the earlier branches'.
-                if matches!(e.kind, ExprKind::Lambda(..)) && join.is_some() {
+                // types are the earlier branches'. Where an error is
+                // expected, they are unknown because of it, so none of
+                // their uses is reported (§12).
+                if matches!(e.kind, ExprKind::Lambda(..)) && (join.is_some() || matches!(exp, Val::Error)) {
                     self.lam_doms = Some(exp.clone());
                 }
                 let (t, ty) = self.infer(cx, e);
@@ -865,6 +867,10 @@ impl Elab {
                 // without their refinements (§7.5).
                 if let Some(mut cur) = self.lam_doms.take() {
                     for (k, a) in tys.iter().enumerate() {
+                        if let (Val::Error, Val::Neutral(Head::Meta(m), _)) = (&cur, a) {
+                            self.g.errored.borrow_mut().insert(*m);
+                            continue;
+                        }
                         let Val::Pi(_, _, Icit::Expl, dom, c, _) = self.force(&cur) else { break };
                         let _ = unify(&self.g, start + k, a, &self.join_skeleton(&dom));
                         cur = apply_closure(&self.g, &c, Val::var(start + k));
@@ -2707,7 +2713,7 @@ impl Elab {
     /// filled in, left to right, the rest a fact. `base` is `h` with the
     /// lemma's arguments, before the values.
     #[allow(clippy::too_many_arguments)]
-    fn have_hyp(&mut self, cx: &mut Cx, e: &Expr, base: Span, name: &Text, lemma_args: Option<usize>, fact: Val, args: &[&Expr]) {
+    fn have_hyp(&mut self, cx: &mut Cx, e: &Expr, base: Span, name: &Text, lemma_args: Option<usize>, fact: Val, args: &[&Expr]) -> Option<Tm> {
         let given = args.to_vec();
         let mut args = given.clone();
         args.reverse();
@@ -2735,17 +2741,18 @@ impl Elab {
                 d = d.with_help(text!("remove {}: `have {text}`", if args.len() == 1 { text!("it") } else { text!("them") }));
             }
             self.err(d);
-            return;
+            return None;
         }
         if unfilled {
             self.err(
                 Diagnostic::error("E0290", text!("`have {name}` needs a value for each variable of its `forall`s"), e.span)
                     .with_help(text!("a `forall` is used by filling in its variables: the fact is then what it says of those values")),
             );
-            return;
+            return None;
         }
         let v = self.fact(cx, &r);
         cx.assume_have(v);
+        Some(r)
     }
 
     fn fill_forall(&mut self, cx: &mut Cx, t: &Tm, args: &mut Vec<&Expr>, unfilled: &mut bool) -> Tm {
@@ -2833,7 +2840,7 @@ impl Elab {
     }
 
     /// `have e` (#547): a lemma's conclusion, or a proven `Bool`, becomes a fact.
-    pub fn have(&mut self, cx: &mut Cx, e: &Expr) {
+    pub fn have(&mut self, cx: &mut Cx, e: &Expr) -> Vec<Tm> {
         // A named precondition (#632).
         {
             let mut args = Vec::new();
@@ -2846,8 +2853,7 @@ impl Elab {
             if let ExprKind::Var(n) = &h.kind {
                 if cx.lookup(n).is_none() {
                     if let Some((_, fact)) = self.cur_hyps.iter().find(|(x, _)| x == n).cloned() {
-                        self.have_hyp(cx, e, h.span, &local_named(n), None, fact, &args);
-                        return;
+                        return self.have_hyp(cx, e, h.span, &local_named(n), None, fact, &args).into_iter().collect();
                     }
                 }
             }
@@ -2868,14 +2874,14 @@ impl Elab {
                     let args = t.spine().1;
                     if args.len() < spec.n_binders {
                         if argued {
-                            return;
+                            return Vec::new();
                         }
                         let name = self.named_def(*d);
                         self.err(
                             Diagnostic::error("E0454", text!("`have {name}` needs all of the lemma's arguments"), e.span)
                                 .with_help(text!("pass every parameter of the lemma")),
                         );
-                        return;
+                        return Vec::new();
                     }
                     // The lemma's conclusion as it states it, at the
                     // arguments as written (`stated`).
@@ -2890,17 +2896,16 @@ impl Elab {
                     if !extra.is_empty() {
                         let name = self.named_def(*d);
                         let n = spec.n_binders - spec.n_implicit - spec.inner.len();
-                        self.have_hyp(cx, e, e.span, &name, Some(n), fact, &extra);
-                        return;
+                        return self.have_hyp(cx, e, e.span, &name, Some(n), fact, &extra).into_iter().chain([t.clone()]).collect();
                     }
                     cx.assume_have(fact);
-                    return;
+                    return vec![t];
                 }
             }
         }
         let b = self.bool_ty();
         if !self.unify_at(cx, &b, &ty, e.span, "`have`") {
-            return;
+            return Vec::new();
         }
         // Proved as computed; assumed as stated: `have walk c 10000 ==
         // 10000` is proved by computing it, and gives the prover the
@@ -2910,13 +2915,14 @@ impl Elab {
         self.oblige(cx, e.span, ObKind::Have, text, v, None);
         let fact = self.fact(cx, &t);
         cx.assume_have(fact);
+        vec![t]
     }
 
     /// `have x~T` (#660): `x`'s type is `T`. Checking `x` against `T` settles
     /// what is still unknown of its type (a literal's, before it would
     /// become a `Nat`), and a refinement `T` adds is an obligation, then
     /// facts.
-    fn have_type(&mut self, cx: &mut Cx, x: &Ident, ty: &Expr) {
+    fn have_type(&mut self, cx: &mut Cx, x: &Ident, ty: &Expr) -> Vec<Tm> {
         let t = self.elab_type(cx, ty);
         let tv = self.eval(cx, &t);
         let var = Expr { kind: ExprKind::Var(x.name.clone()), span: x.span };
@@ -2924,12 +2930,14 @@ impl Elab {
         let xt = self.check(cx, &var, &tv, false);
         self.tail_owes = saved;
         if matches!(xt, Tm::Error) {
-            return;
+            return Vec::new();
         }
         let xv = self.eval(cx, &xt);
         for (fact, _, _, _) in self.alias_facts(cx, cx.lvl(), &t, xv) {
             cx.assume(fact);
         }
+        let unit = Rc::new(crate::core::unit_ty_tm(&self.g));
+        vec![Tm::Let(Rc::from(x.name.as_str()), Mult::Zero, Rc::new(t), Rc::new(xt), unit)]
     }
 
     /// `l a b x y` for a lemma `l` of two parameters whose conclusion has a
@@ -3253,6 +3261,11 @@ impl Elab {
                 let _ = self.infer(cx, a);
                 (Tm::Error, Val::Error)
             }
+            // Unknown because of an error already reported (§12).
+            Val::Neutral(Head::Meta(m), _) if self.follows_error(&m) => {
+                let _ = self.check(cx, a, &Val::Error, false);
+                (Tm::Error, Val::Error)
+            }
             Val::Neutral(Head::Meta(_), sp) if !self.unknown_number(&ty) => {
                 // Refine `?m sp` to `(x~?d sp) -> ?c sp x`. The new metas take the
                 // same spine as `?m`, so the solution stays in `?m`'s scope.
@@ -3277,7 +3290,7 @@ impl Elab {
                 self.apply_one(cx, t, pi, from, a)
             }
             Val::Error => {
-                let _ = self.infer(cx, a);
+                let _ = self.check(cx, a, &Val::Error, false);
                 (Tm::Error, Val::Error)
             }
             _ => {
@@ -4169,19 +4182,19 @@ impl Elab {
             Stmt::GhostLet(x, rhs) => self.let_var(cx, &x.name, x.span, rhs, Mult::Zero, rest, result, expected, tail),
             Stmt::HaveType(x, ty) => {
                 let saved = cx.facts.len();
-                self.have_type(cx, x, ty);
+                let stated = self.have_type(cx, x, ty);
                 let t = self.block_from(cx, rest, result, expected, tail);
                 cx.facts.truncate(saved);
-                t
+                stating(stated, t)
             }
             Stmt::Have(h) => {
                 let saved = cx.facts.len();
                 self.in_have += 1;
-                self.have(cx, h);
+                let stated = self.have(cx, h);
                 self.in_have -= 1;
                 let t = self.block_from(cx, rest, result, expected, tail);
                 cx.facts.truncate(saved);
-                t
+                stating(stated, t)
             }
             Stmt::Bind(pat, act) => self.bind_line(cx, pat, act, rest, result, expected),
             Stmt::Then(act) => {
@@ -5050,4 +5063,9 @@ impl Elab {
             }
         }
     }
+}
+
+/// `t`, after `have`s that state `stated` (`Prim::Have`).
+fn stating(stated: Vec<Tm>, t: Tm) -> Tm {
+    stated.into_iter().rev().fold(t, |t, s| Tm::PrimApp(Prim::Have, vec![s, t], crate::core::Pos::NONE))
 }

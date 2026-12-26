@@ -45,6 +45,7 @@ mod remade;
 mod test_build;
 mod twice;
 pub mod unused;
+pub mod levels;
 
 use crate::core::*;
 use crate::diag::Diagnostic;
@@ -54,7 +55,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use crate::pvec::PVec;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Sym {
     Def(DefId),
     Ty(TyId),
@@ -539,7 +540,7 @@ impl Cx {
     /// `define`, by term `def` (over the locals before it) whose value is `val`.
     pub fn define_by(&mut self, name: &str, ty: Val, val: Val, mult: Mult, def: Tm) -> usize {
         let l = self.define(name, ty, val, mult);
-        let def = Rc::new(def);
+        let def = Rc::new(levels::without_haves(def));
         // One the source doesn't name is shown as its definition.
         if name.starts_with('$') {
             self.say_of(l, crate::core::Of::Is(def.clone()));
@@ -1498,6 +1499,8 @@ pub struct OnceLift {
 pub type ParamPolarity = (Vec<bool>, Vec<bool>, Vec<bool>);
 
 pub struct Elab {
+    /// The levels of the declarations that have any (SPEC §4).
+    pub levels: levels::Levels,
     pub g: Globals,
     pub modules: HashMap<String, ModuleInfo>,
     /// The modules re-exporting each declaration (§6 rule 12), in the
@@ -2172,6 +2175,7 @@ pub struct Failed;
 impl Elab {
     pub fn new() -> Elab {
         Elab {
+            levels: Default::default(),
             g: Globals::new(),
             modules: HashMap::new(),
             reexporters: HashMap::new(),
@@ -2916,6 +2920,14 @@ impl Elab {
                     }
                 }
                 self.blamed.extend(unknowns.iter().copied());
+                // `Type` itself, in place of one of the types it holds.
+                if let (Val::Univ(_), Val::Univ(_)) = (expected, actual) {
+                    self.err(
+                        Diagnostic::error("E0201", text!("`Type` can't be given where a type is expected"), span)
+                            .with_label(text!("`Type` holds the types, and isn't one of those it holds")),
+                    );
+                    return false;
+                }
                 // A value where a type or a type constructor is expected (a
                 // parameter `f~ghost (Type -> Type)` left out at a call):
                 // say what to pass.

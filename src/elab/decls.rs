@@ -73,6 +73,7 @@ impl Elab {
         let started = std::time::Instant::now();
         self.cur = name.to_string();
         self.stdlib_mode = is_stdlib;
+        self.levels.so_far.elaborating = true;
         // Classes and instances become records, functions and lemmas (#615).
         self.pending_insts.clear();
         self.desc_uses.clear();
@@ -152,6 +153,12 @@ impl Elab {
             typed: &self.after_type_checks,
             asked: self.type_defaults.iter().map(|(k, t)| (*k, t.bases.iter().chain(&t.preds).chain(t.relied.iter().map(|(_, e)| e)).collect())).collect(),
             checks: self.type_checks.keys().copied().collect(),
+            own: self
+                .default_refs
+                .iter()
+                .enumerate()
+                .filter_map(|(k, (_, _, own, _))| if let ExprKind::Var(n) = &own.kind { Some((format!("{DEFAULT_REF}{k}"), n.as_str())) } else { None })
+                .collect(),
         };
         let plan = super::order::plan(m, &dicts, &classes, &after, &members, &types);
         for chain in &plan.cycles {
@@ -196,8 +203,13 @@ impl Elab {
                         self.phase_type_conds(m, &mask);
                         self.phase_ctors(m, &mask);
                         self.group_polarity(&mask);
+                        self.note_fields(m, &mask);
+                        self.levels_so_far(mask.iter().filter_map(|x| x.1));
                     }
-                    DeclKind::Const { .. } => self.phase_consts(m, &mask),
+                    DeclKind::Const { .. } => {
+                        self.phase_consts(m, &mask);
+                        self.levels_so_far(mask.iter().filter_map(|x| x.1));
+                    }
                     _ => {
                         sigs.extend(self.phase_signatures(m, &mask));
                         self.phase_lemma_statements(m, &mask, &mut sigs);
@@ -210,6 +222,7 @@ impl Elab {
                     self.phase_bodies(m, &mask, one, false);
                     let failed = self.with_errors.len() > errors || self.diags[diags..].iter().any(|(_, d)| d.is_error());
                     self.class_type_checked(k, failed);
+                    self.levels_so_far(ids[k].into_iter());
                     // A type function, proved, computes types to completion.
                     if let Some(Sym::Def(d)) = ids[k] {
                         self.settle_type_fn(d);
@@ -242,6 +255,7 @@ impl Elab {
                 self.bounds.insert(did, b);
             }
         }
+        self.levels_after_bodies();
         // Those that couldn't be proved before the module's end.
         for d in self.module_fns.clone() {
             self.settle_type_fn(d);
@@ -291,6 +305,7 @@ impl Elab {
             }
         }
         self.g.known_disk.borrow_mut().sealed();
+        self.module_levels(name);
         self.loading.pop();
         self.declaring = declaring;
         self.deps_changes += 1;
@@ -2006,6 +2021,21 @@ impl Elab {
         }
     }
 
+    /// Where the types of `sel`'s fields are written (`Levels::fields`).
+    fn note_fields(&mut self, m: &ast::Module, sel: &Sel) {
+        let tys: Vec<TyId> = sel.iter().filter_map(|x| if let Some(Sym::Ty(t)) = x.1 { Some(t) } else { None }).collect();
+        for (k, id) in sel {
+            let Some(Sym::Ty(t)) = id else { continue };
+            for (ci, c) in self.g.tys[t.0 as usize].ctors.iter().enumerate() {
+                for (f, x) in self.g.cons[c.0 as usize].fields.iter().enumerate() {
+                    let Some(e) = super::positivity::field_ty_ast(&m.decls[*k], ci, &x.0) else { continue };
+                    let named = tys.iter().filter_map(|t| Some((*t, self.first_mention(e, *t)?.span))).collect();
+                    self.levels.fields.insert((*c, f), (e.span, named));
+                }
+            }
+        }
+    }
+
     fn phase_ctors(&mut self, m: &ast::Module, sel: &Sel) {
         for &(k, ref id) in sel {
             self.declaring = *id;
@@ -2370,6 +2400,7 @@ impl Elab {
             self.check_exposed_type(&tyt, name.span);
             self.iface = None;
             let t = crate::core::zonk_metas(&self.g, 0, &t);
+            let t = self.kept_body(*did, t);
             let info = &mut self.g.defs[did.0 as usize];
             // A constant can't need its own value (#557): a type one
             // unfolds as an alias does.
@@ -3266,6 +3297,7 @@ impl Elab {
                     self.report_unsolved_sig(*did, &sig, d.span);
                     // Dictionaries found after the body was checked (#615).
                     let full = crate::core::zonk_metas(&self.g, 0, &Self::lam_of(&sig.binders, bt));
+                    let full = self.kept_body(*did, full);
                     // How often each variable is used isn't known where one
                     // name is two; a class's type's check is no code.
                     let is_type_check = self.type_checks.contains_key(&k) || self.type_defaults.contains_key(&k);
@@ -3368,8 +3400,10 @@ impl Elab {
                             let unit = self.unit();
                             self.in_proof += 1;
                             self.tail_owes = Some(TailOwes::Goal);
-                            let _ = self.check_block(&mut sig.cx, block, &unit, true);
+                            let pt = self.check_block(&mut sig.cx, block, &unit, true);
                             self.tail_owes = None;
+                            let pt = crate::core::zonk_metas(&self.g, sig.cx.lvl(), &pt);
+                            self.levels.proofs.insert(*did, (sig.cx.clone(), pt));
                             self.in_proof -= 1;
                             self.proof_goal = saved;
                             self.solve_deferred();
@@ -3465,6 +3499,8 @@ impl Elab {
             self.forall_ok -= 1;
             self.solve_deferred();
             self.givens = saved_givens;
+            let n = sig.binders.len();
+            self.levels.lets.insert(*did, (n..n + lets_tm.len()).map(|l| quote(&self.g, l, &cx.locals[l].ty)).collect());
             self.lemma_stmts.insert(*did, (cx, ens.clone()));
             let spec = Spec {
                 preds: sig.preds.clone(),

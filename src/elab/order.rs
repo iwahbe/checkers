@@ -67,6 +67,10 @@ pub struct ClassTypes<'a> {
     pub asked: HashMap<usize, Vec<&'a Expr>>,
     /// The declarations checking that such a type is one.
     pub checks: HashSet<usize>,
+    /// What the class's defaults an instance takes name of the class, by the
+    /// name put for it in the copy (`Elab::default_refs`): the instance's
+    /// own function or lemma, which it may be.
+    pub own: HashMap<String, &'a str>,
 }
 
 /// `dicts`: the declarations building instances' dictionaries (#615), each
@@ -81,7 +85,7 @@ pub struct ClassTypes<'a> {
 /// `members`: each instance's functions and lemmas, with its dictionary.
 /// `types`: the checks of the types given for classes' types.
 pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(String, Vec<String>)], after: &[(usize, usize)], members: &[(usize, usize)], types: &ClassTypes) -> Plan {
-    let ClassTypes { typed, asked, checks } = types;
+    let ClassTypes { typed, asked, checks, own } = types;
     let is_type_check = |k: usize| checks.contains(&k);
     // Module-level names → declaration index (constructors → their type).
     let mut names: HashMap<&str, usize> = HashMap::new();
@@ -115,6 +119,8 @@ pub fn plan(m: &ast::Module, dicts: &[(usize, Option<usize>)], classes: &[(Strin
         }
     }
     names.extend(qualified.iter().map(|(n, k)| (n.as_str(), *k)));
+    let own: Vec<(&str, usize)> = own.iter().filter_map(|(n, f)| Some((n.as_str(), *names.get(f)?))).collect();
+    names.extend(own);
     let is_type = |k: usize| matches!(m.decls[k].kind, DeclKind::Enum { .. } | DeclKind::Record { .. } | DeclKind::Alias { .. });
     let has_body = |k: usize| matches!(m.decls[k].kind, DeclKind::Fn { .. } | DeclKind::Lemma { .. });
 

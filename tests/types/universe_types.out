@@ -1,0 +1,15 @@
+error[E0236]: `Loop` would have to hold itself
+  --> universe_types.ck:15:27
+   |
+15 |     More s : s~(Int, Same Loop)
+   |                           ^^^^ this `Loop` must be smaller than the one it is put in
+   = note: `Loop` holds a type, and a type that holds types can't hold itself
+
+error[E0236]: `Right` would have to hold itself
+  --> universe_types.ck:27:24
+   |
+27 |     ToRight s : s~Same Right
+   |                        ^^^^^ this `Right` must be smaller than the one it is put in
+   = note: `Right` holds a type, and a type that holds types can't hold itself
+
+universe_types.ck: 2 errors, 0 warnings

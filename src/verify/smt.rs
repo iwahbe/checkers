@@ -6626,6 +6626,7 @@ impl<'a> Builder<'a> {
                 self.con_app(env, *c, &args)
             }
             Tm::PrimApp(Prim::Forall(_) | Prim::SameValues, args, _) if args.len() == 1 => self.forall(env, &args[0]),
+            Tm::PrimApp(Prim::Have, args, _) => self.term(env, &args[1]),
             Tm::PrimApp(p, args, _) => self.prim(env, p, args),
             Tm::Case(s, c) => self.case(env, s, c),
             Tm::Lam(..) => out("a lambda"),
@@ -8487,6 +8488,7 @@ impl<'a> Builder<'a> {
                 None => text!("the builtin `{}`", verbatim(n)),
             })),
             Prim::Forall(_) | Prim::SameValues => out("a `forall`"),
+            Prim::Have => unreachable!("its value is its last argument (`term`)"),
         }
     }
 
