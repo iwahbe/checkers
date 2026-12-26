@@ -162,7 +162,8 @@ impl Elab {
             // The module is being checked: nothing may wait for its end
             // (dictionaries settled only once every body is checked), and
             // termination is checked as its end will check it.
-            let waiting = self.pending_class_pres.iter().any(|p| owned(&p.owner, p.span))
+            let waiting = self.pending_uses.iter().any(|p| set.contains(&p.owner))
+                || self.pending_class_pres.iter().any(|p| owned(&p.owner, p.span))
                 || self.class_calls.iter().any(|p| owned(&p.owner, p.span) && self.class_call_waits(p))
                 || self.class_local_calls.iter().any(|(_, p)| owned(&p.owner, p.span))
                 || self.alias_dicts.iter().any(|a| owned(&a.owner, a.span))
@@ -178,7 +179,7 @@ impl Elab {
                 let held = self.promises_so_far();
                 let calls: Vec<CallRec> = self.calls.iter().filter(|c| set.contains(&c.caller)).cloned().collect();
                 let rec_calls: Vec<termination::NotedCall> = self.rec_calls.iter().filter(|c| set.contains(&c.caller)).cloned().collect();
-                let v = self.termination_verdict(&fns, calls, &held, &rec_calls);
+                let v = self.termination_verdict(&fns, calls, &held, &rec_calls, false);
                 if !v.errors.is_empty() {
                     return false;
                 }

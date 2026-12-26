@@ -5,4 +5,4 @@ warning[W011]: match on `xs` itself, not on `Seq.uncons xs`
    |           ^^^^^^^^^^^^^ `[]` and `x :: rest` take a sequence apart with `Seq.uncons`
    = help: write `match xs`, with `[]` for `None` and `x :: _` for `Some (x, _)`
 
-class_type_clause.ck: 0 errors, 1 warning
+class_type_clause.ck: 0 errors, 1 warning; 1 obligation proved

@@ -40,7 +40,8 @@ src/lint.rs          naming warnings (#514)
 macros/              `text!`, the procedural macro that writes a diagnostic's text (`core::text::Text`)
 src/core.rs          core terms and values (their traversals: `any_sub`, `map_sub`, `head`, `spine`), evaluation (NbE), lazy unfolding, unification, printing
 src/elab/mod.rs      elaborator state, metas, deferred operator constraints (#528)
-src/elab/decls.rs    imports, declarations, positivity, signatures (auto-binding, #504)
+src/elab/decls.rs    imports, declarations, signatures (auto-binding, #504)
+src/elab/positivity.rs strict positivity (§5.2): parameters' polarities, what a `match` arm can learn of its types from equations and values (#1618), groups; recursive types that have a value (#666)
 src/elab/expr.rs     bidirectional checking of expressions, blocks, `try`, `when`
 src/elab/pattern.rs  `match` → case trees, exhaustiveness witnesses
 src/elab/index.rs    names for tools: each use, its definition, kind and hover text (`--json`, #601); `ckc index`, a package's (#648)
@@ -63,6 +64,7 @@ src/elab/eq.rs       `==` never compares functions: in compiled code, and throug
 src/elab/descr.rs    showing values by type (#170): which type parameters get descriptors, closed over calls; E0293
 src/doc.rs           `ckc doc FILE`: a module's exported declarations and descriptions as JSON lines (§15.6, #623)
 src/elab/termination.rs  structural recursion over call-graph SCCs (§5.3)
+src/elab/through.rs  recursion through instances (§9.8): a class's function at a known instance is its own, in signatures too; E0225 through an instance
 src/elab/testing.rs  `test` declarations (§17): inputs that can be made (E0378), runnable preconditions (E0379), a postcondition (E0380) a run can check (E0381)
 src/elab/making.rs   how a test's inputs are made (§17.2): a maker for each type an input holds, planned from the declarations; the check (E0378) and `ckc build --tests` follow the same plan
 src/elab/twice.rs    names given twice where each may be given once (§5.1): fields, a header's parameters, members, a pattern's variables; reported before the module is elaborated, as if nothing were known of them

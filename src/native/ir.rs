@@ -2,7 +2,7 @@
 //! arguments become `Erased`; everything else keeps its shape (de Bruijn
 //! indices included). Closure conversion (`lower`) starts from here.
 
-use crate::core::{eval, max_var, CaseTm, ConId, DefId, Elim, Globals, Head, Icit, Mult, Prim, Tm, Val};
+use crate::core::{eval, max_var, CaseTm, ConId, DefId, Globals, Head, Icit, Mult, Prim, Tm, Val};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -842,10 +842,11 @@ impl<'g> Compiler<'g> {
         let v = eval(self.g, &env, a);
         // A class's type at a dictionary passed at run time (#133): its
         // layout word, kept in the dictionary.
-        if let Val::Neutral(Head::Var(x), sp) = crate::core::force(self.g, v.clone()) {
-            if let [Elim::Field(c, i)] = sp.as_slice() {
-                if x < depth && self.dict_type_field(*c, *i) {
-                    return self.dict_field(depth - 1 - x, *c, *i);
+        let read = crate::core::force(self.g, v.clone());
+        if let Val::Neutral(Head::Var(x), sp) = &read {
+            if *x < depth && self.g.class_type_read(sp).is_some() {
+                if let Tm::Field(d, c, i, _) = crate::core::quote(self.g, depth, &read) {
+                    return self.class_type(&d, c, i);
                 }
             }
         }
@@ -1018,10 +1019,20 @@ impl<'g> Compiler<'g> {
             Tm::Case(..) | Tm::Let(..) => self.type_code(t, values),
             // A class's type in a dictionary that is itself read or built.
             Tm::Field(x, c, i, _) if self.dict_type_field(*c, *i) => {
-                let f = if self.g.unboxed_field(*c) == Some(*i) { self.go(x) } else { Ir::Field(self.compile(x), *i) };
+                let f = self.class_type(x, *c, *i);
                 args.iter().fold(f, |f, a| self.type_apply(f, a, values))
             }
             _ => Ir::Erased,
+        }
+    }
+
+    /// A class's type, field `i` of the dictionary `d` of constructor `c`:
+    /// its word.
+    fn class_type(&self, d: &Tm, c: crate::core::ConId, i: usize) -> Ir {
+        if self.g.unboxed_field(c) == Some(i) {
+            self.go(d)
+        } else {
+            Ir::Field(self.compile(d), i)
         }
     }
 

@@ -1,0 +1,148 @@
+error[E0459]: a proof can't end in a value, which proves nothing
+  --> proof_ends.ck:21:13
+   |
+21 |             ()
+   |             ^^ a value, not a step of the proof
+   = help: end the proof with `auto`, which proves the goal from the facts in scope
+
+error[E0459]: a proof can't end in a value, which proves nothing
+  --> proof_ends.ck:26:9
+   |
+26 |         ()
+   |         ^^ a value, not a step of the proof
+   = help: end the proof with `auto`, which proves the goal from the facts in scope
+
+error[E0459]: a proof can't end in a value, which proves nothing
+  --> proof_ends.ck:32:9
+   |
+32 |         u
+   |         ^ a value, not a step of the proof
+   = help: end the proof with `auto`, which proves the goal from the facts in scope
+
+error[E0459]: a proof can't end in a value, which proves nothing
+  --> proof_ends.ck:38:9
+   |
+38 |         u
+   |         ^ a value, not a step of the proof
+   = help: end the proof with `auto`, which proves the goal from the facts in scope
+
+error[E0459]: a proof can't end in a value, which proves nothing
+  --> proof_ends.ck:44:9
+   |
+44 |         u
+   |         ^ a value, not a step of the proof
+   = help: end the proof with `auto`, which proves the goal from the facts in scope
+
+error[E0459]: a proof can't end in a value, which proves nothing
+  --> proof_ends.ck:49:9
+   |
+49 |         NOTHING
+   |         ^^^^^^^ a value, not a step of the proof
+   = help: end the proof with `auto`, which proves the goal from the facts in scope
+
+error[E0459]: a proof can't end in a value, which proves nothing
+  --> proof_ends.ck:54:9
+   |
+54 |         nothing n
+   |         ^^^^^^^^^ a value, not a step of the proof
+   = help: end the proof with `auto`, which proves the goal from the facts in scope
+
+error[E0459]: a proof can't end in a value, which proves nothing
+  --> proof_ends.ck:59:9
+   |
+59 |         the Unit ()
+   |         ^^^^^^^^^^^ a value, not a step of the proof
+   = help: end the proof with `auto`, which proves the goal from the facts in scope
+
+error[E0459]: a proof can't end in a value, which proves nothing
+  --> proof_ends.ck:64:9
+   |
+64 |         5
+   |         ^ a value, not a step of the proof
+   = help: end the proof with `auto`, which proves the goal from the facts in scope
+
+error[E0459]: a proof can't end in a value, which proves nothing
+  --> proof_ends.ck:69:9
+   |
+69 |         \_ -> auto
+   |         ^^^^^^^^^^ a value, not a step of the proof
+   = help: end the proof with `auto`, which proves the goal from the facts in scope
+
+error[E0459]: a proof can't end in a value, which proves nothing
+  --> proof_ends.ck:74:9
+   |
+74 |         do
+   |         ^^ a value, not a step of the proof
+   = help: end the proof with `auto`, which proves the goal from the facts in scope
+
+error[E0459]: a proof can't end in a value, which proves nothing
+  --> proof_ends.ck:81:9
+   |
+81 |         ()
+   |         ^^ a value, not a step of the proof
+   = help: end the proof with `auto`, which proves the goal from the facts in scope
+
+error[E0459]: a proof can't end in a value, which proves nothing
+  --> proof_ends.ck:86:24
+   |
+86 |         if n == 0 then () else ()
+   |                        ^^ a value, not a step of the proof
+   = help: end the proof with `auto`, which proves the goal from the facts in scope
+
+error[E0459]: a proof can't end in a value, which proves nothing
+  --> proof_ends.ck:86:32
+   |
+86 |         if n == 0 then () else ()
+   |                                ^^ a value, not a step of the proof
+   = help: end the proof with `auto`, which proves the goal from the facts in scope
+
+error[E0459]: a proof can't end in a value, which proves nothing
+  --> proof_ends.ck:92:32
+   |
+92 |             (0, _) | (_, 0) -> ()
+   |                                ^^ a value, not a step of the proof
+   = help: end the proof with `auto`, which proves the goal from the facts in scope
+
+error[E0459]: a proof can't end in a value, which proves nothing
+  --> proof_ends.ck:95:17
+   |
+95 |                 u
+   |                 ^ a value, not a step of the proof
+   = help: end the proof with `auto`, which proves the goal from the facts in scope
+
+error[E0459]: a proof can't end in a value, which proves nothing
+   --> proof_ends.ck:100:9
+    |
+100 |         ()
+    |         ^^ a value, not a step of the proof
+    = help: end the proof with `auto`, which proves the goal from the facts in scope
+
+error[E0459]: a proof can't end in a value, which proves nothing
+   --> proof_ends.ck:106:9
+    |
+106 |         __builtin
+    |         ^^^^^^^^^ a value, not a step of the proof
+    = help: end the proof with `auto`, which proves the goal from the facts in scope
+
+error[E0459]: a proof can't end in a value, which proves nothing
+   --> proof_ends.ck:112:9
+    |
+112 |         ()
+    |         ^^ a value, not a step of the proof
+    = help: end the proof with `auto`, which proves the goal from the facts in scope
+
+error[E0459]: a proof can't end in a value, which proves nothing
+   --> proof_ends.ck:117:9
+    |
+117 |         same n
+    |         ^^^^^^ a lemma's fact is brought in with `have`
+    = help: write `have same n`: `auto` then proves the goal from the lemma's fact and the others in scope
+
+error[E0459]: a proof can't end in a value, which proves nothing
+   --> proof_ends.ck:122:9
+    |
+122 |         n + 0 == n
+    |         ^^^^^^^^^^ this is not proved here
+    = help: to prove it, and then the goal from it, write `have n + 0 == n`
+
+proof_ends.ck: 21 errors, 0 warnings

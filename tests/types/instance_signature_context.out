@@ -1,0 +1,17 @@
+error[E0225]: `Bare Int.bare` depends on itself
+  --> instance_signature_context.ck:16:8
+   |
+16 |     fn bare n -> r : n~Int, r~Int, r == (the (Box Int) (bare n)).held + 1
+   |        ^^^^
+   |                                                         ---- uses `instance Bare Int` here
+   = help: a type, signature or constant can't need its own value; break the chain (recursion between function bodies is fine)
+
+error[E0225]: `Bare (List a).bare` depends on itself
+  --> instance_signature_context.ck:20:8
+   |
+20 |     fn bare n -> r : n~Int, r~List a, len r == len (the (List a) (bare n)) + 1
+   |        ^^^^
+   |                                                                   ---- uses `instance Bare (List a)` here
+   = help: a type, signature or constant can't need its own value; break the chain (recursion between function bodies is fine)
+
+instance_signature_context.ck: 2 errors, 0 warnings

@@ -27,6 +27,7 @@ pub use interval::CODEGEN_WORK;
 pub mod index;
 pub(crate) mod order;
 mod pattern;
+mod positivity;
 mod qualify;
 pub use qualify::{collect_unmarked, take_unmarked};
 pub use pattern::BINDING_HELP;
@@ -34,6 +35,7 @@ mod reach;
 mod refine;
 pub mod settle;
 mod template;
+mod through;
 mod tyeq;
 pub mod stdlib;
 pub mod termination;
@@ -313,6 +315,28 @@ pub struct CallRec {
     /// a type, or a constructor's invariants (`spec_calls`), as a note
     /// names it (`the signature of `g``).
     pub through: Option<Text>,
+    /// `callee` is an instance's dictionary of this module: what it is
+    /// given to (`f` in `f x`), then the instances whose dictionaries it is
+    /// given in, outermost first (§9.8).
+    pub used: Vec<DefId>,
+    /// Compiled: not in a proof or a type, where a dictionary is only the
+    /// functions used of it.
+    pub code: bool,
+}
+
+/// A use whose conditions' calls are found once the dictionaries they are
+/// at are known, at the module's end (`Elab::spec_calls`).
+#[derive(Clone)]
+pub struct PendingUse {
+    pub cx: Cx,
+    pub call: Tm,
+    pub span: Span,
+    /// Where its head is.
+    pub head: Span,
+    pub owner: DefId,
+    /// In a proof or a type, where a class's function or lemma at a known
+    /// instance is the instance's own (§9.8).
+    pub ghost: bool,
 }
 
 /// Where a function value passed to a call gets its argument (#102): a
@@ -1362,6 +1386,17 @@ pub struct PendingPre {
     pub typed: bool,
 }
 
+/// What each end of the body being checked must establish: where its value
+/// is given, through every `if`, `match` and block (`check`'s `tail`).
+#[derive(Clone)]
+pub enum TailOwes {
+    /// A function's, or a `when`'s: the postconditions of the value there.
+    Posts(PostTarget),
+    /// A proof's: `Elab::proof_goal`, so it is a step that proves it
+    /// (`Elab::proof_end`), never a value.
+    Goal,
+}
+
 /// The postconditions to check at each value the current function returns.
 #[derive(Clone)]
 pub struct PostTarget {
@@ -1398,7 +1433,7 @@ pub struct Admit {
 
 /// Where elaboration's records ended (`Elab::mark`).
 pub struct Mark {
-    lens: [usize; 24],
+    lens: [usize; 25],
 }
 
 impl Mark {
@@ -1552,10 +1587,11 @@ pub struct Elab {
     pub fn_meta: HashMap<DefId, FnMeta>,
     pub cur_fn: Option<DefId>,
     pub calls: Vec<CallRec>,
-    /// A use of an instance's dictionary of this module in a proof or a
-    /// type, by where it is (its caller and span): the definition used
-    /// with it (§9.8).
-    pub ghost_dict_uses: HashMap<(DefId, Span), DefId>,
+    /// While a dictionary is found for an instance's context: the instances
+    /// it is for, outermost first (`find_dict`).
+    pub dict_for: Vec<DefId>,
+    /// Uses whose conditions wait for a dictionary (`spec_calls`).
+    pub pending_uses: Vec<PendingUse>,
     /// Every definition's references, of every module checked so far, each
     /// with where it is: whether a definition relies on a class's lemmas
     /// (`relies_on_lemmas`).
@@ -1633,6 +1669,8 @@ pub struct Elab {
     pub ty_cond_defer: Option<Vec<DeferredCond>>,
     /// Elaborating a signature's types (`ty_cond_defer` is then set too).
     pub sig_types: bool,
+    /// The class whose dictionary's fields' types are being elaborated.
+    pub holder: Option<classes::Holder>,
     /// Refinement aliases' predicates, over the alias's parameters then its binder.
     pub alias_preds: HashMap<DefId, Vec<Pred>>,
     /// Functions' bounds from their signatures, for `Globals::bounds` once
@@ -1727,8 +1765,8 @@ pub struct Elab {
     /// class's dictionary's field): its type parameters are abstract there,
     /// and its type equations are wanted where the value is called.
     pub poly_use: bool,
-    /// Postconditions to check where the current function returns (§7.1).
-    pub post_target: Option<PostTarget>,
+    /// What is to be established where the current body ends (§7.1).
+    pub tail_owes: Option<TailOwes>,
     /// The goal of the proof being elaborated (#547).
     pub proof_goal: Option<(Val, Text)>,
     pub admits: Vec<Admit>,
@@ -2166,7 +2204,8 @@ impl Elab {
             fn_meta: HashMap::new(),
             cur_fn: None,
             calls: Vec::new(),
-            ghost_dict_uses: HashMap::new(),
+            dict_for: Vec::new(),
+            pending_uses: Vec::new(),
             def_refs: HashMap::new(),
             module_fns: Vec::new(),
             obligations: Vec::new(),
@@ -2211,6 +2250,7 @@ impl Elab {
             ty_param_typings: HashMap::new(),
             ty_cond_defer: None,
             sig_types: false,
+            holder: None,
             ty_teqs: HashMap::new(),
             alias_preds: HashMap::new(),
             bounds: HashMap::new(),
@@ -2244,7 +2284,7 @@ impl Elab {
             in_app_head: false,
             poly_use: false,
             proof_goal: None,
-            post_target: None,
+            tail_owes: None,
             admits: Vec::new(),
             app_expected: None,
             alias_covered: false,
@@ -2534,6 +2574,7 @@ impl Elab {
                 self.g.postponed.borrow().len(),
                 self.with_errors.len(),
                 self.late_refinements.len(),
+                self.pending_uses.len(),
             ],
         }
     }
@@ -2542,11 +2583,12 @@ impl Elab {
     /// diagnostics, obligations or requests behind. (The unknowns it solved
     /// stay solved: elaborating the same text again solves them the same way.)
     pub fn rollback(&mut self, m: &Mark) {
-        let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, class_call_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed, with_errors, late] = m.lens;
+        let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, class_call_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed, with_errors, late, uses] = m.lens;
         self.index.truncate(index);
         self.diags.truncate(diags);
         self.with_errors.truncate(with_errors);
         self.late_refinements.truncate(late);
+        self.pending_uses.truncate(uses);
         self.deferred.truncate(deferred);
         self.arith_results.truncate(arith);
         self.calls.truncate(calls);
@@ -4313,9 +4355,13 @@ impl Elab {
 
     // ── obligations (§7.1) ──────────────────────────────────────────────────
 
-    /// Record `facts in cx ⊢ goal`.
+    /// Record `facts in cx ⊢ goal`, in a specification as in a body
+    /// (§7.1): what isn't asked there, the prover would take to hold. A
+    /// specification elaborated twice (a lemma's `ensures`) obliges once
+    /// (`asked_since`); each of several conditions at one place is its own
+    /// obligation.
     pub fn oblige(&mut self, cx: &Cx, span: Span, kind: ObKind, text: Text, goal: Val, only_if_nat: Option<Val>) {
-        if self.spec_skips(span, &kind) {
+        if self.proved_in_class(span, &kind) {
             return;
         }
         let o = KeptOb { only_if_nat, ..self.obligation(cx, span, kind, text, goal) };
@@ -4333,7 +4379,7 @@ impl Elab {
     /// `oblige_noted`, with labelled places of the module.
     #[allow(clippy::too_many_arguments)]
     pub fn oblige_labelled(&mut self, cx: &Cx, span: Span, kind: ObKind, text: Text, goal: Val, from: refine::Inherited, labels: Vec<(Span, Text)>) {
-        if self.spec_skips(span, &kind) {
+        if self.proved_in_class(span, &kind) {
             return;
         }
         let o = self.obligation(cx, span, kind, text, goal);
@@ -4345,32 +4391,10 @@ impl Elab {
         }
     }
 
-    /// In a specification a callee's precondition, a type's conditions, a
-    /// constructor's invariant, a refinement of a value or inside its type, a
-    /// type equation's refinements and the obligations of operations that can fail (`Nat`
-    /// subtraction, division, indexing) are checked: a spec mustn't speak of a value no program computes
-    /// (M17, §7.1). A specification elaborated twice (a
-    /// lemma's `ensures`) obliges once (`asked_since`); each of several
-    /// conditions at one place is its own obligation.
-    fn spec_skips(&self, span: Span, kind: &ObKind) -> bool {
-        // A class's default for its type, at an instance taking it: proved
-        // in the class.
-        if self.taken_defaults.contains(&span) && !matches!(kind, ObKind::ClassType { .. }) && !matches!(self.declaring, Some(Sym::Def(d)) if self.type_default(d, true).is_some()) {
-            return true;
-        }
-        self.in_spec > 0
-            && !matches!(
-                kind,
-                ObKind::Pre { .. }
-                    | ObKind::TypeParams { .. }
-                    | ObKind::Invariant { .. }
-                    | ObKind::Refined { .. }
-                    | ObKind::Weaken { .. }
-                    | ObKind::TypeEq { .. }
-                    | ObKind::NatSub
-                    | ObKind::Div
-                    | ObKind::Index
-            )
+    /// Whether an obligation at `span` is proved in the class: in a class's
+    /// default for its type, at an instance taking it.
+    fn proved_in_class(&self, span: Span, kind: &ObKind) -> bool {
+        self.taken_defaults.contains(&span) && !matches!(kind, ObKind::ClassType { .. }) && !matches!(self.declaring, Some(Sym::Def(d)) if self.type_default(d, true).is_some())
     }
 
     /// Whether an obligation made since the first `from` is `n`: of the same
@@ -4418,7 +4442,14 @@ impl Elab {
     /// it. A condition with calls depends on what its calls rely on, so a
     /// typing's calls may not rely on a condition with calls that reaches
     /// the typing back, directly or through other conditions.
-    pub fn rely_on_conditions(&mut self, from: usize, typings: &[(Span, Option<usize>)], conds: &[(Span, Tm, Option<usize>)], cx: &Cx) {
+    ///
+    /// What waits for its class's dictionary, or for a type, has its
+    /// obligations made later (`class_call_obligations`,
+    /// `alias_dict_obligations`, `retry_refinements`): the contexts kept for
+    /// them get the facts, and a region with any counts as one with
+    /// obligations.
+    pub fn rely_on_conditions(&mut self, from: &Mark, typings: &[(Span, Option<usize>)], conds: &[(Span, Tm, Option<usize>)], cx: &Cx) {
+        let [_index, _diags, _deferred, _arith, _calls, from, _probes, _vacuities, _refs, _observed, _wanted, _insts, _dict_insts, _class_call_insts, _elem_conds, pres, calls, dicts, _value_uses, local_calls, _ty_cond, _postponed, _with_errors, late, ..] = from.lens;
         let total = cx.lvl();
         let nt = typings.len();
         let within = |span: Span, at: Span| at.start <= span.start && span.end <= at.end;
@@ -4445,12 +4476,28 @@ impl Elab {
                 (0..r - nt).collect()
             }
         };
+        // Most dictionaries are known by now: one found otherwise than
+        // through a refinement alias asks nothing.
+        if !self.inst_reqs.is_empty() {
+            self.solve_instances(false);
+        }
+        let waiting: Vec<Span> = (self.pending_class_pres[pres..].iter().map(|p| p.span))
+            .chain(self.alias_dicts[dicts..].iter().map(|a| a.span))
+            .chain(self.late_refinements[late..].iter().map(|r| r.span))
+            .chain(self.inst_reqs.iter().filter(|r| r.cx.is_some()).map(|r| r.span))
+            .collect();
+        let asks: Vec<bool> = (0..nt + conds.len())
+            .map(|r| {
+                let at = if r < nt { typings[r].0 } else { conds[r - nt].0 };
+                !obligations[r].is_empty() || waiting.iter().any(|s| within(*s, at))
+            })
+            .collect();
         let edges: Vec<Vec<usize>> = (0..nt + conds.len())
             .map(|r| {
-                if obligations[r].is_empty() {
+                if !asks[r] {
                     return Vec::new();
                 }
-                let mut out: Vec<usize> = uses(r).into_iter().map(region).filter(|&q| !obligations[q].is_empty()).collect();
+                let mut out: Vec<usize> = uses(r).into_iter().map(region).filter(|&q| asks[q]).collect();
                 out.sort_unstable();
                 out.dedup();
                 out
@@ -4478,17 +4525,29 @@ impl Elab {
                 (self.eval(cx, tm), used.iter().max().map_or(0, |l| l + 1), region(c))
             })
             .collect();
-        for (t, (_, base)) in typings.iter().enumerate() {
+        for (t, (at, base)) in typings.iter().enumerate() {
             let Some(base) = *base else { continue };
             let facts: Vec<(Val, usize)> = conds
                 .iter()
-                .filter(|(_, needs, r)| *r != t && *needs <= base && (obligations[*r].is_empty() || !reaches(*r, t)))
+                .filter(|(_, needs, r)| *r != t && *needs <= base && (!asks[*r] || !reaches(*r, t)))
                 .map(|(v, needs, _)| (self.rep_deep(total, v), *needs))
                 .collect();
             for &i in &obligations[t] {
                 // Over the locals in scope where the typing was elaborated.
                 let n = self.obligations[i].cx.lvl();
                 self.obligations[i].facts.extend(facts.iter().filter(|(_, needs)| *needs <= n).map(|(v, _)| v.clone()));
+            }
+            let kept = (self.pending_class_pres[pres..].iter_mut().map(|p| (p.span, &mut p.cx)))
+                .chain(self.class_calls[calls..].iter_mut().map(|p| (p.span, &mut p.cx)))
+                .chain(self.class_local_calls[local_calls..].iter_mut().map(|(_, p)| (p.span, &mut p.cx)))
+                .chain(self.alias_dicts[dicts..].iter_mut().map(|a| (a.span, &mut a.cx)))
+                .chain(self.late_refinements[late..].iter_mut().map(|r| (r.span, &mut r.cx)))
+                .chain(self.inst_reqs.iter_mut().filter_map(|r| r.cx.as_mut().map(|cx| (r.span, cx))));
+            for (_, cx) in kept.filter(|(s, _)| within(*s, *at)) {
+                let n = cx.lvl();
+                for (v, _) in facts.iter().filter(|(_, needs)| *needs <= n) {
+                    cx.assume(v.clone());
+                }
             }
         }
     }
@@ -4787,7 +4846,7 @@ impl Elab {
     /// The same, knowing the returned value's type: one already a `Nat`
     /// meets a `Nat` result (#609).
     pub fn oblige_posts_typed(&mut self, cx: &Cx, v: Val, at: Span, ty: Option<&Val>) {
-        let Some(pt) = self.post_target.clone() else { return };
+        let Some(TailOwes::Posts(pt)) = self.tail_owes.clone() else { return };
         let mut env = pt.binders.clone();
         env.push(v.clone());
         let typed_nat = ty.is_some_and(|t| crate::core::is_nat(&self.g, t));
