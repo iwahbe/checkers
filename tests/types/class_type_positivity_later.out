@@ -1,0 +1,17 @@
+error[E0354]: `Carrier.C K` occurs in a negative position in itself
+  --> class_type_positivity_later.ck:17:14
+   |
+17 |     type C = W K -> Int
+   |              ^
+   = note: a `W` may hold a `Carrier.C K`
+   = help: a type may not hold itself to the left of an `->`; this would make the logic inconsistent
+
+error[E0354]: `Carrier.C L` occurs in itself as an argument of `Sealed`, which may use it in a negative position
+  --> class_type_positivity_later.ck:20:14
+   |
+20 |     type C = Sealed L
+   |              ^^^^^^
+   = note: `Sealed` is abstract, so nothing says where it uses its class's type
+   = note: a `Sealed` may hold a `Carrier.C L`
+
+class_type_positivity_later.ck: 2 errors, 0 warnings

@@ -511,7 +511,7 @@ impl Elab {
     }
 
     /// The class's type that is field `i` of dictionary `c`.
-    fn named_class_type(&self, c: ConId, i: usize) -> Text {
+    pub(super) fn named_class_type(&self, c: ConId, i: usize) -> Text {
         let class = (0..self.g.defs.len() as u32).map(DefId).find(|d| self.g.assoc_def(*d).is_some_and(|(c2, i2, _)| (c2, i2) == (c, i)));
         class.map(|d| self.named_def(d)).unwrap_or_default()
     }

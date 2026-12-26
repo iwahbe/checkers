@@ -1,0 +1,14 @@
+error[E0284]: no instance of `Carrier` for `Without`
+  --> class_type_missing_positivity.ck:10:29
+   |
+10 |     MkWithout xs : xs~List (Carrier.C Without)
+   |                             ^^^^^^^^^^^^^^^^^ needs `Carrier Without`
+   = help: declare `instance Carrier …` for this type, beside the class or the type
+
+error[E0204]: unknown name `Missing`
+  --> class_type_missing_positivity.ck:16:14
+   |
+16 |     type C = Missing -> Int
+   |              ^^^^^^^ not found
+
+class_type_missing_positivity.ck: 2 errors, 0 warnings
