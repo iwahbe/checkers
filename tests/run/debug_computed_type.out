@@ -1,0 +1,15 @@
+-- stdout
+(Direct True "a", Direct False b"a")
+(Inside True ["a"], Inside False [b"a"])
+InsideIf True ["a"]
+(Two True True "a", Two False True ["a"])
+(ByKind Text "a" ("b", 1), ByKind Raw b"a" (b"b", 1))
+ByKind Packed b"a" (b"b", 1)
+Chained 2 (1, 2, "a")
+(One "a", OneInside ["a"])
+Even (Some (Odd [] "a"))
+["a"]
+("a", Elsewhere True "a", Elsewhere False 1)
+Direct True "a"
+-- stderr
+-- exit 0
