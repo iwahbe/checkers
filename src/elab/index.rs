@@ -89,6 +89,18 @@ impl Elab {
         }
     }
 
+    /// A class's type, `acc` of class `tid`, named at `span`: as declared in
+    /// the class. `class`: the class as written before it (`C.Name`), if it
+    /// is; inside the class the type is named alone.
+    pub fn index_class_type(&mut self, class: Option<&crate::syntax::ast::Expr>, tid: TyId, acc: DefId, span: Span) {
+        if let Some(c) = class.filter(|c| c.span != span) {
+            self.index_class(c, tid);
+        }
+        if let Some((con, k, _)) = self.g.assoc_def(acc) {
+            self.index_global(span, Target::Field(con, k));
+        }
+    }
+
     /// A declaration of `t` at `span`: where go to definition lands, and an
     /// occurrence of its name.
     pub fn index_decl(&mut self, span: Span, t: Target) {
