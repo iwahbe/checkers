@@ -1,102 +1,94 @@
-error[E0450]: cannot prove lemma `at_most_types`
-  --> free_type_run.ck:11:13
+error[E0450]: cannot prove lemma `by_array`
+  --> free_type_run.ck:12:13
    |
-11 |     ensures debug (array.concat []) == "[]"
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `debug (array.concat []) == "[]"`
-   = note: nothing fixes a type in `debug (array.concat []) == "[]"`, so it must hold whatever that type is, but running it shows or measures a value by that type
-   = help: write the type, with `the`: `the (Array _) (array.concat [])`, with a type for `_`
-
-error[E0450]: cannot prove lemma `at_bytes_only`
-  --> free_type_run.ck:14:13
-   |
-14 |     ensures debug (array.concat []) == "b\"\""
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `debug (array.concat []) == "b\"\""`
-   = note: nothing fixes a type in `debug (array.concat []) == "b\"\""`, so it must hold whatever that type is, but running it shows or measures a value by that type
+12 |     ensures smaller (array.concat []) (array.concat [])
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `smaller (array.concat []) (array.concat [])`
+   = note: nothing fixes a type in `smaller (array.concat []) (array.concat [])`, so it must hold whatever that type is, but running it shows or measures a value by that type
    = help: write the type, with `the`: `the (Array _) (array.concat [])`, with a type for `_`
 
 error[E0450]: cannot prove lemma `through_let`
-  --> free_type_run.ck:18:13
+  --> free_type_run.ck:16:13
    |
-18 |     ensures debug xs == "[]"
-   |             ^^^^^^^^^^^^^^^^ `debug xs == "[]"`
-   = note: nothing fixes a type in `debug xs == "[]"`, so it must hold whatever that type is, but running it shows or measures a value by that type
+16 |     ensures smaller xs xs
+   |             ^^^^^^^^^^^^^ `smaller xs xs`
+   = note: nothing fixes a type in `smaller xs xs`, so it must hold whatever that type is, but running it shows or measures a value by that type
    = help: write the type, with `the`: `the (Array _) (array.concat [])`, with a type for `_`
 
 error[E0450]: cannot prove lemma `by_constructor`
-  --> free_type_run.ck:21:13
+  --> free_type_run.ck:19:13
    |
-21 |     ensures debug (Some (array.concat [])) == "Some []"
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `debug (Some (array.concat [])) == "Some []"`
-   = note: nothing fixes a type in `debug (Some (array.concat [])) == "Some []"`, so it must hold whatever that type is, but running it shows or measures a value by that type
+19 |     ensures smaller (Some (array.concat [])) (Some (array.concat []))
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `smaller (Some (array.concat [])) (Some (array.concat []))`
+   = note: nothing fixes a type in `smaller (Some (array.concat [])) (Some (array.concat []))`, so it must hold whatever that type is, but running it shows or measures a value by that type
    = help: write the type, with `the`: `the (Option (Array _)) (Some (array.concat []))`, with a type for `_`
 
-error[E0450]: `auto` cannot prove `debug (array.concat []) == "[]"`
-  --> free_type_run.ck:26:9
+error[E0450]: `auto` cannot prove `smaller (array.concat []) (array.concat [])`
+  --> free_type_run.ck:24:9
    |
-26 |         auto
+24 |         auto
    |         ^^^^ the goal here
-   = note: nothing fixes a type in `debug (array.concat []) == "[]"`, so it must hold whatever that type is, but running it shows or measures a value by that type
+   = note: nothing fixes a type in `smaller (array.concat []) (array.concat [])`, so it must hold whatever that type is, but running it shows or measures a value by that type
    = help: write the type, with `the`: `the (Array _) (array.concat [])`, with a type for `_`
 
-error[E0450]: cannot prove `have debug (array.concat []) == "[]"`
-  --> free_type_run.ck:31:14
+error[E0450]: cannot prove `have smaller (array.concat []) (array.concat [])`
+  --> free_type_run.ck:29:14
    |
-31 |         have debug (array.concat []) == "[]"
-   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ asserted here
-   = note: nothing fixes a type in `debug (array.concat []) == "[]"`, so it must hold whatever that type is, but running it shows or measures a value by that type
+29 |         have smaller (array.concat []) (array.concat [])
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ asserted here
+   = note: nothing fixes a type in `smaller (array.concat []) (array.concat [])`, so it must hold whatever that type is, but running it shows or measures a value by that type
    = help: write the type, with `the`: `the (Array _) (array.concat [])`, with a type for `_`
 
-error[E0450]: cannot prove `r == debug (array.concat [])`, the postcondition of `in_postcondition`
-  --> free_type_run.ck:33:47
+error[E0450]: cannot prove `r == smaller (array.concat []) (array.concat [])`, the postcondition of `in_postcondition`
+  --> free_type_run.ck:31:45
    |
-33 | fn in_postcondition n -> r : n~Int, r~String, r == debug (array.concat [])
-   |                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ promised here
-34 |     "[]"
+31 | fn in_postcondition n -> r : n~Int, r~Bool, r == smaller (array.concat []) (array.concat [])
+   |                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ promised here
+32 |     True
    |     ---- the value returned
-   = note: nothing fixes a type in `r == debug (array.concat [])`, so it must hold whatever that type is, but running it shows or measures a value by that type
+   = note: nothing fixes a type in `r == smaller (array.concat []) (array.concat [])`, so it must hold whatever that type is, but running it shows or measures a value by that type
    = help: write the type, with `the`: `the (Array _) (array.concat [])`, with a type for `_`
 
-error[E0450]: cannot prove `debug (array.concat []) == "[]"`, the postcondition of `in_refinement`
-  --> free_type_run.ck:38:23
+error[E0450]: cannot prove `smaller (array.concat []) (array.concat [])`, the postcondition of `in_refinement`
+  --> free_type_run.ck:36:23
    |
-38 | fn in_refinement n -> r : n~Int, r~Refined
+36 | fn in_refinement n -> r : n~Int, r~Refined
    |                       ^ promised here
-39 |     n
+37 |     n
    |     - the value returned
-   = note: nothing fixes a type in `debug (array.concat []) == "[]"`, so it must hold whatever that type is, but running it shows or measures a value by that type
+   = note: nothing fixes a type in `smaller (array.concat []) (array.concat [])`, so it must hold whatever that type is, but running it shows or measures a value by that type
    = help: write the type, with `the`: `the (Array _) (array.concat [])`, with a type for `_`
 
-error[E0450]: cannot prove `debug (array.concat []) == "[]"`, required to call `needs`
-  --> free_type_run.ck:45:5
+error[E0450]: cannot prove `smaller (array.concat []) (array.concat [])`, required to call `needs`
+  --> free_type_run.ck:43:5
    |
-45 |     needs n
-   |     ^^^^^^^ `needs` requires `debug (array.concat []) == "[]"`
-   = note: nothing fixes a type in `debug (array.concat []) == "[]"`, so it must hold whatever that type is, but running it shows or measures a value by that type
+43 |     needs n
+   |     ^^^^^^^ `needs` requires `smaller (array.concat []) (array.concat [])`
+   = note: nothing fixes a type in `smaller (array.concat []) (array.concat [])`, so it must hold whatever that type is, but running it shows or measures a value by that type
    = help: write the type, with `the`: `the (Array _) (array.concat [])`, with a type for `_`
 
 error[E0451]: cannot prove lemma `by_value`
-  --> free_type_run.ck:55:13
+  --> free_type_run.ck:53:13
    |
-55 |     ensures (hold ()).v == 4
+53 |     ensures (hold ()).v == 4
    |             ^^^^^^^^^^^^^^^^ `(hold ()).v == 4`
    = note: this obligation is outside what the prover handles: it involves an unsolved unknown
    = help: state the fact you need as a lemma and bring it in with `have`
 
 error[E0260]: lemma `at_none` is false
-  --> free_type_run.ck:59:13
+  --> free_type_run.ck:57:13
    |
-59 |     ensures len (array.concat []) == 1
+57 |     ensures len (array.concat []) == 1
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluates to `False`
    = note: left side:  `0`
    = note: right side: `1`
 
-error[E0450]: `auto` cannot prove `debug b == "[]"`
-  --> free_type_run.ck:65:9
+error[E0450]: `auto` cannot prove `smaller b b`
+  --> free_type_run.ck:63:9
    |
-65 |         auto
+63 |         auto
    |         ^^^^ the goal here
    = note: facts in scope: `b == (array.concat [])`
-   = note: counterexample: b = b"\x03"
+   = note: counterexample: b = b"\x02"
    = help: split into cases with `match`, or add facts with `have`
 
-free_type_run.ck: 12 errors, 0 warnings
+free_type_run.ck: 11 errors, 0 warnings

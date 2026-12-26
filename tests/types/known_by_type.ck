@@ -1,8 +1,8 @@
 module known_by_type
 
-# A call with a type parameter's type, or a `ghost` parameter, is a known
-# value only where running it never looks at that: `debug` shows an empty
-# `Array U8` as `b""` and any other as `[]`.
+# A call at a type parameter's type is a known value where running it never
+# looks at that type: `debug` shows an array without elements as `[]` at
+# every type.
 
 import std.collection.array
 import std.string (debug)
@@ -35,11 +35,12 @@ fn held t -> r : t~ghost Type, r~Held t
     Held (array_of t)
 
 lemma in_record t n : t~ghost Type, n~Int
-    ensures measure (debug (held t)) == 2
+    ensures measure (debug (held t)) == 7
     proof
         auto
 
-# A type a function gives.
+# A type a function gives: its value is known, but the prover has no name
+# for the type.
 fn either b t -> r : b~Bool, t~Type, r~Type
     if b then t else Int
 
@@ -76,6 +77,6 @@ lemma by_instance t n : t~ghost Type, n~Int
     proof
         auto
 
-# At `U8` it is 3, so none of those holds at every type.
+# At one type it is what it is at every type.
 lemma at_bytes
-    ensures measure (debug (array_of U8)) == 3
+    ensures measure (debug (array_of U8)) == 2

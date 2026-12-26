@@ -4,7 +4,6 @@
 
 module ck.text
 
-import std.string (debug)
 import std.string
 import std.bytes
 import std.char
@@ -52,7 +51,7 @@ internal fn join_path_bytes dir name -> p : dir~Bytes, name~Bytes, p~Bytes
 internal fn readable b -> s : b~Bytes, s~String
     match string.from_utf8 b
         Some s -> s
-        None   -> debug b
+        None   -> bytes.quote b
 
 # The text of `b`; none if it is not UTF-8.
 internal fn as_string b -> s : b~Bytes, s~String

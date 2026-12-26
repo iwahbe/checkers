@@ -3,8 +3,8 @@ abababababababababab ababababababababababx ababababababababababé
 <0123456789abcdef0123456789abcdef0123456789abcdef 49 52
 <0123456789abcdefg0123456789abcdefg0123456789abcdefg
 150 True
-b"<worldworldworldworld" b"hello world"
-b"xyzxyzxyzxyzxyz" b"xyz!"
+[60, 119, 111, 114, 108, 100, 119, 111, 114, 108, 100, 119, 111, 114, 108, 100, 119, 111, 114, 108, 100] [104, 101, 108, 108, 111, 32, 119, 111, 114, 108, 100]
+[120, 121, 122, 120, 121, 122, 120, 121, 122, 120, 121, 122, 120, 121, 122] [120, 121, 122, 33]
 k1 k2 k3
 ababab ababab!!!!!!!!!!!!
 abababababab ababab

@@ -10,7 +10,7 @@ import std.io (Io)
 import std.terminal
 import std.files
 import std.files (File)
-import std.string (debug)
+import std.bytes
 import std.proc
 import std.proc (Streams, Spawned, Pipe, Discard)
 
@@ -39,7 +39,7 @@ export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io E
                     match line
                         Ok (Some l) ->
                             do
-                                terminal.print_line ("main read: " ++ debug l) term
+                                terminal.print_line ("main read: " ++ bytes.quote l) term
                                 pure Success
                         _           ->
                             do

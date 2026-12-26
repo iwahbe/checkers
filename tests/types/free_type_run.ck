@@ -1,44 +1,42 @@
 module free_type_run
 
-# Statements about a type nothing fixes, whose answer depends on it: an
-# empty `Array U8` shows as `b""`, any other as `[]`. None holds at every
-# type, so none is proved, and none is said to be false at all of them.
+# Statements about a type nothing fixes that running measures values by:
+# running decides nothing, so none is proved, and none is said to be false.
 
 import std.collection.array
-import std.string (debug)
 
-lemma at_most_types
-    ensures debug (array.concat []) == "[]"
+fn smaller x y -> r : x~a, y~a, r~Bool
+    size x < size y
 
-lemma at_bytes_only
-    ensures debug (array.concat []) == "b\"\""
+lemma by_array
+    ensures smaller (array.concat []) (array.concat [])
 
 lemma through_let
     let xs = array.concat []
-    ensures debug xs == "[]"
+    ensures smaller xs xs
 
 lemma by_constructor
-    ensures debug (Some (array.concat [])) == "Some []"
+    ensures smaller (Some (array.concat [])) (Some (array.concat []))
 
 lemma with_proof
-    ensures debug (array.concat []) == "[]"
+    ensures smaller (array.concat []) (array.concat [])
     proof
         auto
 
 lemma in_have n : n~Int
     ensures n == n
     proof
-        have debug (array.concat []) == "[]"
+        have smaller (array.concat []) (array.concat [])
 
-fn in_postcondition n -> r : n~Int, r~String, r == debug (array.concat [])
-    "[]"
+fn in_postcondition n -> r : n~Int, r~Bool, r == smaller (array.concat []) (array.concat [])
+    True
 
-type Refined = n~Int, debug (array.concat []) == "[]"
+type Refined = n~Int, smaller (array.concat []) (array.concat [])
 
 fn in_refinement n -> r : n~Int, r~Refined
     n
 
-fn needs n -> r : n~Int, debug (array.concat []) == "[]", r~Int
+fn needs n -> r : n~Int, smaller (array.concat []) (array.concat []), r~Int
     n
 
 fn in_precondition n -> r : n~Int, r~Int
@@ -60,6 +58,6 @@ lemma at_none
 
 # What the one above would give, were it a lemma.
 lemma at_bytes b : b~Bytes, b == array.concat []
-    ensures debug b == "[]"
+    ensures smaller b b
     proof
         auto

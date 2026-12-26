@@ -12,7 +12,6 @@ import std.files
 import std.files (Fs)
 import std.env
 import std.proc
-import std.string (debug)
 import std.string
 import std.bytes
 import std.collection.list (reverse)
@@ -129,7 +128,7 @@ partial fn home c -> r : c~Caps, r~Io (Result String String)
 fn in_dir name dir rest -> r : name~String, dir~Bytes, rest~String, r~Result String String
     match string.from_utf8 dir
         Some d -> Ok (d ++ rest)
-        None   -> Err (name ++ " is " ++ debug dir ++ ", which isn't UTF-8, so `ckc` can't be given the dependencies kept in it")
+        None   -> Err (name ++ " is " ++ bytes.quote dir ++ ", which isn't UTF-8, so `ckc` can't be given the dependencies kept in it")
 
 fn tag v -> s : v~Version, s~String
     "v" ++ manifest.show v

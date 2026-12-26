@@ -1,10 +1,10 @@
 -- stdout
-(Direct True "a", Direct False b"a")
-(Inside True ["a"], Inside False [b"a"])
+(Direct True "a", Direct False [97])
+(Inside True ["a"], Inside False [[97]])
 InsideIf True ["a"]
 (Two True True "a", Two False True ["a"])
-(ByKind Text "a" ("b", 1), ByKind Raw b"a" (b"b", 1))
-ByKind Packed b"a" (b"b", 1)
+(ByKind Text "a" ("b", 1), ByKind Raw [97] ([98], 1))
+ByKind Packed [97] ([98], 1)
 Chained 2 (1, 2, "a")
 (One "a", OneInside ["a"])
 Even (Some (Odd [] "a"))

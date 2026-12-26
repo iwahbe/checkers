@@ -21,7 +21,7 @@ partial fn show_run program args input p term -> r : program~String, args~List S
     do
         ran <- proc.run (string.bytes program) (list.map string.bytes args) input p
         match ran
-            Ok o  -> terminal.print_line ("code " ++ debug o.code ++ ", out " ++ debug o.stdout ++ ", err " ++ debug o.stderr) term
+            Ok o  -> terminal.print_line ("code " ++ debug o.code ++ ", out " ++ bytes.quote o.stdout ++ ", err " ++ bytes.quote o.stderr) term
             Err e -> terminal.print_line ("can't run " ++ program ++ ": " ++ files.describe e) term
 
 # A child that writes far more than a pipe holds, while its input is still

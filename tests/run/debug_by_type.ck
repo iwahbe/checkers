@@ -2,7 +2,7 @@ module debug_by_type
 
 # `debug` shows a value as its type says, not only as it is stored: a type
 # stored as its one field shows its constructor, a string shows as text
-# and bytes as bytes though both are bytes, in generic code too, and where
+# and bytes as numbers though both are bytes, in generic code too, and where
 # the type comes from a dictionary, a type constructor parameter, an
 # earlier field or a value the type is applied to.
 

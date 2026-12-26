@@ -1,4 +1,4 @@
 -- stdout
-[b"a", b"b c"]
+[[97], [98, 32, 99]]
 -- stderr
 -- exit 0

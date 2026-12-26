@@ -1,6 +1,6 @@
 -- stdout
-Ok (Some b"Content-Length: 5\r")
-Ok b"hello" Ok b"abc" Ok b"defg\nlast" Ok b""
+Ok (Some [67, 111, 110, 116, 101, 110, 116, 45, 76, 101, 110, 103, 116, 104, 58, 32, 53, 13])
+Ok [104, 101, 108, 108, 111] Ok [97, 98, 99] Ok [100, 101, 102, 103, 10, 108, 97, 115, 116] Ok []
 one, two
 three
 Ok () Ok ()

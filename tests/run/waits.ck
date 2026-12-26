@@ -13,6 +13,7 @@ import std.files
 import std.files (File)
 import std.proc
 import std.proc (Streams, Spawned, Pipe, Inherit, Child)
+import std.bytes
 import std.string (debug)
 
 # A child `cat`: its input, its output, and the child.
@@ -75,7 +76,7 @@ partial fn feed ins n -> r : ins~List File, n~Nat, r~Io Unit
 # What a slot holds, as text.
 fn shown s -> r : s~Slot, r~String
     match s
-        Read t code -> debug t ++ " " ++ debug code
+        Read t code -> bytes.quote t ++ " " ++ debug code
         Failed      -> "failed"
 
 export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode

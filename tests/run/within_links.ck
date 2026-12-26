@@ -10,7 +10,7 @@ import std.terminal
 import std.terminal (Term)
 import std.files
 import std.files (Fs, IoError)
-import std.string (debug)
+import std.bytes
 import std.string
 import std.proc
 
@@ -26,7 +26,7 @@ fn read what path fs term -> r : what~String, path~String, fs~Fs, term~Term, r~I
     do
         res <- files.read (string.bytes path) fs
         match res
-            Ok b  -> terminal.print_line (what ++ ": " ++ debug b) term
+            Ok b  -> terminal.print_line (what ++ ": " ++ bytes.quote b) term
             Err e -> terminal.print_line (what ++ ": " ++ files.describe e) term
 
 fn open path fs term -> r : path~String, fs~Fs, term~Term, r~Io Unit
