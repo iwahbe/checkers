@@ -1,0 +1,105 @@
+error[E0381]: cannot check `r~Fun Small` by running the test
+  --> test_result_unrunnable.ck:57:40
+   |
+57 | test in_function n -> r : n~Int, r~Fun Small
+   |                                    --------- `r`'s type
+   |                                        ^^^^^ this refinement is inside a function type (in `Fun`'s field `f`): a run can't check every input
+   = help: drop the refinement from `r`'s type, `r~Fun Int`, and state what you need of `r` as a postcondition, which runs
+
+error[E0381]: cannot check `r~Table Small` by running the test
+  --> test_result_unrunnable.ck:60:33
+   |
+60 | test in_abstract -> r : r~Table Small
+   |                           ----------- `r`'s type
+   |                                 ^^^^^ this refinement is inside `Map` (in `Table`'s field `m`), a sealed type a run can't look into
+   = help: drop the refinement from `r`'s type, `r~Table Int`, and state what you need of `r` as a postcondition, which runs
+
+error[E0381]: cannot check `r~Of (Map Int) Small` by running the test
+  --> test_result_unrunnable.ck:63:45
+   |
+63 | test applied_abstract -> r : r~Of (Map Int) Small
+   |                                ------------------ `r`'s type
+   |                                             ^^^^^ this refinement is inside `Map` (in `Of`'s field `x`), a sealed type a run can't look into
+   = help: drop the refinement from `r`'s type, `r~Of (\x3 -> Map Int x3) Int`, and state what you need of `r` as a postcondition, which runs
+
+error[E0381]: cannot check `r~Of List (Int -> Small)` by running the test
+  --> test_result_unrunnable.ck:66:60
+   |
+66 | test applied_to_function n -> r : n~Int, r~Of List (Int -> Small)
+   |                                            ---------------------- `r`'s type
+   |                                                            ^^^^^ this refinement is inside a function type (in `Of`'s field `x`): a run can't check every input
+   = help: drop the refinement from `r`'s type, `r~Of (\x0 -> List x0) (Int -> Int)`, and state what you need of `r` as a postcondition, which runs
+
+error[E0381]: cannot check `r~Hidden Small` by running the test
+  --> test_result_unrunnable.ck:69:40
+   |
+69 | test in_ghost n -> r : n~Int, r~Hidden Small
+   |                                 ------------ `r`'s type
+   |                                        ^^^^^ checking this refinement needs a `ghost` value (in `Hidden`'s field `x`), which no run has
+   = help: drop the refinement from `r`'s type, `r~Hidden Int`, and state what you need of `r` as a postcondition, which runs
+
+error[E0381]: cannot check `r~ByHidden Small` by running the test
+  --> test_result_unrunnable.ck:72:42
+   |
+72 | test by_ghost n -> r : n~Int, r~ByHidden Small
+   |                                 -------------- `r`'s type
+   |                                          ^^^^^ checking this refinement needs a `ghost` value (in `ByHidden`'s field `x`), which no run has
+   = help: drop the refinement from `r`'s type, `r~ByHidden Int`, and state what you need of `r` as a postcondition, which runs
+
+error[E0381]: cannot check `r~Grow (List Small)` by running the test
+  --> test_result_unrunnable.ck:75:47
+   |
+75 | test by_instance n -> r : n~Int, r~Grow (List Small)
+   |                                    ----------------- `r`'s type
+   |                                               ^^^^^ this refinement is inside `Seq.Elem` (in `Next`'s field `e`), a type each instance gives, and which instance is known only when the test runs
+   = help: drop the refinement from `r`'s type, `r~Grow (List Int)`, and state what you need of `r` as a postcondition, which runs
+
+error[E0381]: cannot check `r~Holds Small` by running the test
+  --> test_result_unrunnable.ck:78:38
+   |
+78 | test by_held n -> r : n~Int, r~Holds Small
+   |                                ----------- `r`'s type
+   |                                      ^^^^^ this refinement is inside a type that a value holds (in `Holds`'s field `x`), which no run knows
+   = help: drop the refinement from `r`'s type, `r~Holds Int`, and state what you need of `r` as a postcondition, which runs
+
+error[E0381]: cannot check `r~Io (Fun Small)` by running the test
+  --> test_result_unrunnable.ck:81:42
+   |
+81 | test of_action n -> r : n~Int, r~Io (Fun Small)
+   |                                  -------------- `r`'s type
+   |                                          ^^^^^ this refinement is inside a function type (in `Fun`'s field `f`): a run can't check every input
+   = help: drop the refinement from `r`'s type, `r~Io (Fun Int)`, and state what you need of `r` as a postcondition, which runs
+
+error[E0381]: cannot check `r~(Small, Int, Fun Small)` by running the test
+  --> test_result_unrunnable.ck:84:50
+   |
+84 | test in_tuple n -> r : n~Int, r~(Small, Int, Fun Small)
+   |                                 ----------------------- `r`'s type
+   |                                                  ^^^^^ this refinement is inside a function type (in `Pair`'s field `second`, in `Pair`'s field `second`, in `Fun`'s field `f`): a run can't check every input
+   = help: drop the refinement from `r`'s type, `r~(Small, Int, Fun Int)`, and state what you need of `r` as a postcondition, which runs
+
+error[E0381]: cannot check `r~Swapped Small Small` by running the test
+  --> test_result_unrunnable.ck:87:43
+   |
+87 | test one_of_two n -> r : n~Int, r~Swapped Small Small
+   |                                   ------------------- `r`'s type
+   |                                           ^^^^^ this refinement is inside a function type (in `Swapped`'s field `f`): a run can't check every input
+   = help: drop the refinement from `r`'s type, `r~Swapped Int Small`, and state what you need of `r` as a postcondition, which runs
+
+error[E0381]: cannot check `r~Header (List Small) Small` by running the test
+  --> test_result_unrunnable.ck:90:48
+   |
+90 | test class_type n -> r : n~Int, r~Header (List Small) Small
+   |                                   ------------------------- `r`'s type
+   |                                                ^^^^^ this refinement is inside a function type (in `Header`'s field `f`): a run can't check every input
+   = help: drop the refinement from `r`'s type, `r~Header (List Int) Small`, and state what you need of `r` as a postcondition, which runs
+
+error[E0381]: cannot check `r~Fun (k~Int, k < 3)` by running the test
+  --> test_result_unrunnable.ck:93:35
+   |
+93 | test inline n -> r : n~Int, r~Fun (k~Int, k < 3)
+   |                               ------------------ `r`'s type
+   |                                   ^^^^^^^^^^^^^^ this refinement is inside a function type (in `Fun`'s field `f`): a run can't check every input
+   = help: drop the refinement from `r`'s type, `r~Fun Int`, and state what you need of `r` as a postcondition, which runs
+
+test_result_unrunnable.ck: 13 errors, 0 warnings

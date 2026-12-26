@@ -31,6 +31,10 @@ pub const VALUE: u32 = u32::MAX - 1;
 /// the run ends there (`named`).
 pub const OPEN: u32 = u32::MAX - 2;
 
+/// The number marking a type constructor that is a function: its closure,
+/// giving a descriptor for each argument (`(closure, tag)`).
+pub const FUN: u32 = u32::MAX - 3;
+
 /// The runtime error of a run that looks at `OPEN`.
 pub const OPEN_READ: &str = "a value is shown or measured by a type not known here";
 
@@ -65,6 +69,8 @@ pub enum Ty {
     Con { tag: u64, args: Vec<Ty> },
     /// A value argument (borrowed from the descriptor it is read from).
     Value(W),
+    /// A type constructor that is a function: its closure (borrowed).
+    Fun(W),
 }
 
 impl Ty {
@@ -81,6 +87,9 @@ impl Ty {
                 let tag = int_of(last) as u64;
                 if tag_id(tag) == Some(VALUE) && n == 2 {
                     return Ty::Value(slot(w, 0));
+                }
+                if tag_id(tag) == Some(FUN) && n == 2 {
+                    return Ty::Fun(slot(w, 0));
                 }
                 return Ty::Con { tag, args: (0..n - 1).map(|i| Ty::of_word(slot(w, i))).collect() };
             }
@@ -126,6 +135,7 @@ impl Ty {
         match self {
             Ty::Unknown => ERASED,
             Ty::Value(w) => new_tuple(&[dup(*w), mk_int(tag(Some(VALUE), 0) as i64)]),
+            Ty::Fun(w) => new_tuple(&[dup(*w), mk_int(tag(Some(FUN), 0) as i64)]),
             Ty::Con { tag, args } if args.is_empty() => mk_int(*tag as i64),
             Ty::Con { tag, args } => {
                 let mut items: Vec<W> = args.iter().map(Ty::to_word).collect();
@@ -138,10 +148,12 @@ impl Ty {
 
 /// The descriptor of type constructor `f` applied to one more argument,
 /// `a` (both borrowed; the result is owned): `f a` where `f` is a type
-/// constructor parameter (M25). A word that names no type stays unnamed.
+/// constructor parameter (M25), `a` a type or a value. A word that names no
+/// type stays unnamed.
 #[no_mangle]
 pub extern "C" fn ck_type_apply(f: W, a: W) -> W {
     match Ty::of_word(f) {
+        Ty::Fun(c) => crate::apply::apply(dup(c), vec![Ty::of_word(a).to_arg()]),
         Ty::Con { tag, mut args } if tag_id(tag).is_some() => {
             // Where the type keeps it: a header's dictionary may come after.
             let at = tag_id(tag).map_or(args.len(), |id| crate::prog::applied_at(id, args.len()));

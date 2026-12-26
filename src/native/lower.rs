@@ -986,7 +986,8 @@ impl<'a, 'g> Lowerer<'a, 'g> {
                 continue;
             };
             let spec = crate::native::spec::SpecCx { table: &self.p.specs, here: Some(d) };
-            let c = Compiler::specializing(g, owner, spec).compile(&body);
+            let of = self.p.specs.borrow().copy(d).map_or(DefId(d), |c| c.of);
+            let c = Compiler::specializing(g, owner, spec).definition(Some(of), &body);
             let mut gs = Vec::new();
             globals_in(&c, &mut gs);
             todo.extend(gs.iter().map(|x| x.0));
