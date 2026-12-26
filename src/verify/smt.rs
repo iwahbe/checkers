@@ -134,7 +134,8 @@ fn exact(e: &Elab, d: DefId) -> Option<Exact> {
         ("std.collection.array", "array_rest") => Exact::ArrayRest,
         ("std.collection.array", "array_slice") => Exact::ArraySlice,
         ("std.bytes", "matches_at") => Exact::MatchesAt,
-        ("std.collection.array", "set") => Exact::ArraySet,
+        // Measured (#1107): `set` as its signature says it, its frame a `forall`.
+        ("std.collection.array", "set") if std::env::var_os("CHECKERS_SET_FORALL").is_none() => Exact::ArraySet,
         ("std.core", "size") => Exact::Size,
         _ => return None,
     })
@@ -2135,6 +2136,17 @@ pub struct Builder<'a> {
     /// Give `forall` facts to Z3, quantified: only to check a counterexample
     /// against them, never to prove (#632).
     foralls: bool,
+    /// The goal's fresh values (`goal_at_fresh`), at which a
+    /// postcondition's `forall` is given (#1107).
+    goal_sets: Vec<(Vec<String>, Vec<Sort>)>,
+    /// Translating a postcondition with a `forall`, to assume it.
+    in_post_forall: bool,
+    /// `ForallUse::Reads`: the `forall`s to give, and where they were given.
+    post_foralls: Vec<PostForall>,
+    forall_given: HashSet<String>,
+    /// What `index_parts` says of a read at a `forall`'s variable, which
+    /// goes in its body.
+    bound_parts: Option<Vec<String>>,
     /// Give each array's elements their type's refinement at every index,
     /// quantified: only to make a counterexample's elements values of their
     /// type, never to prove (#692): quantifiers make Z3 search more.
@@ -2273,6 +2285,11 @@ impl<'a> Builder<'a> {
             real_values: Vec::new(),
             based: BTreeSet::new(),
             foralls: false,
+            goal_sets: Vec::new(),
+            in_post_forall: false,
+            post_foralls: Vec::new(),
+            forall_given: HashSet::new(),
+            bound_parts: None,
             elements: false,
             elements_left: false,
             element_arrays: BTreeSet::new(),
@@ -6298,26 +6315,30 @@ impl<'a> Builder<'a> {
                 let la = format!("(seq.len {a})");
                 let lb = format!("(seq.len {b})");
                 let j = format!("(- {i} {la})");
-                self.asserts.push(format!("(=> (and (<= 0 {i}) (< {i} {la})) (= {at} (seq.nth {a} {i})))"));
-                self.asserts.push(format!("(=> (and (<= {la} {i}) (< {i} (+ {la} {lb}))) (= {at} (seq.nth {b} {j})))"));
+                self.part_fact(format!("(=> (and (<= 0 {i}) (< {i} {la})) (= {at} (seq.nth {a} {i})))"));
+                self.part_fact(format!("(=> (and (<= {la} {i}) (< {i} (+ {la} {lb}))) (= {at} (seq.nth {b} {j})))"));
                 self.index_parts(&a, i);
                 self.index_parts(&b, &j);
             }
             SeqPart::Extract(src, from, n) => {
                 let j = format!("(+ {from} {i})");
-                self.asserts.push(format!(
+                self.part_fact(format!(
                     "(=> (and (<= 0 {from}) (<= 0 {i}) (< {i} {n}) (<= (+ {from} {n}) (seq.len {src}))) (= {at} (seq.nth {src} {j})))"
                 ));
                 self.index_parts(&src, &j);
             }
-            SeqPart::Unit(x) => self.asserts.push(format!("(=> (= {i} 0) (= {at} {x}))")),
+            SeqPart::Unit(x) => self.part_fact(format!("(=> (= {i} 0) (= {at} {x}))")),
         }
+    }
+
+    fn part_fact(&mut self, t: String) {
+        self.bound_parts.as_mut().unwrap_or(&mut self.asserts).push(t);
     }
 
     /// `a ++ b` of sequences, its elements known by `index_parts`.
     fn seq_concat(&mut self, a: &str, b: &str) -> String {
         let t = format!("(seq.++ {a} {b})");
-        if !self.in_def {
+        if !self.in_def || self.bound_parts.is_some() {
             self.parts.insert(t.clone(), SeqPart::Concat(a.into(), b.into()));
         }
         t
@@ -6326,7 +6347,7 @@ impl<'a> Builder<'a> {
     /// The `n` elements of `src` from `from`, known by `index_parts`.
     fn seq_extract(&mut self, src: &str, from: &str, n: &str) -> String {
         let t = format!("(seq.extract {src} {from} {n})");
-        if !self.in_def {
+        if !self.in_def || self.bound_parts.is_some() {
             self.parts.insert(t.clone(), SeqPart::Extract(src.into(), from.into(), n.into()));
         }
         t
@@ -6335,7 +6356,7 @@ impl<'a> Builder<'a> {
     /// The sequence of the one element `x`, known by `index_parts`.
     fn seq_unit(&mut self, x: &str) -> String {
         let t = format!("(seq.unit {x})");
-        if !self.in_def {
+        if !self.in_def || self.bound_parts.is_some() {
             self.parts.insert(t.clone(), SeqPart::Unit(x.into()));
         }
         t
@@ -6553,6 +6574,7 @@ impl<'a> Builder<'a> {
                 let args: Vec<Tm> = args.clone();
                 self.con_app(env, *c, &args)
             }
+            Tm::PrimApp(Prim::Forall(_), args, _) if args.len() == 1 && self.in_post_forall => self.post_forall(env, &args[0]),
             Tm::PrimApp(Prim::Forall(_) | Prim::SameValues, args, _) if args.len() == 1 => self.forall(env, &args[0]),
             Tm::PrimApp(p, args, _) => self.prim(env, p, args),
             Tm::Case(s, c) => self.case(env, s, c),
@@ -7029,6 +7051,161 @@ impl<'a> Builder<'a> {
         }
         let all = format!("(forall ({}) {})", binds.join(" "), implies(&guards, bt));
         Ok((name_binders(&all, &d), Sort::Bool))
+    }
+
+    /// A `forall`'s variables as `names` in `env`: its body and what the
+    /// names must satisfy, translated as a fact's under a quantifier unless
+    /// `reached`. `None` where a type says something the prover can't state.
+    fn forall_as(&mut self, env: &[Ent], pi: &Tm, names: &[String], reached: bool) -> Tx<Option<(String, Vec<String>, Vec<Sort>)>> {
+        let mut inner = env.to_vec();
+        let (mut guards, mut sorts) = (Vec::new(), Vec::new());
+        let mut t = pi.clone();
+        for n in names {
+            let Tm::Pi(_, _, _, a, b, _) = t else { return Ok(None) };
+            let s = self.sort_of(&inner, &a)?;
+            let Some(g) = self.guard_terms(&inner, &a, n, &s) else { return Ok(None) };
+            guards.extend(g);
+            inner.push(Ent::Term(n.clone(), s.clone()));
+            sorts.push(s);
+            t = (*b).clone();
+        }
+        let saved = self.in_def;
+        if !reached {
+            self.in_def = true;
+            self.lam_depth += 1;
+        }
+        // A read of `a ++ b` or a slice at the variable is of its parts', as
+        // one the query makes is (`index_parts`).
+        let outer = (!reached && std::env::var_os("CHECKERS_FORALL_NO_PARTS").is_none())
+            .then(|| (self.bound_parts.replace(Vec::new()), self.fact_seen.clone()));
+        let r = self.reached_under(&guards, |x| x.prop(&inner, &t));
+        let mut said = Vec::new();
+        if let Some((parts, seen)) = outer {
+            said = std::mem::replace(&mut self.bound_parts, parts).unwrap_or_default();
+            self.fact_seen = seen;
+        }
+        if !reached {
+            self.lam_depth -= 1;
+        }
+        self.in_def = saved;
+        let mut b = r?;
+        if !said.is_empty() {
+            b = format!("(and {b} {})", said.join(" "));
+        }
+        Ok(Some((b, guards, sorts)))
+    }
+
+    /// A `forall` in a postcondition, assumed (#1107), as `forall_use` says.
+    /// The last of `env` is the call.
+    fn post_forall(&mut self, env: &[Ent], pi: &Tm) -> Tx<(String, Sort)> {
+        let yes = Ok(("true".to_string(), Sort::Bool));
+        let mut n = 0;
+        let mut t = pi;
+        while let Tm::Pi(_, _, _, _, b, _) = t {
+            n += 1;
+            t = b;
+        }
+        let Some(Ent::Term(result, _)) = env.last().cloned() else { return yes };
+        let how = forall_use();
+        if how == ForallUse::Name && !self.foralls {
+            let mut parts = Vec::new();
+            for (names, sorts) in self.goal_sets.clone() {
+                if names.len() != n {
+                    continue;
+                }
+                if let Some((b, g, s)) = self.forall_as(env, pi, &names, !self.in_def)? {
+                    if s == sorts {
+                        parts.push(implies(&g, b));
+                    }
+                }
+            }
+            return Ok((if parts.is_empty() { "true".into() } else { format!("(and true {})", parts.join(" ")) }, Sort::Bool));
+        }
+        let d = self.binder_mark();
+        let names: Vec<String> = (0..n).map(|k| format!("|all{d}.{k}|")).collect();
+        let Some((b, g, sorts)) = self.forall_as(env, pi, &names, false)? else { return yes };
+        let only = matches!(how, ForallUse::Result | ForallUse::Reads).then_some(result.as_str());
+        let pats = triggers(&b, &names, only);
+        if matches!(how, ForallUse::Reads | ForallUse::AllReads) && !self.foralls {
+            if !self.in_def {
+                self.post_foralls.push(PostForall { env: env.to_vec(), pi: pi.clone(), names, pats, path: self.path.clone() });
+            }
+            return yes;
+        }
+        if pats.is_empty() && !self.foralls {
+            return yes;
+        }
+        let binds: Vec<String> = names.iter().zip(&sorts).map(|(n, s)| format!("({n} {})", s.render(self.e))).collect();
+        // Z3 rewrites `seq.nth` to a conditional on whether the index is in
+        // range, which no trigger of it then matches at an index it can't
+        // decide: the trigger is the read in range it rewrites to.
+        let in_range = |x: &Sx| super::print_sx(x).replace("(seq.nth ", "(seq.nth_i ");
+        let nth = std::env::var_os("CHECKERS_FORALL_NTH").is_some();
+        let pats: String =
+            pats.iter().map(|p| format!(" :pattern ({})", p.iter().map(|x| if nth { super::print_sx(x) } else { in_range(x) }).collect::<Vec<_>>().join(" "))).collect();
+        let body = implies(&g, b);
+        let all = format!("(forall ({}) (! {body}{pats}))", binds.join(" "));
+        Ok((name_binders(&all, &d), Sort::Bool))
+    }
+
+    /// The applications in `text` outside binders, each `let`'s name as its
+    /// value.
+    fn reads_in(&self, text: &str, out: &mut BTreeSet<Sx>) {
+        if !matches!(forall_use(), ForallUse::Reads | ForallUse::AllReads) {
+            return;
+        }
+        fn go(x: &Sx, out: &mut BTreeSet<Sx>) {
+            let Sx::List(items) = x else { return };
+            if is_binder(items) || !out.insert(x.clone()) {
+                return;
+            }
+            items.iter().for_each(|y| go(y, out));
+        }
+        for x in super::parse_sx(text) {
+            go(&self.unnamed(&x), out);
+        }
+    }
+
+    fn unnamed(&self, x: &Sx) -> Sx {
+        match x {
+            Sx::Atom(a) => match self.let_values.get(a.trim_matches('|')) {
+                Some(v) => super::parse_sx(v).pop().map_or_else(|| x.clone(), |v| self.unnamed(&v)),
+                None => x.clone(),
+            },
+            Sx::List(items) => Sx::List(items.iter().map(|y| self.unnamed(y)).collect()),
+        }
+    }
+
+    /// Give each of `post_foralls` at the values the query reads it at
+    /// (`seen`), where it wasn't given yet. Whether there were any.
+    fn give_foralls(&mut self, seen: &BTreeSet<Sx>) -> bool {
+        let mut any = false;
+        for (k, f) in self.post_foralls.clone().into_iter().enumerate() {
+            let mut at: BTreeSet<Vec<String>> = BTreeSet::new();
+            for pat in &f.pats {
+                let mut subs: Vec<HashMap<String, Sx>> = vec![HashMap::new()];
+                for p in pat {
+                    let p = self.unnamed(p);
+                    subs = subs.iter().flat_map(|s| seen.iter().filter_map(|x| {
+                        let mut s = s.clone();
+                        matches_at(&p, x, &f.names, &mut s).then_some(s)
+                    }).collect::<Vec<_>>()).collect();
+                }
+                at.extend(subs.iter().filter_map(|s| f.names.iter().map(|n| s.get(n).map(super::print_sx)).collect::<Option<Vec<_>>>()));
+            }
+            for vs in at {
+                if !self.forall_given.insert(format!("{k} {vs:?}")) {
+                    continue;
+                }
+                any = true;
+                let saved = std::mem::replace(&mut self.path, f.path.clone());
+                if let Ok(Some((b, g, _))) = self.forall_as(&f.env, &f.pi, &vs, true) {
+                    self.reached_facts(vec![implies(&g, b)]);
+                }
+                self.path = saved;
+            }
+        }
+        any
     }
 
     /// Apply the function value `ft` (of sort `s`) to `args` (#630).
@@ -8396,7 +8573,9 @@ impl<'a> Builder<'a> {
                 let t = format!("(seq.nth {} {})", ts[0].0, ts[1].0);
                 // An element has its type's refinement (#624): a `U8` of
                 // `Bytes` is `>= 0` and `< 256`.
-                if !self.in_def && self.first_met(&t) {
+                if self.in_def && self.bound_parts.is_some() {
+                    self.index_parts(&ts[0].0, &ts[1].0);
+                } else if !self.in_def && self.first_met(&t) {
                     self.index_parts(&ts[0].0, &ts[1].0);
                     if let Some(ety) = args.get(2) {
                         let facts = self.value_terms(env, ety, &t, &elem);
@@ -10247,8 +10426,13 @@ impl<'a> Builder<'a> {
             if !p.free.is_empty() && !p.free.iter().any(|(m, _)| self.has_unknown(&pred.tm, *m)) {
                 continue;
             }
-            if let Ok(t) = self.said(p, &pred.tm) {
-                goals.push(t);
+            let saved = std::mem::replace(&mut self.in_post_forall, has_forall(&pred.tm));
+            let said = self.said(p, &pred.tm);
+            self.in_post_forall = saved;
+            if let Ok(t) = said {
+                if t != "true" {
+                    goals.push(t);
+                }
             }
         }
         goals.extend(p.parts.iter().cloned());
@@ -10595,9 +10779,27 @@ impl<'a> Builder<'a> {
         Some(out)
     }
 
-    fn assume_posts(&mut self) {
+    fn assume_posts(&mut self, texts: &[&str]) {
         let mut rounds = 0;
-        while !self.posts.is_empty() && rounds < super::free::POST_ROUNDS {
+        let mut seen: BTreeSet<Sx> = BTreeSet::new();
+        for t in texts {
+            self.reads_in(t, &mut seen);
+        }
+        let mut asserts = 0;
+        while rounds < super::free::POST_ROUNDS {
+            if self.posts.is_empty() {
+                if self.post_foralls.is_empty() {
+                    break;
+                }
+                for t in self.asserts[asserts..].to_vec() {
+                    self.reads_in(&t, &mut seen);
+                }
+                asserts = self.asserts.len();
+                if !self.give_foralls(&seen) {
+                    break;
+                }
+                continue;
+            }
             rounds += 1;
             let posts = std::mem::take(&mut self.posts);
             for p in posts.into_iter().flat_map(|p| self.at_types(p)).collect::<Vec<_>>() {
@@ -11094,6 +11296,10 @@ impl<'a> Builder<'a> {
         if gs != Sort::Bool {
             return out("a goal that is not a `Bool`");
         }
+        self.goal_sets = sets.clone();
+        if goal.contains("|ext.index|") {
+            self.goal_sets.push((vec!["|ext.index|".into()], vec![Sort::Int]));
+        }
         let mut dropped = Vec::new();
         let mut ill_typed = Vec::new();
         let mut foralls = false;
@@ -11131,7 +11337,8 @@ impl<'a> Builder<'a> {
         if let Some(m) = self.opening.take() {
             self.open(&m);
         }
-        self.assume_posts();
+        let texts: Vec<&str> = facts.iter().map(String::as_str).chain([goal.as_str()]).collect();
+        self.assume_posts(&texts);
         let (defs, opaque_defs, focus) = self.define_instances();
         // A counterexample may give such a function any result.
         dropped.extend(self.cut.iter().map(|d| Outside::Of(text!("`{}` at ever larger types", self.e.named_def(*d)))));
@@ -12070,6 +12277,116 @@ impl Conn {
             Conn::Implies => "=>",
         };
         format!("({op} {a} {b})")
+    }
+}
+
+/// How a caller is given a postcondition's `forall` (prototype, #1107;
+/// `CHECKERS_FORALL_POST`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ForallUse {
+    /// `name`: at the goal's own fresh values; elsewhere by `have`.
+    Name,
+    /// `all`: quantified, triggered by each smallest term with its variables.
+    All,
+    /// `result`: quantified, triggered by such a term of the call's result.
+    Result,
+    /// `allreads`, `reads`: the same two, instantiated here, not by Z3.
+    AllReads,
+    Reads,
+}
+
+fn forall_use() -> ForallUse {
+    static USE: std::sync::OnceLock<ForallUse> = std::sync::OnceLock::new();
+    *USE.get_or_init(|| match std::env::var("CHECKERS_FORALL_POST").as_deref() {
+        Ok("name") => ForallUse::Name,
+        Ok("all") => ForallUse::All,
+        Ok("allreads") => ForallUse::AllReads,
+        Ok("reads") => ForallUse::Reads,
+        _ => ForallUse::Result,
+    })
+}
+
+#[derive(Clone)]
+struct PostForall {
+    env: Vec<Ent>,
+    pi: Tm,
+    names: Vec<String>,
+    pats: Vec<Vec<Sx>>,
+    path: Vec<String>,
+}
+
+/// The triggers of a `forall` over `names` with body `body`: each smallest
+/// application with all of `names` in it, or, where there is none, one set
+/// of smallest applications that has them all. Only applications of `of`,
+/// or with it as an argument, where given.
+fn triggers(body: &str, names: &[String], of: Option<&str>) -> Vec<Vec<Sx>> {
+    const NOT: [&str; 17] = ["=", "<", "<=", ">", ">=", "+", "-", "*", "div", "mod", "ite", "and", "or", "not", "=>", "xor", "distinct"];
+    fn vars(x: &Sx, names: &[String], out: &mut BTreeSet<String>) {
+        match x {
+            Sx::Atom(a) if names.contains(a) => {
+                out.insert(a.clone());
+            }
+            Sx::Atom(_) => {}
+            Sx::List(items) => items.iter().for_each(|y| vars(y, names, out)),
+        }
+    }
+    // No operator Z3 interprets over a variable; one in a part without
+    // variables (an argument of the call) is a term like any other.
+    fn ok(x: &Sx, names: &[String]) -> bool {
+        let mut vs = BTreeSet::new();
+        vars(x, names, &mut vs);
+        match x {
+            Sx::List(items) if !vs.is_empty() => {
+                !is_binder(items) && !matches!(items.first(), Some(Sx::Atom(h)) if NOT.contains(&h.as_str())) && items.iter().all(|y| ok(y, names))
+            }
+            _ => true,
+        }
+    }
+    fn go(x: &Sx, names: &[String], out: &mut Vec<(Sx, BTreeSet<String>)>) {
+        let Sx::List(items) = x else { return };
+        if is_binder(items) {
+            return;
+        }
+        items.iter().for_each(|y| go(y, names, out));
+        let direct = items[1..].iter().any(|y| matches!(y, Sx::Atom(a) if names.contains(a)));
+        if direct && ok(x, names) && !out.iter().any(|(y, _)| y == x) {
+            let mut vs = BTreeSet::new();
+            vars(x, names, &mut vs);
+            out.push((x.clone(), vs));
+        }
+    }
+    fn within(x: &Sx, y: &Sx) -> bool {
+        x == y || matches!(y, Sx::List(items) if items.iter().any(|z| within(x, z)))
+    }
+    let mut all = Vec::new();
+    for x in super::parse_sx(body) {
+        go(&x, names, &mut all);
+    }
+    if let Some(of) = of.and_then(|t| super::parse_sx(t).pop()) {
+        all.retain(|(x, _)| within(&of, x));
+    }
+    let whole: Vec<&Sx> = all.iter().filter(|(_, v)| v.len() == names.len()).map(|(x, _)| x).collect();
+    if !whole.is_empty() {
+        return whole.iter().filter(|x| !whole.iter().any(|y| y != *x && within(y, x))).map(|x| vec![(*x).clone()]).collect();
+    }
+    let mut had = BTreeSet::new();
+    let mut set = Vec::new();
+    for (x, v) in &all {
+        if !v.is_subset(&had) {
+            had.extend(v.iter().cloned());
+            set.push(x.clone());
+        }
+    }
+    if had.len() == names.len() { vec![set] } else { Vec::new() }
+}
+
+/// `x` is `p` with values put for `names`.
+fn matches_at(p: &Sx, x: &Sx, names: &[String], sub: &mut HashMap<String, Sx>) -> bool {
+    match (p, x) {
+        (Sx::Atom(a), _) if names.contains(a) => sub.entry(a.clone()).or_insert_with(|| x.clone()) == x,
+        (Sx::Atom(a), Sx::Atom(b)) => a == b,
+        (Sx::List(a), Sx::List(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| matches_at(a, b, names, sub)),
+        _ => false,
     }
 }
 

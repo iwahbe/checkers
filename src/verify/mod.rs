@@ -3321,7 +3321,7 @@ fn print_sx(x: &Sx) -> String {
 
 // ── counterexamples ─────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Sx {
     Atom(String),
     List(Vec<Sx>),

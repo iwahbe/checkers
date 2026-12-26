@@ -3743,12 +3743,22 @@ impl Elab {
                     }
                     hyps.push((n.name.clone(), preds.len()));
                 }
-                if named {
+                // Prototype (#1107): a postcondition may have a `forall` too,
+                // in a positive place.
+                if is_post && !named {
+                    if let Some(bad) = super::expr::negative_forall(e, true) {
+                        self.err(
+                            Diagnostic::error("E0289", text!("this function would have to show a `forall` false, which takes a value it fails for"), bad)
+                                .with_label(text!("a `forall` before `implies` or under `{}`", self.prelude_named("not"))),
+                        );
+                    }
+                }
+                if named || is_post {
                     self.forall_ok += 1;
                 }
                 let part = if is_post { super::exposed::Part::Post } else { super::exposed::Part::Pre };
                 let p = self.in_part(part, |el| el.elab_pred(&mut cx, e, is_post));
-                if named {
+                if named || is_post {
                     self.forall_ok -= 1;
                 }
                 let v = self.fact(&cx, &p.tm);
