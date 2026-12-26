@@ -10562,7 +10562,11 @@ impl<'a> Builder<'a> {
             let Some(Ent::Term(app, _)) = p.env.last().cloned() else { continue };
             let mentions = |t: &str| names.iter().any(|n| t.contains(n.as_str()));
             if !mentions(&app) {
-                // Of no parameter: a fact.
+                // Of no parameter: a fact, whatever the parameters' values
+                // it is reached at. It holds at its arguments, reached or
+                // not.
+                let mut p = p;
+                p.path.retain(|c| !mentions(c));
                 let Some(body) = self.post_implication(&p) else { continue };
                 let axiom = name_binders(&body, mark);
                 if self.fact_seen.insert(axiom.clone()) {
@@ -10681,6 +10685,7 @@ impl<'a> Builder<'a> {
 
     fn assume_posts(&mut self) {
         let mut rounds = 0;
+        let mut given = Vec::new();
         while !self.posts.is_empty() && rounds < super::free::POST_ROUNDS {
             rounds += 1;
             let posts = std::mem::take(&mut self.posts);
@@ -10697,29 +10702,40 @@ impl<'a> Builder<'a> {
                     self.path = pres;
                     let goals = self.post_goals(&p);
                     self.reached_facts(goals);
-                    let members = self.arg_members(&p);
-                    self.reached_facts(members);
+                    given.push((self.path.clone(), p));
                 }
                 self.path.clear();
             }
         }
+        self.widened(given);
     }
 
-    /// That the arguments of the call `p` are members of its parameters'
-    /// types, which what the calls in its body promise asks of them
-    /// (`body_post_axioms`): bytes given for an `Array U32` aren't known to
-    /// be one by their own type. They are where the call is reached, as is
-    /// checked there.
-    fn arg_members(&mut self, p: &PostUse) -> Vec<String> {
-        let env = &p.env[..p.env.len() - 1];
-        let mut out = Vec::new();
-        for (k, dom) in p.types.iter().enumerate() {
-            let Some(Ent::Term(a, s @ Sort::Seq(_))) = env.get(k) else { continue };
-            let at: Vec<Ent> = p.caller.iter().chain(&env[..k]).cloned().collect();
-            out.extend(self.value_terms(&at, dom, a, s));
+    /// That an array the query knows to be of one element type is of
+    /// another a call takes it at (bytes given for an `Array U32`), which
+    /// what the calls in the callee's body promise asks of it
+    /// (`body_post_axioms`). It is where the call is reached (each of
+    /// `calls` with that), as is checked there.
+    fn widened(&mut self, calls: Vec<(Vec<String>, PostUse)>) {
+        // Each array, and the types it is known to be of.
+        let mut known: HashMap<String, HashSet<String>> = HashMap::new();
+        for (p, x) in self.asserts.iter().filter_map(|t| membership(t)) {
+            known.entry(x.to_string()).or_default().insert(p.to_string());
         }
-        out.retain(|t| t.starts_with("(|in-#"));
-        out
+        for (path, p) in calls {
+            let env = &p.env[..p.env.len() - 1];
+            for (k, dom) in p.types.iter().enumerate() {
+                let Some(Ent::Term(a, s @ Sort::Seq(_))) = env.get(k) else { continue };
+                if !known.contains_key(a) {
+                    continue;
+                }
+                let at: Vec<Ent> = p.caller.iter().chain(&env[..k]).cloned().collect();
+                let mut facts = self.value_terms(&at, dom, a, s);
+                facts.retain(|t| membership(t).is_some_and(|(p, x)| x == a && !known[a].contains(p)));
+                self.path.clone_from(&path);
+                self.reached_facts(facts);
+                self.path.clear();
+            }
+        }
     }
 
     /// Say that the variables of a counterexample are values of the shape
@@ -12174,6 +12190,21 @@ impl Conn {
         };
         format!("({op} {a} {b})")
     }
+}
+
+/// The type's predicate and the value of a fact that the value is of the
+/// type, under any condition: `(=> c (|in-#Array| xs))`.
+fn membership(fact: &str) -> Option<(&str, &str)> {
+    let i = fact.rfind("(|in-#")?;
+    let close = if i == 0 {
+        ")"
+    } else if fact.starts_with("(=> ") {
+        "))"
+    } else {
+        return None;
+    };
+    let (p, x) = fact[i + 1..].split_once("| ")?;
+    Some((p, x.strip_suffix(close)?))
 }
 
 /// The number of variables of a `forall`'s Π.

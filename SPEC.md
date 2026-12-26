@@ -1594,6 +1594,7 @@ The prelude declares `Ord` (`le`; `trans`, `total`, `antisym`) and the lemma `re
   - *Where it is used.* The prover is given the `forall` as a fact of every value of its variables' types, used at the values of each term of the query that is a read in the statement: any of the reads that have all of its variables, or, where none has, the reads that have them together. `forall j : j~Nat, 0 < j, j < len r, r[j] == r[j - 1] + 1` is used at `j` wherever the query has `(f n)[j]`. The fact then reads `r[j - 1]`, a read too, so one use may lead to another, as far as Z3's work limit (§7.2).
   - *A variable that no read has* is E0289 at the postcondition: no caller could use the `forall`. In `forall j : j~Nat, j < n, r > j`, nothing reads `r` at `j`; a lemma says it, and `have` gives it a value.
   - *A function's value* doesn't carry it: in the type of a function used as a value (§7.5) the postconditions with a `forall` are left out, so a function given `f` as an argument doesn't know them. Where the prover knows which function a value is (`let f = g`, an `if` choosing between two), a call of the value is a call of that function, with its `forall`s.
+  - *Calls in what it says* have their own postconditions, as those in a lambda do, and no more: the postconditions of the calls in those aren't followed.
   - *A variable of a type the prover can't state in full* (§7.3) would make the fact one of values that aren't of the type, so a caller isn't given that `forall`.
 
 ```checkers
