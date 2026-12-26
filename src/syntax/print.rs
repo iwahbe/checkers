@@ -76,13 +76,16 @@ fn decl(d: &Decl) -> String {
             s += &format!("\n{}{})", ind(1), block(body, 1));
             s
         }
-        DeclKind::Enum { name, params, constraints, ctors } => {
+        DeclKind::Enum { name, params, constraints, ctors, resource } => {
             let mut s = format!("({ex}enum {} ({})", name.name, pnames(params));
             s += &cons(constraints, 1);
             for c in ctors {
                 s += &format!("\n{}(ctor {} ({})", ind(1), c.name.name, names(&c.params));
                 s += &cons(&c.constraints, 2);
                 s += ")";
+            }
+            if resource.is_some() {
+                s += &format!("\n{}(resource)", ind(1));
             }
             s + ")"
         }

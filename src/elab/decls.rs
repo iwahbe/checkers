@@ -1156,7 +1156,7 @@ impl Elab {
         let body = match &d.kind {
             DeclKind::Fn { body, decreasing, .. } => Some(decreasing.as_ref().map(|e| e.span.start).unwrap_or(body.span.start)),
             DeclKind::Lemma { lets, ensures, .. } => Some(lets.first().map(|l| l.0.span.start).unwrap_or(ensures.span.start)),
-            DeclKind::Enum { ctors, .. } => ctors.first().map(|c| c.span.start),
+            DeclKind::Enum { ctors, resource, .. } => ctors.first().map(|c| c.span).or(*resource).map(|s| s.start),
             // A class's clauses on its parameters are fields written in its
             // header (#1272).
             DeclKind::Record { fields, .. } => fields.iter().find(|f| !f.name.name.starts_with("$super#")).map(|f| f.span.start),
@@ -1210,6 +1210,7 @@ impl Elab {
             ctors: Vec::new(),
             is_record,
             is_abstract,
+            is_resource: false,
             positive: params.iter().map(|p| p.polarity == Some(ast::Polarity::Pos)).collect(),
             negative: params.iter().map(|p| p.polarity == Some(ast::Polarity::Neg)).collect(),
             fixed: vec![false; params.len()],
@@ -1237,9 +1238,15 @@ impl Elab {
                     self.index_header(index::Target::Univ, name.span, d);
                     Some(Sym::Univ)
                 }
-                DeclKind::Enum { name, params, ctors, .. } => {
+                DeclKind::Enum { name, params, ctors, resource, .. } => {
                     let abstract_ = d.export == Export::Abstract;
                     let tid = self.new_ty(name, params, false, abstract_);
+                    if let Some(at) = resource {
+                        self.g.tys[tid.0 as usize].is_resource = true;
+                        if !self.stdlib_mode {
+                            self.err(Diagnostic::error("E0356", text!("`__resource` types are only allowed in the standard library"), *at));
+                        }
+                    }
                     self.declare(name, true, Sym::Ty(tid), vis);
                     self.index_header(index::Target::Ty(tid), name.span, d);
                     for (tag, c) in ctors.iter().enumerate() {

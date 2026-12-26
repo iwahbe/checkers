@@ -1224,8 +1224,10 @@ lemma v6_back bs zone : bs~List U8, len bs == 16, zone~U32
 
 # A socket that listens for connections: a resource.
 export abstract enum Listener
+    __resource
 # A TCP connection: a resource.
 export abstract enum Conn
+    __resource
 
 # How to listen.
 export record ListenOpts

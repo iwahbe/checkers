@@ -18,6 +18,7 @@ export abstract enum Fs
 # An open file: a resource, used exactly once and closed with `close`.
 # Functions that use a `File` give it back for the next use.
 export abstract enum File
+    __resource
 # Why a file operation failed; `describe` says it in words.
 export abstract enum IoError
 

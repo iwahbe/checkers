@@ -861,7 +861,14 @@ impl Parser {
         } else {
             self.end_line()?;
         }
-        Ok(DeclKind::Enum { name, params, constraints, ctors })
+        let mut resource = None;
+        if let [c] = &ctors[..] {
+            if c.name.name == "__resource" && c.params.is_empty() && c.constraints.is_empty() {
+                resource = Some(c.span);
+                ctors.clear();
+            }
+        }
+        Ok(DeclKind::Enum { name, params, constraints, ctors, resource })
     }
 
     fn record_decl(&mut self) -> PResult<DeclKind> {

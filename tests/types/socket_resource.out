@@ -1,0 +1,22 @@
+error[E0401]: `c` holds a resource (`Conn`), so it must be used exactly once, but `dropped` never uses it
+ --> socket_resource.ck:5:12
+  |
+5 | fn dropped c -> r : c~Conn, r~Unit
+  |            ^
+  = help: close it, or pass it on
+
+error[E0401]: `c` holds a resource (`Conn`), so it must be used exactly once, but `twice` may use it more than once
+ --> socket_resource.ck:8:10
+  |
+8 | fn twice c -> r : c~Conn, r~(Conn, Conn)
+  |          ^
+  = help: a resource can't be copied: each operation on it gives back the one to use next, `(x, f) <- op f`
+
+error[E0401]: `l` holds a resource (`Listener`), so it must be used exactly once, but `listener_twice` may use it more than once
+  --> socket_resource.ck:11:19
+   |
+11 | fn listener_twice l -> r : l~Listener, r~(Listener, Listener)
+   |                   ^
+   = help: a resource can't be copied: each operation on it gives back the one to use next, `(x, f) <- op f`
+
+socket_resource.ck: 3 errors, 0 warnings

@@ -3388,12 +3388,6 @@ impl LinPath {
 }
 
 impl Elab {
-    /// A primitive resource (#533): implemented by the runtime as an open, stateful thing.
-    fn is_primitive_resource(&self, t: TyId) -> bool {
-        let ti = &self.g.tys[t.0 as usize];
-        matches!((&*ti.module, &*ti.name), ("std.files", "File") | ("std.proc", "Child")) || Some(t) == self.g.well_known.io_once
-    }
-
     /// A cown owns its contents; its handle may be shared (#533), and it can't
     /// hold a resource (#643 k). A future of a resource is a resource, joined
     /// exactly once (#643 l).
@@ -3407,7 +3401,7 @@ impl Elab {
     /// when a field's type is computed from the parameters (`pipe_end ss.stdout`,
     /// #611): then it is a resource for some arguments and not others.
     fn ty_lin(&self, t: TyId, visiting: &mut Vec<TyId>) -> Lin {
-        if self.is_primitive_resource(t) {
+        if self.g.tys[t.0 as usize].is_resource {
             return Lin::Yes;
         }
         if self.is_owner(t) || visiting.contains(&t) {

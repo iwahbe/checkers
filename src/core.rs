@@ -489,6 +489,8 @@ pub struct TyInfo {
     pub is_record: bool,
     /// Abstract to importers (or a built-in type such as `Nat`).
     pub is_abstract: bool,
+    /// A resource the runtime implements (`__resource`, §8.4).
+    pub is_resource: bool,
     /// Per parameter: occurs only strictly positively in constructor fields
     /// (for an abstract type: marked `+`, #511).
     pub positive: Vec<bool>,
@@ -4604,7 +4606,7 @@ mod kept {
     persist_enum!(Elim { App(a, b), Field(a, b), Case(a, b) });
     persist_enum!(Val { Neutral(a, b), Lam(a, b, c, d), Pi(a, b, c, d, e, f), Univ(a), TyCon(a, b), Con(a, b), Lit(a), Known(a), Error });
     persist_struct!(DefInfo { name, module, ty, body, opaque, sealed, free, measure });
-    persist_struct!(TyInfo { name, module, params, ctors, is_record, is_abstract, positive, negative, fixed, phantom, links, dicts, order, plain });
+    persist_struct!(TyInfo { name, module, params, ctors, is_record, is_abstract, is_resource, positive, negative, fixed, phantom, links, dicts, order, plain });
     persist_struct!(ConInfo { name, ty, tag, fields });
     persist_enum!(MetaEntry { Unsolved, Solved(a), Released });
     persist_struct!(MetaOrigin { name, owner, at, spine, is_type, arity });

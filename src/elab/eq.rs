@@ -180,6 +180,9 @@ impl Elab {
             "Future" => Some(text!("a future")),
             "File" => Some(text!("a file")),
             "Child" | "Killer" => Some(text!("a process handle")),
+            "Conn" => Some(text!("a connection")),
+            "Listener" => Some(text!("a listener")),
+            "Stopper" => Some(text!("a way to stop a socket")),
             // An action is a function of the world (§8.1).
             "Io" | "IoOnce" if &*ti.module == "std.io" => Some(text!("an action")),
             "World" if &*ti.module == "std.io" => Some(text!("the world")),

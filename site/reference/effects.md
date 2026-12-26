@@ -9,7 +9,7 @@ There are two kinds of capability:
 | Kind | Types | Used |
 |---|---|---|
 | authority | `System`, `Term`, `Fs`, `Env`, `Proc`, `Net`, `Clock`, `Sched` | any number of times, and may go unused |
-| resource | `File`, `Child`, and every type that holds one | exactly once on every path |
+| resource | `File`, `Child`, `Listener`, `Conn`, and every type that holds one | exactly once on every path |
 
 ## `main`
 

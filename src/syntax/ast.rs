@@ -242,6 +242,9 @@ pub enum DeclKind {
         params: Vec<Param>,
         constraints: Vec<Constraint>,
         ctors: Vec<Ctor>,
+        /// `__resource`, its one line: a resource the runtime implements,
+        /// declared only in the standard library (§8.4).
+        resource: Option<Span>,
     },
     Record {
         name: Ident,
@@ -534,7 +537,7 @@ mod kept {
     persist_struct!(Field { name, mult, ty, preds, span });
     persist_enum!(DeclKind {
         Fn { partial, test, name, params, result, constraints, decreasing, body },
-        Enum { name, params, constraints, ctors },
+        Enum { name, params, constraints, ctors, resource },
         Record { name, params, constraints, fields },
         Alias { name, params, constraints },
         Lemma { name, params, constraints, decreasing, lets, ensures, proof },

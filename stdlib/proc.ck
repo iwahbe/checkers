@@ -37,6 +37,7 @@ export fn run program args input p -> r : program~Bytes, args~List Bytes, input~
 
 # A running child: a resource, so it must be waited for.
 export abstract enum Child
+    __resource
 
 # What a child's standard stream is connected to.
 export enum Stream
