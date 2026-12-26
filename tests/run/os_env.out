@@ -1,4 +1,4 @@
 -- stdout
-Some b"a b"
+Some [97, 32, 98]
 -- stderr
 -- exit 0

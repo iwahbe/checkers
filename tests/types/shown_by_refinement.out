@@ -1,0 +1,15 @@
+error[E0260]: lemma `differ` is false
+  --> shown_by_refinement.ck:17:13
+   |
+17 |     ensures at_small b"a" != debug b"a"
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluates to `False`
+
+error[E0260]: lemma `sides` is false
+  --> shown_by_refinement.ck:21:13
+   |
+21 |     ensures b"a" == b"b"
+   |             ^^^^^^^^^^^^ evaluates to `False`
+   = note: left side:  `[97]`
+   = note: right side: `[98]`
+
+shown_by_refinement.ck: 2 errors, 0 warnings

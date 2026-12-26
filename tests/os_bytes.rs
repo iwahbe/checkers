@@ -97,7 +97,7 @@ fn a_name_files_list_gives_names_its_file() {
     std::fs::remove_dir_all(&dir).ok();
     assert_eq!(
         String::from_utf8_lossy(&succeeded(&out)),
-        "b\"a\\xfe\": Ok b\"two\"\nb\"a\\xff\": Ok b\"one\"\n"
+        "b\"a\\xfe\": b\"two\"\nb\"a\\xff\": b\"one\"\n"
     );
 }
 
@@ -111,16 +111,16 @@ fn a_path_given_as_an_argument_is_read() {
     std::fs::write(Path::new(os(&sub)).join("f"), "x").unwrap();
     let out = run("os_names", &[&sub]).output().expect("run the program");
     std::fs::remove_dir_all(&dir).ok();
-    assert_eq!(String::from_utf8_lossy(&succeeded(&out)), "b\"f\": Ok b\"x\"\n");
+    assert_eq!(String::from_utf8_lossy(&succeeded(&out)), "b\"f\": b\"x\"\n");
 }
 
 #[test]
 fn an_environment_variable_is_its_bytes() {
     let out = run("os_env", &[b"CHECKERS_TEST_VALUE"]).env("CHECKERS_TEST_VALUE", os(b"a\xffb")).output().expect("run the program");
-    assert_eq!(String::from_utf8_lossy(&succeeded(&out)), "Some b\"a\\xffb\"\n");
+    assert_eq!(String::from_utf8_lossy(&succeeded(&out)), "Some [97, 255, 98]\n");
     // A name that isn't UTF-8 too.
     let out = run("os_env", &[b"N\xff"]).env(os(b"N\xff"), "v").output().expect("run the program");
-    assert_eq!(String::from_utf8_lossy(&succeeded(&out)), "Some b\"v\"\n");
+    assert_eq!(String::from_utf8_lossy(&succeeded(&out)), "Some [118]\n");
     // One that can't be set is not set.
     let out = run("os_env", &[b"A=B"]).env("A=B", "v").output();
     if let Ok(out) = out {
@@ -184,7 +184,7 @@ fn checkers_run_passes_a_programs_arguments_on() {
         .arg(os(b"b\xffc"))
         .output()
         .expect("run checkers");
-    assert_eq!(String::from_utf8_lossy(&succeeded(&out)), "[b\"a\", b\"b\\xffc\"]\n");
+    assert_eq!(String::from_utf8_lossy(&succeeded(&out)), "[[97], [98, 255, 99]]\n");
 }
 
 #[test]

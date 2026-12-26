@@ -1200,8 +1200,7 @@ impl Elab {
     /// of several parameters (#145), one type for each.
     #[allow(clippy::too_many_arguments)]
     fn elab_assoc(&mut self, cx: &mut Cx, tid: TyId, acc: DefId, class: &Expr, name: &ast::Ident, args: &[&Expr], span: Span) -> (Tm, Val) {
-        self.index_class(class, tid);
-        self.index_sym(name.span, Sym::Def(acc));
+        self.index_class_type(Some(class), tid, acc, name.span);
         self.note_reference(acc, span);
         let (mut t, mut ty) = self.sym_term(cx, Sym::Def(acc), span);
         for arg in args {
@@ -2441,7 +2440,7 @@ impl Elab {
                         let iargs: Vec<Rc<Tm>> = iargs.into_iter().cloned().collect();
                         self.pre_obligations(&cx, *f, &name, &iargs, &direct, span);
                         if !typed {
-                            self.known_result_obligations(&cx, *d, *f, &args, &iargs, &call, span);
+                            self.known_result_obligations(&cx, *d, *f, &args, &iargs, &direct, span);
                         }
                         continue;
                     }
@@ -2453,9 +2452,10 @@ impl Elab {
         (self.cur_fn, self.in_spec) = saved;
     }
 
-    /// A call `call` of class function `d` (its arguments `args`) at a
-    /// known instance whose function `f` (its arguments `iargs`) has a
-    /// signature of its own: the call checked `f`'s preconditions, so the
+    /// A call of class function `d` (its arguments `args`) at a known
+    /// instance whose function `f` (its arguments `iargs`) has a signature
+    /// of its own; `call` is it as a call of `f`, whose type is the
+    /// instance's: the class's is what is to be shown. The call checked `f`'s preconditions, so the
     /// class's refined result type holds only where the class's
     /// preconditions do too. Elsewhere, each refinement in the class's
     /// result type that the instance's result type doesn't have must
@@ -3782,8 +3782,7 @@ impl Elab {
 
     /// `C.Name` without the types it is for (E0291).
     fn assoc_without_types(&mut self, tid: TyId, acc: DefId, class: &Expr, name: &Ident, span: Span) -> (Tm, Val) {
-        self.index_class(class, tid);
-        self.index_sym(name.span, Sym::Def(acc));
+        self.index_class_type(Some(class), tid, acc, name.span);
         // The class as written: `C`, or `m.C` through its module.
         let written = self.mark_written(&self.cur.clone(), self.src_text(class.span).trim(), true, &[]);
         let Some(cd) = self.class_defs.get(&tid) else { return (Tm::Error, Val::Error) };

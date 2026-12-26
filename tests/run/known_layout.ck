@@ -3,7 +3,8 @@ module known_layout
 # An array of values bounded by a value known at compile time is laid out as
 # for the same bound written as a literal: `i % math.pow 2 8` is below 256,
 # as is `i % count (array.repeat 256 7) 7` (a sealed function's
-# value), so each array is packed one byte per element and shows as bytes.
+# value), so each array is packed one byte per element (tests/array_layout.rs
+# measures it) and holds the same numbers.
 # The prover sees a sealed function's postconditions only, so the divisor is
 # tested before it is used.
 

@@ -1,7 +1,7 @@
 module debug_computed_type
 
 # A field whose type a function gives (`x~pick b`), at any depth of the
-# field's type, shows as that type says: a `String` as text, `Bytes` as bytes.
+# field's type, shows as that type says: a `String` as text, `Bytes` as numbers.
 # So does one that another module gives without showing its body.
 
 import computed_type.lib (text)

@@ -1,10 +1,12 @@
 # bytes.ck — immutable byte strings.
 module std.bytes
 
-import std.core (Bool, Nat)
+import std.core (Bool, Char, Nat, U8)
 import std.seq (len)
 import std.collection.list (List)
 import std.collection.array (Bytes)
+import std.string (String)
+import std.string
 
 # Whether `word` occurs in `src` starting at `i`; if it does, it fits.
 export fn matches_at src i word -> r : src~Bytes, i~Nat, word~Bytes, r~Bool,
@@ -73,3 +75,41 @@ export lemma slice_join src i j k : src~Bytes, i~Nat, j~Nat, k~Nat, i <= j, j <=
     ensures slice src i j ++ slice src j k == slice src i k
     proof
         have join_at src i j k
+
+# `b` as a literal, `b"…"`: `"`, `\` and each byte that isn't a printable
+# ASCII character escaped, so that reading it back gives the same bytes.
+# (`debug b` gives the bytes' numbers, `[104, 105]`.)
+export fn quote b -> s : b~Bytes, s~String, len s >= len b + 3
+    "b\"" ++ escaped_from b 0 ++ "\""
+
+# The bytes of `src` from `i` on, as they are written inside a literal.
+fn escaped_from src i -> s : src~Bytes, i~Nat, i <= len src, s~String, len s >= len src - i
+    decreasing len src - i
+    if i == len src then "" else escaped src[i] ++ escaped_from src (i + 1)
+
+# One byte as it is written inside a literal.
+fn escaped b -> s : b~U8, s~String, len s >= 1
+    if b == c'"'
+        "\\\""
+    else if b == c'\\'
+        "\\\\"
+    else if b == c'\n'
+        "\\n"
+    else if b == c'\r'
+        "\\r"
+    else if b == c'\t'
+        "\\t"
+    else if 0x20 <= b and b < 0x7F
+        have string.from_char_bytes b
+        string.from_char b
+    else
+        "\\x" ++ string.from_char (hex_digit (b / 16)) ++ string.from_char (hex_digit (b % 16))
+
+# A digit in base 16, in lower case.
+fn hex_digit n -> c : n~Nat, n < 16, c~Char
+    if n < 10 then c'0' + n else c'a' + (n - 10)
+
+lemma quote_printable
+    ensures quote b"" == "b\"\"" and quote b"GET /" == "b\"GET /\""
+lemma quote_escapes
+    ensures quote b"\"\\\n\r\t\x00\x7f\xe9" == "b\"\\\"\\\\\\n\\r\\t\\x00\\x7f\\xe9\""

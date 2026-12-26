@@ -13,7 +13,6 @@ import std.files
 import std.proc
 import std.json
 import std.json (Json, Null, Bool, Str, Arr)
-import std.string (debug)
 import std.string
 import std.bytes
 import std.collection.list
@@ -70,7 +69,7 @@ partial fn entries dir rel suffix es fs -> r : dir~String, rel~String, suffix~St
             let wanted = e.dir and not (hidden e.name) or not e.dir and bytes_end_with e.name (string.bytes suffix)
             match string.from_utf8 e.name
                 None if wanted ->
-                    pure (Err (join_path dir rel ++ ": the name " ++ debug e.name ++ " isn't UTF-8"))
+                    pure (Err (join_path dir rel ++ ": the name " ++ bytes.quote e.name ++ " isn't UTF-8"))
                 Some name if wanted ->
                     let path = join_path rel name
                     do

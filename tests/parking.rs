@@ -130,7 +130,7 @@ fn sockets_hold_no_thread() {
         let out = child.wait_with_output().unwrap();
         assert_eq!(
             String::from_utf8_lossy(&out.stdout),
-            "[b\"1\", b\"2\", b\"3\", b\"4\"]\n",
+            "[[49], [50], [51], [52]]\n",
             "threads {threads}: {}",
             String::from_utf8_lossy(&out.stderr)
         );

@@ -1,5 +1,5 @@
 # Arrays (#624): each packed width, values at its edges; generic code
-# creating arrays of `U8` (packed, so printed as bytes); `set` in place and
+# creating arrays of `U8` (packed); `set` in place and
 # on a shared array; an `Array U8` used as an `Array U32`.
 module arrays
 

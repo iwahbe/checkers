@@ -984,14 +984,6 @@ impl<'a> Shower<'a> {
             }
             TyKind::Array if crate::array::is_array(w) => {
                 let elem = ty.arg(0);
-                // How it is shown depends on that type, elements or none.
-                elem.id();
-                // An array of bytes by its element type, not by how it is
-                // stored: its elements read by its header (§14, *Arrays*).
-                if elem.with(Ty::layout) == crate::array::Layout::U8 {
-                    self.out.push_str(&show_bytes(&crate::builtins::b(w)));
-                    return true;
-                }
                 self.out.push('[');
                 self.todo.push(Show::Text("]"));
                 self.todo.push(Show::Elems(w, 0, elem));
@@ -1124,8 +1116,8 @@ impl<'a> Shower<'a> {
             return;
         }
         let text: String = match kind(w) {
-            K_BYTES => show_bytes(blob(w)),
-            crate::array::K_ARRAY => {
+            // Any array is its elements, however it is stored (§9.11).
+            K_BYTES | crate::array::K_ARRAY => {
                 self.out.push('[');
                 self.todo.push(Show::Text("]"));
                 self.todo.push(Show::Elems(w, 0, TyRef::Borrowed(&crate::desc::UNKNOWN)));
