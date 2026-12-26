@@ -746,7 +746,7 @@ impl Elab {
                 let at = self.elab_type(cx, a);
                 let av = self.eval(cx, &at);
                 // A function taking a resource takes it exactly once (#533).
-                let m = if self.type_linear(&at) { Mult::One } else { Mult::Many };
+                let m = if self.new_type_linear(&at) { Mult::One } else { Mult::Many };
                 cx.bind("_", av, m);
                 let bt = self.elab_type(cx, b);
                 cx.pop();
@@ -1702,6 +1702,11 @@ impl Elab {
             None => (ty, false),
         };
         self.call_obligations(cx, &t, e.span, head.span, typed);
+        if let (Tm::Con(c), given) = t.spine() {
+            let given: Vec<Rc<Tm>> = given.into_iter().cloned().collect();
+            let spans: Vec<Span> = args.iter().map(|a| a.span).collect();
+            self.note_con_use(cx, *c, &given, &spans, e.span);
+        }
         // A partial application (#578).
         let ty = self.refined_fn_type(cx, &t, ty);
         let ty = self.partial_once(cx, &t, applied, ty);

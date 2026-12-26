@@ -2912,16 +2912,27 @@ impl Elab {
             return Vec::new();
         }
         let mut out = Vec::new();
+        let mentions = |k: usize, ty: &Tm| -> Vec<usize> {
+            let mut fv = std::collections::BTreeSet::new();
+            free_vars(ty, 0, &mut fv);
+            fv.into_iter().filter_map(|i| k.checked_sub(1 + i)).collect()
+        };
         for (k, (_, m, i, ty)) in sig.binders.iter().enumerate() {
             if *m != Mult::One || *i != Icit::Expl {
                 continue;
             }
-            let mut fv = std::collections::BTreeSet::new();
-            free_vars(ty, 0, &mut fv);
-            for j in fv.into_iter().filter_map(|i| k.checked_sub(1 + i)) {
-                if matches!(self.force(&sig.cx.locals[j].ty), Val::Univ(_)) && !out.contains(&j) {
+            for j in mentions(k, ty) {
+                if crate::core::is_type_former(&quote(&self.g, j, &self.force(&sig.cx.locals[j].ty))) && !out.contains(&j) {
                     out.push(j);
                 }
+            }
+        }
+        // A dictionary at one of them: a class's type there (`Seq.Elem s`)
+        // mentions it.
+        for (k, (_, _, i, ty)) in sig.binders.iter().enumerate() {
+            let dict = *i == Icit::Impl && matches!(self.force(&sig.cx.locals[k].ty), Val::TyCon(t, _) if self.class_defs.contains_key(&t));
+            if dict && mentions(k, ty).iter().any(|j| out.contains(j)) && !out.contains(&k) {
+                out.push(k);
             }
         }
         out
@@ -2984,7 +2995,7 @@ impl Elab {
                     // Parameters of a resource type are `own` whether or not it is written (#533).
                     for k in (sig.n_implicit..sig.binders.len()).filter(|k| !sig.inner.contains(k)) {
                         let b = &sig.binders[k];
-                        if b.1 == Mult::Zero || !self.type_linear(&b.3) {
+                        if b.1 == Mult::Zero || !self.new_type_linear(&b.3) {
                             continue;
                         }
                         let name = b.0.to_string();
@@ -3249,6 +3260,7 @@ impl Elab {
                         checked.then(|| TailOwes::Posts(PostTarget { posts, func: fname, binders: sig.cx.env.to_vec(), result: sig.result_name.clone(), invariants: Vec::new() }));
                     let _ = decreasing;
                     self.own_tyvars = self.own_tyvars(&sig);
+                    self.con_uses.clear();
                     self.fn_result = true;
                     let bt = self.check_block(&mut sig.cx, body, &rty, true);
                     self.fn_result = false;
@@ -3258,6 +3270,7 @@ impl Elab {
                         let t = self.eval(&sig.cx, &bt);
                         self.check_type_default(&mut sig.cx.clone(), &asked, t);
                     }
+                    self.check_hidden();
                     self.own_tyvars.clear();
                     for (f, name, span, cx, ty) in std::mem::take(&mut self.resources_to_show) {
                         let shown = self.show_resource(&cx, &ty);

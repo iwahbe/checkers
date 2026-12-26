@@ -21,6 +21,7 @@ pub mod exposed;
 mod interval;
 mod join;
 pub mod kept;
+mod hidden;
 pub use join::shown_fact;
 pub use closed::Ran;
 pub use interval::CODEGEN_WORK;
@@ -1433,7 +1434,7 @@ pub struct Admit {
 
 /// Where elaboration's records ended (`Elab::mark`).
 pub struct Mark {
-    lens: [usize; 25],
+    lens: [usize; 26],
 }
 
 impl Mark {
@@ -2045,6 +2046,9 @@ pub struct Elab {
     /// In a function's body, the type variables (by level) of its `own`
     /// parameters: each may be a resource there (§8.4).
     pub own_tyvars: Vec<usize>,
+    /// Constructors used in the declaration being checked that hide a type
+    /// parameter, asked once its types are known (`check_hidden`).
+    pub con_uses: Vec<hidden::ConUse>,
     /// Checking a function's body, outside the lambdas and behaviours in
     /// it: an expression in a tail position there is its result.
     pub fn_result: bool,
@@ -2055,8 +2059,9 @@ pub struct Elab {
     /// once it is (`own (_ -> Unit)` is `own (Unit -> Unit)` by then).
     pub resources_to_show: Vec<(DefId, String, Span, Cx, Val)>,
     /// Locals that may hold a resource only through the type of an `own`
-    /// parameter (`p~Option a` for `x~own a`).
-    pub own_generic: HashSet<(DefId, String)>,
+    /// parameter (`p~Option a` for `x~own a`), or, `true`, of an `own`
+    /// field whose constructor hides its type (`An x : x~own a`).
+    pub own_generic: HashMap<(DefId, String), bool>,
     /// This module's instances, until their dictionary functions are registered.
     pub pending_insts: Vec<classes::PendingInst>,
     /// This module's types and their numbers of parameters, for instances' kinds (M25).
@@ -2376,10 +2381,11 @@ impl Elab {
             do_line_calls: None,
             own_later: None,
             own_tyvars: Vec::new(),
+            con_uses: Vec::new(),
             fn_result: false,
             lam_doms: None,
             resources_to_show: Vec::new(),
-            own_generic: HashSet::new(),
+            own_generic: HashMap::new(),
             pending_insts: Vec::new(),
             local_ty_params: HashMap::new(),
             local_ty_headers: HashMap::new(),
@@ -2578,6 +2584,7 @@ impl Elab {
                 self.with_errors.len(),
                 self.late_refinements.len(),
                 self.pending_uses.len(),
+                self.con_uses.len(),
             ],
         }
     }
@@ -2586,7 +2593,8 @@ impl Elab {
     /// diagnostics, obligations or requests behind. (The unknowns it solved
     /// stay solved: elaborating the same text again solves them the same way.)
     pub fn rollback(&mut self, m: &Mark) {
-        let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, class_call_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed, with_errors, late, uses] = m.lens;
+        let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, class_call_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed, with_errors, late, uses, con_uses] = m.lens;
+        self.con_uses.truncate(con_uses);
         self.index.truncate(index);
         self.diags.truncate(diags);
         self.with_errors.truncate(with_errors);
@@ -3303,16 +3311,66 @@ impl Lin {
 }
 
 /// What `val_linear` is inside: a type whose field's type is computed, or
-/// a stuck `match` (by its address), innermost first.
+/// a stuck `match` (by its address), innermost first. In `LinFix`, a type
+/// is its row.
 #[derive(Clone, Copy, PartialEq)]
 enum LinStep {
     Ty(TyId),
+    Row(usize),
     Case(usize),
 }
 
 struct LinPath {
     step: LinStep,
     up: Option<Rc<LinPath>>,
+}
+
+/// Is a type a resource that holds itself at ever larger arguments (`Made f a`
+/// holds a `Made (Twice f) a`)? A type is one when a type it holds is, so all
+/// that matters of a type argument is when it makes a type a resource. A type
+/// does or doesn't. A type constructor always does (given inputs that are
+/// none), or does only where one of some of its inputs is one, an input that
+/// is a constructor itself being one where it always makes one. So there are
+/// finitely many type arguments, each written one way: a variable (`NONE`, or
+/// `ONE`, a resource) applied to those inputs. A value that differs from the
+/// one the type is inside is taken as unknown (`UNKNOWN`), and a type read
+/// from it (a class's, from its instance) as a resource. The answer is the
+/// least one that each type's fields agree with, reached in rounds from "no".
+struct LinFix {
+    rows: Vec<LinRow>,
+    round: usize,
+    changed: bool,
+}
+
+impl LinFix {
+    /// Variables above any context's and below those `lin_work` makes.
+    const NONE: usize = usize::MAX / 2 - 1;
+    const ONE: usize = usize::MAX / 2 - 2;
+    const UNKNOWN: usize = usize::MAX / 2 - 3;
+    const KEY: usize = usize::MAX - (1 << 24);
+
+    fn row(&self, step: LinStep, args: &[Tm]) -> Option<usize> {
+        self.rows.iter().position(|r| r.step == step && r.args.len() == args.len() && r.args.iter().zip(args).all(|(a, b)| tm_eq(a, b)))
+    }
+
+    /// It is linear.
+    fn learn(&mut self, step: LinStep, args: Vec<Tm>) {
+        match self.row(step, &args) {
+            Some(i) if self.rows[i].linear => return,
+            Some(i) => self.rows[i].linear = true,
+            None => self.rows.push(LinRow { step, args, linear: true, round: self.round }),
+        }
+        self.changed = true;
+    }
+}
+
+/// What `LinFix` knows of a type at its arguments, or of a stuck `match`
+/// (which has none); the round it was last looked into.
+struct LinRow {
+    step: LinStep,
+    args: Vec<Tm>,
+    linear: bool,
+    round: usize,
 }
 
 impl LinPath {
@@ -3358,8 +3416,10 @@ impl Elab {
         let ti = &self.g.tys[t.0 as usize];
         let mut r = Lin::No;
         for c in &ti.ctors {
-            for f in &self.g.cons[c.0 as usize].fields {
-                if f.1 != Mult::Zero {
+            for (k, f) in self.g.cons[c.0 as usize].fields.iter().enumerate() {
+                if self.hides_own(*c, k) {
+                    r = Lin::Yes;
+                } else if f.1 != Mult::Zero {
                     r = r.or(self.field_lin(&f.3, visiting));
                 }
             }
@@ -3392,6 +3452,9 @@ impl Elab {
             Tm::Pi(.., true) => Lin::Yes,
             // A type variable: a generic container (#545), decided by its argument.
             Tm::Var(_) | Tm::Pi(..) | Tm::Univ(_) | Tm::Lit(_) | Tm::Error => Lin::No,
+            // A type constructor that is a variable, applied (`f File`): it
+            // depends on which it is.
+            Tm::App(..) if matches!(t.head(), Tm::Var(_)) => Lin::Depends,
             // A proposition (a refinement field) or a value: never a resource.
             _ if !self.computes_type(t) => Lin::No,
             // Computed: an alias, an application, a match.
@@ -3474,12 +3537,18 @@ impl Elab {
     /// Is a value of this type linear (#533)? However deep the type: a
     /// worklist. A type holding itself at the same arguments is seen once;
     /// one whose field's type is computed (`Lin::Depends`) and that holds
-    /// itself at other arguments holds types without end, and is taken as
-    /// a resource.
+    /// itself at other arguments holds types without end, which `LinFix`
+    /// decides.
     pub fn val_linear(&self, v: &Val) -> bool {
+        self.lin_work(v.clone(), None, None)
+    }
+
+    /// `val_linear`, inside `path`. With `fix`, one step of `LinFix`: `true`
+    /// is final, `false` is "not that is known yet".
+    fn lin_work(&self, v: Val, path: Option<Rc<LinPath>>, mut fix: Option<&mut LinFix>) -> bool {
         // Types are compared quoted at a level above every variable in
         // them, the fresh ones included.
-        const KEY: usize = usize::MAX - (1 << 24);
+        const KEY: usize = LinFix::KEY;
         let fresh = std::cell::Cell::new(usize::MAX / 2);
         let fresh = || {
             let l = fresh.get();
@@ -3487,8 +3556,14 @@ impl Elab {
             Val::var(l)
         };
         let mut seen: Vec<(TyId, Vec<Tm>)> = Vec::new();
-        let mut work: Vec<(Val, Option<Rc<LinPath>>)> = vec![(v.clone(), None)];
+        let mut work: Vec<(Val, Option<Rc<LinPath>>)> = vec![(v, path)];
         while let Some((v, path)) = work.pop() {
+            // A class's type at an instance of this module, whose dictionary
+            // may not be defined yet: as the instance gives it (§9.8).
+            if let Some(t) = crate::core::class_type_at(&self.g, &v) {
+                work.push((t, path));
+                continue;
+            }
             match self.force(&v) {
                 Val::TyCon(id, args) => {
                     if self.is_owner(id) {
@@ -3498,34 +3573,49 @@ impl Elab {
                         Lin::Yes => return true,
                         Lin::No => work.extend(args.iter().enumerate().filter(|(k, _)| self.type_param(id, *k)).map(|(_, a)| (a.clone(), path.clone()))),
                         Lin::Depends => {
+                            if let Some(fix) = fix.as_deref_mut() {
+                                if self.lin_step(id, &args, &path, fix) {
+                                    return true;
+                                }
+                                continue;
+                            }
                             let key: Vec<Tm> = args.iter().map(|a| quote(&self.g, KEY, a)).collect();
                             if seen.iter().any(|(i, k)| *i == id && k.len() == key.len() && k.iter().zip(&key).all(|(a, b)| tm_eq(a, b))) {
                                 continue;
                             }
                             if LinPath::has(&path, LinStep::Ty(id)) {
-                                return true;
+                                if self.lin_fix(id, &args) {
+                                    return true;
+                                }
+                                continue;
                             }
                             seen.push((id, key));
                             let inner = Some(Rc::new(LinPath { step: LinStep::Ty(id), up: path }));
-                            // The fields of `id` at these arguments.
-                            for c in &self.g.tys[id.0 as usize].ctors {
-                                let mut env: Vec<Val> = args.to_vec();
-                                for f in self.g.cons[c.0 as usize].fields.iter() {
-                                    if f.1 != Mult::Zero && self.field_lin(&f.3, &mut Vec::new()) != Lin::No {
-                                        work.push((eval(&self.g, &crate::core::Env::from(env.clone()), &f.3), inner.clone()));
-                                    }
-                                    // Earlier fields are unknown here: fresh variables far above any context.
-                                    env.push(fresh());
-                                }
-                            }
+                            work.extend(self.fields_at(id, &args, &fresh).into_iter().map(|t| (t, inner.clone())));
                         }
                     }
                 }
                 // A function used exactly once (§8.4).
                 Val::Pi(.., true) => return true,
+                // The type an `own` field hides, read from its value.
+                v @ Val::Neutral(..) if self.reads_own_type(&v) => return true,
+                // A type constructor given to one that is a variable (`t f`):
+                // one where it makes a resource of what is none.
+                Val::Lam(_, _, _, c) => work.push((crate::core::apply_closure(&self.g, &c, Val::var(LinFix::NONE)), path)),
                 // A type variable of an `own` parameter, in its function's
-                // body: it may be a resource (§8.4).
-                Val::Neutral(Head::Var(l), sp) if sp.is_empty() && self.own_tyvars.contains(&l) => return true,
+                // body, or a type computed from one (`f a`, a class's type
+                // at `a`): it may be a resource (§8.4).
+                Val::Neutral(Head::Var(l), sp) if !sp.iter().any(|e| matches!(e, Elim::Case(..))) => {
+                    let read = l == LinFix::UNKNOWN && sp.iter().any(|e| matches!(e, Elim::Field(..)));
+                    if l == LinFix::ONE || read || self.own_tyvars.contains(&l) {
+                        return true;
+                    }
+                    // `f File`: as a type is by its arguments.
+                    work.extend(sp.iter().filter_map(|e| match e {
+                        Elim::App(a, ..) => Some((a.clone(), path.clone())),
+                        _ => None,
+                    }));
+                }
                 // A type variable is generic (#545); a stuck computation of a type may be a resource.
                 Val::Neutral(Head::Def(d), _) => {
                     if self.def_gives_type(d) {
@@ -3541,13 +3631,18 @@ impl Elab {
                         // recurses through `futures rest`).
                         let key = &**c as *const CaseTm as usize;
                         if LinPath::has(&path, LinStep::Case(key)) {
+                            // What is known of it so far.
+                            if fix.as_deref().is_some_and(|f| f.rows.iter().any(|r| r.linear && r.step == LinStep::Case(key))) {
+                                return true;
+                            }
                             continue;
                         }
                         let inner = Some(Rc::new(LinPath { step: LinStep::Case(key), up: path }));
+                        let mut arms = Vec::new();
                         let mut arm = |n: usize, body: &Tm| {
                             let mut e = env.clone();
                             e.extend((0..n).map(|_| fresh()));
-                            work.push((eval(&self.g, &e, body), inner.clone()));
+                            arms.push(eval(&self.g, &e, body));
                         };
                         for (_, n, b) in c.branches.iter() {
                             arm(*n, b);
@@ -3558,6 +3653,14 @@ impl Elab {
                         if let Some(b) = c.default.as_ref() {
                             arm(0, b);
                         }
+                        let Some(fix) = fix.as_deref_mut() else {
+                            work.extend(arms.into_iter().map(|t| (t, inner.clone())));
+                            continue;
+                        };
+                        if arms.into_iter().any(|t| self.lin_work(t, inner.clone(), Some(fix))) {
+                            fix.learn(LinStep::Case(key), Vec::new());
+                            return true;
+                        }
                     }
                     _ => return true,
                 },
@@ -3565,6 +3668,114 @@ impl Elab {
             }
         }
         false
+    }
+
+    /// The types of `id`'s fields that may be resources, at these arguments.
+    fn fields_at(&self, id: TyId, args: &[Val], fresh: &dyn Fn() -> Val) -> Vec<Val> {
+        let mut out = Vec::new();
+        for c in &self.g.tys[id.0 as usize].ctors {
+            let mut env: Vec<Val> = args.to_vec();
+            for f in self.g.cons[c.0 as usize].fields.iter() {
+                if f.1 != Mult::Zero && self.field_lin(&f.3, &mut Vec::new()) != Lin::No {
+                    out.push(eval(&self.g, &crate::core::Env::from(env.clone()), &f.3));
+                }
+                // Earlier fields are unknown here: fresh variables far above any context.
+                env.push(fresh());
+            }
+        }
+        out
+    }
+
+    /// Is `id` at `args` linear, a type that holds itself at ever larger
+    /// arguments? See `LinFix`.
+    fn lin_fix(&self, id: TyId, args: &[Val]) -> bool {
+        let mut fix = LinFix { rows: Vec::new(), round: 0, changed: false };
+        loop {
+            fix.round += 1;
+            fix.changed = false;
+            if self.lin_step(id, args, &None, &mut fix) {
+                return true;
+            }
+            if !fix.changed {
+                return false;
+            }
+        }
+    }
+
+    /// One round of `lin_fix` at `id args`.
+    fn lin_step(&self, id: TyId, args: &[Val], path: &Option<Rc<LinPath>>, fix: &mut LinFix) -> bool {
+        let mut args: Vec<Val> = args.iter().enumerate().map(|(k, a)| self.lin_arg(id, k, a, path, fix)).collect();
+        let mut key: Vec<Tm> = args.iter().map(|a| quote(&self.g, LinFix::KEY, a)).collect();
+        // Inside itself at another value (`Count (n + 1)` in `Count n`).
+        let mut up = path.as_deref();
+        while let Some(p) = up {
+            if let LinStep::Row(r) = p.step {
+                if fix.rows[r].step == LinStep::Ty(id) {
+                    for (k, a) in fix.rows[r].args.iter().enumerate() {
+                        if self.lin_inputs(id, k).is_none() && !tm_eq(a, &key[k]) {
+                            args[k] = Val::var(LinFix::UNKNOWN);
+                            key[k] = quote(&self.g, LinFix::KEY, &args[k]);
+                        }
+                    }
+                }
+            }
+            up = p.up.as_deref();
+        }
+        let row = match fix.row(LinStep::Ty(id), &key) {
+            Some(i) if fix.rows[i].linear || fix.rows[i].round == fix.round => return fix.rows[i].linear,
+            Some(i) => i,
+            None => {
+                fix.rows.push(LinRow { step: LinStep::Ty(id), args: key.clone(), linear: false, round: 0 });
+                fix.rows.len() - 1
+            }
+        };
+        fix.rows[row].round = fix.round;
+        let inner = Some(Rc::new(LinPath { step: LinStep::Row(row), up: path.clone() }));
+        // An earlier field is unknown, and one variable stands for every
+        // unknown: evaluation never takes two of them to be equal. A type
+        // among them is no resource (`x~a` hides one only if it is `own`,
+        // `ty_lin`).
+        let fields = self.fields_at(id, &args, &|| Val::var(LinFix::NONE));
+        let linear = fields.into_iter().any(|t| self.lin_work(t, inner.clone(), Some(fix)));
+        if linear {
+            fix.learn(LinStep::Ty(id), key);
+        }
+        linear
+    }
+
+    /// The argument `a` for parameter `k` of `id`, as `LinFix` sees it.
+    fn lin_arg(&self, id: TyId, k: usize, a: &Val, path: &Option<Rc<LinPath>>, fix: &mut LinFix) -> Val {
+        let Some(inputs) = self.lin_inputs(id, k) else { return a.clone() };
+        // `a` applied, its input `one` a resource, or making one.
+        let mut at = |one: Option<usize>| {
+            let v = inputs.iter().enumerate().fold(a.clone(), |v, (i, (icit, _))| {
+                let x = if Some(i) == one { LinFix::ONE } else { LinFix::NONE };
+                crate::core::app(&self.g, v, Val::var(x), *icit)
+            });
+            self.lin_work(v, path.clone(), Some(fix))
+        };
+        let n = inputs.len();
+        let (head, uses) = if at(None) {
+            (LinFix::ONE, Vec::new())
+        } else {
+            (LinFix::NONE, (0..n).filter(|i| inputs[*i].1 && at(Some(*i))).collect())
+        };
+        let body = uses.into_iter().fold(Tm::Var(n), |t, i| Tm::App(Rc::new(t), Rc::new(Tm::Var(n - 1 - i)), Icit::Expl, Mult::Zero, Default::default()));
+        let t = inputs.iter().rev().fold(body, |t, (icit, _)| Tm::Lam("_".into(), Mult::Zero, *icit, Rc::new(t)));
+        eval(&self.g, &crate::core::Env::from(vec![Val::var(head)]), &t)
+    }
+
+    /// The inputs of parameter `k` of `id`, if it is a type (none) or a type
+    /// constructor (`f~Type -> Type`), and whether each is a type or a
+    /// constructor. None for a value.
+    fn lin_inputs(&self, id: TyId, k: usize) -> Option<Vec<(Icit, bool)>> {
+        let mut t = &self.g.tys[id.0 as usize].params.get(k)?.1;
+        let mut inputs = Vec::new();
+        while let Tm::Pi(_, _, icit, dom, b, _) = t {
+            inputs.push((*icit, crate::core::is_type_former(dom)));
+            t = b;
+        }
+        matches!(t, Tm::Univ(_)).then_some(inputs)
     }
 
     /// Is parameter `k` of this type a type (`a~Type`, `f~Type -> Type`),
@@ -3579,6 +3790,21 @@ impl Elab {
             t = b;
         }
         matches!(t, Tm::Univ(_))
+    }
+
+    /// `type_linear` of a type just elaborated, which may read a class's
+    /// type from a dictionary not found yet (`x~Seq.Elem Files`): found now,
+    /// where the types known so far choose it.
+    pub fn new_type_linear(&mut self, t: &Tm) -> bool {
+        if !self.inst_reqs.is_empty() {
+            let mut unknown = HashSet::new();
+            crate::core::metas_in(t, &mut unknown);
+            if unknown.iter().any(|m| self.g.meta(*m).is_none()) {
+                self.solve_instances(false);
+                self.retry_waiting(false);
+            }
+        }
+        self.type_linear(t)
     }
 
     /// Might an arm of this stuck `match` be a resource type?
@@ -3724,6 +3950,11 @@ impl Elab {
         if let Some(f) = self.cur_fn {
             self.local_spans.insert((f, name.to_string()), span);
         }
+        // A type parameter that a constructor's type equation decides
+        // (`Efile f`, an `E (Option File)` by `t == Option a`): decided now.
+        if declared == Mult::Many && !self.wanted.is_empty() && has_meta(&quote(&self.g, cx.lvl(), ty)) {
+            self.solve_wanted(false);
+        }
         if declared != Mult::Many || name == "_" || name.starts_with('$') || !self.val_linear(ty) {
             return declared;
         }
@@ -3732,8 +3963,12 @@ impl Elab {
             self.resource_vars.insert((f, name.to_string()), (span, shown));
             self.resources_to_show.push((f, name.to_string(), span, cx.clone(), ty.clone()));
             let tyvars = std::mem::take(&mut self.own_tyvars);
-            if !self.val_linear(ty) {
-                self.own_generic.insert((f, name.to_string()));
+            let read = self.reads_own_type(&self.force(ty));
+            if read || !self.val_linear(ty) {
+                // Those a `match` bound, a constructor's fields.
+                self.own_tyvars = tyvars.iter().copied().filter(|l| cx.locals[*l].part_of.is_some()).collect();
+                let field = read || self.val_linear(ty);
+                self.own_generic.insert((f, name.to_string()), field);
             }
             self.own_tyvars = tyvars;
         }
@@ -3867,7 +4102,7 @@ impl Elab {
         if self.instance_sig.is_some() && self.class_types_at_inst.contains(&(self.cur.clone(), span.start)) {
             return true;
         }
-        if self.type_linear(ty) {
+        if self.new_type_linear(ty) {
             let tyv = self.eval(cx, ty);
             let shown = self.show_val(cx, &tyv);
             // A type still to be computed (`futures s a`) may be one.
