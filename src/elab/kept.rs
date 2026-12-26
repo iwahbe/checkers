@@ -119,7 +119,7 @@ impl Persist for Elab {
             app_use,
             in_app_head,
             poly_use,
-            post_target,
+            tail_owes,
             proof_goal,
             admits,
             app_expected,
@@ -356,7 +356,7 @@ impl Persist for Elab {
         app_use.put(w);
         in_app_head.put(w);
         poly_use.put(w);
-        post_target.put(w);
+        tail_owes.put(w);
         proof_goal.put(w);
         admits.put(w);
         app_expected.put(w);
@@ -600,7 +600,7 @@ impl Persist for Elab {
         e.app_use = Persist::get(r)?;
         e.in_app_head = Persist::get(r)?;
         e.poly_use = Persist::get(r)?;
-        e.post_target = Persist::get(r)?;
+        e.tail_owes = Persist::get(r)?;
         e.proof_goal = Persist::get(r)?;
         e.admits = Persist::get(r)?;
         e.app_expected = Persist::get(r)?;
@@ -818,6 +818,7 @@ persist_struct!(Pred { tm, text, span, is_post, alias, via });
 persist_struct!(Spec { preds, n_binders, n_implicit, lets, ensures, measure, sized, late, elems, inner, teqs, ty_teqs, binder_names });
 persist_struct!(Late { binder, ty, deps, n });
 persist_struct!(PendingPre { cx, call, span, owner, in_spec, typed });
+persist_enum!(TailOwes { Posts(a), Goal });
 persist_struct!(PostTarget { posts, func, binders, result, invariants });
 persist_struct!(CownInv { alias, preds, proj });
 persist_struct!(Admit { module, span, what });

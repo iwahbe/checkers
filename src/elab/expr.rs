@@ -112,10 +112,14 @@ impl Elab {
             }
         }
         let covered = std::mem::take(&mut self.alias_covered);
+        // Where the body ends: an `if`, a `match` or a block ends where its
+        // parts do.
+        let end = tail && !matches!(e.kind, ExprKind::If(..) | ExprKind::Match(..) | ExprKind::Block(..));
+        if end && matches!(self.tail_owes, Some(TailOwes::Goal)) {
+            return self.proof_end(cx, e, expected);
+        }
         // A value the function returns: its postconditions must hold of it (§7.1).
-        let returned = tail
-            && self.post_target.is_some()
-            && !matches!(e.kind, ExprKind::If(..) | ExprKind::Match(..) | ExprKind::Block(..));
+        let returned = end && self.tail_owes.is_some();
         // An `if`, `match` or block passes the expected type to each branch,
         // which meets any refinement in it; where refinements are not imposed
         // (an operator's operand, #554), the branches get the type without them.
@@ -142,7 +146,7 @@ impl Elab {
             // equation in scope gives it or a class's type does.
             let promised = |d: DefId| {
                 let of = |p: &Pred| matches!(p.alias, Some((_, a)) if a == d);
-                self.post_target.as_ref().is_some_and(|pt| pt.posts.iter().any(of) || pt.invariants.iter().any(|i| i.preds.iter().any(|(p, _)| of(p))))
+                matches!(&self.tail_owes, Some(TailOwes::Posts(pt)) if pt.posts.iter().any(of) || pt.invariants.iter().any(|i| i.preds.iter().any(|(p, _)| of(p))))
             };
             if returned && self.refined_alias(expected).is_some_and(|(d, _)| promised(d)) {
                 self.check_based(cx, expected, inferred.as_ref(), e.span);
@@ -155,6 +159,41 @@ impl Elab {
             self.oblige_posts_typed(cx, v, e.span, inferred.as_ref());
         }
         t
+    }
+
+    /// `e`, where a proof ends (§7.2): `auto` or `admit`, which take the
+    /// goal (a `have` there is followed by an `auto`, #507). Nothing else
+    /// proves it, whatever its type: E0459.
+    fn proof_end(&mut self, cx: &mut Cx, e: &Expr, expected: &Val) -> Tm {
+        match &e.kind {
+            ExprKind::Auto | ExprKind::Admit => return self.infer(cx, e).0,
+            ExprKind::Var(n) if Self::is_cursor(n) => {
+                self.note_cursor(cx, Some(expected));
+                return Tm::Error;
+            }
+            _ => {}
+        }
+        let before = self.diags.len();
+        let (t, ty) = self.infer(cx, e);
+        if matches!(t, Tm::Error) || self.diags[before..].iter().any(|(_, d)| d.is_error()) {
+            // Reported already, and so nothing it is in is used.
+            self.note_error();
+            return Tm::Error;
+        }
+        let written = self.src_marked(cx, e.span, false);
+        let lemma = matches!(t.head(), Tm::Def(d) if self.specs.get(d).is_some_and(|s| s.ensures.is_some()));
+        let bool_ty = self.bool_ty();
+        let prop = !self.default_if_numeric(&ty) && matches!((self.force(&ty), &bool_ty), (Val::TyCon(a, _), Val::TyCon(b, _)) if a == *b);
+        let (label, help) = if lemma {
+            (text!("a lemma's fact is brought in with `have`"), text!("write `have {written}`: `auto` then proves the goal from the lemma's fact and the others in scope"))
+        } else if prop {
+            (text!("this is not proved here"), text!("to prove it, and then the goal from it, write `have {written}`"))
+        } else {
+            (text!("a value, not a step of the proof"), text!("end the proof with `auto`, which proves the goal from the facts in scope"))
+        };
+        let help = if (lemma || prop) && written.contains('\n') { text!("write `have` before it") } else { help };
+        self.err(Diagnostic::error("E0459", text!("a proof can't end in a value, which proves nothing"), e.span).with_label(label).with_help(help));
+        Tm::Error
     }
 
     fn check_inner(&mut self, cx: &mut Cx, e: &Expr, expected: &Val, tail: bool) -> Tm {
@@ -857,7 +896,7 @@ impl Elab {
                     body = mk(ExprKind::Match(Box::new(scrut), vec![arm]), span);
                 }
                 // A lambda's results are not the function's.
-                let saved_post = self.post_target.take();
+                let saved_post = self.tail_owes.take();
                 let saved_result = std::mem::replace(&mut self.fn_result, false);
                 let saved_lam = self.lam_body.take();
                 let (bt, bty) = self.infer(cx, &body);
@@ -870,7 +909,7 @@ impl Elab {
                     (Val::TyCon(t, xs), Some(io)) if Some(t) == self.g.well_known.io_once => Val::TyCon(io, xs),
                     _ => bty,
                 };
-                self.post_target = saved_post;
+                self.tail_owes = saved_post;
                 self.fn_result = saved_result;
                 let bty_t = quote(&self.g, cx.lvl(), &bty);
                 cx.truncate(start);
@@ -974,17 +1013,9 @@ impl Elab {
             }
             return (cx.var(l), ty);
         }
-        if n == "__class_lemma" {
-            // A class's lemma: assumed, each instance proving it (#615).
-            if self.proof_goal.is_some() && self.cur_fn.is_some_and(|d| self.class_lemmas.contains(&d)) {
-                return (crate::core::unit_tm(&self.g), self.unit());
-            }
-        }
+        // The whole of a standard library's function or proof (an axiom,
+        // #552) is never elaborated (`phase_bodies`).
         if n == "__builtin" {
-            // In a standard-library proof: an axiom about a primitive (#552).
-            if self.stdlib_mode && self.proof_goal.is_some() {
-                return (crate::core::unit_tm(&self.g), self.unit());
-            }
             self.err(Diagnostic::error("E0356", text!("`__builtin` bodies are only allowed in the standard library"), span));
             return (Tm::Error, Val::Error);
         }
@@ -2889,9 +2920,9 @@ impl Elab {
         let t = self.elab_type(cx, ty);
         let tv = self.eval(cx, &t);
         let var = Expr { kind: ExprKind::Var(x.name.clone()), span: x.span };
-        let saved = self.post_target.take();
+        let saved = self.tail_owes.take();
         let xt = self.check(cx, &var, &tv, false);
-        self.post_target = saved;
+        self.tail_owes = saved;
         if matches!(xt, Tm::Error) {
             return;
         }
@@ -4321,7 +4352,7 @@ impl Elab {
             (None, b) => b,
         };
         // A lambda's results are not the function's.
-        let saved_post = self.post_target.take();
+        let saved_post = self.tail_owes.take();
         let saved_result = std::mem::replace(&mut self.fn_result, false);
         // A loss of `own` in its result is the lambda's (`OnceLift`); a `do`
         // block's line's rest of the block has no result of its own.
@@ -4348,7 +4379,7 @@ impl Elab {
             let r = self.or_once_all(cx, &body_ty, results.iter().map(|r| r.given.clone()));
             (quote(&self.g, cx.lvl(), &r), results)
         });
-        self.post_target = saved_post;
+        self.tail_owes = saved_post;
         self.fn_result = saved_result;
         self.givens.truncate(givens_before);
         cx.pop();
@@ -4818,12 +4849,12 @@ impl Elab {
     }
 
     fn elab_when(&mut self, cx: &mut Cx, w: &ast::When) -> Tm {
-        let saved = self.post_target.take();
+        let saved = self.tail_owes.take();
         let saved_result = std::mem::replace(&mut self.fn_result, false);
         let saved_lam = self.lam_body.take();
         let t = self.elab_when_inner(cx, w);
         self.lam_body = saved_lam;
-        self.post_target = saved;
+        self.tail_owes = saved;
         self.fn_result = saved_result;
         t
     }
@@ -4859,7 +4890,7 @@ impl Elab {
         let contents = crate::core::tuple_ty(&self.g, tys.clone());
         let expected = self.ty_val(self.g.well_known.io, vec![contents]);
         let body = self.check_block(cx, &w.body, &expected, true);
-        self.post_target = None;
+        self.tail_owes = None;
         cx.truncate(start);
         let mut lam = body;
         for (n, _) in w.binds.iter().rev() {

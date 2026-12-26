@@ -1384,6 +1384,17 @@ pub struct PendingPre {
     pub typed: bool,
 }
 
+/// What each end of the body being checked must establish: where its value
+/// is given, through every `if`, `match` and block (`check`'s `tail`).
+#[derive(Clone)]
+pub enum TailOwes {
+    /// A function's, or a `when`'s: the postconditions of the value there.
+    Posts(PostTarget),
+    /// A proof's: `Elab::proof_goal`, so it is a step that proves it
+    /// (`Elab::proof_end`), never a value.
+    Goal,
+}
+
 /// The postconditions to check at each value the current function returns.
 #[derive(Clone)]
 pub struct PostTarget {
@@ -1750,8 +1761,8 @@ pub struct Elab {
     /// class's dictionary's field): its type parameters are abstract there,
     /// and its type equations are wanted where the value is called.
     pub poly_use: bool,
-    /// Postconditions to check where the current function returns (§7.1).
-    pub post_target: Option<PostTarget>,
+    /// What is to be established where the current body ends (§7.1).
+    pub tail_owes: Option<TailOwes>,
     /// The goal of the proof being elaborated (#547).
     pub proof_goal: Option<(Val, Text)>,
     pub admits: Vec<Admit>,
@@ -2268,7 +2279,7 @@ impl Elab {
             in_app_head: false,
             poly_use: false,
             proof_goal: None,
-            post_target: None,
+            tail_owes: None,
             admits: Vec::new(),
             app_expected: None,
             alias_covered: false,
@@ -4822,7 +4833,7 @@ impl Elab {
     /// The same, knowing the returned value's type: one already a `Nat`
     /// meets a `Nat` result (#609).
     pub fn oblige_posts_typed(&mut self, cx: &Cx, v: Val, at: Span, ty: Option<&Val>) {
-        let Some(pt) = self.post_target.clone() else { return };
+        let Some(TailOwes::Posts(pt)) = self.tail_owes.clone() else { return };
         let mut env = pt.binders.clone();
         env.push(v.clone());
         let typed_nat = ty.is_some_and(|t| crate::core::is_nat(&self.g, t));
