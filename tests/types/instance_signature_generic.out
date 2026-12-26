@@ -1,0 +1,17 @@
+error[E0225]: `Base Int.base` depends on itself
+  --> instance_signature_generic.ck:18:8
+   |
+18 |     fn base n -> r : n~Int, r~Int, r == the Int (by_clause n) + 1
+   |        ^^^^
+   |                                                  --------- uses `instance Base Int` here
+   = help: a type, signature or constant can't need its own value; break the chain (recursion between function bodies is fine)
+
+error[E0225]: `Base Bool.base` depends on itself
+  --> instance_signature_generic.ck:26:8
+   |
+26 |     fn base n -> r : n~Int, r~Bool, r != the Bool (by_superclass n)
+   |        ^^^^
+   |                                                    ------------- uses `instance Bare Bool` here
+   = help: a type, signature or constant can't need its own value; break the chain (recursion between function bodies is fine)
+
+instance_signature_generic.ck: 2 errors, 0 warnings

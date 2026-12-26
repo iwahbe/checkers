@@ -1,0 +1,9 @@
+error[E0301]: cannot show that `Base Int.base` terminates: no argument gets structurally smaller in this recursive call
+  --> instance_body_superclass.ck:16:9
+   |
+16 |         next n
+   |         ^^^^ recursive call
+   = note: `instance Bare Int` uses `Base Int.base`
+   = help: recurse on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of `Base Int.base`, or mark it `partial`
+
+instance_body_superclass.ck: 1 error, 0 warnings

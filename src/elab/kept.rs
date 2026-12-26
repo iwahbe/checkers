@@ -54,7 +54,8 @@ impl Persist for Elab {
             fn_meta,
             cur_fn,
             calls,
-            ghost_dict_uses,
+            dict_for,
+            pending_uses,
             def_refs,
             module_fns,
             obligations,
@@ -278,7 +279,8 @@ impl Persist for Elab {
         fn_meta.put(w);
         cur_fn.put(w);
         calls.put(w);
-        ghost_dict_uses.put(w);
+        dict_for.put(w);
+        pending_uses.put(w);
         def_refs.put(w);
         module_fns.put(w);
         obligations.put(w);
@@ -508,7 +510,8 @@ impl Persist for Elab {
         e.fn_meta = Persist::get(r)?;
         e.cur_fn = Persist::get(r)?;
         e.calls = Persist::get(r)?;
-        e.ghost_dict_uses = Persist::get(r)?;
+        e.dict_for = Persist::get(r)?;
+        e.pending_uses = Persist::get(r)?;
         e.def_refs = Persist::get(r)?;
         e.module_fns = Persist::get(r)?;
         e.obligations = Persist::get(r)?;
@@ -720,7 +723,8 @@ persist_struct!(Listed { module, path, names });
 persist_struct!(ListedName { name, at, local });
 persist_struct!(FnMeta { name, span, partial, decreasing, is_fn, member, params, n_implicit, inner, builtin, result });
 persist_struct!(ClosedLemma { module, span, def, pres, tm, sides, open });
-persist_struct!(CallRec { caller, callee, args, same, span, conds, through });
+persist_struct!(CallRec { caller, callee, args, same, span, conds, through, used, code });
+persist_struct!(PendingUse { cx, call, span, head, owner, ghost });
 persist_struct!(ElemSub { p, cond });
 persist_struct!(ElemPromise { k, j, pred, c, s });
 persist_struct!(Local { name, ty, mult, bound, param, sub, sub_cond, span, refined, def, part_of, known, in_place });
@@ -838,7 +842,8 @@ persist_struct!(classes::InstReq {
     of_type,
     instance_sig,
     delayed,
-    ghost_of
+    used_by,
+    logic
 });
 
 /// A context: which locals hold which shared values and applications is

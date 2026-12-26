@@ -1,0 +1,16 @@
+error[E0225]: `Bare Int.bare` depends on itself
+ --> instance_signature_precondition.ck:9:8
+  |
+9 |     fn bare n -> r : n~Int, r~Int, r != the Int (bare n)
+  |        ^^^^
+  |                                                  ---- uses `instance Bare Int` here
+  = help: a type, signature or constant can't need its own value; break the chain (recursion between function bodies is fine)
+
+error[E0225]: `Bare Bool.bare` depends on itself
+  --> instance_signature_precondition.ck:13:8
+   |
+13 |     fn bare n -> r : n~Int, r~(b~Bool, b != the Bool (bare n))
+   |        ^^^^
+   = help: a type, signature or constant can't need its own value; break the chain (recursion between function bodies is fine)
+
+instance_signature_precondition.ck: 2 errors, 0 warnings

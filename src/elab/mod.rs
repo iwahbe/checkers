@@ -34,6 +34,7 @@ mod reach;
 mod refine;
 pub mod settle;
 mod template;
+mod through;
 mod tyeq;
 pub mod stdlib;
 pub mod termination;
@@ -312,6 +313,28 @@ pub struct CallRec {
     /// a type, or a constructor's invariants (`spec_calls`), as a note
     /// names it (`the signature of `g``).
     pub through: Option<Text>,
+    /// `callee` is an instance's dictionary of this module: what it is
+    /// given to (`f` in `f x`), then the instances whose dictionaries it is
+    /// given in, outermost first (§9.8).
+    pub used: Vec<DefId>,
+    /// Compiled: not in a proof or a type, where a dictionary is only the
+    /// functions used of it.
+    pub code: bool,
+}
+
+/// A use whose conditions' calls are found once the dictionaries they are
+/// at are known, at the module's end (`Elab::spec_calls`).
+#[derive(Clone)]
+pub struct PendingUse {
+    pub cx: Cx,
+    pub call: Tm,
+    pub span: Span,
+    /// Where its head is.
+    pub head: Span,
+    pub owner: DefId,
+    /// In a proof or a type, where a class's function or lemma at a known
+    /// instance is the instance's own (§9.8).
+    pub ghost: bool,
 }
 
 /// Where a function value passed to a call gets its argument (#102): a
@@ -1386,7 +1409,7 @@ pub struct Admit {
 
 /// Where elaboration's records ended (`Elab::mark`).
 pub struct Mark {
-    lens: [usize; 24],
+    lens: [usize; 25],
 }
 
 impl Mark {
@@ -1538,10 +1561,11 @@ pub struct Elab {
     pub fn_meta: HashMap<DefId, FnMeta>,
     pub cur_fn: Option<DefId>,
     pub calls: Vec<CallRec>,
-    /// A use of an instance's dictionary of this module in a proof or a
-    /// type, by where it is (its caller and span): the definition used
-    /// with it (§9.8).
-    pub ghost_dict_uses: HashMap<(DefId, Span), DefId>,
+    /// While a dictionary is found for an instance's context: the instances
+    /// it is for, outermost first (`find_dict`).
+    pub dict_for: Vec<DefId>,
+    /// Uses whose conditions wait for a dictionary (`spec_calls`).
+    pub pending_uses: Vec<PendingUse>,
     /// Every definition's references, of every module checked so far, each
     /// with where it is: whether a definition relies on a class's lemmas
     /// (`relies_on_lemmas`).
@@ -2116,7 +2140,8 @@ impl Elab {
             fn_meta: HashMap::new(),
             cur_fn: None,
             calls: Vec::new(),
-            ghost_dict_uses: HashMap::new(),
+            dict_for: Vec::new(),
+            pending_uses: Vec::new(),
             def_refs: HashMap::new(),
             module_fns: Vec::new(),
             obligations: Vec::new(),
@@ -2472,6 +2497,7 @@ impl Elab {
                 self.g.postponed.borrow().len(),
                 self.with_errors.len(),
                 self.late_refinements.len(),
+                self.pending_uses.len(),
             ],
         }
     }
@@ -2480,11 +2506,12 @@ impl Elab {
     /// diagnostics, obligations or requests behind. (The unknowns it solved
     /// stay solved: elaborating the same text again solves them the same way.)
     pub fn rollback(&mut self, m: &Mark) {
-        let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, class_call_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed, with_errors, late] = m.lens;
+        let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, class_call_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed, with_errors, late, uses] = m.lens;
         self.index.truncate(index);
         self.diags.truncate(diags);
         self.with_errors.truncate(with_errors);
         self.late_refinements.truncate(late);
+        self.pending_uses.truncate(uses);
         self.deferred.truncate(deferred);
         self.arith_results.truncate(arith);
         self.calls.truncate(calls);
