@@ -1,0 +1,4 @@
+-- stdout
+(error "line 4 column 19: `None` builds no value of sort `(L Int)`, which this place needs")
+-- stderr
+-- exit 1

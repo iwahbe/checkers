@@ -39,7 +39,7 @@ import reply
 import compare
 import reserved
 import solve
-import solve (Valid, Invalid, Unknown)
+import solve (Valid, Invalid, Unknown, Quantified)
 
 let USAGE = "usage: main [-in] < QUERY\n       main parse < QUERY\n       main clauses < QUERY\n       main why < QUERY\n       main roundtrip DIR...\n       main reserved\n       main compare [--z3 PROGRAM] [--baseline FILE] [--changed FILE] [--save FILE] DIR\n       main models [--terminating] [--z3 PROGRAM] DIR...\n       main model [--terminating] QUERY ANSWER"
 
@@ -188,11 +188,15 @@ fn clauses_stdin io -> code : io~Term, code~Io ExitCode
                 match smtlib.parse src
                     Ok q  ->
                         match solve.clauses_of (solve.prepare q.context) q.goal reply.LIMITS
-                            Some cs ->
+                            Ok cs          ->
                                 do
                                     terminal.write_bytes (dimacs cs) io
                                     pure Success
-                            None    ->
+                            Err Quantified ->
+                                do
+                                    terminal.eprint_line "error: the query has a `forall` inside a formula, so `solve` searches no clauses for it" io
+                                    pure (Failure 1)
+                            Err _          ->
                                 do
                                     terminal.eprint_line "error: out of work making the clauses" io
                                     pure (Failure 1)

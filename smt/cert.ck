@@ -33,7 +33,12 @@
 # goal is true in every model of the context's facts in which the terms the
 # refutation uses have values and the context's axioms, definitions and
 # array laws hold at their values. Every satisfiable context has such a
-# model, so it says something about every query.
+# model, so it says something about every query it accepts: `checks`
+# accepts nothing for a context with a `forall` inside a formula
+# (`term.All`). Evaluation never decides one, so an interpretation that
+# satisfies such a context may have no `Model` whose facts hold (one where
+# the `forall` is reached), and the theorem would not speak of every
+# interpretation.
 #
 # **The other answer.** `invalid_sound` is the `Invalid` theorem: when
 # `model.refutes c goal m`, and every call of a definition finishes
@@ -511,10 +516,15 @@ export transparent fn run c goal db steps -> r : c~Context, goal~Term, db~List (
                 None    -> None
 
 # Whether `refutation` refutes the facts of `c` and the goal taken as false:
-# the goal is a closed `Bool` term of `c`, every step is right, and the
-# last adds the empty clause.
+# the goal is a closed `Bool` term of `c`, every step is right, the last
+# adds the empty clause, and neither `c` (`term.context_quantifier_free`)
+# nor a term the refutation uses has a `forall` inside a formula
+# (`term.All`): no model gives one a value, so an interpretation that
+# satisfies a context with one, where it is reached, may have no `Model`
+# meeting `checks_sound`'s premises, and the theorem would not speak of
+# every interpretation.
 export transparent fn checks c goal refutation -> r : c~Context, goal~Term, refutation~Refutation, r~Bool
-    model.boolean c goal
+    model.boolean c goal and term.context_quantifier_free c and term.all_quantifier_free (terms c goal refutation)
         and match run c goal [] refutation.steps
             Some (last :: _) -> last == []
             _                -> False
@@ -1200,12 +1210,13 @@ export record Constraint
 export transparent fn scale k ts -> r : k~Int, ts~List (Term, Int), r~List (Term, Int)
     list.map (\(t, j) -> (t, k * j)) ts
 
-# `t` as integer multiples of terms and a constant: numerals, `+`, `-`
-# (binary and unary), and `*` with a side whose sum has no terms are taken
-# apart; any other term is one term with coefficient 1 (an application of
-# a function, a selector, `div`, `mod`, `*` of two sums with terms,
-# `seq.len`, `select`, `ite`, a `let`, and an arithmetic operation applied
-# to other than its number of arguments, which is no closed term).
+# `t` as integer multiples of terms and a constant: numerals, `+` (of two
+# or more), `-` (binary and unary), and `*` with a side whose sum has no
+# terms are taken apart; any other term is one term with coefficient 1
+# (an application of a function, a selector, `div`, `mod`, `*` of two sums
+# with terms, `seq.len`, `select`, `ite`, a `let`, and an arithmetic
+# operation applied to other than its number of arguments, which is no
+# closed term).
 export transparent fn sum_of t -> r : t~Term, r~(List (Term, Int), Int)
     match t
         App (Num n) []        -> ([], n)
@@ -1213,6 +1224,7 @@ export transparent fn sum_of t -> r : t~Term, r~(List (Term, Int), Int)
             let (xs, i) = sum_of a
             let (ys, j) = sum_of b
             (xs ++ ys, i + j)
+        App (Prim Add) args if len args >= 3 -> sums_of args
         App (Prim Sub) [a, b] ->
             let (xs, i) = sum_of a
             let (ys, j) = sum_of b
@@ -1226,6 +1238,16 @@ export transparent fn sum_of t -> r : t~Term, r~(List (Term, Int), Int)
                 ((xs, i), ([], j)) -> (scale j xs, i * j)
                 _                  -> ([(t, 1)], 0)
         _                     -> ([(t, 1)], 0)
+
+# The sums of `ts` added: their terms in order, and their constants'
+# sum.
+export transparent fn sums_of ts -> r : ts~List Term, r~(List (Term, Int), Int)
+    match ts
+        []        -> ([], 0)
+        t :: rest ->
+            let (xs, i) = sum_of t
+            let (ys, j) = sums_of rest
+            (xs ++ ys, i + j)
 
 # `a - b <= k`.
 export transparent fn at_most a b k -> r : a~Term, b~Term, k~Int, r~Constraint
@@ -1385,6 +1407,9 @@ lemma sum_meaning c m t v : c~Context, m~Model, t~Term, v~Int, model.eval c m t 
                         let (xs, _) = sum_of a
                         let (ys, _) = sum_of b
                         have append_value c m xs ys
+            App (Prim Add) args if len args >= 3 ->
+                have model.adds_meaning c m args (Integer v)
+                have sums_meaning c m args v
             App (Prim Sub) [a, b] ->
                 have model.int_meaning c m Sub a b (Integer v)
                 match (model.eval c m a, model.eval c m b)
@@ -1427,6 +1452,23 @@ lemma sum_meaning c m t v : c~Context, m~Model, t~Term, v~Int, model.eval c m t 
                                 have sum_of t == (scale j xs, i * j)
                             _                  -> auto
             _                     -> auto
+
+# The sums of terms with values: each term of `sums_of ts` is an
+# integer, and they add up to the values' sum.
+lemma sums_meaning c m ts v : c~Context, m~Model, ts~List Term, v~Int, model.eval_sum c m ts == Some v
+    ensures sum_value c m (sums_of ts) == Some v
+    proof
+        match ts
+            []        -> auto
+            t :: rest ->
+                match (model.eval c m t, model.eval_sum c m rest)
+                    (Ok (Integer x), Some y) ->
+                        have sum_meaning c m t x
+                        have sums_meaning c m rest y
+                        let (xs, _) = sum_of t
+                        let (ys, _) = sums_of rest
+                        have append_value c m xs ys
+                    _                        -> auto
 
 # `a - b <= k` holds exactly when the values do.
 lemma at_most_value c m a b k x y : c~Context, m~Model, a~Term, b~Term, k~Int, x~Int, y~Int,
@@ -2003,7 +2045,16 @@ lemma all_defined c goal refutation m : c~Context, goal~Term, refutation~Refutat
     ensures forall t : t~Term, contains (terms c goal refutation) t implies model.has_value c m t
     proof
         have used_boolean c goal refutation t
+        have quantifier_free_member (terms c goal refutation) t
         have model.total_has_value c m t term.Bool
+
+# A term of a list without a `forall` in it has none.
+lemma quantifier_free_member ts t : ts~List Term, t~Term, term.all_quantifier_free ts, contains ts t
+    ensures term.quantifier_free t
+    proof
+        match ts
+            []        -> auto
+            u :: rest -> if u == t then auto else have quantifier_free_member rest t
 
 # `checks_sound` with its premises at all values (S-A): every function of
 # the model total (`model.gives` at every read), and the axioms, the

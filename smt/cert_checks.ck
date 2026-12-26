@@ -54,6 +54,29 @@ let PQ = App (Prim term.And) [P, Q]
 let GOOD = [Fact 0, NotGoal, Structure PQ 2, Resolve [] [0, 2, 1]]
 
 check checks AND GOOD
+# `checks` accepts nothing for a context with a `forall` inside a formula,
+# though the steps are right (`accepted`) and use no such term: in a fact
+# they don't cite, an axiom, a definition's body, under a `let` or a
+# `lambda`, or the goal.
+let ALL_X = b"(forall ((x Int)) (= x x))"
+fn with_fact t -> src : t~Bytes, src~Bytes
+    b"(set-logic ALL)(declare-const p Bool)(declare-const q Bool)(assert (and p q))(assert " ++ t ++ b")(assert (not q))(check-sat)"
+let UNCITED = with_fact (b"(or p " ++ ALL_X ++ b")")
+let UNDER_LET = with_fact (b"(let ((z q)) (or z " ++ ALL_X ++ b"))")
+let UNDER_LAMBDA = with_fact (b"(= (select (lambda ((y Int)) " ++ ALL_X ++ b") 0) p)")
+let IN_AXIOM = with_fact (b"(forall ((y Int)) (or p " ++ ALL_X ++ b"))")
+let IN_DEFINITION = b"(set-logic ALL)(declare-const p Bool)(declare-const q Bool)(define-fun d () Bool " ++ ALL_X
+    ++ b")(assert (and p q))(assert (not q))(check-sat)"
+check accepted UNCITED GOOD and not (checks UNCITED GOOD)
+check accepted UNDER_LET GOOD and not (checks UNDER_LET GOOD)
+check accepted UNDER_LAMBDA GOOD and not (checks UNDER_LAMBDA GOOD)
+check accepted IN_AXIOM GOOD and not (checks IN_AXIOM GOOD)
+check accepted IN_DEFINITION GOOD and not (checks IN_DEFINITION GOOD)
+# In the goal `(or q (forall …))`: `(and p q)` gives `q`, so the goal.
+let IN_GOAL = b"(set-logic ALL)(declare-const p Bool)(declare-const q Bool)(assert (and p q))(assert (not (or q " ++ ALL_X
+    ++ b")))(check-sat)"
+let IN_GOAL_STEPS = [Fact 0, NotGoal, Structure PQ 2, Structure (goal IN_GOAL) 1, Resolve [] [0, 2, 3, 1]]
+check accepted IN_GOAL IN_GOAL_STEPS and not (checks IN_GOAL IN_GOAL_STEPS)
 # The hints out of order: clause 2 has two literals open first.
 check not (checks AND [Fact 0, NotGoal, Structure PQ 2, Resolve [] [2, 0, 1]])
 # A clause number past those added.

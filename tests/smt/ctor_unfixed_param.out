@@ -1,4 +1,9 @@
 -- stdout
-(error "line 4 column 15: write `tagged` as `(as tagged SORT)`: its fields don't fix every parameter of its datatype")
+(set-logic ALL)
+(declare-datatypes ((Tagged 2)) ((par (A B) ((tagged (tag A))))))
+(declare-const t (Tagged Int Bool))
+(assert (= t ((as tagged (Tagged Int Bool)) 1)))
+(assert (not (= (tag t) 1)))
+(check-sat)
 -- stderr
--- exit 1
+-- exit 0

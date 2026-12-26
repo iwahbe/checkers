@@ -27,10 +27,11 @@
 # every input, so the corpus scripts and golden tests pass it.) Without it a
 # call of a definition is not determined. The summary says how many of the
 # queries that hold have definitions, how many a `lambda`, how many of
-# those without one a store at an index sort the normal forms can't store
-# at, in a definition, a fact or the goal, and how many of the rest a
-# definition that computes with an array: each of which `model.refutes`
-# refuses.
+# those without one a `forall` inside a formula (which holds there only
+# where it isn't reached), how many of those without either a store at an
+# index sort the normal forms can't store at, in a definition, a fact or
+# the goal, and how many of the rest a definition that computes with an
+# array: each of which `model.refutes` refuses.
 #
 # Each query is counted once, in the first of these that applies:
 #
@@ -75,7 +76,7 @@ import std.bytes
 import std.collection.list
 import smtlib (Query, SExpr, Leaf, Node, Symbol)
 import term (Name, Context, Command, DefineFuns, Def, Axiom, Head, Fun, Prim, Sel, ConstArr, Div, Mod, SeqNth, Select, Store, MapAdd, Recursive, Plain, App)
-import model (Value, Truth, Unknown, NotGiven, LambdaNotGiven, OutOfFuel, NotTerminating, WrongSort, IllSorted)
+import model (Value, Truth, Unknown, NotGiven, LambdaNotGiven, Quantified, OutOfFuel, NotTerminating, WrongSort, IllSorted)
 import answer (Verdict, Sat, Unsat, GaveUp, Other)
 import z3model
 import printed
@@ -88,26 +89,26 @@ let FUEL = answer.FUEL
 enum Outcome
     NoValues
     # Z3 answered `unsat` or `unknown` (`v`): there is no model to check.
-    Answered v                      : v~Bytes
+    Answered v                                 : v~Bytes
     # A file that is neither a query nor an answer, in a directory given.
-    Stray what                      : what~Bytes
+    Stray what                                 : what~Bytes
     # The query introduces a name with `!`, as Z3's own names are: its
     # answer is not read.
     BangUnread
-    QueryUnread why                 : why~Bytes
-    AnswerUnread why                : why~Bytes
+    QueryUnread why                            : why~Bytes
+    AnswerUnread why                           : why~Bytes
     Unpatterned
     Patterned
-    Fails what                      : what~Bytes
-    Holds defs lambda stores arrays : defs~Bool, lambda~Bool, stores~Bool, arrays~Bool
-    Undetermined kind why           : kind~Bytes, why~Bytes
+    Fails what                                 : what~Bytes
+    Holds defs lambda quantified stores arrays : defs~Bool, lambda~Bool, quantified~Bool, stores~Bool, arrays~Bool
+    Undetermined kind why                      : kind~Bytes, why~Bytes
     # `--z3`: Z3 run now doesn't answer `sat` (it answered `v`).
-    NowAnswers v                    : v~Bytes
+    NowAnswers v                               : v~Bytes
     # `--z3`: the program can't be run (`why`).
-    NotRun why                      : why~Bytes
+    NotRun why                                 : why~Bytes
     # `--z3`: Z3's `(get-model)` output doesn't read, or holds a form this
     # reader doesn't know.
-    ModelUnread why                 : why~Bytes
+    ModelUnread why                            : why~Bytes
     # `refutes` disagrees with the assertions checked one by one: a bug in
     # this command or in `smt.model`.
     Disagrees
@@ -151,6 +152,7 @@ fn reason c u kind -> r : c~Context, u~Unknown, kind~Bool, r~Bytes
         NotGiven (ConstArr _)  -> printed.NO_NORMAL_FORM
         NotGiven _             -> b"something Z3 didn't print"
         LambdaNotGiven         -> b"a `lambda`, which has no normal form"
+        Quantified             -> b"a `forall` inside a formula, which evaluation doesn't decide"
         OutOfFuel              -> b"evaluation needed more levels than it may go down"
         NotTerminating         -> b"a definition, not taken as terminating (`--terminating` takes it so)"
         WrongSort              -> b"a value Z3 printed isn't of its term's sort"
@@ -267,16 +269,19 @@ fn check_with terminating q make printed_own why -> o : terminating~Bool, q~Quer
                                     let (kind, detail) = why c u
                                     Undetermined kind detail
                                 None   ->
-                                    let stores = not lambda and stores_refused c m q.goal
-                                    Holds (term.defs c != []) lambda stores (not lambda and not stores and not (model.defs_array_free c))
+                                    let quantified = not lambda and not (model.without_forall c q.goal)
+                                    let stores = not lambda and not quantified and stores_refused c m q.goal
+                                    let arrays = not lambda and not quantified and not stores and not (model.defs_array_free c)
+                                    Holds (term.defs c != []) lambda quantified stores arrays
                         # `refutes` takes a model where every assertion holds, unless
-                        # there is a `lambda`, an unmarked definition, a store the
+                        # there is a `lambda`, a `forall` inside a formula (which can
+                        # hold only where it isn't reached), an unmarked definition, a store the
                         # normal forms have no store for, in a definition, a fact or
                         # the goal, or a definition that computes with an array.
                         let refutable =
                             match verdict
-                                Holds _ False False False -> model.defs_run c
-                                _                         -> False
+                                Holds _ False False False False -> model.defs_run c
+                                _                               -> False
                         if refutable != model.refutes c q.goal m then Disagrees else verdict
 
 # The first of the printed values of the query's own constants and named
@@ -539,28 +544,33 @@ fn is_fails o -> r : o~Outcome, r~Bool
 
 fn is_holds o -> r : o~Outcome, r~Bool
     match o
-        Holds _ _ _ _ -> True
-        _             -> False
+        Holds _ _ _ _ _ -> True
+        _               -> False
 
 fn is_holds_defs o -> r : o~Outcome, r~Bool
     match o
-        Holds True _ _ _ -> True
-        _                -> False
+        Holds True _ _ _ _ -> True
+        _                  -> False
 
 fn is_holds_lambda o -> r : o~Outcome, r~Bool
     match o
-        Holds _ True _ _ -> True
-        _                -> False
+        Holds _ True _ _ _ -> True
+        _                  -> False
+
+fn is_holds_forall o -> r : o~Outcome, r~Bool
+    match o
+        Holds _ _ True _ _ -> True
+        _                  -> False
 
 fn is_holds_stores o -> r : o~Outcome, r~Bool
     match o
-        Holds _ _ True _ -> True
-        _                -> False
+        Holds _ _ _ True _ -> True
+        _                  -> False
 
 fn is_holds_arrays o -> r : o~Outcome, r~Bool
     match o
-        Holds _ _ _ True -> True
-        _                -> False
+        Holds _ _ _ _ True -> True
+        _                  -> False
 
 fn is_open o -> r : o~Outcome, r~Bool
     match o
@@ -599,10 +609,12 @@ fn report terminating xs -> r : terminating~Bool, xs~List (Bytes, Outcome), r~By
         ++ line (n is_holds) b"where every assertion holds"
         ++ b"      (" ++ smtlib.numeral (n is_holds_defs) ++ b" of them with definitions, " ++ defs_how terminating ++ b")\n"
         ++ b"      (" ++ smtlib.numeral (n is_holds_lambda) ++ b" of them with a `lambda`, which `refutes` refuses)\n"
+        ++ b"      (" ++ smtlib.numeral (n is_holds_forall)
+        ++ b" of them without a `lambda`, with a `forall` inside a formula, which `refutes` refuses)\n"
         ++ b"      (" ++ smtlib.numeral (n is_holds_stores)
-        ++ b" of them without a `lambda`, with a store at an index sort the normal forms can't store at, in a definition, a fact or the goal, which `refutes` refuses)\n"
+        ++ b" of them without either, with a store at an index sort the normal forms can't store at, in a definition, a fact or the goal, which `refutes` refuses)\n"
         ++ b"      (" ++ smtlib.numeral (n is_holds_arrays)
-        ++ b" of them without either, with a definition that computes with an array, which `refutes` refuses)\n"
+        ++ b" of them without any of these, with a definition that computes with an array, which `refutes` refuses)\n"
         ++ line (n is_open) b"not determined by what Z3 printed, by the first reason:"
         ++ reason_lines (reasons xs [])
         ++ line (n is_disagrees) b"where `refutes` disagrees (listed above)"
@@ -702,8 +714,9 @@ fn name_of sig f -> r : sig~term.Sig, f~Nat, r~Bytes
 
 # Whether `refutes` refuses for a store the normal forms can't make: in a
 # definition (`model.defs_store_normal`), a fact or the goal
-# (`model.buildable`). `buildable` refuses a `lambda` too, so this says
-# something about stores only where there is none.
+# (`model.buildable`). `buildable` refuses a `lambda` and a `forall` inside
+# a formula too, so this says something about stores only where there is
+# neither (`refutes_text` and the summary ask about both first).
 fn stores_refused c m goal -> r : c~Context, m~model.Model, goal~term.Term, r~Bool
     not (model.defs_store_normal c m and model.buildable c m goal and list.all (\t -> model.buildable c m t) (term.facts c))
 
@@ -725,6 +738,8 @@ fn refutes_text c goal m -> r : c~Context, goal~term.Term, m~model.Model, r~Byte
         b"no (a `forall`)"
     else if not (model.without_lambda c goal)
         b"no (a `lambda`)"
+    else if not (model.without_forall c goal)
+        b"no (a `forall` inside a formula)"
     else if not (model.defs_run c)
         b"no (recursive definitions not taken as terminating)"
     else if stores_refused c m goal

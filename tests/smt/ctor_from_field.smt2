@@ -1,0 +1,7 @@
+(set-logic ALL)
+(declare-datatypes ((Option 1)) ((par (a) ((None) (Some (val a))))))
+(declare-datatypes ((Result 2)) ((par (e a) ((Ok (ok a)) (Err (err e))))))
+(declare-fun r () (Result Int (Option Bool)))
+(assert (= r (Ok None)))
+(assert (not (= r (Ok (as None (Option Bool))))))
+(check-sat)

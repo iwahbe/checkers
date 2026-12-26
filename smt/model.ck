@@ -35,7 +35,9 @@
 # false, whatever the others are, and true only if all are true; `or`
 # dually; `=>` is `(not a) or b`. This is exact: every term has a value in
 # every structure, so a conjunction with a false argument is false whatever
-# the unknown arguments' values are. `ite` evaluates its condition, then
+# the unknown arguments' values are. A `forall` inside a formula
+# (`term.All`) has a truth value in every structure too, but evaluation
+# never decides one (`Quantified`), so it is always unknown here. `ite` evaluates its condition, then
 # only the branch it chooses. So a definite answer depends only on the
 # parts it evaluated: an argument it didn't need may be unknown, or even a
 # value of the wrong sort from the model, and the answer stands, because
@@ -97,7 +99,9 @@
 # datatype, which may be finite. A `lambda` has none (`LambdaNotGiven`),
 # and nor has an array Z3 prints as a function over a range. So `refutes`
 # is false for a context or goal with a `lambda` anywhere in it, reached or
-# not, and for one with a store at an `Opaque` index sort in a definition
+# not (`without_lambda`), for one with a `forall` inside a formula
+# (`without_forall`: `term.All`, which evaluation never decides), and for
+# one with a store at an `Opaque` index sort in a definition
 # (`defs_store_normal`), a fact or the goal (`buildable`), reached or not.
 # (`refutes` also refuses a definition that computes with an array,
 # `defs_array_free`, whatever its index sort; the reason is not a normal
@@ -116,7 +120,9 @@
 #   facts; the axioms and definitions' equations, `holds_at`; `arrays_ok`
 #   with `arrays_total` but `lambda`'s; every function of the model total)
 #   only at the values of the finite set of terms the certificate uses:
-#   every satisfiable context has such a model, so it is never vacuous. The
+#   every satisfiable context has such a model, so it is never vacuous for
+#   a context `cert.checks` accepts, none of which has a `forall` inside a
+#   formula (`term.All`, which no model gives a value). The
 #   second, a corollary in one step, asks them at all values. Either way the
 #   conclusion is that the goal `holds`.
 # - Monotonicity: a definite answer in a model is the answer in every model
@@ -198,7 +204,11 @@
 # every `Model` …"; that means "in every interpretation of the context"
 # because each interpretation 𝔄 that satisfies the context, among the
 # structures whose arrays include every `lambda`'s (above), gives a `Model`
-# that satisfies the premises and evaluates the goal as 𝔄 does. 𝔄 is a
+# that satisfies the premises and evaluates the goal as 𝔄 does. That is
+# for a context without a `forall` inside a formula (`term.All`): as
+# evaluation never decides one, an interpretation satisfying a context
+# with one may have no `Model` whose facts hold (where the `forall` is
+# reached), and `cert.checks` accepts nothing for such a context. 𝔄 is a
 # mathematical object, not a Checkers value, so this is an argument, not a
 # lemma; each step below is mathematics outside Checkers. What a `Model`
 # holds, against SMT-LIB 2.6 (§5.3, Definitions 6 and 8, pp. 76–77):
@@ -223,8 +233,9 @@
 #   `define-funs-rec`, so every solution is a `Model`'s.
 #
 # Toward the converse, a lemma: in a `Model` that answers every question
-# (`gives`, `arrays_total_at`), every closed term of the context has a value
-# of its sort (`total_has_value`). That alone doesn't make the model an
+# (`gives`, `arrays_total_at`), every closed term of the context without a
+# `forall` inside it (`term.quantifier_free`) has a value of its sort
+# (`total_has_value`); a `forall` inside a formula never has one. That alone doesn't make the model an
 # interpretation: the array laws (`arrays_ok_at`) and the definitions'
 # equations (`definition_axiom`) are premises of their own.
 #
@@ -264,9 +275,9 @@ module model
 import std.collection.list
 import term (Name, Sort, Bool, Int, Seq, Arr, Data, Unin, Param, Ctor, FunDecl, Def, Axiom, Context, Sig)
 import term (Witness, WTrue, WZero, WEmpty, WElement, WConst, WParam, WCon, WOf)
-import term (Op, Not, And, Or, Implies, Ite, Eq, Add, Sub, Neg, Mul, Div, Mod, Lt, Le, Gt, Ge, Select, Store, MapAdd)
+import term (Op, Not, And, Or, Implies, Ite, Eq, Add, Sub, Neg, Abs, Mul, Div, Mod, Lt, Le, Gt, Ge, Select, Store, MapAdd)
 import term (SeqLen, SeqNth, SeqUnit, SeqConcat, SeqExtract)
-import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq, Term, Var, App, Let, Lam)
+import term (Head, Fun, Con, Is, Sel, Num, Boolean, Prim, ConstArr, EmptySeq, Term, Var, App, Let, Lam, All)
 import term (Connective, Atom, ConstOf, NotOf, AndOf, OrOf, ImpliesOf, IteOf, IffOf)
 
 # ── Values ───────────────────────────────────────────────────────────────────
@@ -301,6 +312,10 @@ export enum Unknown
     NotGiven h : h~Head
     # The model doesn't say which array a `lambda` is.
     LambdaNotGiven
+    # A `forall` inside a formula (`term.All`): its truth would need its
+    # body at every value of its variables' sorts, which evaluation
+    # doesn't try.
+    Quantified
     # Evaluation needed more than `Model.fuel` levels (in `refutes` only).
     OutOfFuel
     # A call of a definition not marked terminating, in `refutes`.
@@ -1346,6 +1361,7 @@ fn value low mode c m env senv t -> r : low~Lower, mode~Mode, c~Context, m~Model
                 s <- sort_here c senv t
                 vs <- all_known env
                 given_array c m s LambdaNotGiven (m.lambda s vs senv x body)
+        All _ _ _      -> Err Quantified
 
 fn bound low mode c m env senv binds -> rs : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                              senv~List Sort, binds~List (Name, Term), rs~List (Result Unknown Value)
@@ -1479,6 +1495,13 @@ fn conj low mode c m env senv ts -> r : low~Lower, mode~Mode, c~Context, m~Model
                 Ok False -> Ok False
                 first    -> both first (conj low mode c m env senv rest)
 
+# The sum of `ts`, left to right: `Err` at the first that isn't an integer.
+fn adds low mode c m env senv ts -> r : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
+                                        senv~List Sort, ts~List Term, r~Result Unknown Value
+    match ts
+        []        -> Ok (Integer 0)
+        t :: rest -> ints (value low mode c m env senv t) (adds low mode c m env senv rest) (\x y -> Ok (Integer (x + y)))
+
 # Kleene's `or` of `ts`, left to right, stopping at a definite `True`.
 fn disj low mode c m env senv ts -> r : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                         senv~List Sort, ts~List Term, r~Result Unknown Bool
@@ -1549,12 +1572,17 @@ fn prim low mode c m env senv t op args -> r : low~Lower, mode~Mode, c~Context, 
                 y <- value low mode c m env senv b
                 Ok (Truth (x == y))
         (Add, [a, b])           -> ints (value low mode c m env senv a) (value low mode c m env senv b) (\x y -> Ok (Integer (x + y)))
+        (Add, _ :: _ :: _ :: _) -> adds low mode c m env senv args
         (Sub, [a, b])           -> ints (value low mode c m env senv a) (value low mode c m env senv b) (\x y -> Ok (Integer (x - y)))
         (Mul, [a, b])           -> ints (value low mode c m env senv a) (value low mode c m env senv b) (\x y -> Ok (Integer (x * y)))
         (Neg, [a])              ->
             do
                 x <- as_int (value low mode c m env senv a)
                 Ok (Integer (0 - x))
+        (Abs, [a])              ->
+            do
+                x <- as_int (value low mode c m env senv a)
+                Ok (Integer (if x >= 0 then x else 0 - x))
         # Euclidean, as SMT-LIB's `Ints` theory defines `div` and `mod` (the
         # remainder is never negative), and as Checkers' `/` and `%` are. By
         # zero, they are what the model says.
@@ -1757,13 +1785,18 @@ fn all_marked ds -> r : ds~List (Nat, Def), r~Bool
         []             -> True
         (_, d) :: rest -> unfolds d and all_marked rest
 
-# Whether `t` has no `lambda` in it.
+# Whether `t` has no `lambda` in it (a `forall` inside a formula is a
+# separate question: `term.quantifier_free`). An `All`'s patterns aren't
+# looked at, nor are an axiom's: no pattern is ever evaluated, so a
+# `lambda` in one (as `ckc` writes a function argument there) has no value
+# to find.
 export fn lambda_free t -> r : t~Term, r~Bool
     match t
         Var _          -> True
         App _ args     -> all_lambda_free args
         Let binds body -> binds_lambda_free binds and lambda_free body
         Lam _ _ _      -> False
+        All _ body _   -> lambda_free body
 
 fn all_lambda_free ts -> r : ts~List Term, r~Bool
     match ts
@@ -1784,6 +1817,23 @@ fn defs_lambda_free ds -> r : ds~List (Nat, Def), r~Bool
 export fn without_lambda c goal -> r : c~Context, goal~Term, r~Bool
     lambda_free goal and all_lambda_free (term.facts c) and defs_lambda_free (term.defs c)
 
+# Whether no fact or definition of `c`, nor `goal`, has a `forall` inside a
+# formula (`term.All`), which no model gives a value.
+export fn without_forall c goal -> r : c~Context, goal~Term, r~Bool
+    term.quantifier_free goal and term.all_quantifier_free (term.facts c) and defs_forall_free (term.defs c)
+
+fn defs_forall_free ds -> r : ds~List (Nat, Def), r~Bool
+    match ds
+        []             -> True
+        (_, d) :: rest -> term.quantifier_free d.body and defs_forall_free rest
+
+lemma defs_forall_free_listed ds n d : ds~List (Nat, Def), n~Nat, d~Def, defs_forall_free ds, contains ds (n, d)
+    ensures term.quantifier_free d.body
+    proof
+        match ds
+            []        -> auto
+            _ :: rest -> if list.head ds == Some (n, d) then auto else have defs_forall_free_listed rest n d
+
 # Whether `m` is a counterexample to `goal` in `c`. It asks that:
 #
 # - `goal` is a closed `Bool` term of `c` (`term.fact_ok`), and `c` has no
@@ -1791,7 +1841,8 @@ export fn without_lambda c goal -> r : c~Context, goal~Term, r~Bool
 # - every recursive definition is marked terminating (`Def.terminates`,
 #   which only the caller sets: `models --terminating` does, on its user's
 #   word); a `define-fun` needs no mark (`unfolds`);
-# - no fact, definition or the goal has a `lambda` in it;
+# - no fact, definition or the goal has a `lambda` in it, nor a `forall`
+#   inside a formula (`without_forall`: `term.All` has no value);
 # - no definition stores into an array whose index sort the normal forms
 #   can't store at (`defs_store_normal`), and every fact and the goal can be
 #   evaluated in the normal forms (`buildable`: the same test);
@@ -1823,8 +1874,8 @@ export fn without_lambda c goal -> r : c~Context, goal~Term, r~Bool
 # normal forms, and the `Invalid` theorem's model would not satisfy it.
 export fn refutes c goal m -> r : c~Context, goal~Term, m~Model, r~Bool
     let n = normal_arrays (term.signature c) m
-    term.fact_ok c goal and term.axioms c == [] and defs_run c and without_lambda c goal and defs_store_normal c m
-        and defs_array_free c
+    term.fact_ok c goal and term.axioms c == [] and defs_run c and without_lambda c goal and without_forall c goal
+        and defs_store_normal c m and defs_array_free c
         and buildable c m goal and all_buildable c m (term.facts c) and facts_hold_unfolding c n (term.facts c)
         and eval_unfolding c n goal == Ok (Truth False)
 
@@ -1832,7 +1883,7 @@ export fn refutes c goal m -> r : c~Context, goal~Term, m~Model, r~Bool
 # is a closed `Bool` term, `c` has no axioms, and the goal and every fact
 # can be built (`buildable`) and, unfolding in `normal_arrays` of `m`,
 # every fact is true and the goal false. It is one direction: these don't
-# give `refutes`, which also asks `defs_run`, `without_lambda`,
+# give `refutes`, which also asks `defs_run`, `without_lambda`, `without_forall`,
 # `defs_store_normal` and `defs_array_free`, and this lemma doesn't state
 # them.
 export lemma refutes_is c goal m : c~Context, goal~Term, m~Model, refutes c goal m
@@ -1957,6 +2008,7 @@ fn term_array_free sig senv t -> r : sig~Sig, senv~List Sort, t~Term, r~Bool
                         Ok ss -> term_array_free sig (list.reverse ss ++ senv) body
                         Err _ -> False
             Lam _ x body   -> term_array_free sig (x :: senv) body
+            All _ _ _      -> False
 
 fn sorted_array_free sig senv t -> r : sig~Sig, senv~List Sort, t~Term, r~Bool
     match term.sort_of sig senv t
@@ -2024,13 +2076,15 @@ fn ctors_field_sorts args cs -> r : args~List Sort, cs~List Ctor, r~List Sort
         []        -> []
         c :: rest -> list.map (\f -> term.instantiate args f.sort) c.fields ++ ctors_field_sorts args rest
 
-# Whether every array `t` builds has a normal form for `m`'s domains:
-# `t` has no `lambda` (`lambda_free`), and every store in it is into an
-# array of a storable sort. That is `defs_store_normal`'s test of a
-# definition's body (`stores_normal`), here at a closed term. Other modules
-# test it; they don't prove it, because it is sealed over private functions.
+# Whether `t` can be evaluated in the normal forms for `m`'s domains: it
+# has no `lambda` (`lambda_free`), no `forall` inside a formula
+# (`term.quantifier_free`, which evaluation never decides), and every store
+# in it is into an array of a storable sort. That is `defs_store_normal`'s
+# test of a definition's body (`stores_normal`), here at a closed term.
+# Other modules test it; they don't prove it, because it is sealed over
+# private functions.
 export fn buildable c m t -> r : c~Context, m~Model, t~Term, r~Bool
-    lambda_free t and stores_normal (term.signature c) m.domain [] t
+    lambda_free t and term.quantifier_free t and stores_normal (term.signature c) m.domain [] t
 
 # Whether each of `ts` is `buildable`.
 fn all_buildable c m ts -> r : c~Context, m~Model, ts~List Term, r~Bool
@@ -2045,7 +2099,9 @@ fn defs_stores_normal sig dom ds -> r : sig~Sig, dom~(Nat -> List Sort -> Domain
             stores_normal sig dom (term.binder_env d.params) d.body and defs_stores_normal sig dom rest
 
 # Whether no store in `t`, whose variables have the sorts `senv`, is into
-# an array whose index sort is `Opaque` for `dom`.
+# an array whose index sort is `Opaque` for `dom`. False of any `forall`
+# inside a formula (`term.All`), whose body it doesn't look into:
+# `refutes` refuses one anyway (`without_forall`).
 fn stores_normal sig dom senv t -> r : sig~Sig, dom~(Nat -> List Sort -> Domain), senv~List Sort, t~Term, r~Bool
     match t
         Var _          -> True
@@ -2056,6 +2112,7 @@ fn stores_normal sig dom senv t -> r : sig~Sig, dom~(Nat -> List Sort -> Domain)
                     Ok ss -> stores_normal sig dom (list.reverse ss ++ senv) body
                     Err _ -> False
         Lam _ x body   -> stores_normal sig dom (x :: senv) body
+        All _ _ _      -> False
 
 fn store_normal sig dom senv h args -> r : sig~Sig, dom~(Nat -> List Sort -> Domain), senv~List Sort, h~Head,
                                            args~List Term, r~Bool
@@ -2249,7 +2306,10 @@ export fn sum_law c m s a b i -> r : c~Context, m~Model, s~Sort, a~Nat, b~Nat, i
         _         -> True
 
 # A `lambda` is, at every index `i`, its body with the variable at `i`,
-# wherever the body has a value there.
+# wherever the body has a value there. A body with a `forall` inside a
+# formula (`term.All`) has none where it is reached, so this asks nothing
+# of such a `lambda`'s array: the model may name any array for it. No
+# context `cert.checks` accepts has one (`term.context_quantifier_free`).
 export fn lambda_law c m s env senv xs body i -> r : c~Context, m~Model, s~Sort, env~List Value, senv~List Sort,
                                                      xs~Sort, body~Term, i~Value, r~Bool
     if lambda_sorted c m s env senv xs body and of_sort c m xs i
@@ -3002,6 +3062,59 @@ lemma int2_value low mode c m env senv op a b v : low~Lower, mode~Mode, c~Contex
             Ge  -> auto
             _   -> auto
 
+# The sum of the values of `ts` in `m`, if each is an integer.
+export transparent fn eval_sum c m ts -> r : c~Context, m~Model, ts~List Term, r~Option Int
+    match ts
+        []        -> Some 0
+        t :: rest ->
+            match (eval c m t, eval_sum c m rest)
+                (Ok (Integer x), Some y) -> Some (x + y)
+                _                        -> None
+
+# Where `+` of more than two arguments has a value, each argument is an
+# integer and the value is their sum.
+export lemma adds_meaning c m ts v : c~Context, m~Model, ts~List Term, v~Value, len ts >= 3,
+                                     eval c m (App (Prim Add) ts) == Ok v
+    ensures match v
+        Integer s -> eval_sum c m ts == Some s
+        _         -> False
+    proof
+        let sig = term.signature c
+        let low = level AsGiven c m m.fuel
+        have eval_is c m (App (Prim Add) ts)
+        have term.sort_of_app sig [] (Prim Add) ts
+        have app_value low AsGiven c m [] [] (Prim Add) ts
+        match term.sorts_of sig [] ts
+            Ok _  -> have adds_closed c m ts v
+            Err _ -> auto
+
+# Whether each of `ts` has a sort with no variable bound: the list form of
+# `closed`. `adds_closed`'s induction needs it as one premise that it can
+# pass to the rest of the list (`term.sorts_of_cons` splits it into the
+# first's `closed` and the rest's), which `closed` of each term, a premise
+# per term, doesn't give.
+fn sorts_closed c ts -> r : c~Context, ts~List Term, r~Bool
+    match term.sorts_of (term.signature c) [] ts
+        Ok _  -> True
+        Err _ -> False
+
+# `adds`, at `eval`'s level, of terms each with a sort: the sum of their
+# values.
+lemma adds_closed c m ts v : c~Context, m~Model, ts~List Term, v~Value, sorts_closed c ts,
+                             adds (level AsGiven c m m.fuel) AsGiven c m [] [] ts == Ok v
+    ensures match v
+        Integer s -> eval_sum c m ts == Some s
+        _         -> False
+    proof
+        match ts
+            []        -> auto
+            t :: rest ->
+                have term.sorts_of_cons (term.signature c) [] t rest
+                have eval_is c m t
+                match adds (level AsGiven c m m.fuel) AsGiven c m [] [] rest
+                    Ok w  -> have adds_closed c m rest w
+                    Err _ -> auto
+
 # Where unary `-` applied to `a` has a value, `a` is an integer and the
 # value is its negation.
 export lemma neg_meaning c m a v : c~Context, m~Model, a~Term, v~Value, eval c m (App (Prim Neg) [a]) == Ok v
@@ -3402,6 +3515,8 @@ lemma div_mod_value low mode c m env senv x k : low~Lower, mode~Mode, c~Context,
                 have value low mode c m env senv q == Ok (Integer (k * (n / k)))
                 have value low mode c m env senv sum == Ok (Integer (k * (n / k) + n % k))
                 have euclid n k
+                # The equation's value, stated: without it Z3 runs out of work.
+                have value low mode c m env senv (App (Prim Eq) [x, sum]) == Ok (Truth True)
             _              -> auto
 
 # Checkers' `/` and `%` are Euclidean: by a nonzero `k`, `n` is `k` times
@@ -3778,6 +3893,15 @@ lemma conj_cong low mode c m env senv xs ys : low~Lower, mode~Mode, c~Context, m
             (_ :: xr, _ :: yr) -> have conj_cong low mode c m env senv xr yr
             _                  -> auto
 
+lemma adds_cong low mode c m env senv xs ys : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
+                                              senv~List Sort, xs~List Term, ys~List Term,
+                                              values low mode c m env senv xs == values low mode c m env senv ys
+    ensures adds low mode c m env senv xs == adds low mode c m env senv ys
+    proof
+        match (xs, ys)
+            (_ :: xr, _ :: yr) -> have adds_cong low mode c m env senv xr yr
+            _                  -> auto
+
 lemma disj_cong low mode c m env senv xs ys : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                               senv~List Sort, xs~List Term, ys~List Term,
                                               values low mode c m env senv xs == values low mode c m env senv ys
@@ -3797,6 +3921,7 @@ lemma prim_cong low mode c m env senv t1 t2 op xs ys ss : low~Lower, mode~Mode, 
     ensures prim low mode c m env senv t1 op xs == prim low mode c m env senv t2 op ys
     proof
         let sig = term.signature c
+        have adds_cong low mode c m env senv xs ys
         match op
             And -> have conj_cong low mode c m env senv xs ys
             Or  -> have disj_cong low mode c m env senv xs ys
@@ -3950,6 +4075,7 @@ lemma prim_fuel low low2 c m n env senv t op args : low~Lower, low2~Lower, c~Con
         have given_fuel c m n
         have values_fuel low low2 c m n env senv args
         have conj_fuel low low2 c m n env senv args
+        have adds_fuel low low2 c m n env senv args
         have disj_fuel low low2 c m n env senv args
         match args
             [a]       -> have value_fuel low low2 c m n env senv a
@@ -4005,6 +4131,16 @@ lemma conj_fuel low low2 c m n env senv ts : low~Lower, low2~Lower, c~Context, m
             t :: rest ->
                 have value_fuel low low2 c m n env senv t
                 have conj_fuel low low2 c m n env senv rest
+
+lemma adds_fuel low low2 c m n env senv ts : low~Lower, low2~Lower, c~Context, m~Model, n~Nat,
+                                             env~List (Result Unknown Value), senv~List Sort, ts~List Term
+    ensures adds low AsGiven c m env senv ts == adds low2 AsGiven c (with_fuel m n) env senv ts
+    proof
+        match ts
+            []        -> auto
+            t :: rest ->
+                have value_fuel low low2 c m n env senv t
+                have adds_fuel low low2 c m n env senv rest
 
 lemma disj_fuel low low2 c m n env senv ts : low~Lower, low2~Lower, c~Context, m~Model, n~Nat,
                                              env~List (Result Unknown Value), senv~List Sort, ts~List Term
@@ -4434,6 +4570,7 @@ lemma value_mono lm ln mode c m n e1 e2 senv t : lm~Lower, ln~Lower, mode~Mode, 
                                 if m.array_in s k then have arrays s k else auto
                             None   -> auto
                     _             -> auto
+            All _ _ _      -> auto
 
 lemma values_mono lm ln mode c m n e1 e2 senv ts : lm~Lower, ln~Lower, mode~Mode, c~Context, m~Model, n~Model, e1~List (Result Unknown Value),
                                                    e2~List (Result Unknown Value), senv~List Sort, ts~List Term, envs_refine e1 e2,
@@ -4482,6 +4619,22 @@ lemma conj_mono lm ln mode c m n e1 e2 senv ts : lm~Lower, ln~Lower, mode~Mode, 
             t :: rest ->
                 have value_mono lm ln mode c m n e1 e2 senv t
                 have conj_mono lm ln mode c m n e1 e2 senv rest
+
+lemma adds_mono lm ln mode c m n e1 e2 senv ts : lm~Lower, ln~Lower, mode~Mode, c~Context, m~Model, n~Model, e1~List (Result Unknown Value),
+                                                 e2~List (Result Unknown Value), senv~List Sort, ts~List Term, envs_refine e1 e2,
+                                                 lows: (forall f1 f2 s2 u : f1~List (Result Unknown Value), f2~List (Result Unknown Value), s2~List Sort, u~Term, envs_refine f1 f2,
+                                                        mode == Unfolding implies refines (lm.value f1 s2 u) (ln.value f2 s2 u)),
+                                                 said: (forall q x : q~Asked, x~Value, said m q == Some x, said_ok c m q x, said n q == Some x),
+                                                 arrays: (forall t k : t~Sort, k~Nat, m.array_in t k, n.array_in t k),
+                                                 domains: (forall u args k : u~Nat, args~List Sort, k~Nat, of_sort c m (Unin u args) (Element k),
+                                                           of_sort c n (Unin u args) (Element k))
+    ensures refines (adds lm mode c m e1 senv ts) (adds ln mode c n e2 senv ts)
+    proof
+        match ts
+            []        -> auto
+            t :: rest ->
+                have value_mono lm ln mode c m n e1 e2 senv t
+                have adds_mono lm ln mode c m n e1 e2 senv rest
 
 lemma disj_mono lm ln mode c m n e1 e2 senv ts : lm~Lower, ln~Lower, mode~Mode, c~Context, m~Model, n~Model, e1~List (Result Unknown Value),
                                                  e2~List (Result Unknown Value), senv~List Sort, ts~List Term, envs_refine e1 e2,
@@ -4595,24 +4748,25 @@ lemma prim_mono lm ln mode c m n e1 e2 senv t op args : lm~Lower, ln~Lower, mode
     ensures refines (prim lm mode c m e1 senv t op args) (prim ln mode c n e2 senv t op args)
     proof
         match (op, args)
-            (And, _)           -> have conj_mono lm ln mode c m n e1 e2 senv args
-            (Or, _)            -> have disj_mono lm ln mode c m n e1 e2 senv args
-            (SeqConcat, _)     ->
+            (And, _)                -> have conj_mono lm ln mode c m n e1 e2 senv args
+            (Or, _)                 -> have disj_mono lm ln mode c m n e1 e2 senv args
+            (Add, _ :: _ :: _ :: _) -> have adds_mono lm ln mode c m n e1 e2 senv args
+            (SeqConcat, _)          ->
                 have values_mono lm ln mode c m n e1 e2 senv args
                 have concat_mono (values lm mode c m e1 senv args) (values ln mode c n e2 senv args)
-            (Div, [a, b])      ->
+            (Div, [a, b])           ->
                 have value_mono lm ln mode c m n e1 e2 senv a
                 have value_mono lm ln mode c m n e1 e2 senv b
                 match (value lm mode c m e1 senv a, value lm mode c m e1 senv b)
                     (Ok (Integer x), Ok (Integer 0)) -> have said_refines c m n (DivAt x)
                     _                                -> auto
-            (Mod, [a, b])      ->
+            (Mod, [a, b])           ->
                 have value_mono lm ln mode c m n e1 e2 senv a
                 have value_mono lm ln mode c m n e1 e2 senv b
                 match (value lm mode c m e1 senv a, value lm mode c m e1 senv b)
                     (Ok (Integer x), Ok (Integer 0)) -> have said_refines c m n (ModAt x)
                     _                                -> auto
-            (Select, [a, i])   ->
+            (Select, [a, i])        ->
                 have value_mono lm ln mode c m n e1 e2 senv a
                 have value_mono lm ln mode c m n e1 e2 senv i
                 match (value lm mode c m e1 senv a, value lm mode c m e1 senv i, sort_here c senv a, sort_here c senv t)
@@ -4620,7 +4774,7 @@ lemma prim_mono lm ln mode c m n e1 e2 senv t op args : lm~Lower, ln~Lower, mode
                         have said_refines c m n (SelectAt s k j)
                         have given_mono c m n w (Prim Select) (m.select s k j) (n.select s k j)
                     _                                    -> auto
-            (Store, [a, i, v]) ->
+            (Store, [a, i, v])      ->
                 have value_mono lm ln mode c m n e1 e2 senv a
                 have value_mono lm ln mode c m n e1 e2 senv i
                 have value_mono lm ln mode c m n e1 e2 senv v
@@ -4632,7 +4786,7 @@ lemma prim_mono lm ln mode c m n e1 e2 senv t op args : lm~Lower, ln~Lower, mode
                                 if m.array_in s l then have arrays s l else auto
                             None   -> auto
                     _                                    -> auto
-            (MapAdd, [a, b])   ->
+            (MapAdd, [a, b])        ->
                 have value_mono lm ln mode c m n e1 e2 senv a
                 have value_mono lm ln mode c m n e1 e2 senv b
                 match (value lm mode c m e1 senv a, value lm mode c m e1 senv b, sort_here c senv t)
@@ -4643,22 +4797,22 @@ lemma prim_mono lm ln mode c m n e1 e2 senv t op args : lm~Lower, ln~Lower, mode
                                 if m.array_in s l then have arrays s l else auto
                             None   -> auto
                     _                                          -> auto
-            (SeqNth, [a, i])   ->
+            (SeqNth, [a, i])        ->
                 have value_mono lm ln mode c m n e1 e2 senv a
                 have value_mono lm ln mode c m n e1 e2 senv i
                 match (value lm mode c m e1 senv a, value lm mode c m e1 senv i, sort_here c senv t)
                     (Ok (Sequence xs), Ok (Integer k), Ok s) ->
                         have given_sorted c m n s (Prim SeqNth) (NthAt s xs k)
                     _                                        -> auto
-            (_, [a])           -> have value_mono lm ln mode c m n e1 e2 senv a
-            (_, [a, b])        ->
+            (_, [a])                -> have value_mono lm ln mode c m n e1 e2 senv a
+            (_, [a, b])             ->
                 have value_mono lm ln mode c m n e1 e2 senv a
                 have value_mono lm ln mode c m n e1 e2 senv b
-            (_, [a, b, d])     ->
+            (_, [a, b, d])          ->
                 have value_mono lm ln mode c m n e1 e2 senv a
                 have value_mono lm ln mode c m n e1 e2 senv b
                 have value_mono lm ln mode c m n e1 e2 senv d
-            _                  -> auto
+            _                       -> auto
 
 lemma refines_ok r1 r2 v : r1~Result Unknown Value, r2~Result Unknown Value, v~Value, refines r1 r2, r1 == Ok v
     ensures r2 == Ok v
@@ -4914,7 +5068,8 @@ lemma value_total low strict c m env senv t s : low~Lower, strict~Bool, c~Contex
                                                          not strict or storable (term.signature c) m.domain s2 implies gives_store c m s2 a2 j2 x2),
                                                 lambdas: (forall s2 vs2 ss2 xs2 body2 : s2~Sort, vs2~List Value, ss2~List Sort, xs2~Sort, body2~Term,
                                                           not strict implies gives_lambda c m s2 vs2 ss2 xs2 body2),
-                                                built: strict implies lambda_free t and stores_normal (term.signature c) m.domain senv t
+                                                built: strict implies lambda_free t and stores_normal (term.signature c) m.domain senv t,
+                                                free: term.quantifier_free t
     ensures result_of_sort c m s (value low AsGiven c m env senv t)
     proof
         let sig = term.signature c
@@ -4948,6 +5103,7 @@ lemma value_total low strict c m env senv t s : low~Lower, strict~Bool, c~Contex
                         have list.append_nil (list.reverse senv)
                         have list.append_nil (list.reverse vs)
                         have lambdas s vs senv xs body
+            All _ _ _      -> auto
 
 lemma apply_total low strict c m env senv t h args s found : low~Lower, strict~Bool, c~Context, m~Model, env~List (Result Unknown Value),
                                                              senv~List Sort, t~Term, h~Head, args~List Term, s~Sort,
@@ -4963,7 +5119,8 @@ lemma apply_total low strict c m env senv t h args s found : low~Lower, strict~B
                                                                       not strict or storable (term.signature c) m.domain s2 implies gives_store c m s2 a2 j2 x2),
                                                              lambdas: (forall s2 vs2 ss2 xs2 body2 : s2~Sort, vs2~List Value, ss2~List Sort, xs2~Sort, body2~Term,
                                                                        not strict implies gives_lambda c m s2 vs2 ss2 xs2 body2),
-                                                             built: strict implies lambda_free t and stores_normal (term.signature c) m.domain senv t
+                                                             built: strict implies lambda_free t and stores_normal (term.signature c) m.domain senv t,
+                                                             free: term.quantifier_free t
     ensures result_of_sort c m s (apply low AsGiven c m env senv t h args)
     proof
         let sig = term.signature c
@@ -5019,7 +5176,8 @@ lemma prim_total low strict c m env senv t op args s found : low~Lower, strict~B
                                                                       not strict or storable (term.signature c) m.domain s2 implies gives_store c m s2 a2 j2 x2),
                                                              lambdas: (forall s2 vs2 ss2 xs2 body2 : s2~Sort, vs2~List Value, ss2~List Sort, xs2~Sort, body2~Term,
                                                                        not strict implies gives_lambda c m s2 vs2 ss2 xs2 body2),
-                                                             built: strict implies lambda_free t and stores_normal (term.signature c) m.domain senv t
+                                                             built: strict implies lambda_free t and stores_normal (term.signature c) m.domain senv t,
+                                                             free: term.quantifier_free t
     ensures result_of_sort c m s (prim low AsGiven c m env senv t op args)
     proof
         let sig = term.signature c
@@ -5028,6 +5186,7 @@ lemma prim_total low strict c m env senv t op args s found : low~Lower, strict~B
         match (op, args, found)
             (And, _, _)                            -> have conj_total low strict c m env senv args found
             (Or, _, _)                             -> have disj_total low strict c m env senv args found
+            (Add, _ :: _ :: _ :: _, _)             -> have adds_total low strict c m env senv args found
             (SeqConcat, _, Seq e :: _)             -> have concat_total c m e (values low AsGiven c m env senv args) found
             (Div, [a, b], _)                       ->
                 match value low AsGiven c m env senv a
@@ -5082,7 +5241,8 @@ lemma values_total low strict c m env senv ts ss : low~Lower, strict~Bool, c~Con
                                                             not strict or storable (term.signature c) m.domain s2 implies gives_store c m s2 a2 j2 x2),
                                                    lambdas: (forall s2 vs2 ss2 xs2 body2 : s2~Sort, vs2~List Value, ss2~List Sort, xs2~Sort, body2~Term,
                                                              not strict implies gives_lambda c m s2 vs2 ss2 xs2 body2),
-                                                   built: strict implies all_lambda_free ts and all_stores_normal (term.signature c) m.domain senv ts
+                                                   built: strict implies all_lambda_free ts and all_stores_normal (term.signature c) m.domain senv ts,
+                                                   free: term.all_quantifier_free ts
     ensures results_of_sorts c m (values low AsGiven c m env senv ts) ss
     proof
         match (ts, ss)
@@ -5102,7 +5262,8 @@ lemma bound_total low strict c m env senv bs ss : low~Lower, strict~Bool, c~Cont
                                                            not strict or storable (term.signature c) m.domain s2 implies gives_store c m s2 a2 j2 x2),
                                                   lambdas: (forall s2 vs2 ss2 xs2 body2 : s2~Sort, vs2~List Value, ss2~List Sort, xs2~Sort, body2~Term,
                                                             not strict implies gives_lambda c m s2 vs2 ss2 xs2 body2),
-                                                  built: strict implies binds_lambda_free bs and binds_stores_normal (term.signature c) m.domain senv bs
+                                                  built: strict implies binds_lambda_free bs and binds_stores_normal (term.signature c) m.domain senv bs,
+                                                  free: term.binds_quantifier_free bs
     ensures results_of_sorts c m (bound low AsGiven c m env senv bs) ss
     proof
         match (bs, ss)
@@ -5122,7 +5283,8 @@ lemma conj_total low strict c m env senv ts ss : low~Lower, strict~Bool, c~Conte
                                                           not strict or storable (term.signature c) m.domain s2 implies gives_store c m s2 a2 j2 x2),
                                                  lambdas: (forall s2 vs2 ss2 xs2 body2 : s2~Sort, vs2~List Value, ss2~List Sort, xs2~Sort, body2~Term,
                                                            not strict implies gives_lambda c m s2 vs2 ss2 xs2 body2),
-                                                 built: strict implies all_lambda_free ts and all_stores_normal (term.signature c) m.domain senv ts
+                                                 built: strict implies all_lambda_free ts and all_stores_normal (term.signature c) m.domain senv ts,
+                                                 free: term.all_quantifier_free ts
     ensures match conj low AsGiven c m env senv ts
         Ok _  -> True
         Err _ -> False
@@ -5131,6 +5293,29 @@ lemma conj_total low strict c m env senv ts ss : low~Lower, strict~Bool, c~Conte
             (t :: tr, s :: sr) ->
                 have value_total low strict c m env senv t s
                 have conj_total low strict c m env senv tr sr
+            _                  -> auto
+
+lemma adds_total low strict c m env senv ts ss : low~Lower, strict~Bool, c~Context, m~Model, env~List (Result Unknown Value), senv~List Sort,
+                                                 ts~List Term, ss~List Sort, results_of_sorts c m env senv,
+                                                 term.sorts_ok (term.signature c) 0 senv,
+                                                 sorted_each (term.signature c) senv ts ss, list.all (\x -> x == Int) ss,
+                                                 total: forall r : r~Read, gives c m r,
+                                                 arrays: (forall s2 a2 b2 i2 x2 : s2~Sort, a2~Nat, b2~Nat, i2~Value, x2~Value,
+                                                          gives_select c m s2 a2 i2 and gives_const c m s2 x2 and gives_sum c m s2 a2 b2),
+                                                 stores: (forall s2 a2 j2 x2 : s2~Sort, a2~Nat, j2~Value, x2~Value,
+                                                          not strict or storable (term.signature c) m.domain s2 implies gives_store c m s2 a2 j2 x2),
+                                                 lambdas: (forall s2 vs2 ss2 xs2 body2 : s2~Sort, vs2~List Value, ss2~List Sort, xs2~Sort, body2~Term,
+                                                           not strict implies gives_lambda c m s2 vs2 ss2 xs2 body2),
+                                                 built: strict implies all_lambda_free ts and all_stores_normal (term.signature c) m.domain senv ts,
+                                                 free: term.all_quantifier_free ts
+    ensures match adds low AsGiven c m env senv ts
+        Ok (Integer _) -> True
+        _              -> False
+    proof
+        match (ts, ss)
+            (t :: tr, s :: sr) ->
+                have value_total low strict c m env senv t s
+                have adds_total low strict c m env senv tr sr
             _                  -> auto
 
 lemma disj_total low strict c m env senv ts ss : low~Lower, strict~Bool, c~Context, m~Model, env~List (Result Unknown Value), senv~List Sort,
@@ -5144,7 +5329,8 @@ lemma disj_total low strict c m env senv ts ss : low~Lower, strict~Bool, c~Conte
                                                           not strict or storable (term.signature c) m.domain s2 implies gives_store c m s2 a2 j2 x2),
                                                  lambdas: (forall s2 vs2 ss2 xs2 body2 : s2~Sort, vs2~List Value, ss2~List Sort, xs2~Sort, body2~Term,
                                                            not strict implies gives_lambda c m s2 vs2 ss2 xs2 body2),
-                                                 built: strict implies all_lambda_free ts and all_stores_normal (term.signature c) m.domain senv ts
+                                                 built: strict implies all_lambda_free ts and all_stores_normal (term.signature c) m.domain senv ts,
+                                                 free: term.all_quantifier_free ts
     ensures match disj low AsGiven c m env senv ts
         Ok _  -> True
         Err _ -> False
@@ -5156,10 +5342,11 @@ lemma disj_total low strict c m env senv ts ss : low~Lower, strict~Bool, c~Conte
             _                  -> auto
 
 # In a model that answers every read (`gives`) and every array question
-# (`arrays_total_at`), every closed term of the context has a value, of its
-# sort. The array laws and the definitions' equations are not assumed or
+# (`arrays_total_at`), every closed term of the context without a `forall`
+# in it (`term.quantifier_free`) has a value, of its sort. The array laws and the definitions' equations are not assumed or
 # concluded: this is about values existing, not about what they are.
 export lemma total_has_value c m t s : c~Context, m~Model, t~Term, s~Sort, term.sort_of (term.signature c) [] t == Ok s,
+                                       term.quantifier_free t,
                                        total: forall r : r~Read, gives c m r,
                                        arrays_total: forall s2 a2 b2 i2 j2 x2 vs2 ss2 xs2 body2 : s2~Sort, a2~Nat, b2~Nat, i2~Value, j2~Value, x2~Value,
                                        vs2~List Value, ss2~List Sort, xs2~Sort, body2~Term,
@@ -5309,6 +5496,7 @@ lemma value_sorted low mode c m env senv t s : low~Lower, mode~Mode, c~Context, 
                         have value_sorted low mode c m (list.reverse rs ++ env) (list.reverse ss ++ senv) body s
             Lam x xs body  ->
                 have term.sort_of_lam sig senv x xs body
+            All _ _ _      -> auto
 
 lemma apply_sorted low mode c m env senv t h args s found : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
                                                             senv~List Sort, t~Term, h~Head, args~List Term, s~Sort,
@@ -7251,6 +7439,7 @@ lemma normal_store_law c m s k j x i : c~Context, m~Model, s~Sort, k~Nat, j~Valu
                             have normal_store_in sig m.domain ix w k j x l (code f)
                             have index_indexed c n ix i
                             have normal_store_read sig m.domain ix w k j x l i
+                            # What `n` is at these arguments, stated: without it Z3 runs out of work.
                             have n.store s k j x == Some l
                             have n.array_in s l
                             have n.select s l i == normal_select l i
@@ -7340,7 +7529,9 @@ export lemma normal_select_total c m s k i : c~Context, m~Model, s~Sort, k~Nat, 
                             have normal_parts sig m.domain ix w k f k
                             have read_normal sig m.domain w f.stores f.base i ix k
                             have normal_sorted c m w (read_stores_at f.stores f.base i) k
+                            # `select`'s value and its sort, stated: without them Z3 runs out of work.
                             have n.select s k i == Some (read_stores_at f.stores f.base i)
+                            have of_sort c n w (read_stores_at f.stores f.base i)
                 else
                     auto
             _        -> auto
@@ -8393,6 +8584,7 @@ lemma agree_value lb lc c b cm e1 e2 senv t s : lb~Lower, lc~Lower, c~Context, b
                         have numbers_same (b.lambda s2 vs senv x body) (cm.lambda s2 vs senv x body)
                         have given_array_agrees c b cm s2 LambdaNotGiven (b.lambda s2 vs senv x body)
                     _                    -> auto
+            All _ _ _      -> auto
 
 lemma agree_each lb lc c b cm e1 e2 senv ts ss : lb~Lower, lc~Lower, c~Context, b~Model, cm~Model, e1~List (Result Unknown Value), e2~List (Result Unknown Value), senv~List Sort, ts~List Term, ss~List Sort,
                                                  sorted_each (term.signature c) senv ts ss,
@@ -8424,6 +8616,22 @@ lemma agree_conj lb lc c b cm e1 e2 senv ts ss : lb~Lower, lc~Lower, c~Context, 
             (t :: tr, s :: sr) ->
                 have agree_value lb lc c b cm e1 e2 senv t s
                 have agree_conj lb lc c b cm e1 e2 senv tr sr
+            _                  -> auto
+
+lemma agree_adds lb lc c b cm e1 e2 senv ts ss : lb~Lower, lc~Lower, c~Context, b~Model, cm~Model, e1~List (Result Unknown Value), e2~List (Result Unknown Value), senv~List Sort, ts~List Term, ss~List Sort,
+                                                 sorted_each (term.signature c) senv ts ss,
+                                                 envs_agree e1 e2, oks_of_sorts c cm e2 senv, term.sorts_ok (term.signature c) 0 senv, b.domain == cm.domain,
+                                                 saids: (forall q : q~Asked, same_said b cm q),
+                                                 arrays: (forall u k : u~Sort, k~Nat, b.array_in u k == cm.array_in u k),
+                                                 calls: (forall senv2 t2 f args r1 r2 s2 found : senv2~List Sort, t2~Term, f~Nat, args~List Term, r1~List (Result Unknown Value), r2~List (Result Unknown Value), s2~Sort, found~List Sort,
+                                                         t2 == App (Fun f) args, envs_agree r1 r2, oks_of_sorts c cm r2 found, term.sort_of (term.signature c) senv2 t2 == Ok s2,
+                                                         term.sorts_of (term.signature c) senv2 args == Ok found, agree (call lb Unfolding c b senv2 t2 f r1) (call lc AsGiven c cm senv2 t2 f r2))
+    ensures agree (adds lb Unfolding c b e1 senv ts) (adds lc AsGiven c cm e2 senv ts)
+    proof
+        match (ts, ss)
+            (t :: tr, s :: sr) ->
+                have agree_value lb lc c b cm e1 e2 senv t s
+                have agree_adds lb lc c b cm e1 e2 senv tr sr
             _                  -> auto
 
 lemma agree_disj lb lc c b cm e1 e2 senv ts ss : lb~Lower, lc~Lower, c~Context, b~Model, cm~Model, e1~List (Result Unknown Value), e2~List (Result Unknown Value), senv~List Sort, ts~List Term, ss~List Sort,
@@ -8514,48 +8722,74 @@ lemma agree_prim lb lc c b cm e1 e2 senv t op args s found : lb~Lower, lc~Lower,
         let r1 = values lb Unfolding c b e1 senv args
         let r2 = values lc AsGiven c cm e2 senv args
         match (op, args)
-            (And, _)           -> have agree_conj lb lc c b cm e1 e2 senv args found
-            (Or, _)            -> have agree_disj lb lc c b cm e1 e2 senv args found
-            (SeqConcat, _)     -> have concat_agree r1 r2
-            (Div, [x, y])      ->
+            (And, _)                -> have agree_conj lb lc c b cm e1 e2 senv args found
+            (Or, _)                 -> have agree_disj lb lc c b cm e1 e2 senv args found
+            (Add, _ :: _ :: _ :: _) -> have agree_adds lb lc c b cm e1 e2 senv args found
+            (SeqConcat, _)          -> have concat_agree r1 r2
+            (Div, [x, y])           ->
                 match (r1, r2)
                     ([Ok (Integer n), Ok (Integer 0)], [Ok _, Ok _]) ->
                         have saids (DivAt n)
                         have integers_same (b.div_zero n) (cm.div_zero n)
                     _                                                -> auto
-            (Mod, [x, y])      ->
+            (Mod, [x, y])           ->
                 match (r1, r2)
                     ([Ok (Integer n), Ok (Integer 0)], [Ok _, Ok _]) ->
                         have saids (ModAt n)
                         have integers_same (b.mod_zero n) (cm.mod_zero n)
                     _                                                -> auto
-            (Select, [a, i])   ->
+            (Select, [a, i])        ->
                 match (r1, r2, sort_here c senv a, sort_here c senv t)
                     ([Ok (ArrayElem k), Ok j], [Ok _, Ok _], Ok sa, Ok w) ->
                         have saids (SelectAt sa k j)
                         have given_agrees c b cm w (Prim Select) (b.select sa k j)
                     _                                                     -> auto
-            (Store, [a, i, v]) ->
+            (Store, [a, i, v])      ->
                 match (r1, r2, sort_here c senv t)
                     ([Ok (ArrayElem k), Ok j, Ok y], [Ok _, Ok _, Ok _], Ok w) ->
                         have saids (StoreAt w k j y)
                         have numbers_same (b.store w k j y) (cm.store w k j y)
                         have given_array_agrees c b cm w (NotGiven (Prim Store)) (b.store w k j y)
                     _                                                          -> auto
-            (MapAdd, [x, y])   ->
+            (MapAdd, [x, y])        ->
                 match (r1, r2, sort_here c senv t)
                     ([Ok (ArrayElem p), Ok (ArrayElem q)], [Ok _, Ok _], Ok w) ->
                         have saids (SumAt w p q)
                         have numbers_same (b.sum w p q) (cm.sum w p q)
                         have given_array_agrees c b cm w (NotGiven (Prim MapAdd)) (b.sum w p q)
                     _                                                          -> auto
-            (SeqNth, [a, i])   ->
+            (SeqNth, [a, i])        ->
+                # `prim`'s case through `nth_prim`: with `prim` unfolded, Z3 runs out of work.
+                have nth_prim lb Unfolding c b e1 senv t a i
+                have nth_prim lc AsGiven c cm e2 senv t a i
                 match (r1, r2, sort_here c senv t)
                     ([Ok (Sequence xs), Ok (Integer n)], [Ok _, Ok _], Ok w) ->
                         have saids (NthAt w xs n)
                         have given_agrees c b cm w (Prim SeqNth) (b.nth_out w xs n)
                     _                                                        -> auto
-            _                  -> auto
+            _                       -> auto
+
+# `seq.nth`'s value, from its arguments' (`prim`'s case, stated alone:
+# `agree_prim` uses it, since with `prim` unfolded there Z3 runs out of
+# work).
+lemma nth_prim low mode c m env senv t a i : low~Lower, mode~Mode, c~Context, m~Model, env~List (Result Unknown Value),
+                                             senv~List Sort, t~Term, a~Term, i~Term
+    ensures prim low mode c m env senv t SeqNth [a, i]
+        == nth_given c m senv t (value low mode c m env senv a) (value low mode c m env senv i)
+
+fn nth_given c m senv t ra ri -> r : c~Context, m~Model, senv~List Sort, t~Term, ra~Result Unknown Value,
+                                     ri~Result Unknown Value, r~Result Unknown Value
+    do
+        xs <- items ra
+        n <- as_int ri
+        if 0 <= n and n < len xs
+            match term.element n xs
+                Some x -> Ok x
+                None   -> Err IllSorted
+        else
+            do
+                s <- sort_here c senv t
+                given c m s (Prim SeqNth) (m.nth_out s xs n)
 
 # The base completion and `completed` say the same but at functions.
 lemma completed_said c m fuel_of : c~Context, m~Model, fuel_of~(Nat -> List Value -> Nat)
@@ -8744,6 +8978,7 @@ lemma body_total c m fuel_of d vs : c~Context, m~Model, fuel_of~(Nat -> List Val
                                                  values_of_sorts c (completed_base c m) (term.var_sorts d2.params) ws,
                                                  unfolds_within c m n2 ws (fuel_of n2 ws)),
                                     values_of_sorts c (completed c m fuel_of) (term.var_sorts d.params) vs, lambda_free d.body,
+                                    term.quantifier_free d.body,
                                     stores_normal (term.signature c) m.domain (term.binder_env d.params) d.body,
                                     term.sort_of (term.signature c) (term.binder_env d.params) d.body == Ok d.result,
                                     term.sorts_ok (term.signature c) 0 (term.binder_env d.params)
@@ -8801,6 +9036,7 @@ export lemma completed_defines c m fuel_of goal n d vs : c~Context, m~Model, fue
             have list.append_nil e
             have args_bound c cm d vs
             have defs_lambda_free_listed (term.defs c) n d
+            have defs_forall_free_listed (term.defs c) n d
             have defs_stores_listed sig m.domain (term.defs c) n d
             have completed_def_answer c m fuel_of n d vs
             match unfolded c m n vs (fuel_of n vs)
