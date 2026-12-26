@@ -1,0 +1,42 @@
+error[E0450]: cannot prove `n > 0`, required to call `need`
+  --> class_call_typing.ck:33:34
+   |
+33 | fn unmet k b -> r : k~Int, b~Box (need k), k >= 0, r~Int
+   |                                  ^^^^^^^^ `need` requires `n > 0`
+   = note: facts in scope: `k >= 0`
+   = note: counterexample: k = 0
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove `n > 0`, required to call `need`
+  --> class_call_typing.ck:36:51
+   |
+36 | fn circular k a b -> r : k~Int, a~(x~Int, the Int (need k) > 0), b~(y~Int, the Int (need k) > 0), r~Int
+   |                                                   ^^^^^^^^ `need` requires `n > 0`
+   = note: counterexample: k = 0
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove `n > 0`, required to call `need`
+  --> class_call_typing.ck:36:84
+   |
+36 | fn circular k a b -> r : k~Int, a~(x~Int, the Int (need k) > 0), b~(y~Int, the Int (need k) > 0), r~Int
+   |                                                                                    ^^^^^^^^ `need` requires `n > 0`
+   = note: counterexample: k = 0
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0456]: cannot prove that `(make k)` is a `Nat` (`((make k)) >= 0`)
+  --> class_call_typing.ck:39:57
+   |
+39 | fn circular_alias k a b -> r : k~Int, a~(x~Int, the Nat (make k) >= 0), b~(y~Int, the Nat (make k) >= 0), r~Int
+   |                                                         ^^^^^^^^ `Make` at `Nat` runs `Int`'s instance, and its `make` isn't shown to give a `Nat` here
+   = note: counterexample: k = -1
+   = help: use `Int` here and check the result where a `Nat` is needed; or promise it in a signature of `instance Make Int`'s `make`
+
+error[E0456]: cannot prove that `(make k)` is a `Nat` (`((make k)) >= 0`)
+  --> class_call_typing.ck:39:91
+   |
+39 | fn circular_alias k a b -> r : k~Int, a~(x~Int, the Nat (make k) >= 0), b~(y~Int, the Nat (make k) >= 0), r~Int
+   |                                                                                           ^^^^^^^^ `Make` at `Nat` runs `Int`'s instance, and its `make` isn't shown to give a `Nat` here
+   = note: counterexample: k = -1
+   = help: use `Int` here and check the result where a `Nat` is needed; or promise it in a signature of `instance Make Int`'s `make`
+
+class_call_typing.ck: 5 errors, 0 warnings

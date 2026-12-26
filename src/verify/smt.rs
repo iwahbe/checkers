@@ -2981,37 +2981,42 @@ impl<'a> Builder<'a> {
                             };
                             venv.push(v);
                         }
-                        let v = self.force_type(crate::core::eval(&self.e.g, &crate::core::Env::from(venv), t));
+                        let venv = crate::core::Env::from(venv);
+                        let v = self.force_type(crate::core::eval(&self.e.g, &venv, t));
                         match &v {
-                            Val::Neutral(crate::core::Head::Var(l), sp) if sp.len() == 1 && *l < n => {
-                                let crate::core::Elim::Field(c, i) = sp[0] else { return out("a class's type at an instance it can't name") };
+                            // Read from a dictionary in scope, or from one of
+                            // a known dictionary's arguments that is one
+                            // (`Seq s` of `Seq (Wrap s)`).
+                            Val::Neutral(crate::core::Head::Var(l), sp) if !sp.is_empty() && *l < n + extra.len() => {
+                                let ent = if *l < n { self.resolve(env, n - 1 - l)? } else { extra[*l - n].clone() };
+                                let Ent::Term(_, dict) = ent else { return out("a class's type at an instance it can't name") };
                                 // The sort of the type the dictionary is for.
-                                match self.resolve(env, n - 1 - l)? {
-                                    Ent::Term(_, Sort::Data(_, sargs)) if !sargs.is_empty() => Ok(self.dict_field_sort(c, i, &sargs)),
-                                    // A dictionary Z3 can't see into (a class
-                                    // over a type constructor): named by the
-                                    // class's arguments, a type constructor
-                                    // by a sort of its own.
-                                    Ent::Term(_, Sort::Unin(..)) => {
-                                        let cn = args.len() - 1;
-                                        let mut ss = Vec::with_capacity(cn);
-                                        for a in &args[..cn] {
-                                            ss.push(self.class_arg_sort(env, a)?);
-                                        }
-                                        Ok(self.assoc_sort(c, i, ss))
-                                    }
-                                    _ => out("a class's type at an instance it can't name"),
+                                if let Some(s) = self.class_type_sort(&dict, sp) {
+                                    return Ok(s);
                                 }
+                                // A class over a type constructor: named by
+                                // the class's arguments, a type constructor by
+                                // a sort of its own; as written, if the type
+                                // equations of a class don't make it another's.
+                                let (Sort::Unin(..), Some((c, i, cn))) = (&dict, self.e.g.assoc_def(*d)) else {
+                                    return out("a class's type at an instance it can't name");
+                                };
+                                let from = self.force_type(crate::core::eval(&self.e.g, &venv, &args[cn]));
+                                let last = matches!(sp.last(), Some(crate::core::Elim::Field(c2, i2)) if (*c2, *i2) == (c, i));
+                                let whole = Val::Neutral(crate::core::Head::Var(*l), Rc::new(sp[..sp.len() - 1].to_vec()));
+                                let depth = n + extra.len();
+                                if !last || self.e.g.class_type_read(sp).is_none() || !crate::core::tm_eq(&quote(&self.e.g, depth, &from), &quote(&self.e.g, depth, &whole)) {
+                                    return out("a class's type at an instance it can't name");
+                                }
+                                let mut ss = Vec::with_capacity(cn);
+                                for a in &args[..cn] {
+                                    ss.push(self.class_arg_sort(env, a)?);
+                                }
+                                Ok(self.assoc_sort(c, i, ss))
                             }
                             // Reduced to a variable: a type parameter, or a
                             // dictionary's argument (`type E = a`).
                             Val::Neutral(crate::core::Head::Var(_), sp) if sp.is_empty() => self.sort_under(env, extra, &v),
-                            // At a known dictionary's argument that is a
-                            // dictionary itself (`Seq s` of `Seq (Wrap s)`).
-                            Val::Neutral(crate::core::Head::Var(l), sp) if sp.len() == 1 && *l >= n && *l - n < extra.len() => match (&sp[0], &extra[*l - n]) {
-                                (crate::core::Elim::Field(c, i), Ent::Term(_, Sort::Data(_, sargs))) if !sargs.is_empty() => Ok(self.dict_field_sort(*c, *i, sargs)),
-                                _ => out("a class's type at an instance it can't name"),
-                            },
                             Val::Neutral(..) => out("a class's type at an instance it can't name"),
                             _ => match name {
                                 Some(name) => {
@@ -3102,16 +3107,51 @@ impl<'a> Builder<'a> {
             Tm::Univ(_) => out("a universe"),
             // A class's type read from a dictionary in scope (`$d.$Unit`, as
             // its functions' fields have it): the sort of `C.Name t`.
-            Tm::Field(x, c, i, _) if self.e.g.is_type_field(*c, *i) => match &**x {
-                Tm::Var(l) => match self.resolve(env, *l)? {
-                    Ent::Term(_, Sort::Data(_, sargs)) if !sargs.is_empty() => Ok(self.dict_field_sort(*c, *i, &sargs)),
-                    _ => out("a class's type at an instance it can't name"),
-                },
-                _ => out("a class's type at an instance it can't name"),
-            },
+            Tm::Field(_, c, i, _) if self.e.g.is_type_field(*c, *i) => {
+                let vars = (0..env.len()).map(Val::var).collect::<crate::core::Env>();
+                let sort = match eval(&self.e.g, &vars, t) {
+                    Val::Neutral(crate::core::Head::Var(l), sp) if l < env.len() => match self.resolve(env, env.len() - 1 - l)? {
+                        Ent::Term(_, dict) => self.class_type_sort(&dict, &sp),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                sort.ok_or(Outside::Phrase("a class's type at an instance it can't name"))
+            }
             Tm::Case(..) => out(VALUE_TYPE),
             _ => out("an unsupported type"),
         }
+    }
+
+    /// The sort of a class's type read, by `sp`, from a dictionary of sort
+    /// `dict`: its own, or another class's through the clauses it holds
+    /// (`Globals::class_type_read`). Not where a class on the way is over a
+    /// type constructor, which its dictionary's sort doesn't say.
+    fn class_type_sort(&mut self, dict: &Sort, sp: &[crate::core::Elim]) -> Option<Sort> {
+        let (path, (c, i)) = self.e.g.class_type_read(sp)?;
+        let mut sargs = match dict {
+            Sort::Data(_, sargs) | Sort::Unin(_, sargs) => sargs.clone(),
+            _ => return None,
+        };
+        // In a datatype's declaration, no sort variable stands for another
+        // class's type, as one does for a dictionary's own.
+        if !path.is_empty() && sargs.iter().any(grow::mentions_param) {
+            return None;
+        }
+        for (con, k) in path {
+            let class = self.e.g.cons[con.0 as usize].ty;
+            if !self.over_types(class) {
+                return None;
+            }
+            sargs = self.clause_sorts(class, k, &sargs)?.1;
+        }
+        let class = self.e.g.cons[c.0 as usize].ty;
+        (self.over_types(class) && sargs.len() >= self.class_params(c)).then(|| self.dict_field_sort(c, i, &sargs))
+    }
+
+    /// Whether each of class `class`'s parameters is a `Type`.
+    fn over_types(&self, class: TyId) -> bool {
+        self.e.g.tys[class.0 as usize].params.iter().all(|(_, t)| self.is_type(t))
     }
 
     /// The sort standing for a class's argument in its types' sorts: a
@@ -3191,7 +3231,8 @@ impl<'a> Builder<'a> {
         let mut found = None;
         for (m, r) in self.reps.clone() {
             let Val::Neutral(crate::core::Head::Var(l), sp) = force(&self.e.g, m.clone()) else { continue };
-            if sp.len() != 1 || !matches!(sp[0], crate::core::Elim::Field(c2, i2) if c2 == c && i2 == i) || l >= self.ctx_src.len() {
+            let Some((path, read)) = self.e.g.class_type_read(&sp) else { continue };
+            if read != (c, i) || l >= self.ctx_src.len() {
                 continue;
             }
             // The dictionary's class's arguments' sorts, as written for it.
@@ -3206,7 +3247,13 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
-            if ps == args {
+            // Then those of the class it is read from, through its clauses.
+            let mut through = Some(ps);
+            for (con, k) in path {
+                let class = self.e.g.cons[con.0 as usize].ty;
+                through = through.filter(|_| self.over_types(class)).and_then(|ps| self.clause_sorts(class, k, &ps)).map(|(_, ps)| ps);
+            }
+            if through.as_deref() == Some(args) {
                 let n = self.ctx_src.len();
                 let tm = quote(&self.e.g, n, &r);
                 let env: Vec<Ent> = (0..n).map(|k| Ent::Opaque(format!("@{k}"))).collect();
@@ -3634,23 +3681,37 @@ impl<'a> Builder<'a> {
         self.e.class_defs.get(&ty).is_some_and(|cd| cd.clauses.iter().any(|(_, _, f)| *f == k) || cd.supers.iter().any(|(_, _, f)| *f == k))
     }
 
-    /// The sort of the dictionary a clause on class `class`'s parameters
-    /// (#1272) holds, in field `k`, given the holder's sort's arguments
-    /// (its parameters of kind `Type`): the clause's class at those of its
-    /// parameters.
-    fn super_sort(&mut self, class: TyId, k: usize, sargs: &[Sort]) -> Tx<Option<Sort>> {
-        let Some((d, ps, _)) = self.e.class_defs.get(&class).and_then(|cd| cd.supers.iter().find(|(_, _, f)| *f == k)).cloned() else { return Ok(None) };
-        let cparams = self.e.g.tys[class.0 as usize].params.clone();
+    /// The class of the clause whose dictionary class `class`'s makes in
+    /// field `k`, and the sorts of the types it is at, given the holder's
+    /// sort's arguments (its parameters of kind `Type`, then its types'
+    /// where it has them): those of its parameters a clause on them names
+    /// (#1272), or its type's that the clause is on.
+    fn clause_sorts(&mut self, class: TyId, k: usize, sargs: &[Sort]) -> Option<(TyId, Vec<Sort>)> {
+        let cd = self.e.class_defs.get(&class)?;
+        if let Some((t, d, _)) = cd.clauses.iter().find(|(_, _, f)| *f == k).copied() {
+            let con = *self.e.g.tys[class.0 as usize].ctors.first()?;
+            if !self.over_types(class) || sargs.len() < self.class_params(con) {
+                return None;
+            }
+            return Some((d, vec![self.dict_field_sort(con, t, sargs)]));
+        }
+        let (d, ps, _) = cd.supers.iter().find(|(_, _, f)| *f == k)?.clone();
+        let cparams = &self.e.g.tys[class.0 as usize].params;
         let typed: Vec<usize> = (0..cparams.len()).filter(|j| self.is_type(&cparams[*j].1)).collect();
-        let dparams = self.e.g.tys[d.0 as usize].params.clone();
         let mut dargs = Vec::new();
-        for (j, (_, pty)) in dparams.iter().enumerate() {
+        for (j, (_, pty)) in self.e.g.tys[d.0 as usize].params.iter().enumerate() {
             if self.is_type(pty) {
-                let Some(at) = ps.get(j).and_then(|p| typed.iter().position(|t| t == p)) else { return Ok(None) };
-                let Some(s) = sargs.get(at) else { return Ok(None) };
-                dargs.push(s.clone());
+                let at = ps.get(j).and_then(|p| typed.iter().position(|t| t == p))?;
+                dargs.push(sargs.get(at)?.clone());
             }
         }
+        Some((d, dargs))
+    }
+
+    /// The sort of the dictionary a clause of class `class` holds, in field
+    /// `k` (`clause_sorts`).
+    fn clause_sort(&mut self, class: TyId, k: usize, sargs: &[Sort]) -> Tx<Option<Sort>> {
+        let Some((d, dargs)) = self.clause_sorts(class, k, sargs) else { return Ok(None) };
         Ok(Some(self.sort_at(d, dargs)?))
     }
 
@@ -6076,10 +6137,7 @@ impl<'a> Builder<'a> {
             // At the class's arguments and the dictionary in scope.
             let base = Val::Neutral(h.clone(), Rc::new(sp[..sp.len() - 1].to_vec()));
             let dict = quote(&self.e.g, n, &base);
-            if let Ok((dt, ds @ Sort::Data(_, _))) = self.term(env, &dict) {
-                let Sort::Data(_, sargs) = &ds else { unreachable!() };
-                let mut inner: Vec<Ent> = sargs.iter().take(self.class_params(*c)).map(|s| Ent::Ty(s.clone(), None, Bound::Widest)).collect();
-                inner.push(Ent::Term(dt, ds.clone()));
+            if let Some(inner) = self.class_env(env, *c, &dict) {
                 for b in &bases {
                     out.extend(self.alias_terms(&inner, b, x, xs));
                 }
@@ -6090,14 +6148,11 @@ impl<'a> Builder<'a> {
         let Some(preds) = self.e.class_type_preds.get(&(*c, *i)).cloned() else { return out };
         let base = Val::Neutral(h.clone(), Rc::new(sp[..sp.len() - 1].to_vec()));
         let dict = quote(&self.e.g, n, &base);
-        let Ok((dt, ds @ Sort::Data(..))) = self.term(env, &dict) else {
+        // The class's parameters, its dictionary, the value.
+        let Some(mut inner) = self.class_env(env, *c, &dict) else {
             self.gap = true;
             return out;
         };
-        let Sort::Data(_, sargs) = &ds else { unreachable!() };
-        // The class's parameters, its dictionary, the value.
-        let mut inner: Vec<Ent> = sargs.iter().take(self.class_params(*c)).map(|s| Ent::Ty(s.clone(), None, Bound::Widest)).collect();
-        inner.push(Ent::Term(dt, ds.clone()));
         inner.push(Ent::Term(x.to_string(), xs.clone()));
         for p in preds {
             match self.term(&inner, &p.tm) {
@@ -6106,6 +6161,23 @@ impl<'a> Builder<'a> {
             }
         }
         out
+    }
+
+    /// What a class's types' predicates and base types are over: the
+    /// parameters of the class with constructor `c`, then its dictionary,
+    /// `dict` over `env`, one Z3 can't see into too. `None` where the
+    /// dictionary has no term, or its sort doesn't say what the class is at.
+    fn class_env(&mut self, env: &[Ent], c: ConId, dict: &Tm) -> Option<Vec<Ent>> {
+        let (dt, ds) = self.term(env, dict).ok()?;
+        let n = self.class_params(c);
+        let sargs = match &ds {
+            Sort::Data(_, sargs) => sargs,
+            Sort::Unin(_, sargs) if self.over_types(self.e.g.cons[c.0 as usize].ty) && sargs.len() >= n => sargs,
+            _ => return None,
+        };
+        let mut inner: Vec<Ent> = sargs.iter().take(n).map(|s| Ent::Ty(s.clone(), None, Bound::Widest)).collect();
+        inner.push(Ent::Term(dt, ds));
+        Some(inner)
     }
 
     /// The predicates of the refinement alias `ty` at `x`, as terms.
@@ -6445,12 +6517,12 @@ impl<'a> Builder<'a> {
                 if xs == Sort::Str {
                     return Ok((self.bytes_of(&xt), Sort::Seq(Box::new(Sort::Int))));
                 }
-                // A clause on the class's parameters (#1272) of a dictionary
-                // Z3 can't see into: a function of it, the same for every
-                // call, giving the clause's dictionary.
+                // A clause (`made_clause`) of a dictionary Z3 can't see
+                // into: a function of it, the same for every call, giving
+                // the clause's dictionary.
                 if let (Sort::Unin(_, sargs), true) = (&xs, self.made_clause(*c, *i)) {
                     let class = self.e.g.cons[c.0 as usize].ty;
-                    if let Some(r) = self.super_sort(class, *i, sargs)? {
+                    if let Some(r) = self.clause_sort(class, *i, sargs)? {
                         let unit = self.sort_of(&[], &crate::core::unit_ty_tm(&self.e.g))?;
                         let s = Sort::Fun(Box::new(unit), Box::new(r.clone()));
                         let name = sym(&format!("{}@{}", sel_sym(self.e, *c, *i).trim_matches('|'), xs.render(self.e)));

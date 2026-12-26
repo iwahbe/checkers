@@ -65,7 +65,7 @@ impl reach::Holds for Comparable {
             // it is, the caller decides.
             Val::Neutral(Head::Var(l), sp)
                 if sp.iter().all(|x| matches!(x, Elim::App(..)))
-                    || matches!(sp.as_slice(), [Elim::Field(c, i)] if e.g.is_dict_type_field(*c, *i)) =>
+                    || e.g.class_type_read(sp).is_some() =>
             {
                 Look::Var(*l)
             }
@@ -622,6 +622,7 @@ impl Elab {
                 in_spec: true,
                 ghost: false,
                 given: given.to_vec(),
+                holder: None,
                 assoc: None,
                 fallback: None,
                 cx: None,
@@ -629,7 +630,8 @@ impl Elab {
                 instance_sig: None,
                 delayed: true,
                 taken: false,
-                ghost_of: None,
+                used_by: None,
+                logic: true,
             };
             self.eq_missing = None;
             self.ctx_missing = None;

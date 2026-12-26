@@ -54,10 +54,9 @@ impl Elab {
                         Tm::Con(c) => Some(self.g.cons[c.0 as usize].ty),
                         _ => None,
                     };
-                    // Never compiled: what it is asked for (§9.8).
-                    let logic = self.in_spec > 0 || self.in_proof > 0 || self.in_erased > 0 || self.in_have > 0;
-                    if let (true, true, Tm::Def(d)) = (logic, self.inst_reqs.len() > asked, t.head()) {
-                        self.inst_reqs[asked].ghost_of = Some(*d);
+                    // What it is asked for (§9.8).
+                    if let (true, Tm::Def(d)) = (self.inst_reqs.len() > asked, t.head()) {
+                        self.inst_reqs[asked].used_by = Some(*d);
                     }
                     if let (true, Some(tid)) = (self.inst_reqs.len() > asked, of_type) {
                         if self.g.tys[tid.0 as usize].dicts > 0 {
@@ -1059,7 +1058,7 @@ impl Elab {
             Some(e) => (vec![Some(e.p)], e.cond.map(|c| (0, c)).into_iter().collect()),
             None => (vec![], vec![]),
         };
-        self.calls.push(CallRec { caller, callee: d, args, same: Vec::new(), span, conds, through: None });
+        self.calls.push(CallRec { caller, callee: d, args, same: Vec::new(), span, conds, through: None, used: Vec::new(), code: true });
     }
 
     /// The declaration `s`, used at `span` by a name for it, whichever that
@@ -2112,19 +2111,22 @@ impl Elab {
 
     /// Preconditions of a call and invariants of a constructor application (§7.1).
     fn call_obligations(&mut self, cx: &Cx, t: &Tm, span: Span, head_span: Span, typed: bool) {
-        self.spec_calls(cx, t, span);
+        self.spec_calls(cx, t, span, head_span);
         let (h, args) = t.spine();
         let args: Vec<Rc<Tm>> = args.into_iter().cloned().collect();
         match h {
             Tm::Def(d) => {
                 // A class's function: its dictionary may be found through a
                 // refinement alias (#226).
-                if self.class_methods.contains(d) && self.in_spec == 0 && self.in_proof == 0 {
-                    self.class_calls.push(PendingPre { cx: cx.clone(), call: t.clone(), span, owner: self.cur_fn, in_spec: 0, typed: false });
-                    // Which descriptors it needs: its instance's function's,
-                    // or its dictionary's (§9.11), once that is known.
-                    if let Some(Tm::Meta(m)) = self.method_layout(*d).and_then(|lay| args.get(lay.dict).map(|a| a.head())) {
-                        self.class_call_insts.push((*m, cx.lvl(), t.clone()));
+                if self.class_methods.contains(d) {
+                    self.class_calls.push(PendingPre { cx: cx.clone(), call: t.clone(), span, owner: self.cur_fn, in_spec: self.in_spec, typed: false });
+                    // Which descriptors it needs, where it is compiled: its
+                    // instance's function's, or its dictionary's (§9.11),
+                    // once that is known.
+                    if self.in_spec == 0 && self.in_proof == 0 {
+                        if let Some(Tm::Meta(m)) = self.method_layout(*d).and_then(|lay| args.get(lay.dict).map(|a| a.head())) {
+                            self.class_call_insts.push((*m, cx.lvl(), t.clone()));
+                        }
                     }
                 }
                 // Only what is needed: most calls have no measure to compare
@@ -2217,7 +2219,7 @@ impl Elab {
                 // use of it as a value.
                 if let Some((m, f, call, saturated)) = self.class_use(cx, t) {
                     if saturated {
-                        self.class_local_calls.push((m, PendingPre { cx: cx.clone(), call, span, owner: self.cur_fn, in_spec: 0, typed: false }));
+                        self.class_local_calls.push((m, PendingPre { cx: cx.clone(), call, span, owner: self.cur_fn, in_spec: self.in_spec, typed: false }));
                     } else {
                         self.class_value_uses.push((m, f, span, false));
                     }
@@ -2254,9 +2256,6 @@ impl Elab {
     /// The unknown, the class's function, the application, and whether it
     /// has all the function's arguments.
     pub(super) fn class_use(&self, cx: &Cx, t: &Tm) -> Option<(MetaId, DefId, Tm, bool)> {
-        if self.in_spec > 0 || self.in_proof > 0 {
-            return None;
-        }
         let (m, term) = match t.head() {
             Tm::Def(f) => {
                 let lay = self.method_layout(*f)?;
@@ -2304,7 +2303,7 @@ impl Elab {
     /// through a refinement alias.
     fn instance_call_type(&mut self, cx: &Cx, t: &Tm) -> Option<Val> {
         let Tm::Def(d) = t.head() else { return None };
-        if !self.class_methods.contains(d) || self.refined_inst_fns.is_empty() || self.in_spec > 0 || self.in_proof > 0 {
+        if !self.class_methods.contains(d) || self.refined_inst_fns.is_empty() {
             return None;
         }
         let Some((m, _, _, true)) = self.class_use(cx, t) else { return None };
