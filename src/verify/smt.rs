@@ -10705,7 +10705,7 @@ impl<'a> Builder<'a> {
                 super::Sx::Atom(a) => Some(self.e.g.bool_val(a == "true")),
                 _ => None,
             },
-            Sort::Str => Some(Val::Lit(Lit::Str(Rc::from(String::from_utf8(super::seq_bytes(x)?).ok()?)))),
+            Sort::Str => Some(Val::Lit(Lit::Str(Rc::from(super::seq_text(x)?)))),
             // Bytes: the type checker has no value for another array.
             Sort::Seq(_) => {
                 let Val::TyCon(id, params) = self.shape_val(ty) else { return None };

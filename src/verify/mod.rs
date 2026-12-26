@@ -2965,8 +2965,8 @@ fn model_text(q: &smt::Query, weak: bool) -> String {
 /// without the quantified axioms; or none, with why, where it is known. It
 /// is made to agree with the definitions a `weak` one lacks (`realized`),
 /// checked against the facts `q` left out (`check_model`), and its strings
-/// made UTF-8, of which Z3 is told little: only what a program can
-/// build is shown.
+/// made of characters, which Z3 may not have been asked for: only what a
+/// program can build is shown.
 fn checked_model<'a>(e: &Elab, o: &Obligation, q: &smt::Query, by: &smt::Shown, weak: bool, new: &dyn Fn() -> smt::Builder<'a>, mut model: String) -> (Option<String>, Option<Text>) {
     let built = |m: &str| shape_of(by, m, true).0.iter().all(Stood::is_built);
     let realize = |m: &str| realized(e, q, by, &model_text(q, weak), m);
@@ -2974,7 +2974,7 @@ fn checked_model<'a>(e: &Elab, o: &Obligation, q: &smt::Query, by: &smt::Shown, 
         Some(if built(m) {
             text!("Z3 gave up (unknown)")
         } else {
-            text!("no counterexample found: the only one Z3 gave holds a string that isn't valid UTF-8, so this may be true though Z3 can't prove it")
+            text!("no counterexample found: the only one Z3 gave holds a string no program can build, so this may be true though Z3 can't prove it")
         })
     };
     if weak {
@@ -3013,15 +3013,15 @@ fn same_values(a: &str, b: &str) -> bool {
 
 /// A model of `text`, a text of `q` with every definition (`model_text`),
 /// from `model`, which may be one of less: without the quantified axioms, a
-/// string's length and what an array's elements hold are functions Z3 knows
-/// nothing of, so the model gives each value one of its own, not the one it
-/// has. Each string in it is UTF-8. `None` where Z3 finds no such model.
+/// string's length and bytes, and what an array's elements hold, are
+/// functions Z3 knows nothing of, so the model gives each value one of its
+/// own, not the one it has. Each string in it is made of characters. `None` where Z3 finds no such model.
 ///
 /// The model's values are kept where they agree with the definitions. Else
 /// Z3 is asked again for a model of the same shape: first how long each
-/// string is, where a string is as many bytes as characters or, failing that,
-/// at most four for each; then, with the definitions, for its bytes, which
-/// are letters or, failing that, any UTF-8. Given how long each string and
+/// string is, where each character is its own one byte or, failing that, up
+/// to four; then, with the definitions, for its characters, which are
+/// letters or, failing that, any. Given how long each string and
 /// array is, Z3 unfolds the definitions only so far. The other values are the
 /// model's or, failing that, any: a number may be a length the model made up.
 fn realized(e: &Elab, q: &smt::Query, by: &smt::Shown, text: &str, model: &str) -> Option<String> {
@@ -3073,7 +3073,7 @@ struct Stood {
 }
 
 impl Stood {
-    /// Whether it is a value a program can build, a string UTF-8.
+    /// Whether it is a value a program can build: a string is characters.
     fn is_built(&self) -> bool {
         self.sort != Sort::Str || seq_text(&self.value).is_some()
     }

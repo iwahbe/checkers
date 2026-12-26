@@ -919,10 +919,6 @@ lemma hex4_bytes n : n~Nat, n < 0x10000
         have hex_char_round (n / 256 % 16)
         have hex_char_round (n / 16 % 16)
         have hex_char_round (n % 16)
-        have string.from_char_bytes d0
-        have string.from_char_bytes d1
-        have string.from_char_bytes d2
-        have string.from_char_bytes d3
         have string.from_chars_cons d0 [d1, d2, d3]
         have string.from_chars_cons d1 [d2, d3]
         have string.from_chars_cons d2 [d3]
@@ -981,7 +977,6 @@ lemma char_step c post acc : c~Char, post~Bytes, acc~List Char
                 have utf8.encode (escape_char c) ++ post == b"\\" ++ (b"u" ++ h)
                 have chars_unicode h c post acc
             _     ->
-                have string.from_char_bytes c
                 have utf8.decode_from_char c b"" post
                 have skip_append (utf8.encode (escape_char c)) post
 
