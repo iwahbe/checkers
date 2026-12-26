@@ -33,7 +33,12 @@ impl Elab {
     pub(super) fn class_type_checked(&mut self, k: usize, failed: bool) {
         let Some(at) = self.type_checks.get(&k).copied() else { return };
         if failed {
-            self.wrong_types.extend(self.type_uses.remove(&at).into_iter().flatten().chain([at]));
+            // And each default it is filled in to, and that in others.
+            let mut todo = vec![at];
+            while let Some(at) = todo.pop() {
+                todo.extend(self.type_uses.remove(&at).into_iter().flatten());
+                self.wrong_types.insert(at);
+            }
             self.failed_defaults.extend(self.default_decls.get(&k).cloned());
         }
     }

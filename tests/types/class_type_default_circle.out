@@ -1,0 +1,26 @@
+error[E0225]: the default of `Loop.First` depends on itself
+ --> class_type_default_circle.ck:6:23
+  |
+6 |     type First = List Second
+  |                       ^^^^^^ this names `Second`
+7 |     type Second = Option Third
+  |                          ----- `Second`'s default names `Third`
+8 |     type Third = (First, Int)
+  |                   ----- `Third`'s default names `First`
+  = help: a default stands for the type it is given, so this would never end; write the type itself, or leave the default out
+
+error[E0225]: the default of `Loop.Alone` depends on itself
+ --> class_type_default_circle.ck:9:23
+  |
+9 |     type Alone = List Alone
+  |                       ^^^^^ this names `Alone`
+  = help: a default stands for the type it is given, so this would never end; write the type itself, or leave the default out
+
+error[E0225]: `Read.Item s` depends on itself
+  --> class_type_default_circle.ck:31:23
+   |
+31 |     type Part = List (Read.Item s)
+   |                       ^^^^^^^^^^^
+   = help: write `Item`, the class's type by its own name: each instance's is filled in
+
+class_type_default_circle.ck: 3 errors, 0 warnings
