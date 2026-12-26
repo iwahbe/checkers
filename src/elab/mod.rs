@@ -27,6 +27,7 @@ pub use interval::CODEGEN_WORK;
 pub mod index;
 pub(crate) mod order;
 mod pattern;
+mod positivity;
 mod qualify;
 pub use qualify::{collect_unmarked, take_unmarked};
 pub use pattern::BINDING_HELP;
