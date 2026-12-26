@@ -1,0 +1,17 @@
+error[E0364]: `instance Split Bool` doesn't give `part`
+  --> class_type_default_changes_fn.ck:13:1
+   |
+13 | instance Split Bool
+   | ^^^^^^^^^^^^^^^^^^^ `part` missing
+   = note: the class's `part` is for its default `Part`, and this instance gives `Item`, which that default is filled in with
+   = help: add `fn part x` and its body
+
+error[E0364]: `instance Split String` doesn't give `part`
+  --> class_type_default_changes_fn.ck:16:1
+   |
+16 | instance Split String
+   | ^^^^^^^^^^^^^^^^^^^^^ `part` missing
+   = note: the class's `part` is for its default `Part`, and this instance gives `Part`
+   = help: add `fn part x` and its body
+
+class_type_default_changes_fn.ck: 2 errors, 0 warnings

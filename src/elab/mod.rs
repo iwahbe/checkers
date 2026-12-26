@@ -787,8 +787,9 @@ pub enum ObKind {
     NatSub,
     /// A recursive call must make the caller's `decreasing` measure smaller.
     /// `via`: for a call a use brings in with the conditions of what it
-    /// uses (`spec_calls`), which those are and the call.
-    Measure { func: Text, measure: Text, via: Option<Text> },
+    /// uses (`spec_calls`), which those are and the call. `uneven`: the
+    /// callee's measure, where it has another number of parts.
+    Measure { func: Text, measure: Text, via: Option<Text>, uneven: Option<Uneven> },
     Div,
     Index,
     Lemma { name: Text },
@@ -1028,6 +1029,16 @@ impl Extend<Val> for ObFacts {
     fn extend<I: IntoIterator<Item = Val>>(&mut self, vs: I) {
         self.more.extend(vs);
     }
+}
+
+/// A call whose callee's measure has another number of parts than the
+/// caller's (§5.3): the callee, its measure, its parts and the caller's.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Uneven {
+    pub callee: Text,
+    pub measure: Text,
+    pub parts: usize,
+    pub of: usize,
 }
 
 /// `Γ ⊢ goal` (§7.1). Values are level-based over `ctx`.
@@ -2066,6 +2077,9 @@ pub struct Elab {
     /// (`C T.Name#`) and which of the class's constraints: the place errors
     /// in it are at, one of its own in `refill_at`.
     pub(super) refills: HashMap<String, Span>,
+    /// Where the module's classes' defaults for their types name the class's
+    /// other types by themselves.
+    pub(super) default_names: HashSet<Span>,
     /// By module and synthetic place: a default asked about again, which a
     /// diagnostic there is about (`Elab::finish`).
     pub(super) refill_at: HashMap<(String, u32), classes::Refill>,
@@ -2347,6 +2361,7 @@ impl Elab {
             type_defaults: HashMap::new(),
             taken_checks: HashMap::new(),
             refills: HashMap::new(),
+            default_names: HashSet::new(),
             refill_at: HashMap::new(),
             left_to_instances: HashSet::new(),
             default_dict: None,
