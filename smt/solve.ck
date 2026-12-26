@@ -1017,6 +1017,9 @@ fn walked sig t entries budget -> r : sig~term.Sig, t~Term, entries~List Entry, 
                 have mine.sort == sort_at sig t
                 have exact sig parts.entries
                 let e = Entry t (is_bool mine.sort) bools (n + 4) (clause_work s n lets)
+                have e.bool == is_bool (sort_at sig e.term)
+                have e.parts_bool == list.all is_bool (list.map (sort_at sig) (cert.parts (term.structure e.term)))
+                have exact sig (e :: parts.entries)
                 Shaped mine.sort (e :: parts.entries) (parts.left - here - mine.cost) True
 
 # Whether each entry of `es` says exactly whether `term.sort_of` gives
