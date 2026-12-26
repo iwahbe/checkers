@@ -7,6 +7,7 @@ mod grow;
 use crate::core::{local_named, module_named, verbatim, wording, Joined, Lit, Scope, Text, Tm};
 use std::rc::Rc;
 use crate::diag::Diagnostic;
+use crate::core::article;
 use crate::elab::{Elab, ObKind, Obligation, Probe, ProbeKind, Vacuity, VacuityKind, WeakenRole};
 use crate::source::Span;
 use std::cell::RefCell;
@@ -1967,6 +1968,10 @@ fn unreachable(e: &Elab, user: &str) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for g in &never {
         let (span, kind, _, p) = **g;
+        // An arm its types rule out is reported as that.
+        if kind == ProbeKind::Arm && never.iter().any(|h| h.1 == ProbeKind::Types && inside(h.0, span)) {
+            continue;
+        }
         // Inside a branch already reported.
         if never.iter().any(|h| !(h.0 == span && h.1 == kind) && inside(span, h.3.region) && h.3.region != p.region) {
             continue;
@@ -1991,6 +1996,8 @@ fn unreachable(e: &Elab, user: &str) -> Vec<Diagnostic> {
             ProbeKind::Else => Diagnostic::warning("W022", text!("this condition is always true"), span)
                 .with_label(text!("`{src}` can't be false here"))
                 .with_help(text!("remove the `if`, keeping its first branch")),
+            ProbeKind::Types => Diagnostic::warning("W022", src.clone(), span).with_label(text!("this case can't occur")),
+            ProbeKind::Body => Diagnostic::warning("W022", src.clone(), span).with_label(text!("no call can meet these type equations")),
         };
         let mut before = e.kept_obligation(&p.ob);
         before.facts.truncate(p.before);
@@ -2183,6 +2190,11 @@ fn facts_note(e: &Elab, o: &Obligation) -> Option<Text> {
     let mut taken = vec![false; facts.len()];
     // A copy of a fact at another type says what it says (`free_notes`).
     taken[o.free.copies.0..o.free.copies.1].fill(true);
+    // What a type equation says of values: the equation is what the program
+    // says.
+    for (k, t) in facts.iter().enumerate() {
+        taken[k] |= matches!(t, Tm::PrimApp(crate::core::Prim::SameValues, ..));
+    }
     for (k, t) in facts.iter().enumerate() {
         if taken[k] {
             continue;
@@ -2330,7 +2342,7 @@ fn headline(e: &Elab, o: &Obligation) -> (Text, Text, Text) {
         // Each way, of two that must match (§7.5): what is held, and what
         // is expected, whichever way fails.
         ObKind::Weaken { exact: Some(x), value, sub, sup, .. } => (
-            text!("cannot prove that every `{sub}` is a `{sup}`"),
+            text!("cannot prove that every `{sub}` is {} `{sup}`", article(sup)),
             text!("`{value}` holds `{}` values where exactly `{}` values are expected", x.found, x.expected),
             x.help.clone().unwrap_or_default(),
         ),
@@ -2343,14 +2355,25 @@ fn headline(e: &Elab, o: &Obligation) -> (Text, Text, Text) {
             text!("pass a function that accepts every `{sub}`"),
         ),
         ObKind::Weaken { role: WeakenRole::Result, value, sub, sup, .. } => (
-            text!("cannot prove that `{value}` returns a `{sup}`"),
-            text!("its result is a `{sub}`, which must be a `{sup}`"),
-            text!("pass a function whose result is always a `{sup}`"),
+            text!("cannot prove that `{value}` returns {} `{sup}`", article(sup)),
+            text!("its result is {} `{sub}`, which must be {} `{sup}`", article(sub), article(sup)),
+            text!("pass a function whose result is always {} `{sup}`", article(sup)),
+        ),
+        ObKind::Weaken { role: WeakenRole::Taken, value, sub, sup, .. } => (
+            text!("cannot prove that every `{sub}` is {} `{sup}`", article(sup)),
+            text!("`{value}` accepts only `{sup}` values, but any `{sub}` may be given to it here"),
+            text!("use one that accepts every `{sub}`"),
         ),
         ObKind::Weaken { role: WeakenRole::Element, value, sub, sup, .. } => (
-            text!("cannot prove that every `{sub}` is a `{sup}`"),
+            text!("cannot prove that every `{sub}` is {} `{sup}`", article(sup)),
             text!("`{value}` holds `{sub}` values where `{sup}` values are expected"),
             text!("give the values the type `{sup}` where they are built, so that each is checked there"),
+        ),
+        // Two types are equal where each one's values are the other's (§9.3).
+        ObKind::TypeEq { why, sub, sup } => (
+            text!("cannot prove that every `{sub}` is {} `{sup}`", article(sup)),
+            why.clone(),
+            Text::new(),
         ),
         ObKind::Measure { func, measure, .. } => (
             text!("cannot prove that `{func}` terminates: `{measure}` may not get smaller in this call"),
@@ -2407,7 +2430,12 @@ fn headline(e: &Elab, o: &Obligation) -> (Text, Text, Text) {
             text!("`{}`", o.text),
             text!("add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs"),
         ),
-        ObKind::ClassType { name, given } => (
+        ObKind::ClassType { name, given, base: Some(base) } => (
+            text!("cannot prove that `{given}` is `{base}`, or a refinement of it, as `{name}` must be"),
+            text!("`{}` is `{given}` here", name.part(name.rfind('.').map_or(0, |i| i + 1)..)),
+            text!("give `{}` the type `{base}`, or a refinement of it", name.part(name.rfind('.').map_or(0, |i| i + 1)..)),
+        ),
+        ObKind::ClassType { name, given, base: None } => (
             text!("cannot prove that every `{given}` satisfies `{}`, as `{name}` requires", o.text),
             text!("`{}` is `{given}` here", name.part(name.rfind('.').map_or(0, |i| i + 1)..)),
             text!("give `{}` a type whose values all satisfy it", name.part(name.rfind('.').map_or(0, |i| i + 1)..)),
@@ -2581,11 +2609,20 @@ fn failed(e: &Elab, o: &Obligation, model: Option<Text>) -> Diagnostic {
             d = d.with_note(text!("it needs `{}`", crate::elab::first_line(&o.text)));
         }
     }
+    if let ObKind::ClassType { base: Some(_), .. } = &o.kind {
+        d = d.with_note(text!("it needs `{}`", crate::elab::first_line(&o.text)));
+    }
     if let ObKind::Weaken { exact, .. } = &o.kind {
         if let Some(x) = exact {
             d = d.with_note(x.note.clone());
         }
         d = d.with_note(text!("it needs `{}`", crate::elab::first_line(&o.text)));
+    }
+    if let ObKind::Weaken { role: WeakenRole::Element, exact: None, value, sub, .. } = &o.kind {
+        d = d.with_note(text!("a refinement inside a type is gained only where every `{sub}` meets it: what is known of the values `{value}` holds doesn't count"));
+    }
+    if let ObKind::TypeEq { sup, .. } = &o.kind {
+        d = d.with_note(text!("two types are equal only if every value of each is a value of the other: {} `{sup}` needs `{}`", article(sup), crate::elab::first_line(&o.text)));
     }
     // Where an inherited predicate comes from (`type Mid = n~Small, …`).
     for n in &o.notes {

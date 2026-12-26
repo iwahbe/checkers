@@ -239,9 +239,9 @@ A refinement inside another type means the same thing: every element of a `List 
 
 Losing it is free and **weakening** it is an obligation: a `List (n~Int, n >= 6)` may be used as a `List (n~Int, n >= 5)` once the compiler proves that `n >= 6` implies `n >= 5`. This follows **variance**: an `Option`, `List`, tuple, record or `Result` is covariant in each parameter used only in its fields, a function type is contravariant in its parameter and covariant in its result, and an abstract type is as its polarity marks say ([Modules](modules.md#abstract-types)).
 
-But a refinement is never gained through a type argument of an existing value: a `List Int` can't be used as a `List Nat` (E0262), since that would take a proof about every element. Give the value the refined type where it is built.
+An existing value gains a refinement inside its type only where every value of the type has it: a `List Int` can't be used as a `List Nat` (E0450), whatever is known of the elements of this list. Give the value the refined type where it is built.
 
-```checkers,compile_fail,E0262
+```checkers,compile_fail,E0450
 fn narrow xs -> ys : xs~List Int, ys~List Nat
     xs
 ```

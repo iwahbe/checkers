@@ -1,0 +1,31 @@
+error[E0450]: cannot prove that every `Pos` is a `Big`
+  --> gain_specification.ck:18:35
+   |
+18 |     ensures xs == [] or first_big xs
+   |                                   ^^ `xs` holds `Pos` values where `Big` values are expected
+   = note: it needs `n > 1`
+   = note: a refinement inside a type is gained only where every `Pos` meets it: what is known of the values `xs` holds doesn't count
+   = note: facts in scope: `not (xs == [])`
+   = note: counterexample: xs = [1], n = 1
+   = help: give the values the type `Big` where they are built, so that each is checked there
+
+error[E0450]: cannot prove that every `Int` is a `Nat`
+  --> gain_specification.ck:24:21
+   |
+24 |     ensures natural c
+   |                     ^ `c` holds `Int` values where exactly `Nat` values are expected
+   = note: `Int` and `Nat` must match exactly here: the type is used both as input and as output
+   = note: it needs `n >= 0`
+   = note: counterexample: n = -1
+   = help: give the value the type `Cell Nat` where it is built
+
+error[E0450]: cannot prove that `p` returns a `(r~Int, r >= 0 - n)`
+  --> gain_specification.ck:32:22
+   |
+32 |     ensures at_least p
+   |                      ^ its result is a `Nat`, which must be a `(r~Int, r >= 0 - n)`
+   = note: it needs `r >= 0 - n`
+   = note: counterexample: n = -1, r = 0
+   = help: pass a function whose result is always a `(r~Int, r >= 0 - n)`
+
+gain_specification.ck: 3 errors, 0 warnings
