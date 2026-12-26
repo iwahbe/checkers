@@ -4,16 +4,16 @@ module tuple_regroup_refined
 # refinement to check, as for tuples grouped alike.
 
 fn nested xs -> r : xs~List (Int, (Int, Int)), r~List (Int, Nat, Int)
-    xs                                          # error E0262
+    xs                                          # error E0450
 
 fn flat xs -> r : xs~List (Int, Int, Int), r~List (Int, Nat, Int)
-    xs                                          # error E0262
+    xs                                          # error E0450
 
 fn to_nested xs -> r : xs~List (Int, Int, Int), r~List (Int, (Nat, Int))
-    xs                                          # error E0262
+    xs                                          # error E0450
 
 fn last xs -> r : xs~List (Int, (Int, Int)), r~List (Int, Int, Nat)
-    xs                                          # error E0262
+    xs                                          # error E0450
 
 # Regrouping alone gains nothing: accepted.
 fn keeps xs -> r : xs~List (Int, (Nat, Int)), r~List (Int, Nat, Int)
@@ -35,7 +35,7 @@ fn second p -> r : p~(Int, Int), r~Int
 type Ordered = p~(Int, Int), first p <= second p
 
 fn rest xs -> r : xs~List (Int, Int, Int), r~List (Int, Ordered)
-    xs                                          # error E0262
+    xs                                          # error E0450
 
 fn rest_kept xs -> r : xs~List (Nat, Ordered), r~List (Int, Int, Int)
     xs

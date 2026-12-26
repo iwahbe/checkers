@@ -6,6 +6,18 @@ error[E0450]: cannot prove lemma `called`
    = note: counterexample: n = 0
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
+error[E0450]: cannot prove that `same` can be called here
+  --> axiom_given_function.ck:15:31
+   |
+14 | lemma called n : n~Int
+   |              - `n1` is this `n`
+15 |     ensures (if n > 0 then at same n else n) == n and n > 0
+   |                               ^^^^ `at` may call this with any `Int`
+   = note: it needs `n > 0`
+   = note: facts in scope: `(n1 > 0)`
+   = note: counterexample: n1 = 1, n = 0
+   = help: pass a function that accepts every `Int`
+
 error[E0450]: cannot prove lemma `by_its_type`
   --> axiom_given_function.ck:22:13
    |
@@ -14,4 +26,16 @@ error[E0450]: cannot prove lemma `by_its_type`
    = note: counterexample: n = 0
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
-axiom_given_function.ck: 2 errors, 0 warnings
+error[E0450]: cannot prove that `same` can be called here
+  --> axiom_given_function.ck:22:40
+   |
+21 | lemma by_its_type n : n~Int
+   |                   - `n1` is this `n`
+22 |     ensures (if n > 0 then at_positive same n else n) == n and n > 0
+   |                                        ^^^^ `at_positive` may call this with any `Int`
+   = note: it needs `n > 0`
+   = note: facts in scope: `(n1 > 0)`
+   = note: counterexample: n1 = 1, n = 0
+   = help: pass a function that accepts every `Int`
+
+axiom_given_function.ck: 4 errors, 0 warnings

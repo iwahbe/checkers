@@ -117,7 +117,7 @@ impl Op {
             Prim::Index => Op::Index,
             Prim::Par => Op::Par,
             Prim::When => Op::When,
-            Prim::Builtin(_) | Prim::Forall(_) => return None,
+            Prim::Builtin(_) | Prim::Forall(_) | Prim::SameValues => return None,
         })
     }
 }

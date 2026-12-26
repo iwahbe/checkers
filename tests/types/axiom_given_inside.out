@@ -14,6 +14,18 @@ error[E0450]: cannot prove lemma `in_record`
    = note: Z3 gave up (unknown)
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
+error[E0450]: cannot prove that `same` can be called here
+  --> axiom_given_inside.ck:31:38
+   |
+30 | lemma in_record n : n~Int
+   |                 - `n1` is this `n`
+31 |     ensures (if n > 0 then run (Call same n) else n) == n and n > 0
+   |                                      ^^^^ `Call` may call this with any `Int`
+   = note: it needs `n > 0`
+   = note: facts in scope: `(n1 > 0)`
+   = note: counterexample: n1 = 1, n = 0
+   = help: pass a function that accepts every `Int`
+
 error[E0450]: cannot prove lemma `of_a_refined_result`
   --> axiom_given_inside.ck:38:13
    |
@@ -21,6 +33,18 @@ error[E0450]: cannot prove lemma `of_a_refined_result`
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(if n > 0 then at same n else n) == n and n > 0`
    = note: counterexample: n = 0
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove that `same` can be called here
+  --> axiom_given_inside.ck:38:31
+   |
+37 | lemma of_a_refined_result n : n~Int
+   |                           - `n1` is this `n`
+38 |     ensures (if n > 0 then at same n else n) == n and n > 0
+   |                               ^^^^ `at` may call this with any `Int`
+   = note: it needs `n > 0`
+   = note: facts in scope: `(n1 > 0)`
+   = note: counterexample: n1 = 1, n = 0
+   = help: pass a function that accepts every `Int`
 
 error[E0450]: cannot prove lemma `to_a_function`
   --> axiom_given_inside.ck:51:13
@@ -30,4 +54,4 @@ error[E0450]: cannot prove lemma `to_a_function`
    = note: counterexample: n = 0
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
-axiom_given_inside.ck: 4 errors, 0 warnings
+axiom_given_inside.ck: 6 errors, 0 warnings
