@@ -375,11 +375,24 @@ check worked SIX_LEAF 100000 == 241
 # A field of sort `Bool`: the equality `SelCon` names is a connective, so
 # its structure is added, its sort found first (`bool_structure`). Once it
 # is merged, `p`, `(flag x)` and `(flag (mk p))` are one class, and each
-# pair of them with different values is a conflict.
+# pair of them with different values is a conflict. The field `p` is
+# expanded too (`bool_structure`), an atom, so it adds no clause: 12 units
+# of `expand`'s walk.
 let FLAG = b"(set-logic ALL)(declare-datatypes ((B 0)) (((mk (flag Bool)))))(declare-const x B)(declare-const p Bool)(assert (= x (mk p)))(assert (not (= (flag x) p)))(check-sat)"
 
 check solved FLAG 100000 == Proved
-check worked FLAG 100000 == 1213
+check worked FLAG 100000 == 1225
+
+# A `Bool` element that is a connective or a constant: its structure is
+# added too (`bool_structure` expands it), so the search splits on the
+# element's parts and a constant holds. Without it, each is `Incomplete`.
+let NTH_AND = b"(set-logic ALL)(declare-const u Bool)(declare-const v Bool)(assert (seq.nth (seq.unit (and u v)) 0))(assert (not u))(check-sat)"
+let NTH_TRUE = b"(set-logic ALL)(assert (not (seq.nth (seq.unit true) 0)))(check-sat)"
+let FLAG_AND = b"(set-logic ALL)(declare-datatypes ((B 0)) (((mk (flag Bool)))))(declare-const u Bool)(declare-const v Bool)(assert (flag (mk (and u v))))(assert (not u))(check-sat)"
+
+check solved NTH_AND 100000 == Proved
+check solved NTH_TRUE 100000 == Proved
+check solved FLAG_AND 100000 == Proved
 
 # Equalities between selections from terms of a deep sort: finding their
 # sort (`term.sort_cost`: the selector's field instantiated) costs more as

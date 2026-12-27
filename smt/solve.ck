@@ -4008,7 +4008,7 @@ fn in_classes c g measured indexed roots acc budget -> r : c~Context, g~euf.Egra
             else if not e.done
                 ClassSteps [] 0 False True
             else
-                let b = bool_structure c e.steps e.steps e.left
+                let b = bool_structure c e.steps e.steps [] e.left
                 if b.done then ClassSteps (list.reverse acc ++ b.steps) b.left True True else ClassSteps [] 0 False True
         (s, n) :: rest ->
             let adding = adding_sized g s n
@@ -4172,7 +4172,7 @@ fn datatypes c g holds shapes budget -> r : c~Context, g~euf.Egraph, holds~List 
                 b
             else
                 let d = shape_steps g holds firsts shapes b.steps b.left
-                if not d.done then d else bool_structure c d.steps d.steps d.left
+                if not d.done then d else bool_structure c d.steps d.steps [] d.left
 
 # For each term, by number, the first constructor application of its
 # class, if it has one.
@@ -4329,23 +4329,55 @@ fn shape_steps g holds firsts shapes acc budget -> r : g~euf.Egraph, holds~List 
                     shape_steps g holds firsts rest acc (budget - cost)
 
 # The structure clauses of each equality between `Bool`s that a `SelCon`,
-# an `Inject` or an `NthUnit` of `todo` names, added to `acc`: a unit per step looked at, per clause, and finding its equality's
-# sort (`term.sort_cost`): the cost is found by finding it, which costs no
-# more.
-fn bool_structure c todo acc budget -> r : c~Context, todo~List Step, acc~List Step, budget~Nat, r~Instances,
-                                           r.left <= budget
+# an `Inject` or an `NthUnit` of `todo` names, added to `acc`: a unit per
+# step looked at, per clause, and finding its equality's sort
+# (`term.sort_cost`): the cost is found by finding it, which costs no
+# more. Then those equalities' element sides (`bool_elements`, gathered in
+# `elems`) expanded, as `term_steps` expands an `ite`'s condition: a
+# connective gets its structure clauses and a constant its unit clause
+# (`expand`, charged as it charges), so that the search splits on the
+# parts of an element `(and u v)`, and `true` holds.
+fn bool_structure c todo acc elems budget -> r : c~Context, todo~List Step, acc~List Step, elems~List Term, budget~Nat,
+                                                 r~Instances, r.left <= budget
     match todo
-        []        -> Instances acc budget True
+        []        ->
+            let e = expand c (list.reverse elems) budget
+            if e.done then Instances (acc ++ list.map (\i -> i.step) e.inputs) e.left True else Instances [] 0 False
         s :: rest ->
             # The equality's sort found first (`term.sort_cost`).
             let finding = match named_equality s
                 Some (App (Prim Eq) [x, _]) -> term.sort_cost (term.signature c) [] x
                 _                           -> 0
-            let more = match bool_equality c s
-                Some p -> [Structure p 0, Structure p 1, Structure p 2, Structure p 3]
-                None   -> []
+            let (more, sides) = match bool_equality c s
+                Some p -> ([Structure p 0, Structure p 1, Structure p 2, Structure p 3], bool_elements s)
+                None   -> ([], [])
             let cost = 1 + finding + len more
-            if cost > budget then Instances [] 0 False else bool_structure c rest (more ++ acc) (budget - cost)
+            if cost > budget
+                Instances [] 0 False
+            else
+                bool_structure c rest (more ++ acc) (list.reverse sides ++ elems) (budget - cost)
+
+# The element sides of the equality a `SelCon`, an `Inject` or an
+# `NthUnit` names (`named_equality`): `NthUnit x`'s `x`, the field a
+# `SelCon` selects, and the two fields an `Inject` equates.
+fn bool_elements s -> r : s~Step, r~List Term
+    match s
+        NthUnit x    -> [x]
+        SelCon t j   ->
+            match t
+                App (Con _ _ _) xs ->
+                    match term.element j xs
+                        Some x -> [x]
+                        None   -> []
+                _                  -> []
+        Inject t u j ->
+            match (t, u)
+                (App (Con _ _ _) xs, App (Con _ _ _) ys) ->
+                    match (term.element j xs, term.element j ys)
+                        (Some x, Some y) -> [x, y]
+                        _                -> []
+                _                                        -> []
+        _            -> []
 
 # The equality a `SelCon`, an `Inject` or an `NthUnit` names, if its sides
 # are `Bool`s.
