@@ -350,8 +350,15 @@ impl Elab {
         match t {
             Tm::App(..) | Tm::Def(_) | Tm::TyCon(_) | Tm::Con(_) => {
                 let (h, args) = t.spine();
+                // Given more arguments than it takes (`f n j`, for an `f n`
+                // that gives a function), the call is `f n`: what its value
+                // is then given, a `forall`'s `j` too, isn't its argument.
+                let takes = match h {
+                    Tm::Def(d) => self.specs.get(d).map(|s| s.n_binders).or_else(|| self.fn_meta.get(d).map(|m| m.n_binders())),
+                    _ => None,
+                };
                 if matches!(h, Tm::Def(_) | Tm::TyCon(_) | Tm::Con(_)) {
-                    push(t.clone());
+                    push(takes.map_or(t, |n| applied_to(t, n)).clone());
                 } else {
                     self.condition_apps_in(cx, path, arm, h, lam, out);
                 }
@@ -516,7 +523,10 @@ impl Elab {
                 here(&self.g.defs[d.0 as usize].module) && (self.alias_preds.contains_key(d) || self.specs.contains_key(d))
             }
             Tm::TyCon(t) | Tm::TyConApp(t, _) => here(&self.g.tys[t.0 as usize].module) && self.ty_conds.contains_key(t),
-            Tm::Con(c) | Tm::ConApp(c, _) => here(&self.g.tys[self.g.cons[c.0 as usize].ty.0 as usize].module) && self.con_invs.contains_key(c),
+            Tm::Con(c) | Tm::ConApp(c, _) => {
+                let t = self.g.cons[c.0 as usize].ty;
+                here(&self.g.tys[t.0 as usize].module) && (self.con_invs.contains_key(c) || self.ty_conds.contains_key(&t))
+            }
             _ => false,
         }
     }
@@ -637,6 +647,9 @@ impl Elab {
             }
             Tm::Con(c) => {
                 out.clear();
+                // Its type's too, at the parameters it is given.
+                let tid = self.g.cons[c.0 as usize].ty;
+                inst(self, &mut cx, &self.ty_conds.get(&tid).cloned().unwrap_or_default(), &env[..self.g.arity_ty(tid)], &mut out);
                 inst(self, &mut cx, &self.con_invs.get(c).cloned().unwrap_or_default(), &env, &mut out);
             }
             _ => {}
@@ -1944,6 +1957,16 @@ fn app_icits(t: &Tm) -> Vec<Icit> {
     }
     out.reverse();
     out
+}
+
+/// Application `t` without its arguments past the first `n`.
+fn applied_to(t: &Tm, n: usize) -> &Tm {
+    let mut past = t.spine().1.len().saturating_sub(n);
+    let mut t = t;
+    while let (Tm::App(f, ..), 1..) = (t, past) {
+        (t, past) = (f, past - 1);
+    }
+    t
 }
 
 /// The declaration `t` applies, in either form of application.

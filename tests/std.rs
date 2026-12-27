@@ -122,6 +122,72 @@ fn every_builtin_is_in_the_spec() {
     assert!(missing.is_empty(), "builtins missing from SPEC §16.3: {missing:?}");
 }
 
+/// The types the runtime implements that aren't resources. Each may be
+/// copied and dropped: data, authorities (SPEC §8.2), handles that are shared
+/// (§8.5, `Stopper`, `Killer`), and `Future`, a resource when it gives one.
+const ORDINARY_BUILTIN_TYPES: [&str; 20] = [
+    "std.core.Type",
+    "std.core.Int",
+    "std.core.Size",
+    "std.decimal.Decimal",
+    "std.files.IoError",
+    "std.io.World",
+    "std.io.Io",
+    "std.cown.Cown",
+    "std.future.Future",
+    "std.net.Stopper",
+    "std.proc.Killer",
+    "std.cown.Sched",
+    "std.files.Fs",
+    "std.system.Env",
+    "std.system.Proc",
+    "std.system.Net",
+    "std.system.Clock",
+    "std.terminal.Term",
+    "std.collection.array.Array",
+    "std.collection.bag.Bag",
+];
+
+/// Every type the runtime implements says that it is a resource
+/// (`__resource`), or is listed above: one that is a resource and doesn't
+/// say so could be copied and dropped (#1656).
+#[test]
+fn every_builtin_type_is_a_resource_or_listed() {
+    fn files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                files(&p, out);
+            } else if p.extension().is_some_and(|x| x == "ck") {
+                out.push(p);
+            }
+        }
+    }
+    let mut all = Vec::new();
+    files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib"), &mut all);
+    let (mut plain, mut resources) = (Vec::new(), Vec::new());
+    for f in all {
+        let s = std::fs::read_to_string(&f).unwrap();
+        let module = s.lines().find_map(|l| l.strip_prefix("module ")).unwrap_or("std.prelude").trim().to_string();
+        let lines: Vec<&str> = s.lines().collect();
+        for (k, l) in lines.iter().enumerate() {
+            let Some((_, rest)) = l.split_once("abstract enum ").filter(|(before, _)| ["export ", "internal "].contains(before)) else { continue };
+            let name = format!("{module}.{}", rest.split_whitespace().next().unwrap());
+            match lines.get(k + 1).filter(|l| l.starts_with(' ')).map(|l| l.trim()) {
+                None => plain.push(name),
+                Some("__resource") => resources.push(name),
+                Some(_) => {}
+            }
+        }
+    }
+    plain.sort();
+    resources.sort();
+    let mut listed = ORDINARY_BUILTIN_TYPES.to_vec();
+    listed.sort();
+    assert_eq!(plain, listed, "a type the runtime implements is `__resource`, or listed in ORDINARY_BUILTIN_TYPES");
+    assert_eq!(resources, ["std.files.File", "std.net.Conn", "std.net.Listener", "std.proc.Child"]);
+}
+
 /// A standard-library file checked by itself is warned about as any other
 /// file is, a `match` on `Seq.uncons` (W011) too; loaded by a program, not.
 /// `None` and `Some`, not imported here, are found by the type matched.

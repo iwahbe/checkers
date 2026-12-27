@@ -531,6 +531,8 @@ pub struct TyInfo {
     pub is_record: bool,
     /// Abstract to importers (or a built-in type such as `Nat`).
     pub is_abstract: bool,
+    /// A resource the runtime implements (`__resource`, §8.4).
+    pub is_resource: bool,
     /// Per parameter: occurs only strictly positively in constructor fields
     /// (for an abstract type: marked `+`, #511).
     pub positive: Vec<bool>,
@@ -3016,6 +3018,13 @@ fn solve(g: &Globals, gamma: usize, m: MetaId, sp: &[Elim], rhs: &Val) -> Result
     Ok(())
 }
 
+/// Solve again the unknown `ty` is (as it was made, `force_meta` not
+/// applied), a type over the locals below `l`, by `with`: whether it could
+/// be, which it can't by what it mustn't mention.
+pub fn solve_again(g: &Globals, l: usize, ty: &Val, with: &Val) -> bool {
+    matches!(ty, Val::Neutral(Head::Meta(m), sp) if solve(g, l, *m, sp, with).is_ok())
+}
+
 fn unify_sp(g: &Globals, l: usize, a: &[Elim], b: &[Elim]) -> Result<(), UnifyError> {
     if a.len() != b.len() {
         return Err(UnifyError::Mismatch);
@@ -4653,7 +4662,7 @@ mod kept {
     persist_enum!(Elim { App(a, b), Field(a, b), Case(a, b) });
     persist_enum!(Val { Neutral(a, b), Lam(a, b, c, d), Pi(a, b, c, d, e, f), Univ(a), TyCon(a, b), Con(a, b), Lit(a), Known(a), Error });
     persist_struct!(DefInfo { name, module, ty, body, opaque, sealed, free, measure });
-    persist_struct!(TyInfo { name, module, params, ctors, is_record, is_abstract, positive, negative, fixed, phantom, links, dicts, order, plain });
+    persist_struct!(TyInfo { name, module, params, ctors, is_record, is_abstract, is_resource, positive, negative, fixed, phantom, links, dicts, order, plain });
     persist_struct!(ConInfo { name, ty, tag, fields });
     persist_enum!(MetaEntry { Unsolved, Solved(a), Released });
     persist_struct!(MetaOrigin { name, owner, at, spine, is_type, arity });

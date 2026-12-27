@@ -133,13 +133,13 @@ fn decl_line(text: &str, d: &Decl, line: usize, from: Option<From>) -> Option<St
         }
         DeclKind::Lemma { name, proof, .. } => ("lemma", name, proof.as_ref().map(|p| p.span.start as usize), Vec::new()),
         DeclKind::Alias { name, .. } => ("type", name, None, Vec::new()),
-        DeclKind::Enum { name, ctors, .. } => {
+        DeclKind::Enum { name, ctors, resource, .. } => {
             let items = if d.export == Export::Abstract {
                 Vec::new()
             } else {
                 ctors.iter().map(|c| item(text, &c.name.name, c.span.start as usize, c.span.end as usize)).collect()
             };
-            ("enum", name, ctors.first().map(|c| c.span.start as usize), items)
+            ("enum", name, ctors.first().map(|c| c.span).or(*resource).map(|s| s.start as usize), items)
         }
         DeclKind::Record { name, fields, .. } => {
             let items = if d.export == Export::Abstract {
