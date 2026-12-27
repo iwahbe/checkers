@@ -1,0 +1,306 @@
+error[E0450]: cannot prove `n == n + 1` from `zero n`
+  --> proof_type_false.ck:32:9
+   |
+32 |         zero n
+   |         ^^^^^^ this is a `Proof (n + 0 == n)`
+   = note: facts in scope: `(n + 0) == n`
+   = note: counterexample: n = 0
+   = help: add the facts it needs before it with `have`
+
+error[E0450]: cannot prove `n == n + 1` from `p`
+  --> proof_type_false.ck:38:9
+   |
+38 |         p
+   |         ^ this is a `Proof (n + 0 == n)`
+   = note: facts in scope: `(n + 0) == n`
+   = note: counterexample: n = 0
+   = help: add the facts it needs before it with `have`
+
+error[E0450]: `auto` cannot prove `n == n + 1`
+  --> proof_type_false.ck:43:17
+   |
+43 |         let p = auto
+   |                 ^^^^ the goal here
+   = note: counterexample: n = 0
+   = help: split into cases with `match`, or add facts with `have`
+
+error[E0201]: type mismatch: expected `Proof (n == n + 1)`, found `(n1~Nat) -> Proof (n1 + 0 == n1)`
+  --> proof_type_false.ck:49:9
+   |
+49 |         zero
+   |         ^^^^ this expression has type `(n1~Nat) -> Proof (n1 + 0 == n1)`
+   = help: a lemma is a proof once it has all its arguments
+
+error[E0450]: cannot prove `n == n + 1` from `zero n`
+  --> proof_type_false.ck:54:15
+   |
+54 |         ident (zero n)
+   |               ^^^^^^^^ this is a `Proof (n + 0 == n)`
+   = note: facts in scope: `(n + 0) == n`
+   = note: counterexample: n = 0
+   = help: add the facts it needs before it with `have`
+
+error[E0302]: `spin` is `partial`, so it cannot be used in a type or proof
+  --> proof_type_false.ck:59:9
+   |
+59 |         spin ()
+   |         ^^^^
+   = help: types and proofs may use only functions that terminate
+
+error[E0450]: cannot prove `n == n + 1` from `p`
+  --> proof_type_false.ck:65:23
+   |
+65 |             p :: _ -> p
+   |                       ^ this is a `Proof (n + 0 == n)`
+   = note: facts in scope: `[p] == [p]`, `(n + 0) == n`
+   = note: counterexample: n = 0
+   = help: add the facts it needs before it with `have`
+
+error[E0450]: cannot prove `n == n + 1` from `zero n`
+  --> proof_type_false.ck:73:23
+   |
+73 |             []     -> zero n
+   |                       ^^^^^^ this is a `Proof (n + 0 == n)`
+   = note: facts in scope: `[] == []`, `(n + 0) == n`
+   = note: counterexample: n = 0
+   = help: add the facts it needs before it with `have`
+
+error[E0450]: cannot prove `n == n + 1` from `p`
+  --> proof_type_false.ck:79:23
+   |
+79 |             Some p -> p
+   |                       ^ this is a `Proof (n + 0 == n)`
+   = note: facts in scope: `(Some p) == (Some p)`, `(n + 0) == n`
+   = note: counterexample: n = 0
+   = help: add the facts it needs before it with `have`
+
+error[E0450]: cannot prove `n == n + 1` from `p`
+  --> proof_type_false.ck:86:9
+   |
+86 |         p
+   |         ^ this is a `Proof (n + 0 == n)`
+   = note: facts in scope: `(p, 3) == (p, 3)`, `(n + 0) == n`
+   = note: counterexample: n = 0
+   = help: add the facts it needs before it with `have`
+
+error[E0450]: cannot prove `n == n + 1` from `b.x`
+  --> proof_type_false.ck:92:9
+   |
+92 |         b.x
+   |         ^^^ this is a `Proof (n + 0 == n)`
+   = note: facts in scope: `(n + 0) == n`
+   = note: counterexample: n = 0
+   = help: add the facts it needs before it with `have`
+
+error[E0450]: cannot prove `n == n + 1` from `zero n`
+  --> proof_type_false.ck:98:11
+   |
+98 |         f (zero n)
+   |           ^^^^^^^^ this is a `Proof (n + 0 == n)`
+   = note: facts in scope: `(n + 0) == n`
+   = note: counterexample: n = 0
+   = help: add the facts it needs before it with `have`
+
+error[E0450]: `auto` cannot prove `n == n + 1`
+   --> proof_type_false.ck:103:19
+    |
+103 |         (\p -> p) (auto)
+    |                   ^^^^^^ the goal here
+    = note: counterexample: n = 0
+    = help: split into cases with `match`, or add facts with `have`
+
+error[E0450]: `auto` cannot prove `n == n + 1`
+   --> proof_type_false.ck:108:23
+    |
+108 |         let f = \m -> auto
+    |                       ^^^^ the goal here
+    = note: counterexample: n = 0
+    = help: split into cases with `match`, or add facts with `have`
+
+error[E0450]: cannot prove `n == n + 1` from `zero n`
+   --> proof_type_false.ck:109:9
+    |
+109 |         zero n
+    |         ^^^^^^ this is a `Proof (n + 0 == n)`
+    = note: facts in scope: `(n + 0) == n`
+    = note: counterexample: n = 0
+    = help: add the facts it needs before it with `have`
+
+error[E0450]: cannot prove `n == n + 1` from `p`
+   --> proof_type_false.ck:114:30
+    |
+114 |         feed (zero n) (\p -> p)
+    |                              ^ this is a `Proof (n + 0 == n)`
+    = note: facts in scope: `(n + 0) == n`
+    = note: counterexample: n = 0
+    = help: add the facts it needs before it with `have`
+
+error[E0450]: cannot prove `n == n + 1` from `f n`
+   --> proof_type_false.ck:120:23
+    |
+120 |             f :: _ -> f n
+    |                       ^^^ this is a `Proof (n + 0 == n or (n + 1) >= 1)`
+    = note: facts in scope: `[\m -> zero m, \m -> pos (m + 1)] == [\m -> zero m, \m -> pos (m + 1)]`, `(n + 0) == n or (n + 1) >= 1`
+    = note: counterexample: n = 0
+    = help: add the facts it needs before it with `have`
+
+error[E0450]: cannot prove `forall k1 : k1~Nat, k1 + n > n` from `ex n`
+   --> proof_type_false.ck:126:9
+    |
+126 |         ex n
+    |         ^^^^ this is a `Proof (forall k1 : k1~Nat, k1 + n >= n)`
+    = note: facts in scope: `forall ((k1~Nat) -> (k1 + n) >= n)`
+    = note: counterexample: n = 0, k = 0
+    = help: add the facts it needs before it with `have`
+
+error[E0450]: cannot prove `n >= 1` from `p`
+   --> proof_type_false.ck:133:9
+    |
+133 |         p
+    |         ^ this is a `Proof ((n > 0) and n >= 1 or not (n > 0) and n + 0 == n)`
+    = note: facts in scope: `(n > 0) == True and n >= 1 or (n > 0) == False and (n + 0) == n`
+    = note: counterexample: n = 0
+    = help: add the facts it needs before it with `have`
+
+error[E0450]: cannot prove `n >= 1` from `p`
+   --> proof_type_false.ck:141:9
+    |
+141 |         p
+    |         ^ this is a `Proof (n == 0 and n + 0 == n or n != 0 and n >= 1)`
+    = note: facts in scope: `n == 0 and (n + 0) == n or n != 0 and n >= 1`
+    = note: counterexample: n = 0
+    = help: add the facts it needs before it with `have`
+
+error[E0450]: cannot prove `n > 0`, required to call `pos`
+   --> proof_type_false.ck:146:9
+    |
+146 |         pos n
+    |         ^^^^^ `pos` requires `n > 0`
+    = note: counterexample: n = 0
+    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove `n > 0`, required to call `f`
+   --> proof_type_false.ck:152:11
+    |
+152 |         f n
+    |           ^ `f` requires `n > 0`
+    = note: counterexample: n = 0
+    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove that `pos` can be called here
+   --> proof_type_false.ck:157:24
+    |
+154 | lemma by_unmet_map n : n~Nat
+    |                    - `n1` is this `n`
+...
+157 |         match list.map pos [n]
+    |                        ^^^ `list.map` may call this with any `(x~Nat, contains [n] x)`
+    = note: it needs `n > 0`
+    = note: counterexample: n1 = 0, n = 0
+    = help: pass a function that accepts every `(x~Nat, contains [n] x)`
+
+error[E0450]: cannot prove `n >= 1` from `p`
+   --> proof_type_false.ck:158:23
+    |
+158 |             p :: _ -> p
+    |                       ^ this is a `Proof True`
+    = note: counterexample: n = 0
+    = help: add the facts it needs before it with `have`
+
+error[E0450]: `auto` cannot prove `n == n + 1`
+   --> proof_type_false.ck:165:9
+    |
+165 |         have p
+    |         ^^^^ the goal here
+    = note: facts in scope: `(n + 0) == n`
+    = note: counterexample: n = 0
+    = help: split into cases with `match`, or add facts with `have`
+
+error[E0450]: `auto` cannot prove `n == n + 1`
+   --> proof_type_false.ck:170:14
+    |
+170 |         have auto
+    |              ^^^^ the goal here
+    = note: counterexample: n = 0
+    = help: split into cases with `match`, or add facts with `have`
+
+error[E0450]: `auto` cannot prove `n == m`
+   --> proof_type_false.ck:176:9
+    |
+176 |         have zero n == zero m
+    |         ^^^^ the goal here
+    = note: facts in scope: `(zero n) == (zero m)`
+    = note: counterexample: n = 1, m = 0
+    = help: split into cases with `match`, or add facts with `have`
+
+error[E0450]: `auto` cannot prove `n == n + 1`
+   --> proof_type_false.ck:181:9
+    |
+181 |         have debug (zero n) == ""
+    |         ^^^^ the goal here
+    = note: facts in scope: `(debug (zero n)) == ""`
+    = note: counterexample: n = 0
+    = help: split into cases with `match`, or add facts with `have`
+
+error[E0450]: cannot prove `have debug (zero n) == ""`
+   --> proof_type_false.ck:181:14
+    |
+181 |         have debug (zero n) == ""
+    |              ^^^^^^^^^^^^^^^^^^^^ asserted here
+    = note: counterexample: n = 32285
+    = help: prove it with a lemma, or add the facts it needs first
+
+error[E0450]: cannot prove `have size (zero n) < size (zero n)`
+   --> proof_type_false.ck:186:14
+    |
+186 |         have size (zero n) < size (zero n)
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ asserted here
+    = note: counterexample: n = 0
+    = help: prove it with a lemma, or add the facts it needs first
+
+error[E0450]: `auto` cannot prove `n == n + 1`
+   --> proof_type_false.ck:192:18
+    |
+192 |             _ -> auto
+    |                  ^^^^ the goal here
+    = note: counterexample: n = 0
+    = help: split into cases with `match`, or add facts with `have`
+
+error[E0201]: type mismatch: expected `Proof (n + 0 == n)`, found `Unit`
+   --> proof_type_false.ck:198:13
+    |
+198 |             () -> auto
+    |             ^^ this pattern has type `Unit`
+
+error[E0201]: type mismatch: expected `Proof (n == n)`, found `Unit`
+   --> proof_type_false.ck:203:9
+    |
+203 |         ()
+    |         ^^ this expression has type `Unit`
+    = help: end the proof with `auto`, which proves the goal from the facts in scope
+
+error[E0201]: type mismatch: expected `Unit`, found `Proof (n + 0 == n)`
+   --> proof_type_false.ck:207:5
+    |
+207 |     zero n
+    |     ^^^^^^ this expression has type `Proof (n + 0 == n)`
+
+error[E0201]: type mismatch: expected `Unit`, found `Proof (n + 0 == n)`
+   --> proof_type_false.ck:210:6
+    |
+210 |     [zero n]
+    |      ^^^^^^ this expression has type `Proof (n + 0 == n)`
+
+error[E0212]: `auto` and `admit` are only allowed in proofs
+   --> proof_type_false.ck:213:13
+    |
+213 |     let p = auto
+    |             ^^^^
+
+error[E0263]: `==` can't compare `Proof (n + 0 == n)`: it is a proof
+   --> proof_type_false.ck:217:5
+    |
+217 |     zero n == zero n
+    |     ^^^^^^^^^^^^^^^^ has type `Proof (n + 0 == n)`
+
+proof_type_false.ck: 37 errors, 0 warnings

@@ -1,148 +1,141 @@
-error[E0459]: a proof can't end in a value, which proves nothing
+error[E0201]: type mismatch: expected `Proof (size_of x == size_of x + 1)`, found `Unit`
   --> proof_ends.ck:21:13
    |
 21 |             ()
-   |             ^^ a value, not a step of the proof
+   |             ^^ this expression has type `Unit`
    = help: end the proof with `auto`, which proves the goal from the facts in scope
 
-error[E0459]: a proof can't end in a value, which proves nothing
+error[E0201]: type mismatch: expected `Proof (n == n + 1)`, found `Unit`
   --> proof_ends.ck:26:9
    |
 26 |         ()
-   |         ^^ a value, not a step of the proof
+   |         ^^ this expression has type `Unit`
    = help: end the proof with `auto`, which proves the goal from the facts in scope
 
-error[E0459]: a proof can't end in a value, which proves nothing
+error[E0201]: type mismatch: expected `Proof (n == n + 1)`, found `Unit`
   --> proof_ends.ck:32:9
    |
 32 |         u
-   |         ^ a value, not a step of the proof
+   |         ^ this expression has type `Unit`
    = help: end the proof with `auto`, which proves the goal from the facts in scope
 
-error[E0459]: a proof can't end in a value, which proves nothing
+error[E0201]: type mismatch: expected `Proof (n == n + 1)`, found `Unit`
   --> proof_ends.ck:38:9
    |
 38 |         u
-   |         ^ a value, not a step of the proof
+   |         ^ this expression has type `Unit`
    = help: end the proof with `auto`, which proves the goal from the facts in scope
 
-error[E0459]: a proof can't end in a value, which proves nothing
-  --> proof_ends.ck:44:9
+error[E0201]: type mismatch: expected `Proof (n == n + 1)`, found `Unit`
+  --> proof_ends.ck:43:9
    |
-44 |         u
-   |         ^ a value, not a step of the proof
+43 |         NOTHING
+   |         ^^^^^^^ this expression has type `Unit`
    = help: end the proof with `auto`, which proves the goal from the facts in scope
 
-error[E0459]: a proof can't end in a value, which proves nothing
-  --> proof_ends.ck:49:9
+error[E0201]: type mismatch: expected `Proof (n == n + 1)`, found `Unit`
+  --> proof_ends.ck:48:9
    |
-49 |         NOTHING
-   |         ^^^^^^^ a value, not a step of the proof
+48 |         nothing n
+   |         ^^^^^^^^^ this expression has type `Unit`
    = help: end the proof with `auto`, which proves the goal from the facts in scope
 
-error[E0459]: a proof can't end in a value, which proves nothing
-  --> proof_ends.ck:54:9
+error[E0201]: type mismatch: expected `Proof (n == n + 1)`, found `Unit`
+  --> proof_ends.ck:53:9
    |
-54 |         nothing n
-   |         ^^^^^^^^^ a value, not a step of the proof
+53 |         the Unit ()
+   |         ^^^^^^^^^^^ this expression has type `Unit`
    = help: end the proof with `auto`, which proves the goal from the facts in scope
 
-error[E0459]: a proof can't end in a value, which proves nothing
-  --> proof_ends.ck:59:9
+error[E0201]: type mismatch: expected `Proof (n == n + 1)`, found a number
+  --> proof_ends.ck:58:9
    |
-59 |         the Unit ()
-   |         ^^^^^^^^^^^ a value, not a step of the proof
+58 |         5
+   |         ^ this is a number, not a `Proof (n == n + 1)`
    = help: end the proof with `auto`, which proves the goal from the facts in scope
 
-error[E0459]: a proof can't end in a value, which proves nothing
-  --> proof_ends.ck:64:9
+error[E0201]: type mismatch: expected `Proof (n == n + 1)`, found `_ -> Proof (n == n + 1)`
+  --> proof_ends.ck:63:9
    |
-64 |         5
-   |         ^ a value, not a step of the proof
+63 |         \_ -> auto
+   |         ^^^^^^^^^^ this expression has type `_ -> Proof (n == n + 1)`
    = help: end the proof with `auto`, which proves the goal from the facts in scope
 
-error[E0459]: a proof can't end in a value, which proves nothing
-  --> proof_ends.ck:69:9
+error[E0235]: a `do` block is a computation of a monad, but a `Proof (n == n + 1)` is expected here
+  --> proof_ends.ck:68:9
    |
-69 |         \_ -> auto
-   |         ^^^^^^^^^^ a value, not a step of the proof
-   = help: end the proof with `auto`, which proves the goal from the facts in scope
+68 |         do
+   |         ^^ expected `Proof (n == n + 1)`
+   = help: a `do` block's value is a computation such as an `Option a` or a `Result e a`; for a plain value, write its lines without `do`
 
-error[E0459]: a proof can't end in a value, which proves nothing
-  --> proof_ends.ck:74:9
+error[E0201]: type mismatch: expected `Proof (n == n + 1)`, found `Option Nat`
+  --> proof_ends.ck:69:13
    |
-74 |         do
-   |         ^^ a value, not a step of the proof
+69 |             Some n
+   |             ^^^^^^ this expression has type `Option Nat`
    = help: end the proof with `auto`, which proves the goal from the facts in scope
 
-error[E0459]: a proof can't end in a value, which proves nothing
-  --> proof_ends.ck:81:9
+error[E0201]: type mismatch: expected `Proof (n == n + 1)`, found `Unit`
+  --> proof_ends.ck:75:9
    |
-81 |         ()
-   |         ^^ a value, not a step of the proof
+75 |         ()
+   |         ^^ this expression has type `Unit`
    = help: end the proof with `auto`, which proves the goal from the facts in scope
 
-error[E0459]: a proof can't end in a value, which proves nothing
-  --> proof_ends.ck:86:24
+error[E0201]: type mismatch: expected `Proof (n == n + 1)`, found `Unit`
+  --> proof_ends.ck:80:24
    |
-86 |         if n == 0 then () else ()
-   |                        ^^ a value, not a step of the proof
+80 |         if n == 0 then () else ()
+   |                        ^^ this expression has type `Unit`
    = help: end the proof with `auto`, which proves the goal from the facts in scope
 
-error[E0459]: a proof can't end in a value, which proves nothing
+error[E0201]: type mismatch: expected `Proof (n == n + 1)`, found `Unit`
+  --> proof_ends.ck:80:32
+   |
+80 |         if n == 0 then () else ()
+   |                                ^^ this expression has type `Unit`
+   = help: end the proof with `auto`, which proves the goal from the facts in scope
+
+error[E0201]: type mismatch: expected `Proof (n == n + 1)`, found `Unit`
   --> proof_ends.ck:86:32
    |
-86 |         if n == 0 then () else ()
-   |                                ^^ a value, not a step of the proof
+86 |             (0, _) | (_, 0) -> ()
+   |                                ^^ this expression has type `Unit`
    = help: end the proof with `auto`, which proves the goal from the facts in scope
 
-error[E0459]: a proof can't end in a value, which proves nothing
-  --> proof_ends.ck:92:32
+error[E0201]: type mismatch: expected `Proof (n == n + 1)`, found `Unit`
+  --> proof_ends.ck:89:17
    |
-92 |             (0, _) | (_, 0) -> ()
-   |                                ^^ a value, not a step of the proof
+89 |                 u
+   |                 ^ this expression has type `Unit`
    = help: end the proof with `auto`, which proves the goal from the facts in scope
 
-error[E0459]: a proof can't end in a value, which proves nothing
-  --> proof_ends.ck:95:17
+error[E0201]: type mismatch: expected `Proof (forall k1 : k1~Nat, k1 > n)`, found `Unit`
+  --> proof_ends.ck:94:9
    |
-95 |                 u
-   |                 ^ a value, not a step of the proof
+94 |         ()
+   |         ^^ this expression has type `Unit`
    = help: end the proof with `auto`, which proves the goal from the facts in scope
 
-error[E0459]: a proof can't end in a value, which proves nothing
+error[E0201]: type mismatch: expected `Proof (n == n + 1)`, found `Unit`
    --> proof_ends.ck:100:9
     |
-100 |         ()
-    |         ^^ a value, not a step of the proof
+100 |         __builtin
+    |         ^^^^^^^^^ this expression has type `Unit`
     = help: end the proof with `auto`, which proves the goal from the facts in scope
 
-error[E0459]: a proof can't end in a value, which proves nothing
+error[E0201]: type mismatch: expected `Proof (n == n)`, found `Unit`
    --> proof_ends.ck:106:9
     |
-106 |         __builtin
-    |         ^^^^^^^^^ a value, not a step of the proof
+106 |         ()
+    |         ^^ this expression has type `Unit`
     = help: end the proof with `auto`, which proves the goal from the facts in scope
 
-error[E0459]: a proof can't end in a value, which proves nothing
-   --> proof_ends.ck:112:9
+error[E0201]: type mismatch: expected `Proof (n == n)`, found `Bool`
+   --> proof_ends.ck:111:9
     |
-112 |         ()
-    |         ^^ a value, not a step of the proof
-    = help: end the proof with `auto`, which proves the goal from the facts in scope
-
-error[E0459]: a proof can't end in a value, which proves nothing
-   --> proof_ends.ck:117:9
-    |
-117 |         same n
-    |         ^^^^^^ a lemma's fact is brought in with `have`
-    = help: write `have same n`: `auto` then proves the goal from the lemma's fact and the others in scope
-
-error[E0459]: a proof can't end in a value, which proves nothing
-   --> proof_ends.ck:122:9
-    |
-122 |         n + 0 == n
-    |         ^^^^^^^^^^ this is not proved here
+111 |         n + 0 == n
+    |         ^^^^^^^^^^ this expression has type `Bool`
     = help: to prove it, and then the goal from it, write `have n + 0 == n`
 
-proof_ends.ck: 21 errors, 0 warnings
+proof_ends.ck: 20 errors, 0 warnings

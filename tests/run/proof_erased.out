@@ -1,0 +1,7 @@
+-- stdout
+(2, 1)
+<proof>
+(1, Some <proof>, <function>)
+[<proof>, <proof>]
+-- stderr
+-- exit 0

@@ -36,6 +36,15 @@ error[E0450]: cannot prove `forall j : j~Nat, r j > r j`, the postcondition of `
    = note: counterexample: j = 7719, n = 0
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
+error[E0301]: cannot show that `by_lemma` terminates: no measure found that every recursive call makes smaller
+  --> forall_post_absurd.ck:18:10
+   |
+18 |     have of_it n
+   |          ^^^^^^^ recursive call
+   = note: the signature of `of_it` calls `by_lemma n` here
+   = note: measures tried, none shown smaller here: `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
 error[E0450]: cannot prove lemma `of_it`
   --> forall_post_absurd.ck:22:13
    |
@@ -86,4 +95,4 @@ error[E0450]: cannot prove `forall y : y~a, r y`, the postcondition of `only`
    |     ------------ the value returned
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
-forall_post_absurd.ck: 10 errors, 0 warnings
+forall_post_absurd.ck: 11 errors, 0 warnings

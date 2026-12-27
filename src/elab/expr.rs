@@ -272,6 +272,7 @@ impl Elab {
                     Diagnostic::error("E0201", text!("type mismatch: expected `{shown}`, found a number"), e.span)
                         .with_label(text!("this is a number, not a `{shown}`")),
                 );
+                self.help_proof(cx, e, expected, None);
                 Tm::Error
             }
             // `+ - *` of a type with an instance of the operator's class (M24).
@@ -490,7 +491,7 @@ impl Elab {
                 };
                 if !self.unify_at(cx, expected, &shared, e.span, "this expression") {
                     self.help_string_as_bytes(cx, e, expected, &shared);
-                    self.help_proof(cx, e, expected, &shared);
+                    self.help_proof(cx, e, expected, Some(&shared));
                     return Tm::Error;
                 }
                 // A function used exactly once, where one that may be called
@@ -5072,19 +5073,19 @@ impl Elab {
     }
 
     /// A value where a proof is wanted (E0201, §7.2): the `help:` says how
-    /// to end the proof.
-    fn help_proof(&mut self, cx: &Cx, e: &Expr, expected: &Val, actual: &Val) {
+    /// to end the proof. `actual`: its type, `None` for a number's.
+    fn help_proof(&mut self, cx: &Cx, e: &Expr, expected: &Val, actual: Option<&Val>) {
         if self.proof_goal.is_none() || !crate::core::is_proof_ty(&self.g, expected) {
             return;
         }
-        let help = if self.is_ty(actual, self.g.well_known.bool_ty) {
+        let help = if actual.is_some_and(|a| self.is_ty(a, self.g.well_known.bool_ty)) {
             let written = self.src_marked(cx, e.span, false);
             if written.contains('\n') {
                 text!("to prove it, and then the goal from it, write `have` before it")
             } else {
                 text!("to prove it, and then the goal from it, write `have {written}`")
             }
-        } else if self.gives_proof(cx, actual) {
+        } else if !matches!(e.kind, ExprKind::Lambda(..)) && actual.is_some_and(|a| self.gives_proof(cx, a)) {
             text!("a lemma is a proof once it has all its arguments")
         } else {
             text!("end the proof with `auto`, which proves the goal from the facts in scope")

@@ -1,0 +1,22 @@
+error[E0204]: unknown name `Proof`
+  --> proof_type_written.ck:10:27
+   |
+10 | fn bare n -> r : n~Nat, r~Proof (n + 0 == n)
+   |                           ^^^^^ not found
+   = note: the type of a proof, `Proof P`, is only shown in messages: a program can't write it
+
+error[E0206]: module `std.core` has no export named `Proof`
+  --> proof_type_written.ck:13:37
+   |
+13 | fn qualified n -> r : n~Nat, r~core.Proof
+   |                                     ^^^^^
+   = note: the type of a proof, `Proof P`, is only shown in messages: a program can't write it
+
+error[E0244]: unknown constructor `Proved`
+  --> proof_type_written.ck:18:9
+   |
+18 |         Proved -> 3
+   |         ^^^^^^
+   = help: a proof has no constructors to match: name it, as in `let p = …`, or match it with `_`
+
+proof_type_written.ck: 3 errors, 0 warnings
