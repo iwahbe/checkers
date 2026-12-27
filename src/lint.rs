@@ -175,7 +175,7 @@ impl Linter {
                 }
                 self.block(body);
             }
-            DeclKind::Enum { name, params, constraints, ctors } => {
+            DeclKind::Enum { name, params, constraints, ctors, .. } => {
                 self.camel(name, "enum name");
                 for p in params {
                     self.snake(&p.name, "type parameter");

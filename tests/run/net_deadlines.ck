@@ -29,7 +29,15 @@ export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io E
                     connected <- net.connect addr None n
                     (accepted, l) <- net.accept l
                     match connected
-                        Err e -> terminal.print_line (net.describe e) term
+                        Err e ->
+                            do
+                                terminal.print_line (net.describe e) term
+                                match accepted
+                                    Ok (Accepted s _) ->
+                                        do
+                                            net.close s
+                                            pure ()
+                                    Err _             -> pure ()
                         Ok c  ->
                             match accepted
                                 Err e             ->
