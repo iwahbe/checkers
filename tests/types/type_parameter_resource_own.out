@@ -1,0 +1,21 @@
+error[E0401]: `first`'s parameter `other` isn't `own`, but may be given a resource here (`a` is `File`), which `first` could copy or drop
+  --> type_parameter_resource_own.ck:39:13
+   |
+ 9 | fn first x other -> r : x~own a, other~Option a, r~a
+   |            ----- `other` isn't `own`
+...
+39 |     first f (g ())
+   |             ^^^^^^
+   = help: if `first` uses `other` exactly once, declare it `own`; otherwise write what `first` does as a function whose types name `File`, where each one is used exactly once
+
+error[E0401]: `twice`'s type parameter `a` is `a` here, which may be a resource, since an `own` parameter's type mentions it, but no `own` parameter of `twice` says that it may be, so `twice` could copy or drop one
+  --> type_parameter_resource_own.ck:47:9
+   |
+41 | fn twice act -> r : act~Io a, r~Io (a, a)
+   |          --- `twice` can get values of type `a` from `act`
+...
+47 |     (x, twice act)
+   |         ^^^^^
+   = help: if `twice` uses `act` exactly once, declare it `own`; otherwise write what `twice` does as a function whose types name `a`, where each one is used exactly once
+
+type_parameter_resource_own.ck: 2 errors, 0 warnings

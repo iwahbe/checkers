@@ -78,7 +78,8 @@ impl Elab {
                             at = Some(self.insts.len());
                             self.insts.push(Inst { caller: self.cur_fn, callee, args, lvl: cx.lvl(), names: cx.names(), described: cx.described.to_vec(), span });
                         }
-                        self.app_use = Some((callee, span, at));
+                        let used = self.note_type_args(cx, callee, &t, span);
+                        self.app_use = Some((callee, span, at, used));
                     }
                     return (t, ty);
                 }
@@ -1292,7 +1293,7 @@ impl Elab {
     /// A generic function's explicit type arguments in `t`, its
     /// application (`shown (pick b) x`): added to the use of it `insert`
     /// recorded, so they need descriptors as its implicit ones do (§9.11).
-    fn explicit_type_args(&mut self, cx: &Cx, t: &Tm, (callee, span, at): (DefId, Span, Option<usize>)) {
+    fn explicit_type_args(&mut self, cx: &Cx, t: &Tm, (callee, span, at, _): (DefId, Span, Option<usize>, Option<usize>)) {
         let (Tm::Def(d), spine) = t.spine() else { return };
         if *d != callee {
             return;
@@ -1481,6 +1482,7 @@ impl Elab {
         let (ft, fty) = self.infer(cx, head);
         // Where an implicit argument after an explicit one (#161) is shown.
         let head_name_span = self.name_span;
+        let head_use = self.app_use.and_then(|u| u.3);
         self.use_ctx = None;
         self.in_app_head = saved_head;
         self.note_tag_call(cx, head, &fty, e.span, args[0]);
@@ -1719,6 +1721,7 @@ impl Elab {
         if let (Tm::Def(d), given) = t.spine() {
             let given: Vec<Rc<Tm>> = given.into_iter().cloned().collect();
             self.note_new_cown(cx, *d, &given, e.span);
+            self.note_call_args(head_use, *d, &given, args.iter().map(|a| a.span).collect(), false);
         }
         // A partial application (#578).
         let ty = self.refined_fn_type(cx, &t, ty);
@@ -4506,6 +4509,7 @@ impl Elab {
         let (f, fty) = self.sym_term(cx, Sym::Def(bind), act.span);
         self.name_span = act.span;
         let (f, fty) = self.insert(cx, f, fty);
+        let bind_use = self.app_use.and_then(|u| u.3);
         // The block is `bind`'s result, `m b`: that decides `m` first, so a
         // line of another monad is told apart from it. `bind`'s type
         // doesn't depend on its arguments.
@@ -4575,6 +4579,8 @@ impl Elab {
         self.do_line_calls = self.bind_calls(cx, &bind_f).map(|c| (c, self.eval(cx, &at), aty.clone()));
         let k = self.lambda_against(cx, pat.span, std::slice::from_ref(pat), ArmBody::Rest(rest, result), (m, &a, &c, once), &kexp, false);
         let t = Tm::App(Rc::new(f1), Rc::new(k), Icit::Expl, kmult, crate::core::Pos::new(act.span));
+        let given: Vec<Rc<Tm>> = t.spine().1.into_iter().cloned().collect();
+        self.note_call_args(bind_use, bind, &given, vec![act.span, act.span], true);
         self.implied_call(cx, &t, act.span);
         t
     }

@@ -8,6 +8,8 @@
 //!
 //! A cown can't hold a resource (§8.5): one made or held at a type that is
 //! one is E0405, asked with those (`CownUse`).
+//!
+//! What a function's type parameter may be given is in `given.rs`.
 
 use super::{eval, Cx, Elab};
 use crate::core::{field_named, local_named, quote, show_marked, text::Text, ConId, DefId, Elim, Env, Head, Mult, Name, Tm, TyId, Val};
@@ -56,6 +58,7 @@ pub struct CownUse {
 pub enum ResourceUse {
     Con(ConUse),
     Cown(CownUse),
+    Call(super::given::CallUse),
 }
 
 impl Elab {
@@ -119,14 +122,19 @@ impl Elab {
         }));
     }
 
+    /// Is `d` `cown.new` (`Some(false)`) or `actor.new` (`Some(true)`)?
+    pub(super) fn makes_cown(&self, d: DefId) -> Option<bool> {
+        let info = &self.g.defs[d.0 as usize];
+        match (&*info.module, &*info.name) {
+            ("std.cown", "new") => Some(false),
+            ("std.actor", "new") => Some(true),
+            _ => None,
+        }
+    }
+
     /// Note a call of `cown.new` or `actor.new`, given `args`.
     pub fn note_new_cown(&mut self, cx: &Cx, d: DefId, args: &[Rc<Tm>], span: Span) {
-        let info = &self.g.defs[d.0 as usize];
-        let actor = match (&*info.module, &*info.name) {
-            ("std.cown", "new") => false,
-            ("std.actor", "new") => true,
-            _ => return,
-        };
+        let Some(actor) = self.makes_cown(d) else { return };
         if let [ty, v, ..] = args {
             self.note_cown(cx, (**ty).clone(), Some((**v).clone()), actor, span);
         }
@@ -180,6 +188,8 @@ impl Elab {
         let (givens, own) = (std::mem::take(&mut self.givens), std::mem::take(&mut self.own_tyvars));
         for u in std::mem::take(&mut self.resource_uses) {
             match u {
+                // Asked at the module's end (`check_given`).
+                ResourceUse::Call(u) => self.call_uses.push(u),
                 ResourceUse::Con(u) => {
                     self.givens = u.givens.clone();
                     self.check_con_use(&u);
@@ -243,7 +253,7 @@ impl Elab {
     }
 
     /// `val_linear`, where the type variables `own` may be resources.
-    fn linear_with(&mut self, ty: &Val, own: &[usize]) -> bool {
+    pub(super) fn linear_with(&mut self, ty: &Val, own: &[usize]) -> bool {
         let saved = std::mem::replace(&mut self.own_tyvars, own.to_vec());
         let r = self.val_linear(ty);
         self.own_tyvars = saved;
@@ -252,7 +262,7 @@ impl Elab {
 
     /// Does a type say, whatever its variables but `own` are, that its
     /// values are resources? `val_linear` says that they may be.
-    fn surely_linear(&mut self, ty: &Val, own: &[usize]) -> bool {
+    pub(super) fn surely_linear(&mut self, ty: &Val, own: &[usize]) -> bool {
         match self.force(ty) {
             Val::Pi(.., once) => once,
             Val::Neutral(Head::Var(l), _) => own.contains(&l),

@@ -1106,7 +1106,7 @@ impl<'g> Compiler<'g> {
 
 /// `t`, under `depth` binders of the body of a closed function of
 /// `args.len()` parameters, with those parameters replaced by `args`.
-fn subst(t: &Tm, args: &[Tm], depth: usize) -> Tm {
+pub fn subst(t: &Tm, args: &[Tm], depth: usize) -> Tm {
     match t {
         Tm::Var(i) if *i >= depth && i - depth < args.len() => {
             crate::core::rename_free(&args[args.len() - 1 - (i - depth)], 0, &|x| x + depth)

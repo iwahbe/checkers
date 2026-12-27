@@ -1,0 +1,61 @@
+error[E0401]: `from_action`'s type parameter `a` is `Result files.IoError File` here, a resource, but no `own` parameter of `from_action` says that it may be, so `from_action` could copy or drop one
+  --> type_parameter_resource.ck:50:5
+   |
+33 | fn from_action act -> r : act~Io a, r~Io Unit
+   |                --- `from_action` can get values of type `a` from `act`
+...
+50 |     from_action (files.open path fs)
+   |     ^^^^^^^^^^^
+   = help: if `from_action` uses `act` exactly once, declare it `own`; otherwise write what `from_action` does as a function whose types name `Result files.IoError File`, where each one is used exactly once
+
+error[E0401]: `from_function`'s type parameter `a` is `File` here, a resource, but no `own` parameter of `from_function` says that it may be, so `from_function` could copy or drop one
+  --> type_parameter_resource.ck:53:5
+   |
+36 | fn from_function g -> r : g~(Unit -> a), r~Int
+   |                  - `from_function` can get values of type `a` from `g`
+...
+53 |     from_function g
+   |     ^^^^^^^^^^^^^
+   = help: if `from_function` uses `g` exactly once, declare it `own`; otherwise write what `from_function` does as a function whose types name `File`, where each one is used exactly once
+
+error[E0401]: `from_fields`'s type parameter `a` is `File` here, a resource, but no `own` parameter of `from_fields` says that it may be, so `from_fields` could copy or drop one
+  --> type_parameter_resource.ck:56:5
+   |
+39 | fn from_fields gs -> r : gs~(Unit -> List (Reader a)), r~Int
+   |                -- `from_fields` can get values of type `a` from `gs`
+...
+56 |     from_fields gs
+   |     ^^^^^^^^^^^
+   = help: if `from_fields` uses `gs` exactly once, declare it `own`; otherwise write what `from_fields` does as a function whose types name `File`, where each one is used exactly once
+
+error[E0401]: `from_alias`'s type parameter `a` is `File` here, a resource, but no `own` parameter of `from_alias` says that it may be, so `from_alias` could copy or drop one
+  --> type_parameter_resource.ck:59:5
+   |
+42 | fn from_alias g -> r : g~Making a, r~Int
+   |               - `from_alias` can get values of type `a` from `g`
+...
+59 |     from_alias g
+   |     ^^^^^^^^^^
+   = help: if `from_alias` uses `g` exactly once, declare it `own`; otherwise write what `from_alias` does as a function whose types name `File`, where each one is used exactly once
+
+error[E0401]: `from_result`'s type parameter `a` is `File` here, a resource, but no `own` parameter of `from_result` says that it may be, so `from_result` could copy or drop one
+  --> type_parameter_resource.ck:62:5
+   |
+45 | fn from_result n -> r : n~Int, r~Writer a
+   |    ----------- what `from_result` gives has a function that takes values of type `a`
+...
+62 |     from_result n
+   |     ^^^^^^^^^^^
+   = help: write what `from_result` does as a function whose types name `File`, where each one is used exactly once
+
+error[E0401]: `from_function`'s type parameter `a` is `File` here, a resource, but no `own` parameter of `from_function` says that it may be, so `from_function` could copy or drop one
+  --> type_parameter_resource.ck:66:5
+   |
+36 | fn from_function g -> r : g~(Unit -> a), r~Int
+   |                  - `from_function` can get values of type `a` from `g`
+...
+66 |     from_function
+   |     ^^^^^^^^^^^^^
+   = help: if `from_function` uses `g` exactly once, declare it `own`; otherwise write what `from_function` does as a function whose types name `File`, where each one is used exactly once
+
+type_parameter_resource.ck: 6 errors, 0 warnings

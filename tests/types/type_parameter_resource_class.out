@@ -1,0 +1,44 @@
+error[E0401]: `Op (Later a).op`'s type parameter `a` is `File` here, a resource, but no `own` parameter of `Op (Later a).op` says that it may be, so `Op (Later a).op` could copy or drop one
+  --> type_parameter_resource_class.ck:31:5
+   |
+19 |     fn op x
+   |           - `Op (Later a).op` can get values of type `a` from `x`
+...
+31 |     Op.op (g ())
+   |     ^^^^^
+   = help: if `Op (Later a).op` uses `x` exactly once, declare it `own`; otherwise write what `Op (Later a).op` does as a function whose types name `File`, where each one is used exactly once
+
+error[E0401]: `Op (Later a).op`'s type parameter `a` is `File` here, a resource, but no `own` parameter of `Op (Later a).op` says that it may be, so `Op (Later a).op` could copy or drop one
+  --> type_parameter_resource_class.ck:34:5
+   |
+19 |     fn op x
+   |           - `Op (Later a).op` can get values of type `a` from `x`
+...
+34 |     by_clause x 0
+   |     ^^^^^^^^^
+   = note: `by_clause` is given the instance `Op (Later a)`, whose function this is
+   = help: if `Op (Later a).op` uses `x` exactly once, declare it `own`; otherwise write what `Op (Later a).op` does as a function whose types name `File`, where each one is used exactly once
+
+error[E0401]: `traverse`'s type parameter `b` is `Result IoError File` here, a resource, but no `own` parameter of `traverse` says that it may be, so `traverse` could copy or drop one
+  --> type_parameter_resource_class.ck:37:5
+   |
+37 |     traverse (\p -> files.open p fs) paths
+   |     ^^^^^^^^
+  ::: <std>/monad.ck:39:29
+   |
+39 |     transparent fn traverse g xs -> r : Seq s, g~(Seq.Elem s -> f b), xs~s, r~f (List b)
+   |                             - `traverse` can get values of type `b` from `g`
+   = help: write what `traverse` does as a function whose types name `Result IoError File`, where each one is used exactly once
+
+error[E0401]: `Monad Option.bind`'s type parameter `b` is `File` here, a resource, but no `own` parameter of `Monad Option.bind` says that it may be, so `Monad Option.bind` could copy or drop one
+   --> type_parameter_resource_class.ck:41:14
+    |
+ 41 |         g <- x
+    |              ^ this line of the `do` block is run by `Monad Option.bind`
+   ::: <std>/monad.ck:192:28
+    |
+192 |     transparent fn bind mx k
+    |                            - `Monad Option.bind` can get values of type `b` from `k`
+    = help: take the values apart with `match` instead: only a line of a `do` block of `Io` may give a resource
+
+type_parameter_resource_class.ck: 4 errors, 0 warnings

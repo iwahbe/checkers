@@ -236,6 +236,7 @@ impl Elab {
         self.phase_bodies(m, &all, HashMap::new(), true);
         self.g.meta_scope(format!("{name}#end").into());
         self.retry_late();
+        self.check_given(&dicts.iter().filter_map(|(k, _)| if let Some(Sym::Def(d)) = ids[*k] { Some(d) } else { None }).collect::<Vec<_>>());
         for (did, binders, result, preds) in std::mem::take(&mut self.pending_bounds) {
             let b = self.signature_bounds(&binders, &result, &preds);
             if b.iter().any(Option::is_some) {
