@@ -1,0 +1,8 @@
+-- stdout
+[200, 200, 200]
+(7, [7])
+(True, [True])
+([True], [True, True])
+[3, 4, 4]
+-- stderr
+-- exit 0

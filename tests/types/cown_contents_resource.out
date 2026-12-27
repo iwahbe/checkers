@@ -1,0 +1,49 @@
+error[E0405]: this cown's contents are of type `List File`, a resource, which a cown can't hold
+  --> cown_contents_resource.ck:11:16
+   |
+11 |     when old = c using sched
+   |                ^
+   = note: a cown's handle can be shared, so nothing would make sure what it holds is closed
+   = help: keep the resource with one owner, passing it on through calls, `std.future.fork` and `std.future.join`; a cown may hold the rest of the state
+
+error[E0405]: this cown's contents are of type `List File`, a resource, which a cown can't hold
+  --> cown_contents_resource.ck:15:27
+   |
+15 |     when count = n, old = c using sched
+   |                           ^
+   = note: a cown's handle can be shared, so nothing would make sure what it holds is closed
+   = help: keep the resource with one owner, passing it on through calls, `std.future.fork` and `std.future.join`; a cown may hold the rest of the state
+
+error[E0405]: this cown's contents are of type `List File`, a resource, which a cown can't hold
+  --> cown_contents_resource.ck:21:24
+   |
+21 |             when old = c using sched
+   |                        ^
+   = note: a cown's handle can be shared, so nothing would make sure what it holds is closed
+   = help: keep the resource with one owner, passing it on through calls, `std.future.fork` and `std.future.join`; a cown may hold the rest of the state
+
+error[E0405]: `Option File` is the type of a resource, which can't be put in a cown
+  --> cown_contents_resource.ck:27:5
+   |
+27 |     cown.new None sched
+   |     ^^^^^^^^^^^^^^^^^^^
+   = note: a cown's handle can be shared, so nothing would make sure what it holds is closed
+   = help: keep the resource with one owner, passing it on through calls, `std.future.fork` and `std.future.join`; a cown may hold the rest of the state
+
+error[E0405]: `Option File` is the type of a resource, which can't be put in an actor's state
+  --> cown_contents_resource.ck:30:5
+   |
+30 |     actor.new None sched
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = note: a cown's handle can be shared, so nothing would make sure what it holds is closed
+   = help: keep the resource with one owner, passing it on through calls, `std.future.fork` and `std.future.join`; a cown may hold the rest of the state
+
+error[E0405]: this cown's contents are of type `List a`, which may be a resource, since an `own` parameter's type mentions it, and a cown can't hold one
+  --> cown_contents_resource.ck:34:16
+   |
+34 |     when old = c using sched
+   |                ^
+   = note: a cown's handle can be shared, so nothing would make sure what it holds is closed
+   = help: keep the resource with one owner, passing it on through calls, `std.future.fork` and `std.future.join`; a cown may hold the rest of the state
+
+cown_contents_resource.ck: 6 errors, 0 warnings

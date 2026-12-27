@@ -40,7 +40,9 @@ src/lint.rs          naming warnings (#514)
 macros/              `text!`, the procedural macro that writes a diagnostic's text (`core::text::Text`)
 src/core.rs          core terms and values (their traversals: `any_sub`, `map_sub`, `head`, `spine`), evaluation (NbE), lazy unfolding, unification, printing
 src/elab/mod.rs      elaborator state, metas, deferred operator constraints (#528)
-src/elab/decls.rs    imports, declarations, positivity, signatures (auto-binding, #504)
+src/elab/decls.rs    imports, declarations, signatures (auto-binding, #504)
+src/elab/positivity.rs strict positivity (§5.2): parameters' polarities, what a `match` arm can learn of its types from equations and values (#1618), groups; recursive types that have a value (#666)
+src/elab/dict_tys.rs what dictionaries hold, as strict positivity takes them (#1619): the types an instance gives as types of its group, those read from a class's clause as parameters
 src/elab/expr.rs     bidirectional checking of expressions, blocks, `try`, `when`
 src/elab/pattern.rs  `match` → case trees, exhaustiveness witnesses
 src/elab/index.rs    names for tools: each use, its definition, kind and hover text (`--json`, #601); `ckc index`, a package's (#648)
@@ -56,13 +58,17 @@ src/elab/refine.rs   refinements inside types: inline and function-type refineme
 src/elab/inferred.rs a value found for a type's parameter, not written, against the parameter's type, below its top (`ns~List Nat`, §7.1)
 src/elab/tyeq.rs     type equations `A == B` (#209): wanted at uses (E0294; refinements that imply each other are obligations, #1563), given in bodies and `match` arms (classes, representatives, what they say of values), impossible cases
 src/elab/cowns.rs    a `when`'s cowns differ (§8.5): the obligation, types that differ for every instantiation; new cowns from calls (§7.1)
+src/elab/promise.rs  a postcondition's `forall` (§9.9): each variable needs a read of the result a caller can use it at (E0289); `reads` in verify/smt.rs finds the same reads for the prover
 src/elab/qualify.rs  filing a diagnostic (`Elab::finish`, the one way every diagnostic is filed: places mapped to the source, labels' files, names); names in diagnostics: two declarations (or locals) of one name told apart, as the module refers to each (§6 rule 8); another package's private declarations never named (§6 rule 9)
+src/elab/hidden.rs   resources behind a type parameter a constructor hides (§8.4): a field declared `own` may hold one, and makes its type a resource; any other given one is E0401 (#1620)
 src/elab/effects.rs  calls with effects (§7.1): given a capability or a `Sched`, each a value of its own to the prover (`Prim::Effect`); builtins never run when compiling (those with effects, `std.hint.blackbox`)
 src/elab/errors.rs   declarations with errors, and what mentions one: set aside (§12 *Past errors*), never compiled or run
+src/elab/levels.rs   universe levels (SPEC §4): inferred once a module is elaborated, a group of declarations that use each other at a time, before anything computes with it, and again at the module's end; what `have`s state (`Prim::Have`) is kept for it; E0236
 src/elab/eq.rs       `==` never compares functions: in compiled code, and through type parameters (#614)
 src/elab/descr.rs    showing values by type (#170): which type parameters get descriptors, closed over calls; E0293
 src/doc.rs           `ckc doc FILE`: a module's exported declarations and descriptions as JSON lines (§15.6, #623)
 src/elab/termination.rs  structural recursion over call-graph SCCs (§5.3)
+src/elab/through.rs  recursion through instances (§9.8): a class's function at a known instance is its own, in signatures too; E0225 through an instance
 src/elab/testing.rs  `test` declarations (§17): inputs that can be made (E0378), runnable preconditions (E0379), a postcondition (E0380) a run can check (E0381)
 src/elab/making.rs   how a test's inputs are made (§17.2): a maker for each type an input holds, planned from the declarations; the check (E0378) and `ckc build --tests` follow the same plan
 src/elab/twice.rs    names given twice where each may be given once (§5.1): fields, a header's parameters, members, a pattern's variables; reported before the module is elaborated, as if nothing were known of them

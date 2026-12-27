@@ -21,20 +21,25 @@ pub mod exposed;
 mod interval;
 mod join;
 pub mod kept;
+mod hidden;
 pub use join::shown_fact;
 pub use closed::Ran;
 pub use interval::CODEGEN_WORK;
 pub mod index;
 pub(crate) mod order;
 mod pattern;
+mod dict_tys;
+mod positivity;
 mod qualify;
 pub use qualify::{collect_unmarked, take_unmarked};
 pub use pattern::BINDING_HELP;
 mod reach;
 mod inferred;
 mod refine;
+mod promise;
 pub mod settle;
 mod template;
+mod through;
 mod tyeq;
 pub mod stdlib;
 pub mod termination;
@@ -44,6 +49,7 @@ mod remade;
 mod test_build;
 mod twice;
 pub mod unused;
+pub mod levels;
 
 use crate::core::*;
 use crate::diag::Diagnostic;
@@ -53,7 +59,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use crate::pvec::PVec;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Sym {
     Def(DefId),
     Ty(TyId),
@@ -313,6 +319,47 @@ pub struct CallRec {
     /// a type, or a constructor's invariants (`spec_calls`), as a note
     /// names it (`the signature of `g``).
     pub through: Option<Text>,
+    /// `callee` is an instance's dictionary of this module: what it is
+    /// given to (`f` in `f x`), then the instances whose dictionaries it is
+    /// given in, outermost first (§9.8).
+    pub used: Vec<DefId>,
+    /// Compiled: not in a proof or a type, where a dictionary is only the
+    /// functions used of it.
+    pub code: bool,
+    /// Whether measures are compared at its arguments, where a use brings
+    /// it in; `None` for one written there, whose head says
+    /// (`Elab::saturated_heads`).
+    pub compared: Option<bool>,
+}
+
+/// A use whose conditions' calls are found once what they are at (their
+/// dictionaries, implicit arguments) is known (`Elab::spec_calls`).
+#[derive(Clone)]
+pub struct PendingUse {
+    pub cx: Cx,
+    pub call: Tm,
+    pub span: Span,
+    /// Where its head is.
+    pub head: Span,
+    pub owner: DefId,
+    /// In a proof or a type, where a class's function or lemma at a known
+    /// instance is the instance's own (§9.8).
+    pub ghost: bool,
+    /// What the arguments it lacks may be, where it is a function value.
+    pub called: Called,
+    /// The type equations that hold there (#209).
+    pub givens: Vec<tyeq::Given>,
+}
+
+/// What a function value is called with, where it is given: a name there is
+/// as a lambda around a call of it.
+#[derive(Clone, Default)]
+pub struct Called {
+    /// The first explicit argument, if a part of a parameter (#102).
+    pub elem: Option<ElemSub>,
+    /// The function type expected there, whose refinements its arguments
+    /// meet.
+    pub ty: Option<Val>,
 }
 
 /// Where a function value passed to a call gets its argument (#102): a
@@ -516,7 +563,7 @@ impl Cx {
     /// `define`, by term `def` (over the locals before it) whose value is `val`.
     pub fn define_by(&mut self, name: &str, ty: Val, val: Val, mult: Mult, def: Tm) -> usize {
         let l = self.define(name, ty, val, mult);
-        let def = Rc::new(def);
+        let def = Rc::new(levels::without_haves(def));
         // One the source doesn't name is shown as its definition.
         if name.starts_with('$') {
             self.say_of(l, crate::core::Of::Is(def.clone()));
@@ -792,8 +839,9 @@ pub enum ObKind {
     NatSub,
     /// A recursive call must make the caller's `decreasing` measure smaller.
     /// `via`: for a call a use brings in with the conditions of what it
-    /// uses (`spec_calls`), which those are and the call.
-    Measure { func: Text, measure: Text, via: Option<Text> },
+    /// uses (`spec_calls`), which those are and the call. `uneven`: the
+    /// callee's measure, where it has another number of parts.
+    Measure { func: Text, measure: Text, via: Option<Text>, uneven: Option<Uneven> },
     Div,
     Index,
     Lemma { name: Text },
@@ -1033,6 +1081,16 @@ impl Extend<Val> for ObFacts {
     fn extend<I: IntoIterator<Item = Val>>(&mut self, vs: I) {
         self.more.extend(vs);
     }
+}
+
+/// A call whose callee's measure has another number of parts than the
+/// caller's (§5.3): the callee, its measure, its parts and the caller's.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Uneven {
+    pub callee: Text,
+    pub measure: Text,
+    pub parts: usize,
+    pub of: usize,
 }
 
 /// `Γ ⊢ goal` (§7.1). Values are level-based over `ctx`.
@@ -1372,6 +1430,17 @@ pub struct PendingPre {
     pub typed: bool,
 }
 
+/// What each end of the body being checked must establish: where its value
+/// is given, through every `if`, `match` and block (`check`'s `tail`).
+#[derive(Clone)]
+pub enum TailOwes {
+    /// A function's, or a `when`'s: the postconditions of the value there.
+    Posts(PostTarget),
+    /// A proof's: `Elab::proof_goal`, so it is a step that proves it
+    /// (`Elab::proof_end`), never a value.
+    Goal,
+}
+
 /// The postconditions to check at each value the current function returns.
 #[derive(Clone)]
 pub struct PostTarget {
@@ -1408,7 +1477,7 @@ pub struct Admit {
 
 /// Where elaboration's records ended (`Elab::mark`).
 pub struct Mark {
-    lens: [usize; 24],
+    lens: [usize; 26],
 }
 
 impl Mark {
@@ -1474,6 +1543,8 @@ pub struct OnceLift {
 pub type ParamPolarity = (Vec<bool>, Vec<bool>, Vec<bool>);
 
 pub struct Elab {
+    /// The levels of the declarations that have any (SPEC §4).
+    pub levels: levels::Levels,
     pub g: Globals,
     pub modules: HashMap<String, ModuleInfo>,
     /// The modules re-exporting each declaration (§6 rule 12), in the
@@ -1559,11 +1630,15 @@ pub struct Elab {
     pub operand_types: Option<(Val, Val)>,
     pub fn_meta: HashMap<DefId, FnMeta>,
     pub cur_fn: Option<DefId>,
+    /// The constant whose value is being checked: what it uses is part of
+    /// its value, which can't need itself (`termination_verdict`).
+    pub cur_const: Option<DefId>,
     pub calls: Vec<CallRec>,
-    /// A use of an instance's dictionary of this module in a proof or a
-    /// type, by where it is (its caller and span): the definition used
-    /// with it (§9.8).
-    pub ghost_dict_uses: HashMap<(DefId, Span), DefId>,
+    /// While a dictionary is found for an instance's context: the instances
+    /// it is for, outermost first (`find_dict`).
+    pub dict_for: Vec<DefId>,
+    /// Uses whose conditions wait for a dictionary (`spec_calls`).
+    pub pending_uses: Vec<PendingUse>,
     /// Every definition's references, of every module checked so far, each
     /// with where it is: whether a definition relies on a class's lemmas
     /// (`relies_on_lemmas`).
@@ -1623,6 +1698,10 @@ pub struct Elab {
     /// An instance's dictionary's definition, by name: its header, and
     /// where it gives each of its class's types (§9.8).
     pub inst_type_spans: HashMap<String, (Span, Vec<(String, Span)>)>,
+    /// The types that instances give, as types of their own (`dict_tys`), and
+    /// each one's place: by the instance's function and the class's type.
+    pub dict_tys: Vec<dict_tys::DictTy>,
+    pub dict_ty_at: HashMap<(DefId, Option<usize>), usize>,
     /// The type equations that hold where elaboration is (#209).
     pub givens: Vec<tyeq::Given>,
     /// Type equations uses must meet, waiting for their types (#209).
@@ -1641,6 +1720,8 @@ pub struct Elab {
     pub ty_cond_defer: Option<Vec<DeferredCond>>,
     /// Elaborating a signature's types (`ty_cond_defer` is then set too).
     pub sig_types: bool,
+    /// The class whose dictionary's fields' types are being elaborated.
+    pub holder: Option<classes::Holder>,
     /// Refinement aliases' predicates, over the alias's parameters then its binder.
     pub alias_preds: HashMap<DefId, Vec<Pred>>,
     /// Functions' bounds from their signatures, for `Globals::bounds` once
@@ -1735,14 +1816,16 @@ pub struct Elab {
     /// class's dictionary's field): its type parameters are abstract there,
     /// and its type equations are wanted where the value is called.
     pub poly_use: bool,
-    /// Postconditions to check where the current function returns (§7.1).
-    pub post_target: Option<PostTarget>,
+    /// What is to be established where the current body ends (§7.1).
+    pub tail_owes: Option<TailOwes>,
     /// The goal of the proof being elaborated (#547).
     pub proof_goal: Option<(Val, Text)>,
     pub admits: Vec<Admit>,
     /// An application checked against a type with a refinement inside: its
     /// result type is unified with this before its arguments are checked (#554).
     pub app_expected: Option<Val>,
+    /// The function type a value checked now is given to (`Called::ty`).
+    pub value_expected: Option<Val>,
     /// The argument being checked is for a parameter or field declared with a
     /// refinement alias, so the call's own obligations cover it (#554).
     pub alias_covered: bool,
@@ -1762,7 +1845,7 @@ pub struct Elab {
     /// The uses that bring calls in with the conditions of what they use
     /// (`spec_calls`): a note naming the first, for termination's
     /// diagnostics there.
-    pub spec_vias: HashMap<Span, Text>,
+    pub spec_vias: HashMap<(Span, DefId), Text>,
     /// For each function, `Seq.size` of what its sequence patterns take
     /// apart (§9.8): a term at a level, and its text; measures to guess.
 
@@ -1773,8 +1856,8 @@ pub struct Elab {
     /// Functions recursing by `decreasing` that end without their
     /// preconditions, found while proving.
     pub ends_everywhere: std::sync::Mutex<HashSet<DefId>>,
-    /// Heads of saturated calls (recursion through a partial application
-    /// can't have its measure checked, E0303).
+    /// Heads of the calls written with all their arguments (recursion through
+    /// a partial application can't have its measure checked, E0303).
     pub saturated_heads: HashSet<Span>,
     /// Closed lemmas whose statements run (§7.2): decided by running them.
     pub closed_lemmas: Vec<ClosedLemma>,
@@ -2013,6 +2096,10 @@ pub struct Elab {
     /// In a function's body, the type variables (by level) of its `own`
     /// parameters: each may be a resource there (§8.4).
     pub own_tyvars: Vec<usize>,
+    /// Constructors used in the declaration being checked that hide a type
+    /// parameter, and cowns, asked once its types are known
+    /// (`check_hidden`).
+    pub resource_uses: Vec<hidden::ResourceUse>,
     /// Checking a function's body, outside the lambdas and behaviours in
     /// it: an expression in a tail position there is its result.
     pub fn_result: bool,
@@ -2023,8 +2110,9 @@ pub struct Elab {
     /// once it is (`own (_ -> Unit)` is `own (Unit -> Unit)` by then).
     pub resources_to_show: Vec<(DefId, String, Span, Cx, Val)>,
     /// Locals that may hold a resource only through the type of an `own`
-    /// parameter (`p~Option a` for `x~own a`).
-    pub own_generic: HashSet<(DefId, String)>,
+    /// parameter (`p~Option a` for `x~own a`), or, `true`, of an `own`
+    /// field whose constructor hides its type (`An x : x~own a`).
+    pub own_generic: HashMap<(DefId, String), bool>,
     /// This module's instances, until their dictionary functions are registered.
     pub pending_insts: Vec<classes::PendingInst>,
     /// This module's types and their numbers of parameters, for instances' kinds (M25).
@@ -2084,6 +2172,9 @@ pub struct Elab {
     /// (`C T.Name#`) and which of the class's constraints: the place errors
     /// in it are at, one of its own in `refill_at`.
     pub(super) refills: HashMap<String, Span>,
+    /// Where the module's classes' defaults for their types name the class's
+    /// other types by themselves.
+    pub(super) default_names: HashSet<Span>,
     /// By module and synthetic place: a default asked about again, which a
     /// diagnostic there is about (`Elab::finish`).
     pub(super) refill_at: HashMap<(String, u32), classes::Refill>,
@@ -2142,6 +2233,7 @@ pub struct Failed;
 impl Elab {
     pub fn new() -> Elab {
         Elab {
+            levels: Default::default(),
             g: Globals::new(),
             modules: HashMap::new(),
             reexporters: HashMap::new(),
@@ -2170,7 +2262,9 @@ impl Elab {
             fn_meta: HashMap::new(),
             cur_fn: None,
             calls: Vec::new(),
-            ghost_dict_uses: HashMap::new(),
+            dict_for: Vec::new(),
+            cur_const: None,
+            pending_uses: Vec::new(),
             def_refs: HashMap::new(),
             module_fns: Vec::new(),
             obligations: Vec::new(),
@@ -2208,6 +2302,8 @@ impl Elab {
             field_types_at: HashMap::new(),
             con_teqs: HashMap::new(),
             class_teqs: HashMap::new(),
+            dict_tys: Vec::new(),
+            dict_ty_at: HashMap::new(),
             inst_type_spans: HashMap::new(),
             givens: Vec::new(),
             wanted: Vec::new(),
@@ -2215,6 +2311,7 @@ impl Elab {
             ty_param_typings: HashMap::new(),
             ty_cond_defer: None,
             sig_types: false,
+            holder: None,
             ty_teqs: HashMap::new(),
             alias_preds: HashMap::new(),
             bounds: HashMap::new(),
@@ -2248,9 +2345,10 @@ impl Elab {
             in_app_head: false,
             poly_use: false,
             proof_goal: None,
-            post_target: None,
+            tail_owes: None,
             admits: Vec::new(),
             app_expected: None,
+            value_expected: None,
             alias_covered: false,
             check_covered: false,
             head_checks_aliases: false,
@@ -2337,10 +2435,11 @@ impl Elab {
             do_line_calls: None,
             own_later: None,
             own_tyvars: Vec::new(),
+            resource_uses: Vec::new(),
             fn_result: false,
             lam_doms: None,
             resources_to_show: Vec::new(),
-            own_generic: HashSet::new(),
+            own_generic: HashMap::new(),
             pending_insts: Vec::new(),
             local_ty_params: HashMap::new(),
             local_ty_headers: HashMap::new(),
@@ -2363,6 +2462,7 @@ impl Elab {
             type_defaults: HashMap::new(),
             taken_checks: HashMap::new(),
             refills: HashMap::new(),
+            default_names: HashSet::new(),
             refill_at: HashMap::new(),
             left_to_instances: HashSet::new(),
             default_dict: None,
@@ -2537,6 +2637,8 @@ impl Elab {
                 self.g.postponed.borrow().len(),
                 self.with_errors.len(),
                 self.late_refinements.len(),
+                self.pending_uses.len(),
+                self.resource_uses.len(),
             ],
         }
     }
@@ -2545,11 +2647,13 @@ impl Elab {
     /// diagnostics, obligations or requests behind. (The unknowns it solved
     /// stay solved: elaborating the same text again solves them the same way.)
     pub fn rollback(&mut self, m: &Mark) {
-        let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, class_call_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed, with_errors, late] = m.lens;
+        let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, class_call_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed, with_errors, late, uses, resource_uses] = m.lens;
+        self.resource_uses.truncate(resource_uses);
         self.index.truncate(index);
         self.diags.truncate(diags);
         self.with_errors.truncate(with_errors);
         self.late_refinements.truncate(late);
+        self.pending_uses.truncate(uses);
         self.deferred.truncate(deferred);
         self.arith_results.truncate(arith);
         self.calls.truncate(calls);
@@ -2881,6 +2985,14 @@ impl Elab {
                     }
                 }
                 self.blamed.extend(unknowns.iter().copied());
+                // `Type` itself, in place of one of the types it holds.
+                if let (Val::Univ(_), Val::Univ(_)) = (expected, actual) {
+                    self.err(
+                        Diagnostic::error("E0201", text!("`Type` can't be given where a type is expected"), span)
+                            .with_label(text!("`Type` holds the types, and isn't one of those it holds")),
+                    );
+                    return false;
+                }
                 // A value where a type or a type constructor is expected (a
                 // parameter `f~ghost (Type -> Type)` left out at a call):
                 // say what to pass.
@@ -3261,16 +3373,66 @@ impl Lin {
 }
 
 /// What `val_linear` is inside: a type whose field's type is computed, or
-/// a stuck `match` (by its address), innermost first.
+/// a stuck `match` (by its address), innermost first. In `LinFix`, a type
+/// is its row.
 #[derive(Clone, Copy, PartialEq)]
 enum LinStep {
     Ty(TyId),
+    Row(usize),
     Case(usize),
 }
 
 struct LinPath {
     step: LinStep,
     up: Option<Rc<LinPath>>,
+}
+
+/// Is a type a resource that holds itself at ever larger arguments (`Made f a`
+/// holds a `Made (Twice f) a`)? A type is one when a type it holds is, so all
+/// that matters of a type argument is when it makes a type a resource. A type
+/// does or doesn't. A type constructor always does (given inputs that are
+/// none), or does only where one of some of its inputs is one, an input that
+/// is a constructor itself being one where it always makes one. So there are
+/// finitely many type arguments, each written one way: a variable (`NONE`, or
+/// `ONE`, a resource) applied to those inputs. A value that differs from the
+/// one the type is inside is taken as unknown (`UNKNOWN`), and a type read
+/// from it (a class's, from its instance) as a resource. The answer is the
+/// least one that each type's fields agree with, reached in rounds from "no".
+struct LinFix {
+    rows: Vec<LinRow>,
+    round: usize,
+    changed: bool,
+}
+
+impl LinFix {
+    /// Variables above any context's and below those `lin_work` makes.
+    const NONE: usize = usize::MAX / 2 - 1;
+    const ONE: usize = usize::MAX / 2 - 2;
+    const UNKNOWN: usize = usize::MAX / 2 - 3;
+    const KEY: usize = usize::MAX - (1 << 24);
+
+    fn row(&self, step: LinStep, args: &[Tm]) -> Option<usize> {
+        self.rows.iter().position(|r| r.step == step && r.args.len() == args.len() && r.args.iter().zip(args).all(|(a, b)| tm_eq(a, b)))
+    }
+
+    /// It is linear.
+    fn learn(&mut self, step: LinStep, args: Vec<Tm>) {
+        match self.row(step, &args) {
+            Some(i) if self.rows[i].linear => return,
+            Some(i) => self.rows[i].linear = true,
+            None => self.rows.push(LinRow { step, args, linear: true, round: self.round }),
+        }
+        self.changed = true;
+    }
+}
+
+/// What `LinFix` knows of a type at its arguments, or of a stuck `match`
+/// (which has none); the round it was last looked into.
+struct LinRow {
+    step: LinStep,
+    args: Vec<Tm>,
+    linear: bool,
+    round: usize,
 }
 
 impl LinPath {
@@ -3316,8 +3478,10 @@ impl Elab {
         let ti = &self.g.tys[t.0 as usize];
         let mut r = Lin::No;
         for c in &ti.ctors {
-            for f in &self.g.cons[c.0 as usize].fields {
-                if f.1 != Mult::Zero {
+            for (k, f) in self.g.cons[c.0 as usize].fields.iter().enumerate() {
+                if self.hides_own(*c, k) {
+                    r = Lin::Yes;
+                } else if f.1 != Mult::Zero {
                     r = r.or(self.field_lin(&f.3, visiting));
                 }
             }
@@ -3350,6 +3514,9 @@ impl Elab {
             Tm::Pi(.., true) => Lin::Yes,
             // A type variable: a generic container (#545), decided by its argument.
             Tm::Var(_) | Tm::Pi(..) | Tm::Univ(_) | Tm::Lit(_) | Tm::Error => Lin::No,
+            // A type constructor that is a variable, applied (`f File`): it
+            // depends on which it is.
+            Tm::App(..) if matches!(t.head(), Tm::Var(_)) => Lin::Depends,
             // A proposition (a refinement field) or a value: never a resource.
             _ if !self.computes_type(t) => Lin::No,
             // Computed: an alias, an application, a match.
@@ -3432,12 +3599,18 @@ impl Elab {
     /// Is a value of this type linear (#533)? However deep the type: a
     /// worklist. A type holding itself at the same arguments is seen once;
     /// one whose field's type is computed (`Lin::Depends`) and that holds
-    /// itself at other arguments holds types without end, and is taken as
-    /// a resource.
+    /// itself at other arguments holds types without end, which `LinFix`
+    /// decides.
     pub fn val_linear(&self, v: &Val) -> bool {
+        self.lin_work(v.clone(), None, None)
+    }
+
+    /// `val_linear`, inside `path`. With `fix`, one step of `LinFix`: `true`
+    /// is final, `false` is "not that is known yet".
+    fn lin_work(&self, v: Val, path: Option<Rc<LinPath>>, mut fix: Option<&mut LinFix>) -> bool {
         // Types are compared quoted at a level above every variable in
         // them, the fresh ones included.
-        const KEY: usize = usize::MAX - (1 << 24);
+        const KEY: usize = LinFix::KEY;
         let fresh = std::cell::Cell::new(usize::MAX / 2);
         let fresh = || {
             let l = fresh.get();
@@ -3445,8 +3618,14 @@ impl Elab {
             Val::var(l)
         };
         let mut seen: Vec<(TyId, Vec<Tm>)> = Vec::new();
-        let mut work: Vec<(Val, Option<Rc<LinPath>>)> = vec![(v.clone(), None)];
+        let mut work: Vec<(Val, Option<Rc<LinPath>>)> = vec![(v, path)];
         while let Some((v, path)) = work.pop() {
+            // A class's type at an instance of this module, whose dictionary
+            // may not be defined yet: as the instance gives it (§9.8).
+            if let Some(t) = crate::core::class_type_at(&self.g, &v) {
+                work.push((t, path));
+                continue;
+            }
             match self.force(&v) {
                 Val::TyCon(id, args) => {
                     if self.is_owner(id) {
@@ -3456,34 +3635,49 @@ impl Elab {
                         Lin::Yes => return true,
                         Lin::No => work.extend(args.iter().enumerate().filter(|(k, _)| self.type_param(id, *k)).map(|(_, a)| (a.clone(), path.clone()))),
                         Lin::Depends => {
+                            if let Some(fix) = fix.as_deref_mut() {
+                                if self.lin_step(id, &args, &path, fix) {
+                                    return true;
+                                }
+                                continue;
+                            }
                             let key: Vec<Tm> = args.iter().map(|a| quote(&self.g, KEY, a)).collect();
                             if seen.iter().any(|(i, k)| *i == id && k.len() == key.len() && k.iter().zip(&key).all(|(a, b)| tm_eq(a, b))) {
                                 continue;
                             }
                             if LinPath::has(&path, LinStep::Ty(id)) {
-                                return true;
+                                if self.lin_fix(id, &args) {
+                                    return true;
+                                }
+                                continue;
                             }
                             seen.push((id, key));
                             let inner = Some(Rc::new(LinPath { step: LinStep::Ty(id), up: path }));
-                            // The fields of `id` at these arguments.
-                            for c in &self.g.tys[id.0 as usize].ctors {
-                                let mut env: Vec<Val> = args.to_vec();
-                                for f in self.g.cons[c.0 as usize].fields.iter() {
-                                    if f.1 != Mult::Zero && self.field_lin(&f.3, &mut Vec::new()) != Lin::No {
-                                        work.push((eval(&self.g, &crate::core::Env::from(env.clone()), &f.3), inner.clone()));
-                                    }
-                                    // Earlier fields are unknown here: fresh variables far above any context.
-                                    env.push(fresh());
-                                }
-                            }
+                            work.extend(self.fields_at(id, &args, &fresh).into_iter().map(|t| (t, inner.clone())));
                         }
                     }
                 }
                 // A function used exactly once (§8.4).
                 Val::Pi(.., true) => return true,
+                // The type an `own` field hides, read from its value.
+                v @ Val::Neutral(..) if self.reads_own_type(&v) => return true,
+                // A type constructor given to one that is a variable (`t f`):
+                // one where it makes a resource of what is none.
+                Val::Lam(_, _, _, c) => work.push((crate::core::apply_closure(&self.g, &c, Val::var(LinFix::NONE)), path)),
                 // A type variable of an `own` parameter, in its function's
-                // body: it may be a resource (§8.4).
-                Val::Neutral(Head::Var(l), sp) if sp.is_empty() && self.own_tyvars.contains(&l) => return true,
+                // body, or a type computed from one (`f a`, a class's type
+                // at `a`): it may be a resource (§8.4).
+                Val::Neutral(Head::Var(l), sp) if !sp.iter().any(|e| matches!(e, Elim::Case(..))) => {
+                    let read = l == LinFix::UNKNOWN && sp.iter().any(|e| matches!(e, Elim::Field(..)));
+                    if l == LinFix::ONE || read || self.own_tyvars.contains(&l) {
+                        return true;
+                    }
+                    // `f File`: as a type is by its arguments.
+                    work.extend(sp.iter().filter_map(|e| match e {
+                        Elim::App(a, ..) => Some((a.clone(), path.clone())),
+                        _ => None,
+                    }));
+                }
                 // A type variable is generic (#545); a stuck computation of a type may be a resource.
                 Val::Neutral(Head::Def(d), _) => {
                     if self.def_gives_type(d) {
@@ -3499,13 +3693,18 @@ impl Elab {
                         // recurses through `futures rest`).
                         let key = &**c as *const CaseTm as usize;
                         if LinPath::has(&path, LinStep::Case(key)) {
+                            // What is known of it so far.
+                            if fix.as_deref().is_some_and(|f| f.rows.iter().any(|r| r.linear && r.step == LinStep::Case(key))) {
+                                return true;
+                            }
                             continue;
                         }
                         let inner = Some(Rc::new(LinPath { step: LinStep::Case(key), up: path }));
+                        let mut arms = Vec::new();
                         let mut arm = |n: usize, body: &Tm| {
                             let mut e = env.clone();
                             e.extend((0..n).map(|_| fresh()));
-                            work.push((eval(&self.g, &e, body), inner.clone()));
+                            arms.push(eval(&self.g, &e, body));
                         };
                         for (_, n, b) in c.branches.iter() {
                             arm(*n, b);
@@ -3516,6 +3715,14 @@ impl Elab {
                         if let Some(b) = c.default.as_ref() {
                             arm(0, b);
                         }
+                        let Some(fix) = fix.as_deref_mut() else {
+                            work.extend(arms.into_iter().map(|t| (t, inner.clone())));
+                            continue;
+                        };
+                        if arms.into_iter().any(|t| self.lin_work(t, inner.clone(), Some(fix))) {
+                            fix.learn(LinStep::Case(key), Vec::new());
+                            return true;
+                        }
                     }
                     _ => return true,
                 },
@@ -3523,6 +3730,114 @@ impl Elab {
             }
         }
         false
+    }
+
+    /// The types of `id`'s fields that may be resources, at these arguments.
+    fn fields_at(&self, id: TyId, args: &[Val], fresh: &dyn Fn() -> Val) -> Vec<Val> {
+        let mut out = Vec::new();
+        for c in &self.g.tys[id.0 as usize].ctors {
+            let mut env: Vec<Val> = args.to_vec();
+            for f in self.g.cons[c.0 as usize].fields.iter() {
+                if f.1 != Mult::Zero && self.field_lin(&f.3, &mut Vec::new()) != Lin::No {
+                    out.push(eval(&self.g, &crate::core::Env::from(env.clone()), &f.3));
+                }
+                // Earlier fields are unknown here: fresh variables far above any context.
+                env.push(fresh());
+            }
+        }
+        out
+    }
+
+    /// Is `id` at `args` linear, a type that holds itself at ever larger
+    /// arguments? See `LinFix`.
+    fn lin_fix(&self, id: TyId, args: &[Val]) -> bool {
+        let mut fix = LinFix { rows: Vec::new(), round: 0, changed: false };
+        loop {
+            fix.round += 1;
+            fix.changed = false;
+            if self.lin_step(id, args, &None, &mut fix) {
+                return true;
+            }
+            if !fix.changed {
+                return false;
+            }
+        }
+    }
+
+    /// One round of `lin_fix` at `id args`.
+    fn lin_step(&self, id: TyId, args: &[Val], path: &Option<Rc<LinPath>>, fix: &mut LinFix) -> bool {
+        let mut args: Vec<Val> = args.iter().enumerate().map(|(k, a)| self.lin_arg(id, k, a, path, fix)).collect();
+        let mut key: Vec<Tm> = args.iter().map(|a| quote(&self.g, LinFix::KEY, a)).collect();
+        // Inside itself at another value (`Count (n + 1)` in `Count n`).
+        let mut up = path.as_deref();
+        while let Some(p) = up {
+            if let LinStep::Row(r) = p.step {
+                if fix.rows[r].step == LinStep::Ty(id) {
+                    for (k, a) in fix.rows[r].args.iter().enumerate() {
+                        if self.lin_inputs(id, k).is_none() && !tm_eq(a, &key[k]) {
+                            args[k] = Val::var(LinFix::UNKNOWN);
+                            key[k] = quote(&self.g, LinFix::KEY, &args[k]);
+                        }
+                    }
+                }
+            }
+            up = p.up.as_deref();
+        }
+        let row = match fix.row(LinStep::Ty(id), &key) {
+            Some(i) if fix.rows[i].linear || fix.rows[i].round == fix.round => return fix.rows[i].linear,
+            Some(i) => i,
+            None => {
+                fix.rows.push(LinRow { step: LinStep::Ty(id), args: key.clone(), linear: false, round: 0 });
+                fix.rows.len() - 1
+            }
+        };
+        fix.rows[row].round = fix.round;
+        let inner = Some(Rc::new(LinPath { step: LinStep::Row(row), up: path.clone() }));
+        // An earlier field is unknown, and one variable stands for every
+        // unknown: evaluation never takes two of them to be equal. A type
+        // among them is no resource (`x~a` hides one only if it is `own`,
+        // `ty_lin`).
+        let fields = self.fields_at(id, &args, &|| Val::var(LinFix::NONE));
+        let linear = fields.into_iter().any(|t| self.lin_work(t, inner.clone(), Some(fix)));
+        if linear {
+            fix.learn(LinStep::Ty(id), key);
+        }
+        linear
+    }
+
+    /// The argument `a` for parameter `k` of `id`, as `LinFix` sees it.
+    fn lin_arg(&self, id: TyId, k: usize, a: &Val, path: &Option<Rc<LinPath>>, fix: &mut LinFix) -> Val {
+        let Some(inputs) = self.lin_inputs(id, k) else { return a.clone() };
+        // `a` applied, its input `one` a resource, or making one.
+        let mut at = |one: Option<usize>| {
+            let v = inputs.iter().enumerate().fold(a.clone(), |v, (i, (icit, _))| {
+                let x = if Some(i) == one { LinFix::ONE } else { LinFix::NONE };
+                crate::core::app(&self.g, v, Val::var(x), *icit)
+            });
+            self.lin_work(v, path.clone(), Some(fix))
+        };
+        let n = inputs.len();
+        let (head, uses) = if at(None) {
+            (LinFix::ONE, Vec::new())
+        } else {
+            (LinFix::NONE, (0..n).filter(|i| inputs[*i].1 && at(Some(*i))).collect())
+        };
+        let body = uses.into_iter().fold(Tm::Var(n), |t, i| Tm::App(Rc::new(t), Rc::new(Tm::Var(n - 1 - i)), Icit::Expl, Mult::Zero, Default::default()));
+        let t = inputs.iter().rev().fold(body, |t, (icit, _)| Tm::Lam("_".into(), Mult::Zero, *icit, Rc::new(t)));
+        eval(&self.g, &crate::core::Env::from(vec![Val::var(head)]), &t)
+    }
+
+    /// The inputs of parameter `k` of `id`, if it is a type (none) or a type
+    /// constructor (`f~Type -> Type`), and whether each is a type or a
+    /// constructor. None for a value.
+    fn lin_inputs(&self, id: TyId, k: usize) -> Option<Vec<(Icit, bool)>> {
+        let mut t = &self.g.tys[id.0 as usize].params.get(k)?.1;
+        let mut inputs = Vec::new();
+        while let Tm::Pi(_, _, icit, dom, b, _) = t {
+            inputs.push((*icit, crate::core::is_type_former(dom)));
+            t = b;
+        }
+        matches!(t, Tm::Univ(_)).then_some(inputs)
     }
 
     /// Is parameter `k` of this type a type (`a~Type`, `f~Type -> Type`),
@@ -3537,6 +3852,21 @@ impl Elab {
             t = b;
         }
         matches!(t, Tm::Univ(_))
+    }
+
+    /// `type_linear` of a type just elaborated, which may read a class's
+    /// type from a dictionary not found yet (`x~Seq.Elem Files`): found now,
+    /// where the types known so far choose it.
+    pub fn new_type_linear(&mut self, t: &Tm) -> bool {
+        if !self.inst_reqs.is_empty() {
+            let mut unknown = HashSet::new();
+            crate::core::metas_in(t, &mut unknown);
+            if unknown.iter().any(|m| self.g.meta(*m).is_none()) {
+                self.solve_instances(false);
+                self.retry_waiting(false);
+            }
+        }
+        self.type_linear(t)
     }
 
     /// Might an arm of this stuck `match` be a resource type?
@@ -3682,6 +4012,11 @@ impl Elab {
         if let Some(f) = self.cur_fn {
             self.local_spans.insert((f, name.to_string()), span);
         }
+        // A type parameter that a constructor's type equation decides
+        // (`Efile f`, an `E (Option File)` by `t == Option a`): decided now.
+        if declared == Mult::Many && !self.wanted.is_empty() && has_meta(&quote(&self.g, cx.lvl(), ty)) {
+            self.solve_wanted(false);
+        }
         if declared != Mult::Many || name == "_" || name.starts_with('$') || !self.val_linear(ty) {
             return declared;
         }
@@ -3690,8 +4025,12 @@ impl Elab {
             self.resource_vars.insert((f, name.to_string()), (span, shown));
             self.resources_to_show.push((f, name.to_string(), span, cx.clone(), ty.clone()));
             let tyvars = std::mem::take(&mut self.own_tyvars);
-            if !self.val_linear(ty) {
-                self.own_generic.insert((f, name.to_string()));
+            let read = self.reads_own_type(&self.force(ty));
+            if read || !self.val_linear(ty) {
+                // Those a `match` bound, a constructor's fields.
+                self.own_tyvars = tyvars.iter().copied().filter(|l| cx.locals[*l].part_of.is_some()).collect();
+                let field = read || self.val_linear(ty);
+                self.own_generic.insert((f, name.to_string()), field);
             }
             self.own_tyvars = tyvars;
         }
@@ -3825,7 +4164,7 @@ impl Elab {
         if self.instance_sig.is_some() && self.class_types_at_inst.contains(&(self.cur.clone(), span.start)) {
             return true;
         }
-        if self.type_linear(ty) {
+        if self.new_type_linear(ty) {
             let tyv = self.eval(cx, ty);
             let shown = self.show_val(cx, &tyv);
             // A type still to be computed (`futures s a`) may be one.
@@ -4308,9 +4647,13 @@ impl Elab {
 
     // ── obligations (§7.1) ──────────────────────────────────────────────────
 
-    /// Record `facts in cx ⊢ goal`.
+    /// Record `facts in cx ⊢ goal`, in a specification as in a body
+    /// (§7.1): what isn't asked there, the prover would take to hold. A
+    /// specification elaborated twice (a lemma's `ensures`) obliges once
+    /// (`asked_since`); each of several conditions at one place is its own
+    /// obligation.
     pub fn oblige(&mut self, cx: &Cx, span: Span, kind: ObKind, text: Text, goal: Val, only_if_nat: Option<Val>) {
-        if self.spec_skips(span, &kind) {
+        if self.proved_in_class(span, &kind) {
             return;
         }
         let o = KeptOb { only_if_nat, ..self.obligation(cx, span, kind, text, goal) };
@@ -4328,7 +4671,7 @@ impl Elab {
     /// `oblige_noted`, with labelled places of the module.
     #[allow(clippy::too_many_arguments)]
     pub fn oblige_labelled(&mut self, cx: &Cx, span: Span, kind: ObKind, text: Text, goal: Val, from: refine::Inherited, labels: Vec<(Span, Text)>) {
-        if self.spec_skips(span, &kind) {
+        if self.proved_in_class(span, &kind) {
             return;
         }
         let o = self.obligation(cx, span, kind, text, goal);
@@ -4340,34 +4683,10 @@ impl Elab {
         }
     }
 
-    /// In a specification a callee's precondition, a type's conditions, a
-    /// constructor's invariant, a refinement of a value or inside its type, a
-    /// type equation's refinements and the obligations of operations that can fail (`Nat`
-    /// subtraction, division, indexing) are checked: a spec mustn't speak of a value no program computes
-    /// (M17, §7.1). A specification elaborated twice (a
-    /// lemma's `ensures`) obliges once (`asked_since`); each of several
-    /// conditions at one place is its own obligation.
-    fn spec_skips(&self, span: Span, kind: &ObKind) -> bool {
-        // A class's default for its type, at an instance taking it: proved
-        // in the class.
-        if self.taken_defaults.contains(&span) && !matches!(kind, ObKind::ClassType { .. }) && !matches!(self.declaring, Some(Sym::Def(d)) if self.type_default(d, true).is_some()) {
-            return true;
-        }
-        self.in_spec > 0
-            && !matches!(
-                kind,
-                ObKind::Pre { .. }
-                    | ObKind::TypeParams { .. }
-                    | ObKind::BuiltParams { .. }
-                    | ObKind::BuiltInside { .. }
-                    | ObKind::Invariant { .. }
-                    | ObKind::Refined { .. }
-                    | ObKind::Weaken { .. }
-                    | ObKind::TypeEq { .. }
-                    | ObKind::NatSub
-                    | ObKind::Div
-                    | ObKind::Index
-            )
+    /// Whether an obligation at `span` is proved in the class: in a class's
+    /// default for its type, at an instance taking it.
+    fn proved_in_class(&self, span: Span, kind: &ObKind) -> bool {
+        self.taken_defaults.contains(&span) && !matches!(kind, ObKind::ClassType { .. }) && !matches!(self.declaring, Some(Sym::Def(d)) if self.type_default(d, true).is_some())
     }
 
     /// Whether an obligation made since the first `from` is `n`: of the same
@@ -4495,7 +4814,14 @@ impl Elab {
     /// it. A condition with calls depends on what its calls rely on, so a
     /// typing's calls may not rely on a condition with calls that reaches
     /// the typing back, directly or through other conditions.
-    pub fn rely_on_conditions(&mut self, from: usize, typings: &[(Span, Option<usize>)], conds: &[(Span, Tm, Option<usize>)], cx: &Cx) {
+    ///
+    /// What waits for its class's dictionary, or for a type, has its
+    /// obligations made later (`class_call_obligations`,
+    /// `alias_dict_obligations`, `retry_refinements`): the contexts kept for
+    /// them get the facts, and a region with any counts as one with
+    /// obligations.
+    pub fn rely_on_conditions(&mut self, from: &Mark, typings: &[(Span, Option<usize>)], conds: &[(Span, Tm, Option<usize>)], cx: &Cx) {
+        let [_index, _diags, _deferred, _arith, _calls, from, _probes, _vacuities, _refs, _observed, _wanted, _insts, _dict_insts, _class_call_insts, _elem_conds, pres, calls, dicts, _value_uses, local_calls, _ty_cond, _postponed, _with_errors, late, ..] = from.lens;
         let total = cx.lvl();
         let nt = typings.len();
         let within = |span: Span, at: Span| at.start <= span.start && span.end <= at.end;
@@ -4522,12 +4848,28 @@ impl Elab {
                 (0..r - nt).collect()
             }
         };
+        // Most dictionaries are known by now: one found otherwise than
+        // through a refinement alias asks nothing.
+        if !self.inst_reqs.is_empty() {
+            self.solve_instances(false);
+        }
+        let waiting: Vec<Span> = (self.pending_class_pres[pres..].iter().map(|p| p.span))
+            .chain(self.alias_dicts[dicts..].iter().map(|a| a.span))
+            .chain(self.late_refinements[late..].iter().map(|r| r.span))
+            .chain(self.inst_reqs.iter().filter(|r| r.cx.is_some()).map(|r| r.span))
+            .collect();
+        let asks: Vec<bool> = (0..nt + conds.len())
+            .map(|r| {
+                let at = if r < nt { typings[r].0 } else { conds[r - nt].0 };
+                !obligations[r].is_empty() || waiting.iter().any(|s| within(*s, at))
+            })
+            .collect();
         let edges: Vec<Vec<usize>> = (0..nt + conds.len())
             .map(|r| {
-                if obligations[r].is_empty() {
+                if !asks[r] {
                     return Vec::new();
                 }
-                let mut out: Vec<usize> = uses(r).into_iter().map(region).filter(|&q| !obligations[q].is_empty()).collect();
+                let mut out: Vec<usize> = uses(r).into_iter().map(region).filter(|&q| asks[q]).collect();
                 out.sort_unstable();
                 out.dedup();
                 out
@@ -4555,17 +4897,29 @@ impl Elab {
                 (self.eval(cx, tm), used.iter().max().map_or(0, |l| l + 1), region(c))
             })
             .collect();
-        for (t, (_, base)) in typings.iter().enumerate() {
+        for (t, (at, base)) in typings.iter().enumerate() {
             let Some(base) = *base else { continue };
             let facts: Vec<(Val, usize)> = conds
                 .iter()
-                .filter(|(_, needs, r)| *r != t && *needs <= base && (obligations[*r].is_empty() || !reaches(*r, t)))
+                .filter(|(_, needs, r)| *r != t && *needs <= base && (!asks[*r] || !reaches(*r, t)))
                 .map(|(v, needs, _)| (self.rep_deep(total, v), *needs))
                 .collect();
             for &i in &obligations[t] {
                 // Over the locals in scope where the typing was elaborated.
                 let n = self.obligations[i].cx.lvl();
                 self.obligations[i].facts.extend(facts.iter().filter(|(_, needs)| *needs <= n).map(|(v, _)| v.clone()));
+            }
+            let kept = (self.pending_class_pres[pres..].iter_mut().map(|p| (p.span, &mut p.cx)))
+                .chain(self.class_calls[calls..].iter_mut().map(|p| (p.span, &mut p.cx)))
+                .chain(self.class_local_calls[local_calls..].iter_mut().map(|(_, p)| (p.span, &mut p.cx)))
+                .chain(self.alias_dicts[dicts..].iter_mut().map(|a| (a.span, &mut a.cx)))
+                .chain(self.late_refinements[late..].iter_mut().map(|r| (r.span, &mut r.cx)))
+                .chain(self.inst_reqs.iter_mut().filter_map(|r| r.cx.as_mut().map(|cx| (r.span, cx))));
+            for (_, cx) in kept.filter(|(s, _)| within(*s, *at)) {
+                let n = cx.lvl();
+                for (v, _) in facts.iter().filter(|(_, needs)| *needs <= n) {
+                    cx.assume(v.clone());
+                }
             }
         }
     }
@@ -4866,7 +5220,7 @@ impl Elab {
     /// The same, knowing the returned value's type: one already a `Nat`
     /// meets a `Nat` result (#609).
     pub fn oblige_posts_typed(&mut self, cx: &Cx, v: Val, at: Span, ty: Option<&Val>) {
-        let Some(pt) = self.post_target.clone() else { return };
+        let Some(TailOwes::Posts(pt)) = self.tail_owes.clone() else { return };
         let mut env = pt.binders.clone();
         env.push(v.clone());
         let typed_nat = ty.is_some_and(|t| crate::core::is_nat(&self.g, t));
@@ -5543,7 +5897,9 @@ impl Elab {
                         let (f, fty) = self.sym_term(&cx, Sym::Def(m), site.span);
                         self.name_span = site.span;
                         let (f, fty) = self.insert(&cx, f, fty);
-                        self.apply_tm(&cx, f, fty, x, &ty, site.span)
+                        let (t, ty) = self.apply_tm(&cx, f, fty, x, &ty, site.span);
+                        self.implied_call(&cx, &t, site.span);
+                        (t, ty)
                     }),
                 };
                 match call {

@@ -1,0 +1,13 @@
+error[E0201]: `Type` can't be given where a type is expected
+ --> universe_of_type.ck:5:23
+  |
+5 | fn held -> r : r~List Type
+  |                       ^^^^ `Type` holds the types, and isn't one of those it holds
+
+error[E0201]: `Type` can't be given where a type is expected
+  --> universe_of_type.ck:11:23
+   |
+11 | fn boxed -> r : r~Box Type
+   |                       ^^^^ `Type` holds the types, and isn't one of those it holds
+
+universe_of_type.ck: 2 errors, 0 warnings

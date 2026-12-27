@@ -1,0 +1,28 @@
+error[E0450]: cannot prove that `fewer` terminates: `n` may not get smaller in this call
+ --> measure_lengths_unproved.ck:8:5
+  |
+8 |     more n 0    # error E0450
+  |     ^^^^^^^^ `decreasing n` must be smaller here than on entry to `fewer`
+  = note: `n` has 1 part and `more`'s measure, `(n, m)`, has 2 parts: where the parts both have are equal, the measure with fewer parts is the smaller
+  = note: counterexample: n = 0
+  = help: make `n` smaller in this call, or give `fewer`'s measure another part, larger than `more`'s is here
+
+error[E0450]: cannot prove that `long` terminates: `(n, m)` may not get smaller in this call
+  --> measure_lengths_unproved.ck:17:5
+   |
+17 |     short (n + 1)    # error E0450
+   |     ^^^^^^^^^^^^^ `decreasing (n, m)` must be smaller here than on entry to `long`
+   = note: `(n, m)` has 2 parts and `short`'s measure, `x`, has 1 part: where the parts both have are equal, the measure with fewer parts is the smaller
+   = note: counterexample: n = 0, m = 0
+   = help: make sure the recursive call's arguments make the measure smaller, e.g. by checking a bound first
+
+error[E0450]: cannot prove that `up` terminates: `n` may not get smaller in this call
+  --> measure_lengths_unproved.ck:28:14
+   |
+28 |         have down n    # error E0450
+   |              ^^^^^^ `decreasing n` must be smaller here than on entry to `up`
+   = note: `n` has 1 part and `down`'s measure, `(n, twice)`, has 2 parts: where the parts both have are equal, the measure with fewer parts is the smaller
+   = note: counterexample: n = 0
+   = help: make `n` smaller in this call, or give `up`'s measure another part, larger than `down`'s is here
+
+measure_lengths_unproved.ck: 3 errors, 0 warnings

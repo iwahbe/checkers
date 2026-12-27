@@ -69,6 +69,7 @@ pub(super) struct HeldCown {
 pub struct PendingDistinct {
     cx: Cx,
     owner: Option<DefId>,
+    in_spec: usize,
     span: Span,
     held: Vec<HeldCown>,
 }
@@ -230,7 +231,7 @@ impl Elab {
     /// module's bodies are checked, when the types are known
     /// (`distinct_cown_obligations`).
     pub(super) fn oblige_distinct_cowns(&mut self, cx: &Cx, w: &ast::When, cowns: &[Tm], tys: &[Val]) {
-        if cowns.len() < 2 || self.in_spec > 0 {
+        if cowns.len() < 2 {
             return;
         }
         // Both the function's own parameters: the caller can be asked.
@@ -246,7 +247,7 @@ impl Elab {
             .collect();
         let end = w.binds.last().map_or(w.span.end, |(_, e)| e.span.end);
         let span = Span { start: w.span.start, end };
-        self.pending_distinct.push(PendingDistinct { cx: cx.clone(), owner: self.cur_fn, span, held });
+        self.pending_distinct.push(PendingDistinct { cx: cx.clone(), owner: self.cur_fn, in_spec: self.in_spec, span, held });
     }
 
     /// The obligations of the `when`s `oblige_distinct_cowns` put off, and
@@ -273,9 +274,9 @@ impl Elab {
             }
         }
         self.decide_new_cowns();
-        let saved = self.cur_fn;
-        for PendingDistinct { cx, owner, span, held } in pending {
-            self.cur_fn = owner;
+        let saved = (self.cur_fn, self.in_spec);
+        for PendingDistinct { cx, owner, in_spec, span, held } in pending {
+            (self.cur_fn, self.in_spec) = (owner, in_spec);
             let func = owner.map(|d| self.named_def(d));
             let lvl = cx.lvl();
             let shown = |t: &Text| if t.contains(' ') { text!("({t})") } else { t.clone() };
@@ -305,7 +306,7 @@ impl Elab {
                 }
             }
         }
-        self.cur_fn = saved;
+        (self.cur_fn, self.in_spec) = saved;
     }
 
     /// The facts `assume_new_cowns` put off, now that the module's types

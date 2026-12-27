@@ -1,0 +1,17 @@
+error[E0236]: `Any` would have to hold itself
+  --> universe_equations.ck:29:64
+   |
+29 |     if n == 0 then v else by_given (n - 1) (given MkIsAny (Any Any v))
+   |                           -------------------------------------------- but `by_given` takes and returns the same `Any`
+   |                                                                ^^^ this `Any` must be smaller than the one it is put in
+   = note: `Any` holds a type, and a type that holds types can't hold itself
+
+error[E0236]: `Any` would have to hold itself
+  --> universe_equations.ck:33:49
+   |
+33 |     if n == 0 then v else by_taken (n - 1) (Any Any (taken MkIsAny v))
+   |                           -------------------------------------------- but `by_taken` takes and returns the same `Any`
+   |                                                 ^^^ this `Any` must be smaller than the one it is put in
+   = note: `Any` holds a type, and a type that holds types can't hold itself
+
+universe_equations.ck: 2 errors, 0 warnings

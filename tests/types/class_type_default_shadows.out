@@ -1,0 +1,40 @@
+error[E0225]: the default of `Own.Item` depends on itself
+  --> class_type_default_shadows.ck:12:17
+   |
+ 8 | record Item
+   |        ---- the module's `Item`
+...
+12 |     type Item = Item
+   |                 ^^^^ this names `Item`, the class's own type
+   = help: in a class that has a type `Item`, `Item` is always that one: to use the module's, rename one of them
+
+error[E0225]: the default of `Listed.Figure` depends on itself
+  --> class_type_default_shadows.ck:17:19
+   |
+ 6 | import class_type_default_shadows.shapes (Shape as Figure)
+   |                                                    ------ the imported `Figure`
+...
+17 |     type Figure = Figure
+   |                   ^^^^^^ this names `Figure`, the class's own type
+   = help: in a class that has a type `Figure`, `Figure` is always that one: for the other one, write `shapes.Shape`
+
+error[E0225]: the default of `Prelude.Option` depends on itself
+  --> class_type_default_shadows.ck:21:19
+   |
+21 |     type Option = Option s
+   |                   ^^^^^^ this names `Option`, the class's own type
+   = help: in a class that has a type `Option`, `Option` is always that one: for the other one, write `core.Option`, with `import std.core`
+
+error[E0225]: the default of `Circle.Whole` depends on itself
+  --> class_type_default_shadows.ck:26:23
+   |
+ 8 | record Item
+   |        ---- the module's `Item`
+...
+26 |     type Whole = List Item
+   |                       ^^^^ this names `Item`, the class's own type
+27 |     type Item = Option Whole
+   |                        ----- `Item`'s default names `Whole`
+   = help: in a class that has a type `Item`, `Item` is always that one: to use the module's, rename one of them
+
+class_type_default_shadows.ck: 4 errors, 0 warnings

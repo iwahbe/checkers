@@ -1,0 +1,9 @@
+error[E0225]: `Bare Int.bare` depends on itself
+ --> instance_signature_growing.ck:9:8
+  |
+9 |     fn bare n -> r : n~Int, r~Int, r == bare (n + 1)
+  |        ^^^^
+  |                                         ---- uses `instance Bare Int` here
+  = help: a type, signature or constant can't need its own value; break the chain (recursion between function bodies is fine)
+
+instance_signature_growing.ck: 1 error, 0 warnings

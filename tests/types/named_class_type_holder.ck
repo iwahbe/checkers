@@ -7,6 +7,6 @@ enum Tree
     Node x : x~List (other.C.T Tree)
 
 instance other.C Tree
-    type T = Int
+    type T = Tree -> Int
     fn give x
-        0
+        \_ -> 0

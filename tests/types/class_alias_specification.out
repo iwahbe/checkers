@@ -1,0 +1,89 @@
+error[E0456]: cannot prove that `(make n)` is a `Nat` (`((make n)) >= 0`)
+  --> class_alias_specification.ck:17:30
+   |
+17 |     ensures natural (the Nat (make n))
+   |                              ^^^^^^^^ `Make` at `Nat` runs `Int`'s instance, and its `make` isn't shown to give a `Nat` here
+   = note: counterexample: n = -1
+   = help: use `Int` here and check the result where a `Nat` is needed; or promise it in a signature of `instance Make Int`'s `make`
+
+error[E0456]: cannot prove that `(make n)` is a `Nat` (`((make n)) >= 0`)
+  --> class_alias_specification.ck:28:21
+   |
+28 |     let m = the Nat (make n)
+   |                     ^^^^^^^^ `Make` at `Nat` runs `Int`'s instance, and its `make` isn't shown to give a `Nat` here
+   = note: counterexample: n = -1
+   = help: use `Int` here and check the result where a `Nat` is needed; or promise it in a signature of `instance Make Int`'s `make`
+
+error[E0456]: cannot prove that `(make n)` is a `Nat` (`((make n)) >= 0`)
+  --> class_alias_specification.ck:31:41
+   |
+31 | fn precondition n -> r : n~Int, natural (make n), r~Int
+   |                                         ^^^^^^^^ `Make` at `Nat` runs `Int`'s instance, and its `make` isn't shown to give a `Nat` here
+   = note: counterexample: n = -1
+   = help: use `Int` here and check the result where a `Nat` is needed; or promise it in a signature of `instance Make Int`'s `make`
+
+error[E0456]: cannot prove that `(make n)` is a `Nat` (`((make n)) >= 0`)
+  --> class_alias_specification.ck:34:49
+   |
+34 | fn postcondition n -> r : n~Int, r~Int, natural (make n)
+   |                                                 ^^^^^^^^ `Make` at `Nat` runs `Int`'s instance, and its `make` isn't shown to give a `Nat` here
+   = note: counterexample: n = -1
+   = help: use `Int` here and check the result where a `Nat` is needed; or promise it in a signature of `instance Make Int`'s `make`
+
+error[E0456]: cannot prove that `(make n)` is a `Nat` (`((make n)) >= 0`)
+  --> class_alias_specification.ck:37:31
+   |
+37 | type Refined = n~Int, natural (make n)
+   |                               ^^^^^^^^ `Make` at `Nat` runs `Int`'s instance, and its `make` isn't shown to give a `Nat` here
+   = note: counterexample: n = -1
+   = help: use `Int` here and check the result where a `Nat` is needed; or promise it in a signature of `instance Make Int`'s `make`
+
+error[E0456]: cannot prove that `(make n)` is a `Nat` (`((make n)) >= 0`)
+  --> class_alias_specification.ck:40:20
+   |
+40 |     n~Int, natural (make n)
+   |                    ^^^^^^^^ `Make` at `Nat` runs `Int`'s instance, and its `make` isn't shown to give a `Nat` here
+   = note: counterexample: n = -1
+   = help: use `Int` here and check the result where a `Nat` is needed; or promise it in a signature of `instance Make Int`'s `make`
+
+error[E0450]: cannot prove `k >= 0`, required to write the type `Sized (make n)`
+  --> class_alias_specification.ck:45:32
+   |
+45 | fn in_type n s -> r : n~Int, s~Sized (make n), r~Int
+   |                                ^^^^^^^^^^^^^^ `Sized` requires `k >= 0`
+   = note: counterexample: n = -1
+   = help: give arguments for which it holds, or require it where the type is written: in the function's preconditions, or in a condition on the enclosing type's parameters
+
+error[E0456]: cannot prove that `(make n)` is a `Nat` (`((make n)) >= 0`)
+  --> class_alias_specification.ck:45:38
+   |
+45 | fn in_type n s -> r : n~Int, s~Sized (make n), r~Int
+   |                                      ^^^^^^^^ `Make` at `Nat` runs `Int`'s instance, and its `make` isn't shown to give a `Nat` here
+   = note: counterexample: n = -1
+   = help: use `Int` here and check the result where a `Nat` is needed; or promise it in a signature of `instance Make Int`'s `make`
+
+error[E0456]: cannot prove that `(make n)` is a `Nat` (`((make n)) >= 0`)
+  --> class_alias_specification.ck:48:38
+   |
+48 | test tested n -> ok : n~Int, natural (make n), ok~Bool, ok
+   |                                      ^^^^^^^^ `Make` at `Nat` runs `Int`'s instance, and its `make` isn't shown to give a `Nat` here
+   = note: counterexample: n = -1
+   = help: use `Int` here and check the result where a `Nat` is needed; or promise it in a signature of `instance Make Int`'s `make`
+
+error[E0456]: `Make` at `Nat` runs `Int`'s instance, whose `make` isn't shown to return a `Nat` (`n >= 0`)
+  --> class_alias_specification.ck:56:22
+   |
+56 |     ensures natural (made n)
+   |                      ^^^^ `Make` is used at `Nat` here, by code that may call `make` with any arguments
+   = note: counterexample: n = -1
+   = help: use `Int` here instead of `Nat`; or promise it, for every argument, in a signature of `instance Make Int`'s `make`
+
+error[E0456]: `Make` at `Nat` runs `Int`'s instance, whose `make` isn't shown to return a `Nat` (`n >= 0`)
+  --> class_alias_specification.ck:62:21
+   |
+62 |     ensures applied make n
+   |                     ^^^^ `Make` is used at `Nat` here, by code that may call `make` with any arguments
+   = note: counterexample: n = -1
+   = help: use `Int` here instead of `Nat`; or promise it, for every argument, in a signature of `instance Make Int`'s `make`
+
+class_alias_specification.ck: 11 errors, 0 warnings

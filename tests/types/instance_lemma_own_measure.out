@@ -1,0 +1,9 @@
+error[E0450]: cannot prove that `Bare Int.seven` terminates: `n` may not get smaller in this call
+  --> instance_lemma_own_measure.ck:16:18
+   |
+16 |             have Bare.seven x n
+   |                  ^^^^^^^^^^^^^^ `decreasing n` must be smaller here than on entry to `Bare Int.seven`
+   = note: counterexample: n = 0
+   = help: make sure the recursive call's arguments make the measure smaller, e.g. by checking a bound first
+
+instance_lemma_own_measure.ck: 1 error, 0 warnings
