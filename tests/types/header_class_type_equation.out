@@ -1,0 +1,7 @@
+error[E0201]: type mismatch: expected `Has.Elem t`, found `Has.Elem s`
+  --> header_class_type_equation.ck:22:9
+   |
+22 |     one (top x)
+   |         ^^^^^^^ this expression has type `Has.Elem s`
+
+header_class_type_equation.ck: 1 error, 0 warnings

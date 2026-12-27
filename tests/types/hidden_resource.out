@@ -1,0 +1,81 @@
+error[E0401]: `Plain`'s field `x` holds a resource here (`File`), but the type `Plain` doesn't say so, so the value could be copied or dropped
+  --> hidden_resource.ck:42:11
+   |
+12 |     Plain x : x~a
+   |                 - hidden here: `a` isn't a parameter of `Plain`
+...
+42 |     Plain f
+   |           ^ this holds a resource
+   = help: declare the field `x~own a`; then every `Plain` holds a resource, used exactly once
+
+error[E0401]: `Proved`'s field `x` holds a resource here (`File`), but the type `Proved` doesn't say so, so the value could be copied or dropped
+  --> hidden_resource.ck:46:16
+   |
+18 |     Proved w x : w~IsFile a, x~a
+   |                                - hidden here: `a` isn't a parameter of `Proved`
+...
+46 |     Proved Yes f
+   |                ^ this holds a resource
+   = help: declare the field `x~own a`; then every `Proved` holds a resource, used exactly once
+
+error[E0401]: `Plain`'s field `x` holds a resource here (`List File`), but the type `Plain` doesn't say so, so the value could be copied or dropped
+  --> hidden_resource.ck:49:11
+   |
+12 |     Plain x : x~a
+   |                 - hidden here: `a` isn't a parameter of `Plain`
+...
+49 |     Plain [f]
+   |           ^^^ this holds a resource
+   = help: declare the field `x~own a`; then every `Plain` holds a resource, used exactly once
+
+error[E0401]: `Plain`'s field `x` holds a resource here (`own (_ -> Io Unit)`), but the type `Plain` doesn't say so, so the value could be copied or dropped
+  --> hidden_resource.ck:53:11
+   |
+12 |     Plain x : x~a
+   |                 - hidden here: `a` isn't a parameter of `Plain`
+...
+53 |     Plain k
+   |           ^ this holds a resource
+   = help: declare the field `x~own a`; then every `Plain` holds a resource, used exactly once
+
+error[E0401]: `Plain`'s field `x` may hold a resource here (`a`, from an `own` parameter's type), but the type `Plain` doesn't say so, so the value could be copied or dropped
+  --> hidden_resource.ck:56:11
+   |
+12 |     Plain x : x~a
+   |                 - hidden here: `a` isn't a parameter of `Plain`
+...
+56 |     Plain x
+   |           ^ this may hold a resource
+   = help: declare the field `x~own a`; then every `Plain` holds a resource, used exactly once
+
+error[E0401]: `Explicit`'s field `x` holds a resource here (`File`), but the type `Explicit` doesn't say so, so the value could be copied or dropped
+  --> hidden_resource.ck:59:19
+   |
+21 |     Explicit a x : a~Type, x~a
+   |                              - hidden here: `a` isn't a parameter of `Explicit`
+...
+59 |     Explicit File f
+   |                   ^ this holds a resource
+   = help: declare the field `x~own a`; then every `Explicit` holds a resource, used exactly once
+
+error[E0401]: `Explicit`'s field `x` holds a resource here (`File`), but the type `Explicit` doesn't say so, so the value could be copied or dropped
+  --> hidden_resource.ck:63:27
+   |
+21 |     Explicit a x : a~Type, x~a
+   |                              - hidden here: `a` isn't a parameter of `Explicit`
+...
+63 |         Yes -> Explicit a f
+   |                           ^ this holds a resource
+   = help: declare the field `x~own a`; then every `Explicit` holds a resource, used exactly once
+
+error[E0401]: `Applied`'s field `x` holds a resource here (`Con Int`), but the type `Applied` doesn't say so, so the value could be copied or dropped
+  --> hidden_resource.ck:66:17
+   |
+27 |     Applied f x : f~Type -> Type, x~f Int
+   |                                     ----- hidden here: `f` isn't a parameter of `Applied`
+...
+66 |     Applied Con c
+   |                 ^ this holds a resource
+   = help: declare the field `x~own f Int`; then every `Applied` holds a resource, used exactly once
+
+hidden_resource.ck: 8 errors, 0 warnings

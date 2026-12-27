@@ -1,0 +1,58 @@
+error[E0401]: `v` holds a resource (`Any`), so it must be used exactly once, but `dropped` never uses it
+  --> hidden_resource_own.ck:46:9
+   |
+46 |     let v = Any f
+   |         ^
+   = help: close it, or pass it on
+
+error[E0401]: `v` holds a resource (`Any`), so it must be used exactly once, but `copied` may use it more than once
+  --> hidden_resource_own.ck:49:11
+   |
+49 | fn copied v -> r : v~Any, r~(Any, Any)
+   |           ^
+   = help: a resource can't be copied: each operation on it gives back the one to use next, `(x, f) <- op f`
+
+error[E0401]: `x` (`v.a`) may hold a resource, since an `own` field's type may be one, so it must be used exactly once, but `part_dropped` never uses it
+  --> hidden_resource_own.ck:54:13
+   |
+54 |         Any x -> 0
+   |             ^
+   = help: close it, or pass it on
+
+error[E0404]: this drops a resource of type `v.a`
+  --> hidden_resource_own.ck:58:9
+   |
+58 |         Any _ -> 0
+   |         ^^^^^ a resource must be used exactly once
+   = help: bind it to a name, then close it or pass it on
+
+error[E0401]: `x` (`v.a`) may hold a resource, since an `own` field's type may be one, so it must be used exactly once, but `part_copied` may use it more than once
+  --> hidden_resource_own.ck:62:13
+   |
+62 |         Any x -> (Any x, Any x)
+   |             ^
+   = help: a value built from an `own` value is used up by its use, as the `own` value is
+
+error[E0406]: reading `name` would drop the rest of this `Named`, and `value` holds a resource
+  --> hidden_resource_own.ck:65:7
+   |
+65 |     v.name
+   |       ^^^^ reading a field uses the whole record
+   = help: take it apart with `match` (`Named name value -> …`) and use `value` too
+
+error[E0401]: `x` (`v.a`) may hold a resource, since an `own` field's type may be one, so it must be used exactly once, but `field_dropped` never uses it
+  --> hidden_resource_own.ck:68:9
+   |
+68 |     let x = v.value
+   |         ^
+   = help: close it, or pass it on
+
+error[E0405]: `f` holds a resource (`File`), which can't be put in a cown
+  --> hidden_resource_own.ck:72:5
+   |
+72 |     cown.new (Any f) s
+   |     ^^^^^^^^^^^^^^^^^^
+   = note: `f` is passed to `cown.new`; a cown's handle can be shared, so nothing would make sure what it holds is closed
+   = help: keep the resource with one owner, passing it on through calls, `std.future.fork` and `std.future.join`; a cown may hold the rest of the state
+
+hidden_resource_own.ck: 8 errors, 0 warnings

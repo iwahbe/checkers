@@ -1,0 +1,17 @@
+error[E0225]: `Bare Int.bare` depends on itself: `Bare Int.bare` → `Bare Bool.bare` → `Bare Int.bare`
+ --> instance_signature_each_other.ck:8:8
+  |
+8 |     fn bare n -> r : n~Int, r~Int, r == (if the Bool (bare n) then 1 else 0)
+  |        ^^^^
+  |                                                       ---- uses `instance Bare Bool` here
+  = help: a type, signature or constant can't need its own value; break the chain (recursion between function bodies is fine)
+
+error[E0225]: `Two Int.one` depends on itself: `Two Int.one` → `Two Int.two` → `Two Int.one`
+  --> instance_signature_each_other.ck:20:8
+   |
+20 |     fn one n -> r : n~Int, r~Int, r == the Int (two n)
+   |        ^^^
+   |                                                 --- uses `instance Two Int` here
+   = help: a type, signature or constant can't need its own value; break the chain (recursion between function bodies is fine)
+
+instance_signature_each_other.ck: 2 errors, 0 warnings

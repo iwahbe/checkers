@@ -451,7 +451,7 @@ lemma cons_then_all g rest acc : Monad m, Seq s, g~(Seq.Elem s -> m b), rest~s, 
 lemma walk_chain_cons g rest acc : Monad m, Seq s, g~(Seq.Elem s -> m b), rest~s, acc~List b
     ensures forall y : y~b, walk g rest (y :: acc) == bind (chain g rest) (\ys -> pure (onto (y :: acc) ys))
     proof
-        decreasing 2 * Seq.len rest + 1
+        decreasing (Seq.len rest, 1)
         have walk_chain g rest (y :: acc)
 
 # `chain` at a sequence of a first element and a rest.
@@ -462,7 +462,7 @@ lemma chain_cons g xs x rest : Monad m, Seq s, g~(Seq.Elem s -> m b), xs~s, x~Se
 lemma walk_chain g xs acc : Monad m, Seq s, g~(Seq.Elem s -> m b), xs~s, acc~List b
     ensures walk g xs acc == bind (chain g xs) (\ys -> pure (onto acc ys))
     proof
-        decreasing 2 * Seq.len xs
+        decreasing Seq.len xs
         have Seq.len_uncons xs
         match xs
             []        -> have Monad.left_id [] (\ys -> like (walk g xs acc) (pure (onto acc ys)))

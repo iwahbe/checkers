@@ -207,7 +207,7 @@ fn digits xs i m -> r : xs~Bytes, i~Nat, i <= len xs, m~Int, r~Read, r.stop <= l
 
 # A sum from `i`, at most `depth` brackets deep (a bound for termination).
 fn mono_sum xs i depth -> r : xs~Bytes, i~Nat, i <= len xs, depth~Nat, r~Read, r.stop <= len xs, r.stop >= i
-    decreasing (depth, 2, 0)
+    decreasing (depth, 2)
     let a = mono_term xs i depth
     mono_rest xs a.stop a.value depth
 
@@ -220,7 +220,7 @@ fn mono_rest xs i acc depth -> r : xs~Bytes, i~Nat, i <= len xs, acc~Int, depth~
         Read acc i
 
 fn mono_term xs i depth -> r : xs~Bytes, i~Nat, i <= len xs, depth~Nat, r~Read, r.stop <= len xs, r.stop >= i
-    decreasing (depth, 0, 0)
+    decreasing depth
     if i < len xs and xs[i] == '(' and depth > 0
         let inner = mono_sum xs (i + 1) (depth - 1)
         if inner.stop < len xs and xs[inner.stop] == ')' then Read inner.value (inner.stop + 1) else Read 0 i

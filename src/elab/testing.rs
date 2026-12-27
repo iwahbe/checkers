@@ -438,6 +438,13 @@ impl Elab {
                 );
             }
         }
+        for p in sig.preds.iter().filter(|p| p.is_post && !Self::forall_free(&p.tm)) {
+            self.err(
+                Diagnostic::error("E0381", text!("cannot check this postcondition by running the test"), p.span)
+                    .with_label(text!("`forall` ranges over every value, which no run can check"))
+                    .with_help(text!("make its variables inputs of the test, or prove the property as a lemma")),
+            );
+        }
         // It states what it checks (one without a result is E0130): a postcondition, or a refinement of its
         // result's type (of what its action gives).
         let rty = eval(&self.g, &sig.cx.env(), &sig.result);
@@ -511,7 +518,7 @@ impl Elab {
     }
 
     /// The class's type that is field `i` of dictionary `c`.
-    fn named_class_type(&self, c: ConId, i: usize) -> Text {
+    pub(super) fn named_class_type(&self, c: ConId, i: usize) -> Text {
         let class = (0..self.g.defs.len() as u32).map(DefId).find(|d| self.g.assoc_def(*d).is_some_and(|(c2, i2, _)| (c2, i2) == (c, i)));
         class.map(|d| self.named_def(d)).unwrap_or_default()
     }

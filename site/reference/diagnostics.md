@@ -76,6 +76,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0227` | an import from a package that isn't a declared dependency |
 | `E0228` | two imports that bring in one name for different declarations |
 | `E0235` | a `do` block's line that isn't a computation of the block's monad, or a `do` block where no computation is expected |
+| `E0236` | a type that holds types would have to hold itself |
 | `E0240` | a `match`, or a pattern, doesn't cover a case that can occur |
 | `E0241` | a constructor of another type in a pattern |
 | `E0242` | a constructor pattern with the wrong number of fields |
@@ -97,7 +98,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0285` | which instance to use can't be decided: the type isn't known there |
 | `E0286` | an instance for a type of the wrong kind |
 | `E0287` | a class used as a value |
-| `E0289` | `forall` outside a named precondition or a lemma's `ensures`, or in a negative place |
+| `E0289` | `forall` outside a named precondition, a postcondition or a lemma's `ensures`, or in a negative place; one in a postcondition with a variable that nothing reads the result at |
 | `E0290` | `have` with the wrong number of values for a `forall`'s variables |
 | `E0291` | a class's type (`C.Name`) without the types it is for |
 | `E0292` | an instance without a type for each of its class's parameters |
@@ -115,7 +116,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0301` | no measure shows the recursion ends |
 | `E0302` | a function that isn't `partial`, a type, a proof or a `par` component calls a `partial` one |
 | `E0303` | a function with `decreasing` used as a value in its own recursion |
-| `E0304` | functions that call each other with measures of different lengths, or one a size and one a number |
+| `E0304` | functions that call each other where a part of one's measure is a size and the same part of another's a number |
 
 ## Declarations
 
@@ -152,13 +153,13 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0378` | a test's input whose values a run can't make: an abstract type, a function, a type parameter, a `ghost` input or field, a constructor with a type equation, or a type holding one of these |
 | `E0379` | a test's precondition that can't run (`forall`) |
 | `E0380` | a test that states nothing of its result: no postcondition, and no refinement of its result's type |
-| `E0381` | a refinement in a test's result type that no run can check: inside a function type or an abstract type, of a `ghost` value, or with `forall`; also where a field of the type puts it there (`Fun Nat`, with a field `f~(Int -> a)`) |
+| `E0381` | a test's postcondition with a `forall`; a refinement in a test's result type that no run can check: inside a function type or an abstract type, of a `ghost` value, or with `forall`; also where a field of the type puts it there (`Fun Nat`, with a field `f~(Int -> a)`) |
 
 ## Usage: resources and `ghost`
 
 | Code | Meaning |
 |---|---|
-| `E0401` | a resource used zero times or more than once, captured by a closure or an action that may be used more than once, or held across a `do` block's line outside `Io` |
+| `E0401` | a resource used zero times or more than once, captured by a closure or an action that may be used more than once, held across a `do` block's line outside `Io`, or given to a constructor's field whose type the type built doesn't mention |
 | `E0402` | a resource used on some paths and not others |
 | `E0403` | a `ghost` value used in code that runs |
 | `E0404` | a resource dropped by `_` or by a record pattern |
@@ -178,6 +179,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0455` | a release build of a program that relies on an `admit` |
 | `E0456` | a class used at a refinement alias, whose instance (the type the alias stands for) isn't shown to give values of the alias: a result, or a value it passes to a function parameter |
 | `E0457` | conditions that can never all hold: a function's or lemma's preconditions, a type's conditions on its parameters, a constructor's invariants, an alias's predicates, the predicates on a class's type |
+| `E0459` | a proof, or a branch of one, that ends in a value, which proves nothing |
 
 ## Warnings
 

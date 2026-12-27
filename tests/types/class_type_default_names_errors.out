@@ -1,0 +1,61 @@
+error[E0284]: no instance of `Ord` for `Int -> Bool`
+  --> class_type_default_names_errors.ck:16:5
+   |
+11 |     type Part = Sorted Item
+   |                 ----------- the class's default for `Part`
+...
+16 |     type Item = Int -> Bool
+   |     ^^^^^^^^^^^^^^^^^^^^^^^ the class's default for `Part` doesn't fit `Item` as given here
+   = help: give `Part` too: add `type Part = …` with a type that fits
+
+error[E0201]: `Asked.Few` must be `Int`, or a refinement of it, but `Int -> Bool` is not
+  --> class_type_default_names_errors.ck:31:5
+   |
+24 |     type Few = Item : n~Int, small n
+   |                ---- the class's default for `Few`
+...
+31 |     type Item = Int -> Bool
+   |     ^^^^^^^^^^^^^^^^^^^^^^^ the class's default for `Few` doesn't fit `Item` as given here
+   = help: give `Few` too: add `type Few = …` with a type that fits
+
+error[E0284]: no instance of `Ord` for `Int -> Bool`
+  --> class_type_default_names_errors.ck:31:5
+   |
+23 |     type Part = List Item : Ord Part
+   |                 --------- the class's default for `Part`
+...
+31 |     type Item = Int -> Bool
+   |     ^^^^^^^^^^^^^^^^^^^^^^^ the class's default for `Part` doesn't fit `Item` as given here
+   = help: give `Part` too: add `type Part = …` with a type that fits
+
+error[E0284]: no instance of `Ord` for `Never.Item s`
+  --> class_type_default_names_errors.ck:43:17
+   |
+43 |     type Part = Sorted Item
+   |                 ^^^^^^ `Never.Item s` is a type parameter
+   = help: a default is for every type the class allows: add the clause `Ord Item` to `type Item`, or give the type in each instance
+
+error[E0204]: unknown name `Missing`
+  --> class_type_default_names_errors.ck:48:17
+   |
+48 |     type Item = Missing
+   |                 ^^^^^^^ not found
+
+error[E0204]: unknown name `Misspelt`
+  --> class_type_default_names_errors.ck:63:17
+   |
+63 |     type Item = Misspelt
+   |                 ^^^^^^^^ not found
+
+error[E0284]: no instance of `Ord` for `Int -> Bool`
+  --> class_type_default_names_errors.ck:68:5
+   |
+68 |     type Item = Int -> Bool
+   |     ^^^^^^^^^^^^^^^^^^^^^^^ the class's default for `Part` doesn't fit `Item` as given here
+  ::: tests/types/class_type_default_names_errors/lib.ck:8:17
+   |
+ 8 |     type Part = Keys Item
+   |                 --------- the class's default for `Part`
+   = help: give `Part` too: add `type Part = …` with a type that fits
+
+class_type_default_names_errors.ck: 7 errors, 0 warnings

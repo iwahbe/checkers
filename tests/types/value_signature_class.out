@@ -1,0 +1,18 @@
+error[E0301]: cannot show that `by_int` terminates: no measure found that every recursive call makes smaller
+  --> value_signature_class.ck:11:11
+   |
+11 |     apply (bare 0) n
+   |           ^^^^^^^^ recursive call
+   = note: the signature of `Bare Int.bare` calls `by_int n` here, for any `n`
+   = note: measures tried, none shown smaller here: `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+error[E0301]: cannot show that `by_bool` terminates: no argument gets structurally smaller in this recursive call
+  --> value_signature_class.ck:22:12
+   |
+22 |     apply (next True) n
+   |            ^^^^ recursive call
+   = note: the signature of `Bare Bool.bare` uses `by_bool`
+   = help: `apply` isn't known to call `next` only with parts of `n`: it uses `f` other than by calling it with a part of `n` or passing it on to a function that does
+
+value_signature_class.ck: 2 errors, 0 warnings

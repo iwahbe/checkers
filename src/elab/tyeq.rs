@@ -328,7 +328,7 @@ impl Elab {
     }
 
     /// How many locals `v` is over: one more than the last it mentions.
-    fn locals_end(&self, v: &Val) -> usize {
+    pub(super) fn locals_end(&self, v: &Val) -> usize {
         // Quoted at one level deeper than any here, as in `rep_tm`.
         let at = 1 << 20;
         let mut used = Vec::new();

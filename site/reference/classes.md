@@ -273,7 +273,7 @@ The prelude's `Applicative` and `Monad` are declared so (`class Applicative f : 
 
 ## A class's types
 
-A class may let each instance choose a type. `type Name` declares one; inside the class, its members use it by its bare name, anywhere a type may appear, a precondition included. `type Name = T` gives it a default, used by every instance that doesn't give its own. A default may use the class's parameter, which is then each instance's type: with `type Items = List a`, an instance for `Int` that doesn't give `Items` has `List Int`. A default is checked once, in the class, for every type the class allows, so an error in it is reported there and never at an instance. Generic code doesn't see a default, since an instance may give another type. A class's type takes no parameters of its own (E0124).
+A class may let each instance choose a type. `type Name` declares one; inside the class, its members use it by its bare name, anywhere a type may appear, a precondition included. `type Name = T` gives it a default, used by every instance that doesn't give its own. A default may use the class's parameter, which is then each instance's type: with `type Items = List a`, an instance for `Int` that doesn't give `Items` has `List Int`. It may also name the class's other types, which are filled in with the instance's: with `type Item = Int` and `type Part = List Item`, an instance that gives `type Item = Nat` has `List Nat` as its `Part`. A default that names itself, directly or through others, is E0225. A default is checked once, in the class, for every type the class allows, so an error in it is reported there and never at an instance. Generic code doesn't see a default, since an instance may give another type. A class's type takes no parameters of its own (E0124).
 
 ```checkers
 import std.string (debug)
@@ -369,7 +369,7 @@ fn first_smaller xs ys -> r : Take s, xs~s, ys~s, r~Bool
         _                -> False
 ```
 
-A clause is a class of the type itself (`Ord Item`; E0370 otherwise). An instance whose type has no such instance is E0284, at its `type Item = …`. A default without one is E0284 at the default: `type Keys = List s : Ord Keys` needs `Ord s` on the class (`class Sorted s : Ord s`), since `List s` has `Ord` only where `s` does. Where a constraint on a default names another of the class's types that has a default, it is checked with that default. An instance that gives the other type and takes this default has the constraint checked again with its own type; if it doesn't hold, the error is at the instance, which then gives this type too.
+A clause is a class of the type itself (`Ord Item`; E0370 otherwise). An instance whose type has no such instance is E0284, at its `type Item = …`. A default without one is E0284 at the default: `type Keys = List s : Ord Keys` needs `Ord s` on the class (`class Sorted s : Ord s`), since `List s` has `Ord` only where `s` does. Where a constraint on a default names another of the class's types that has a default, it is checked with that default. An instance that gives the other type and takes this default has the constraint checked again with its own type, as is a default that names the other type; if it doesn't hold, the error is at the instance, which then gives this type too.
 
 A predicate names a value of the type first (`u~Unit`). A class's type is a type of its own, even inside the class, so a predicate reaches its values through the class's functions; a function whose arguments don't tell the instance takes the class's parameter as a `ghost Type`:
 
