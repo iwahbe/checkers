@@ -736,7 +736,8 @@ fn again p goal lim inputs table base done known shapes lengths fresh left budge
                     Outcome (Unknown OutOfWork None) lim.work 0 round
             None      ->
                 # Not expected: equality, datatypes, the length and element
-                # passes (`NthUnit` with its equality's structure clauses), the division and `ite` steps (with their
+                # passes (`NthUnit` with its equality's structure clauses and
+                # its element's), the division and `ite` steps (with their
                 # conditions' structure clauses) and arithmetic make their
                 # steps from the e-graph's terms and the assignment's atoms,
                 # closed and of their sorts. A bug if it happens; never an answer.
@@ -3434,7 +3435,8 @@ fn side g others ns count l budget -> r : g~euf.Egraph, others~List (lia.Numbere
 #
 # An equality between `Bool`s that a `SelCon` or an `Inject` names (a
 # field of sort `Bool`) is a connective, so the pass adds its structure's
-# clauses too, as a conflict between predicates does (`bool_structure`).
+# clauses too, as a conflict between predicates does, and its fields'
+# where they are connectives or constants (`bool_structure`).
 #
 # Charged: a unit per term looked at (in each pass), per pair of
 # constructor applications compared, per field compared, per step made and
@@ -3994,7 +3996,8 @@ fn index_term indexed t n -> r : indexed~Atoms, t~Term, n~Nat, r~Indexing
 # ends (`complete` false, `rounds` answers `Unsupported`), never
 # `Incomplete` with classes unlooked at. Then, every sequence looked in,
 # the element steps at `g`'s `seq.nth` terms (`elements`), each with the
-# structure clauses of its equality where that is between `Bool`s
+# structure clauses of its equality where that is between `Bool`s, and
+# its element's where that is a connective or a constant
 # (`bool_structure`): the steps come after the length steps.
 fn in_classes c g measured indexed roots acc budget -> r : c~Context, g~euf.Egraph, measured~List (Term, Nat), indexed~List Term,
                                                            roots~List Nat, acc~List Step,
@@ -4152,8 +4155,10 @@ record Instances
 # The datatype steps the e-graph `g` calls for, `holds` the predicates
 # assigned true, within `budget`; and for each equality between `Bool`s a
 # `SelCon` or `Inject` names, the clauses of its structure, as a conflict
-# between predicates adds them (an equality between `Bool`s is a connective, `term.IffOf`,
-# whose clauses are otherwise made only for the first round's terms).
+# between predicates adds them (an equality between `Bool`s is a
+# connective, `term.IffOf`, whose clauses are otherwise made only for the
+# first round's terms), and of its fields where they are connectives or
+# constants (`bool_structure`).
 fn datatypes c g holds shapes budget -> r : c~Context, g~euf.Egraph, holds~List Term, shapes~List Candidate, budget~Nat,
                                             r~Instances, r.left <= budget
     let n = euf.size g
@@ -4332,79 +4337,69 @@ fn shape_steps g holds firsts shapes acc budget -> r : g~euf.Egraph, holds~List 
 # an `Inject` or an `NthUnit` of `todo` names, added to `acc`: a unit per
 # step looked at, per clause, and finding its equality's sort
 # (`term.sort_cost`): the cost is found by finding it, which costs no
-# more. Then those equalities' element sides (`bool_elements`, gathered in
+# more. Then those equalities' element sides (`named_sides`, gathered in
 # `elems`) expanded, as `term_steps` expands an `ite`'s condition: a
 # connective gets its structure clauses and a constant its unit clause
 # (`expand`, charged as it charges), so that the search splits on the
-# parts of an element `(and u v)`, and `true` holds.
+# parts of an element `(and u v)`, and `true` holds. With no side
+# gathered, `acc` is the answer as it is, not walked.
 fn bool_structure c todo acc elems budget -> r : c~Context, todo~List Step, acc~List Step, elems~List Term, budget~Nat,
                                                  r~Instances, r.left <= budget
     match todo
         []        ->
-            let e = expand c (list.reverse elems) budget
-            if e.done then Instances (acc ++ list.map (\i -> i.step) e.inputs) e.left True else Instances [] 0 False
+            match elems
+                [] -> Instances acc budget True
+                _  ->
+                    let e = expand c (list.reverse elems) budget
+                    if e.done then Instances (acc ++ list.map (\i -> i.step) e.inputs) e.left True else Instances [] 0 False
         s :: rest ->
             # The equality's sort found first (`term.sort_cost`).
             let finding = match named_equality s
                 Some (App (Prim Eq) [x, _]) -> term.sort_cost (term.signature c) [] x
                 _                           -> 0
             let (more, sides) = match bool_equality c s
-                Some p -> ([Structure p 0, Structure p 1, Structure p 2, Structure p 3], bool_elements s)
-                None   -> ([], [])
+                Some (p, ss) -> ([Structure p 0, Structure p 1, Structure p 2, Structure p 3], ss)
+                None         -> ([], [])
             let cost = 1 + finding + len more
             if cost > budget
                 Instances [] 0 False
             else
                 bool_structure c rest (more ++ acc) (list.reverse sides ++ elems) (budget - cost)
 
-# The element sides of the equality a `SelCon`, an `Inject` or an
-# `NthUnit` names (`named_equality`): `NthUnit x`'s `x`, the field a
-# `SelCon` selects, and the two fields an `Inject` equates.
-fn bool_elements s -> r : s~Step, r~List Term
-    match s
-        NthUnit x    -> [x]
-        SelCon t j   ->
-            match t
-                App (Con _ _ _) xs ->
-                    match term.element j xs
-                        Some x -> [x]
-                        None   -> []
-                _                  -> []
-        Inject t u j ->
-            match (t, u)
-                (App (Con _ _ _) xs, App (Con _ _ _) ys) ->
-                    match (term.element j xs, term.element j ys)
-                        (Some x, Some y) -> [x, y]
-                        _                -> []
-                _                                        -> []
-        _            -> []
+# The equality a `SelCon`, an `Inject` or an `NthUnit` names, with its
+# element sides (`named_sides`), if its sides are `Bool`s.
+fn bool_equality c s -> r : c~Context, s~Step, r~Option (Term, List Term)
+    match named_sides s
+        Some (q, ss) -> if is_bool_equality c q then Some (q, ss) else None
+        None         -> None
 
-# The equality a `SelCon`, an `Inject` or an `NthUnit` names, if its sides
-# are `Bool`s.
-fn bool_equality c s -> r : c~Context, s~Step, r~Option Term
-    match named_equality s
-        Some q -> if is_bool_equality c q then Some q else None
-        None   -> None
-
-# The equality a `SelCon`, an `Inject` or an `NthUnit` names. Not an
-# `NthLeft`'s: its equality is between two `seq.nth` terms, predicates
-# where they are `Bool`s, and two predicates in one class have one value
-# (`predicate_conflicts`) without its structure clauses.
+# The equality a `SelCon`, an `Inject` or an `NthUnit` names.
 fn named_equality s -> r : s~Step, r~Option Term
+    match named_sides s
+        Some (q, _) -> Some q
+        None        -> None
+
+# The equality a `SelCon`, an `Inject` or an `NthUnit` names, and its
+# element sides: `NthUnit x`'s `x`, the field a `SelCon` selects, the two
+# fields an `Inject` equates. Not an `NthLeft`'s: its equality is between
+# two `seq.nth` terms, predicates where they are `Bool`s, and two
+# predicates in one class have one value (`predicate_conflicts`) without
+# its structure clauses.
+fn named_sides s -> r : s~Step, r~Option (Term, List Term)
     match s
-        NthUnit x    -> Some (model.nth_unit_atom x)
+        NthUnit x    -> Some (model.nth_unit_atom x, [x])
         SelCon t j   ->
             match t
                 App (Con d k _) xs ->
                     match term.element j xs
-                        Some x -> Some (cert.eq (App (Sel d k j) [t]) x)
+                        Some x -> Some (cert.eq (App (Sel d k j) [t]) x, [x])
                         None   -> None
                 _                  -> None
         Inject t u j ->
             match (t, u)
                 (App (Con _ _ _) xs, App (Con _ _ _) ys) ->
                     match (term.element j xs, term.element j ys)
-                        (Some x, Some y) -> Some (cert.eq x y)
+                        (Some x, Some y) -> Some (cert.eq x y, [x, y])
                         _                -> None
                 _                                        -> None
         _            -> None
@@ -4885,7 +4880,8 @@ check len ELEMENTS.steps == 2 and contains ELEMENTS.steps (NthUnit CY)
 # Charged: adding `(seq.nth x 0)` (`adding_cost`); at it, the one node the
 # element pass looks at, a unit, one per member of `x`'s class (3) and of
 # `0`'s (1), and one per step (2); and `bool_structure`'s unit per step,
-# with finding `NthUnit`'s equality's sort (`NthLeft` names none).
+# with finding `NthUnit`'s equality's sort (`NthLeft` names none). That
+# equality isn't between `Bool`s, so no element is expanded.
 check ELEMENTS.left
       == 1000 - adding_cost UNIT_AND_CONCAT [NTH_X] - (1 + 3 + 1 + 2)
          - (1 + term.sort_cost (term.signature WITH_S) [] (App (Prim SeqNth) [App (Prim SeqUnit) [CY], App (Num 0) []])) - 1
