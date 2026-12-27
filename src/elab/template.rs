@@ -41,7 +41,7 @@ fn trimmed(s: &Text) -> Text {
 }
 
 /// `s` without parentheses around all of it.
-fn unparen(s: &Text) -> Text {
+pub fn unparen(s: &Text) -> Text {
     let b = s.as_bytes();
     if b.first() != Some(&b'(') || b.last() != Some(&b')') {
         return s.clone();

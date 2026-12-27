@@ -1099,6 +1099,10 @@ impl Elab {
             }
             let mut d = Diagnostic::error("E0244", text!("unknown constructor `{}`", this.mark_written(&this.cur.clone(), &name.name, false, &[])), name.span);
             if let Some(t) = hint.filter(|t| !this.g.tys[t.0 as usize].ctors.is_empty()) {
+                if Some(t) == this.g.well_known.proof {
+                    this.pat_err(d.with_help(text!("a proof has no constructors to match: name it, as in `let p = …`, or match it with `_`")));
+                    return;
+                }
                 let ti = &this.g.tys[t.0 as usize];
                 let names: Vec<Text> = ti.ctors.iter().map(|c| text!("`{}`", this.named_con(*c))).collect();
                 d = d.with_help(text!("the constructors of `{}` are {}", this.named_ty(t), names.joined(", ")));
@@ -1417,18 +1421,23 @@ impl Elab {
             if !cx.locals[occ].bound && matches!(occ_val, Val::Neutral(..)) {
                 self.know_as(cx, occ_val.clone(), Val::Con(c, all.clone()));
             }
-            let refined = if cx.locals[occ].bound {
-                let tm = quote(&self.g, cx.lvl(), expected);
+            let as_known = |e: &Self, t: &Val| {
+                if !cx.locals[occ].bound {
+                    return e.known_type(cx, t).unwrap_or_else(|| t.clone());
+                }
+                let tm = quote(&e.g, cx.lvl(), t);
                 if !super::has_meta(&tm) && mentions_var(&tm, cx.lvl() - 1 - occ) {
                     let mut env = cx.env.to_vec();
                     env[occ] = Val::Con(c, all.clone());
-                    eval(&self.g, &crate::core::Env::from(env), &tm)
+                    eval(&e.g, &crate::core::Env::from(env), &tm)
                 } else {
-                    expected.clone()
+                    t.clone()
                 }
-            } else {
-                self.known_type(cx, expected).unwrap_or_else(|| expected.clone())
             };
+            let refined = as_known(self, expected);
+            // And the type of a proof of the goal, which `auto` has.
+            let goal_ty = self.proof_goal.as_ref().map(|g| as_known(self, &g.2));
+            let goal_ty = self.proof_goal.as_mut().zip(goal_ty).map(|(g, t)| std::mem::replace(&mut g.2, t));
             // So do the types of the variables in scope (#664): `x~futures s a`
             // is a `Future a` in the `One` arm of `match s`, as in Agda and
             // Idris. Only the type changes; the variable is the same.
@@ -1474,6 +1483,9 @@ impl Elab {
             } else {
                 self.compile(cx, rs, &refined, tail)
             };
+            if let Some((g, t)) = self.proof_goal.as_mut().zip(goal_ty) {
+                g.2 = t;
+            }
             arms.push(self.leaves_from(leaves));
             cx.known_as.truncate(known);
             self.givens.truncate(givens_before);

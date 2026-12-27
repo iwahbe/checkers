@@ -20,6 +20,7 @@ The compiler proves a program's conditions before it runs: every index in bounds
 | cown invariant | each value a behaviour hands back to a cown of a refined type ([Concurrency](concurrency.md#invariants)) | the refinement |
 | lemma | a lemma without a proof (but one with no parameters that runs), or `auto` in a proof | its conclusion, or the goal |
 | `have e` | a `have` of a `Bool` | `e` |
+| a proof for another | a proof of `P` where a proof of `Q` is wanted | `P` implies `Q` |
 
 A lemma with no parameters is not proved but run ([Lemmas with no parameters](#lemmas-with-no-parameters)).
 
@@ -75,6 +76,7 @@ stmt ::= 'have' expr
 
 - **`have e`**, `e` a `Bool` (`have n < 19`, `have sorted xs`): `e` is an obligation, proved from the facts so far, and then a fact.
 - **`have l a b`**, `l` a lemma applied to all its arguments (E0454 otherwise): the lemma's preconditions at those arguments are obligations, and its conclusion at them is a fact.
+- **`have p`**, `p` any other proof (a variable that holds one, `f a` where `f` is a lemma held in a variable): what it proves is a fact.
 - **`have x~T`**, `x` a variable in scope: `x` is checked against `T`. What is still unknown of `x`'s type is settled by it, a different type is E0201, and a refinement it adds is an obligation and then facts.
 
 `have x~T` is how a `let`'s type is given. A number literal's type is decided only at the end of its declaration, so a later `have` is in time: here it makes `y - 7` an `Int` subtraction, where a `Nat` one couldn't be proved.
@@ -171,7 +173,21 @@ lemma all_naturals
     ensures forall n : n~Nat, n + 1 > 0
 ```
 
-**Proofs.** A `proof` block is code that is checked but never run: its statements are `have`s and `let`s, and `match` and `if` split the proof into cases, each proved separately. The block's last line, in each case, is `auto` (prove the goal from the facts), `admit` (assume it, without a proof), or a `have`, after which the goal is proved as by `auto`. A value there (`()`, or a lemma's call without `have`) proves nothing, and is an error (E0459).
+**Proofs.** A `proof` block is code that is checked but never run: its statements are `have`s and `let`s, and `match` and `if` split the proof into cases, each proved separately. The block's last line, in each case, is `auto` (prove the goal from the facts), `admit` (assume it, without a proof), a `have`, after which the goal is proved as by `auto`, or a proof of the goal, such as a lemma's call.
+
+A proof is a value, and its type says what it proves: a call of a lemma that ensures `n + 0 == n` is a `Proof (n + 0 == n)`. Messages show the type, but a program can't write it. A proof passes for a proof of anything that what it proves implies, with the facts in scope (E0450 otherwise). A value of another type, such as `()`, proves nothing, and is a type mismatch (E0201).
+
+```checkers
+lemma positive n : n~Nat, n > 0
+    ensures n >= 1
+
+lemma weaker n : n~Nat, n > 5
+    ensures n > 0
+    proof
+        positive n
+```
+
+A proof can be held in a `let` or in another value, and passed to a generic function. A lemma without its arguments is a function that gives a proof. What a proof says is a fact only after `have`, and nothing but `auto`, `admit` and a lemma's call makes one. In a program that runs, a proof is erased: a lemma's arguments are never evaluated.
 
 ### Induction
 

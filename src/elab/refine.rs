@@ -222,7 +222,9 @@ impl Elab {
         self.check_based(cx, expected, found, span);
         if let Some((d, args)) = self.refinement_at(cx, expected) {
             let already = own.is_some_and(|ty| self.gives_refinement(cx, ty, expected));
-            if !already {
+            if !already && crate::core::is_proof_ty(&self.g, expected) {
+                self.proof_passes(cx, own, d, args, span);
+            } else if !already {
                 let v = self.eval(cx, tm);
                 self.refined_obligation(cx, d, args, v, span);
             }
@@ -931,6 +933,26 @@ impl Elab {
         cx.pop();
     }
 
+    /// A proof of type `own`, at `span`, checked against `Proof Q` (`alias`
+    /// applied to `args`): what it proves must imply `Q`, with the facts in
+    /// scope. What a proof proves is in its type alone, so nothing of the
+    /// term says it.
+    fn proof_passes(&mut self, cx: &Cx, own: Option<&Val>, alias: DefId, args: Vec<Val>, span: Span) {
+        let mut cx = cx.clone();
+        for fact in own.map(|ty| self.proved_by(&cx, ty)).unwrap_or_default() {
+            cx.assume_have(fact);
+        }
+        let proves = own.map(|ty| self.show_val(&cx, ty)).unwrap_or_default();
+        let proof = self.src_marked(&cx, span, false);
+        for c in self.alias_chain(Some(&cx), alias, args) {
+            let text = rename_words(&c.pred.text, &self.alias_param_names(&cx, c.alias, &c.args));
+            let mut env = c.args;
+            env.push(crate::core::eval(&self.g, &crate::core::Env::new(), &crate::core::proof_tm(&self.g)));
+            let goal = self.inst_pred(&c.pred, env);
+            self.oblige(&cx, span, ObKind::Proves { proof: proof.clone(), proves: proves.clone() }, text, goal, None);
+        }
+    }
+
     /// The obligations for a value `v` checked against refinement alias
     /// `alias` applied to `args` (#554).
     pub fn refined_obligation(&mut self, cx: &Cx, alias: DefId, args: Vec<Val>, v: Val, span: Span) {
@@ -1139,6 +1161,28 @@ impl Elab {
         Tm::Pi(Rc::from(x.as_str()), m, Icit::Expl, Rc::new(dom), Rc::new(cod), false)
     }
 
+    /// `Proof stated` (§7.2), `stated` a proposition over the locals of
+    /// `cx`, written `text` at `span`: what a proof is, refined by what it
+    /// proves, so every rule for refinements is a rule for it.
+    pub(super) fn proof_type(&mut self, cx: &Cx, stated: Tm, text: Text, span: Span) -> Tm {
+        let tm = rename_free(&stated, 0, &|i| i + 1);
+        let base = crate::core::proof_ty_tm(&self.g);
+        self.anon_alias(cx, "$proof", &Text::new(), base, vec![Pred { tm, text, span, is_post: false, alias: None, via: Default::default() }])
+    }
+
+    /// What a proof of type `ty` proves, as facts at `cx`.
+    pub(super) fn proved_by(&self, cx: &Cx, ty: &Val) -> Vec<Val> {
+        let Some((d, args)) = self.refinement_at(cx, ty) else { return Vec::new() };
+        self.alias_chain(None, d, args)
+            .into_iter()
+            .map(|c| {
+                let mut env = c.args;
+                env.push(crate::core::eval(&self.g, &crate::core::Env::new(), &crate::core::proof_tm(&self.g)));
+                self.fact_pred(&c.pred, env)
+            })
+            .collect()
+    }
+
     /// The alias `subject~base, preds` (preds over the locals of `cx` and the
     /// subject), as a definition over just the locals it mentions, applied to
     /// them. No predicates: the base itself.
@@ -1179,11 +1223,22 @@ impl Elab {
             k - 1 - p
         };
         // Named by its text; shown by it with its names marked.
-        let marked = text!(
-            "({}~{base_text}, {})",
-            crate::core::mark(crate::core::Marked::Local, subject),
-            preds.iter().map(|p| p.text.clone()).chain(teqs.iter().map(|q| q.shown.clone())).collect::<Vec<_>>().joined(", ")
-        );
+        let marked = match (&base, self.g.well_known.proof) {
+            // A proof's type, by what it proves.
+            (Tm::TyConApp(t, _) | Tm::TyCon(t), Some(proof)) if *t == proof => {
+                let proved = match preds.as_slice() {
+                    [p] => p.text.clone(),
+                    ps => ps.iter().map(|p| text!("({})", p.text)).collect::<Vec<_>>().joined(" and "),
+                };
+                let name = self.named_ty(proof);
+                if proved.contains(' ') { text!("{name} ({proved})") } else { text!("{name} {proved}") }
+            }
+            _ => text!(
+                "({}~{base_text}, {})",
+                crate::core::mark(crate::core::Marked::Local, subject),
+                preds.iter().map(|p| p.text.clone()).chain(teqs.iter().map(|q| q.shown.clone())).collect::<Vec<_>>().joined(", ")
+            ),
+        };
         let did = self.new_def(&marked.plain());
         self.g.alias_text.insert(did, marked);
         let mut body = rename_free(&base, 0, &pos);

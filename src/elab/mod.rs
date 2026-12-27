@@ -37,7 +37,7 @@ mod reach;
 mod refine;
 mod promise;
 pub mod settle;
-mod template;
+pub mod template;
 mod through;
 mod tyeq;
 pub mod stdlib;
@@ -869,6 +869,9 @@ pub enum ObKind {
     KnownResult { call: Text, alias: Text, inside: bool, pres: Text, inst: Text, member: Text },
     Auto,
     Have,
+    /// A proof given where a proof of something else is wanted (§7.2): it,
+    /// and its type.
+    Proves { proof: Text, proves: Text },
     /// A case a `match` leaves out can't occur there (#633 e): its pattern.
     /// `binding`: the pattern of a `let`, a lambda's parameter or `<-`,
     /// not a `match`.
@@ -1408,17 +1411,6 @@ pub struct PendingPre {
     pub typed: bool,
 }
 
-/// What each end of the body being checked must establish: where its value
-/// is given, through every `if`, `match` and block (`check`'s `tail`).
-#[derive(Clone)]
-pub enum TailOwes {
-    /// A function's, or a `when`'s: the postconditions of the value there.
-    Posts(PostTarget),
-    /// A proof's: `Elab::proof_goal`, so it is a step that proves it
-    /// (`Elab::proof_end`), never a value.
-    Goal,
-}
-
 /// The postconditions to check at each value the current function returns.
 #[derive(Clone)]
 pub struct PostTarget {
@@ -1795,9 +1787,10 @@ pub struct Elab {
     /// and its type equations are wanted where the value is called.
     pub poly_use: bool,
     /// What is to be established where the current body ends (§7.1).
-    pub tail_owes: Option<TailOwes>,
-    /// The goal of the proof being elaborated (#547).
-    pub proof_goal: Option<(Val, Text)>,
+    pub tail_owes: Option<PostTarget>,
+    /// The goal of the proof being elaborated (#547), and the type of a
+    /// proof of it (`proof_type`).
+    pub proof_goal: Option<(Val, Text, Val)>,
     pub admits: Vec<Admit>,
     /// An application checked against a type with a refinement inside: its
     /// result type is unified with this before its arguments are checked (#554).
@@ -3051,6 +3044,8 @@ impl Elab {
             Tm::Case(s, _) => vec![&**s],
             Tm::PrimApp(_, args, _) => args.iter().collect(),
             _ => match t.spine() {
+                // A refinement is known, whatever values its predicates name.
+                (Tm::Def(d), _) if self.alias_preds.contains_key(d) => Vec::new(),
                 (Tm::Def(_), args) => args.into_iter().map(|a| &**a).collect(),
                 _ => Vec::new(),
             },
@@ -5116,7 +5111,7 @@ impl Elab {
     /// The same, knowing the returned value's type: one already a `Nat`
     /// meets a `Nat` result (#609).
     pub fn oblige_posts_typed(&mut self, cx: &Cx, v: Val, at: Span, ty: Option<&Val>) {
-        let Some(TailOwes::Posts(pt)) = self.tail_owes.clone() else { return };
+        let Some(pt) = self.tail_owes.clone() else { return };
         let mut env = pt.binders.clone();
         env.push(v.clone());
         let typed_nat = ty.is_some_and(|t| crate::core::is_nat(&self.g, t));
@@ -5277,7 +5272,7 @@ impl Elab {
 
     /// A value as an operand in a predicate's text: parenthesized unless it
     /// is one word.
-    fn shown_operand(&self, cx: &Cx, v: &Val) -> Text {
+    pub(super) fn shown_operand(&self, cx: &Cx, v: &Val) -> Text {
         let t = self.show_val(cx, v);
         if t.contains(' ') && !(t.starts_with('(') && t.ends_with(')')) {
             text!("({t})")

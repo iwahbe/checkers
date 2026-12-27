@@ -278,7 +278,8 @@ impl Elab {
                     }
                 };
                 let own = &self.modules[module];
-                for c in ctors {
+                // A proof's isn't one a program names (§7.2).
+                for c in ctors.into_iter().filter(|c| Some(*c) != self.g.well_known.proof_con) {
                     let name = self.g.cons[c.0 as usize].name.to_string();
                     let group = if own.values.get(&name) == Some(&Sym::Con(c)) { 2 } else { 3 };
                     let u = index::Use::Global(index::Target::Con(c));

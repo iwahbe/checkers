@@ -1,0 +1,1 @@
+run --release tests/tool/admitted_value.ck

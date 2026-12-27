@@ -572,7 +572,16 @@ impl U<'_> {
             _ => self.go(f),
         };
         // A constructor stores its argument: one use, like a saturated `ConApp`.
-        let m = if *m != Mult::Zero && head_is_con(f) { Mult::One } else { *m };
+        // A lemma's call is a proof, which is erased (§13.1): so are its
+        // arguments.
+        let proof = head_def(f).is_some_and(|d| crate::core::lemma_arity(&self.e.g, d).is_some());
+        let m = if proof {
+            Mult::Zero
+        } else if *m != Mult::Zero && head_is_con(f) {
+            Mult::One
+        } else {
+            *m
+        };
         let used = self.go(a);
         // Arguments are evaluated once, before the call: only what can be
         // part of the argument's value is used as often as the parameter

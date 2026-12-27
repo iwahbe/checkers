@@ -37,12 +37,6 @@ lemma by_let_pattern n : n~Nat
         let (u, _) = ((), ())
         u
 
-lemma by_admitted_value n : n~Nat
-    ensures n == n + 1
-    proof
-        let u = admit
-        u
-
 lemma by_constant n : n~Nat
     ensures n == n + 1
     proof
@@ -110,11 +104,6 @@ lemma of_true n : n~Nat
     ensures n == n
     proof
         ()
-
-lemma by_lemma n : n~Nat
-    ensures n == n
-    proof
-        same n
 
 lemma by_bool n : n~Nat
     ensures n == n

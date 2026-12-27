@@ -2551,6 +2551,11 @@ fn headline(e: &Elab, o: &Obligation) -> (Text, Text, Text) {
             text!("the goal here"),
             text!("split into cases with `match`, or add facts with `have`"),
         ),
+        ObKind::Proves { proof, proves } => (
+            text!("cannot prove `{}` from `{}`", o.text, crate::elab::first_line(&crate::elab::template::unparen(proof))),
+            text!("this is a `{}`", crate::elab::first_line(proves)),
+            text!("add the facts it needs before it with `have`"),
+        ),
         ObKind::Have => (
             text!("cannot prove `have {}`", o.text),
             text!("asserted here"),

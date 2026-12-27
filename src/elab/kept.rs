@@ -815,6 +815,7 @@ persist_enum!(ObKind {
     KnownResult { call, alias, inside, pres, inst, member },
     Auto,
     Have,
+    Proves { proof, proves },
     Uncovered { case, binding }
 });
 persist_struct!(Uneven { callee, measure, parts, of });
@@ -837,7 +838,6 @@ persist_struct!(Pred { tm, text, span, is_post, alias, via });
 persist_struct!(Spec { preds, n_binders, n_implicit, lets, ensures, measure, sized, late, elems, inner, teqs, ty_teqs, binder_names });
 persist_struct!(Late { binder, ty, deps, n });
 persist_struct!(PendingPre { cx, call, span, owner, in_spec, typed });
-persist_enum!(TailOwes { Posts(a), Goal });
 persist_struct!(PostTarget { posts, func, binders, result, invariants });
 persist_struct!(CownInv { alias, preds, proj });
 persist_struct!(Admit { module, span, what });

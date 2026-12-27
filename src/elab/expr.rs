@@ -115,9 +115,6 @@ impl Elab {
         // Where the body ends: an `if`, a `match` or a block ends where its
         // parts do.
         let end = tail && !matches!(e.kind, ExprKind::If(..) | ExprKind::Match(..) | ExprKind::Block(..));
-        if end && matches!(self.tail_owes, Some(TailOwes::Goal)) {
-            return self.proof_end(cx, e, expected);
-        }
         // A value the function returns: its postconditions must hold of it (§7.1).
         let returned = end && self.tail_owes.is_some();
         // An `if`, `match` or block passes the expected type to each branch,
@@ -146,7 +143,7 @@ impl Elab {
             // equation in scope gives it or a class's type does.
             let promised = |d: DefId| {
                 let of = |p: &Pred| matches!(p.alias, Some((_, a)) if a == d);
-                matches!(&self.tail_owes, Some(TailOwes::Posts(pt)) if pt.posts.iter().any(of) || pt.invariants.iter().any(|i| i.preds.iter().any(|(p, _)| of(p))))
+                matches!(&self.tail_owes, Some(pt) if pt.posts.iter().any(of) || pt.invariants.iter().any(|i| i.preds.iter().any(|(p, _)| of(p))))
             };
             if returned && self.refined_alias(expected).is_some_and(|(d, _)| promised(d)) {
                 self.check_based(cx, expected, inferred.as_ref(), e.span);
@@ -159,41 +156,6 @@ impl Elab {
             self.oblige_posts_typed(cx, v, e.span, inferred.as_ref());
         }
         t
-    }
-
-    /// `e`, where a proof ends (§7.2): `auto` or `admit`, which take the
-    /// goal (a `have` there is followed by an `auto`, #507). Nothing else
-    /// proves it, whatever its type: E0459.
-    fn proof_end(&mut self, cx: &mut Cx, e: &Expr, expected: &Val) -> Tm {
-        match &e.kind {
-            ExprKind::Auto | ExprKind::Admit => return self.infer(cx, e).0,
-            ExprKind::Var(n) if Self::is_cursor(n) => {
-                self.note_cursor(cx, Some(expected));
-                return Tm::Error;
-            }
-            _ => {}
-        }
-        let before = self.diags.len();
-        let (t, ty) = self.infer(cx, e);
-        if matches!(t, Tm::Error) || self.diags[before..].iter().any(|(_, d)| d.is_error()) {
-            // Reported already, and so nothing it is in is used.
-            self.note_error();
-            return Tm::Error;
-        }
-        let written = self.src_marked(cx, e.span, false);
-        let lemma = matches!(t.head(), Tm::Def(d) if self.specs.get(d).is_some_and(|s| s.ensures.is_some()));
-        let bool_ty = self.bool_ty();
-        let prop = !self.default_if_numeric(&ty) && matches!((self.force(&ty), &bool_ty), (Val::TyCon(a, _), Val::TyCon(b, _)) if a == *b);
-        let (label, help) = if lemma {
-            (text!("a lemma's fact is brought in with `have`"), text!("write `have {written}`: `auto` then proves the goal from the lemma's fact and the others in scope"))
-        } else if prop {
-            (text!("this is not proved here"), text!("to prove it, and then the goal from it, write `have {written}`"))
-        } else {
-            (text!("a value, not a step of the proof"), text!("end the proof with `auto`, which proves the goal from the facts in scope"))
-        };
-        let help = if (lemma || prop) && written.contains('\n') { text!("write `have` before it") } else { help };
-        self.err(Diagnostic::error("E0459", text!("a proof can't end in a value, which proves nothing"), e.span).with_label(label).with_help(help));
-        Tm::Error
     }
 
     fn check_inner(&mut self, cx: &mut Cx, e: &Expr, expected: &Val, tail: bool) -> Tm {
@@ -528,6 +490,7 @@ impl Elab {
                 };
                 if !self.unify_at(cx, expected, &shared, e.span, "this expression") {
                     self.help_string_as_bytes(cx, e, expected, &shared);
+                    self.help_proof(cx, e, expected, &shared);
                     return Tm::Error;
                 }
                 // A function used exactly once, where one that may be called
@@ -976,7 +939,7 @@ impl Elab {
             }
             ExprKind::Auto | ExprKind::Admit => match self.proof_goal.clone() {
                 // In a proof: `auto` proves the goal from the facts in scope; `admit` assumes it (#547).
-                Some((goal, text)) => {
+                Some((goal, text, ty)) => {
                     // The goal as written, its names as the module refers to them.
                     let text = self.mark_written_by(&self.cur, &text, false, &|w| cx.lookup(w).is_some());
                     if matches!(e.kind, ExprKind::Auto) {
@@ -984,7 +947,7 @@ impl Elab {
                     } else {
                         self.admits.push(Admit { module: self.cur.clone(), span: e.span, what: text!("admit: {text}") });
                     }
-                    (crate::core::unit_tm(&self.g), self.unit())
+                    (crate::core::proof_tm(&self.g), ty)
                 }
                 None => {
                     self.err(Diagnostic::error("E0212", text!("`auto` and `admit` are only allowed in proofs"), e.span));
@@ -2871,6 +2834,7 @@ impl Elab {
         // `have l a b x y` (#635): the lemma's arguments, then values for
         // its conclusion's `forall`.
         let (inner, extra) = self.forall_lemma_args(cx, e);
+        let whole = e;
         let e = inner;
         let before = self.diags.len();
         let (t, ty) = self.infer(cx, e);
@@ -2912,6 +2876,35 @@ impl Elab {
                     return vec![t];
                 }
             }
+        }
+        // Any other proof (§7.2): what its type says it proves.
+        if crate::core::is_proof_ty(&self.g, &ty) {
+            let mut facts = self.proved_by(cx, &ty);
+            let mut out = Vec::new();
+            if !extra.is_empty() {
+                let foralls = |f: &Val| has_forall(&quote(&self.g, cx.lvl(), f));
+                let fact = match facts.iter().position(foralls) {
+                    Some(k) => facts.remove(k),
+                    None => self.eval(cx, &self.g.well_known.true_con.map_or(Tm::Error, |c| Tm::ConApp(c, Vec::new()))),
+                };
+                let name = self.src_marked(cx, inner.span, false);
+                out.extend(self.have_hyp(cx, whole, inner.span, &name, None, fact, &extra));
+            }
+            for fact in facts {
+                cx.assume_have(fact);
+            }
+            out.push(t);
+            return out;
+        }
+        if self.gives_proof(cx, &ty) {
+            if !argued {
+                let name = self.src_marked(cx, e.span, false);
+                self.err(
+                    Diagnostic::error("E0454", text!("`have {name}` needs all of the lemma's arguments"), e.span)
+                        .with_help(text!("pass every parameter of the lemma")),
+                );
+            }
+            return Vec::new();
         }
         let b = self.bool_ty();
         if !self.unify_at(cx, &b, &ty, e.span, "`have`") {
@@ -2960,13 +2953,34 @@ impl Elab {
             let _ = a;
             h = f;
         }
+        // The `n` first arguments, and the values after them: `spine` is
+        // outermost first, so the last `n` applications give the arguments.
+        let split = |n: usize| {
+            let (after, _) = spine.split_at(spine.len() - n);
+            let arg = |x: &&'e Expr| match &x.kind {
+                ExprKind::App(_, a) => Some(&**a),
+                _ => None,
+            };
+            let inner = match after.last().map(|x| &x.kind) {
+                Some(ExprKind::App(f, _)) => &**f,
+                _ => e,
+            };
+            (inner, after.iter().rev().filter_map(arg).collect::<Vec<_>>())
+        };
+        // A local's: a proof, or a function whose result is one (§7.2).
+        if let Some(l) = Self::local_head(h).and_then(|n| cx.lookup(n)) {
+            let mut ty = cx.locals[l].ty.clone();
+            let mut n = 0;
+            let mut k = 0;
+            while let Val::Pi(_, _, icit, _, clo, _) = self.force(&ty) {
+                ty = apply_closure(&self.g, &clo, Val::var(cx.lvl() + k));
+                k += 1;
+                n += usize::from(icit == Icit::Expl);
+            }
+            return if spine.len() > n && crate::core::is_proof_ty(&self.g, &ty) { split(n) } else { (e, Vec::new()) };
+        }
         let Some(Sym::Def(d)) = self.named(h, Some(cx), false) else { return (e, Vec::new()) };
         let Some(spec) = self.specs.get(&d) else { return (e, Vec::new()) };
-        // A `forall` anywhere in the conclusion (#912): `fill_forall` finds
-        // those in its positive places.
-        fn has_forall(t: &Tm) -> bool {
-            matches!(t, Tm::PrimApp(Prim::Forall(_), _, _)) || t.any_sub(|x, _| has_forall(x))
-        }
         let n = spec.n_binders - spec.n_implicit - spec.inner.len();
         if spec.ensures.is_none() || spine.len() <= n {
             return (e, Vec::new());
@@ -2987,22 +3001,7 @@ impl Elab {
                 return (e, Vec::new());
             }
         }
-        // `spine` is outermost first: the last `spine.len() - n` applications
-        // give the extra values.
-        let extra_n = spine.len() - n;
-        let inner = match &spine[extra_n - 1].kind {
-            ExprKind::App(f, _) => &**f,
-            _ => e,
-        };
-        let mut extra: Vec<&Expr> = spine[..extra_n]
-            .iter()
-            .filter_map(|x| match &x.kind {
-                ExprKind::App(_, a) => Some(&**a),
-                _ => None,
-            })
-            .collect();
-        extra.reverse();
-        (inner, extra)
+        split(n)
     }
 
     fn apply_rest(&mut self, cx: &mut Cx, r: (Tm, Val), args: &[&Expr], span: Span) -> (Tm, Val) {
@@ -5052,6 +5051,50 @@ fn rename_meta(t: &Tm, from: MetaId, to: MetaId) -> Tm {
 }
 
 impl Elab {
+    /// Whether `ty` is a function's whose result is a proof (§7.2), as a
+    /// lemma without all its arguments is.
+    fn gives_proof(&self, cx: &Cx, ty: &Val) -> bool {
+        let mut ty = self.force(ty);
+        let mut k = 0;
+        while let Val::Pi(_, _, _, _, clo, _) = &ty {
+            ty = self.force(&apply_closure(&self.g, clo, Val::var(cx.lvl() + k)));
+            k += 1;
+        }
+        k > 0 && crate::core::is_proof_ty(&self.g, &ty)
+    }
+
+    /// The name at the head of an application, if it is one.
+    fn local_head(h: &Expr) -> Option<&str> {
+        match &h.kind {
+            ExprKind::Var(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    /// A value where a proof is wanted (E0201, §7.2): the `help:` says how
+    /// to end the proof.
+    fn help_proof(&mut self, cx: &Cx, e: &Expr, expected: &Val, actual: &Val) {
+        if self.proof_goal.is_none() || !crate::core::is_proof_ty(&self.g, expected) {
+            return;
+        }
+        let help = if self.is_ty(actual, self.g.well_known.bool_ty) {
+            let written = self.src_marked(cx, e.span, false);
+            if written.contains('\n') {
+                text!("to prove it, and then the goal from it, write `have` before it")
+            } else {
+                text!("to prove it, and then the goal from it, write `have {written}`")
+            }
+        } else if self.gives_proof(cx, actual) {
+            text!("a lemma is a proof once it has all its arguments")
+        } else {
+            text!("end the proof with `auto`, which proves the goal from the facts in scope")
+        };
+        let cur = self.cur.clone();
+        if let Some((_, d)) = self.diags.iter_mut().rev().find(|(m, d)| *m == cur && d.code == "E0201" && d.span == e.span) {
+            d.help.get_or_insert(help);
+        }
+    }
+
     /// A `String` where `Bytes` is wanted (E0201): the `help:` says how to
     /// get its bytes, a literal written as bytes (`b"…"`), any other
     /// string by `string.bytes`.
@@ -5085,4 +5128,10 @@ impl Elab {
 /// `t`, after `have`s that state `stated` (`Prim::Have`).
 fn stating(stated: Vec<Tm>, t: Tm) -> Tm {
     stated.into_iter().rev().fold(t, |t, s| Tm::PrimApp(Prim::Have, vec![s, t], crate::core::Pos::NONE))
+}
+
+/// A `forall` anywhere in a conclusion (#912): `fill_forall` finds those in
+/// its positive places.
+fn has_forall(t: &Tm) -> bool {
+    matches!(t, Tm::PrimApp(Prim::Forall(_), _, _)) || t.any_sub(|x, _| has_forall(x))
 }
