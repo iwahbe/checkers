@@ -1,0 +1,8 @@
+error[E0450]: cannot prove `n >= 0`, required to write the type `R Int (-1)`
+ --> type_condition_after_class.ck:9:24
+  |
+9 | fn negative r -> x : r~R Int (-1), x~Int
+  |                        ^^^^^^^^^^ `R` requires `n >= 0`
+  = help: give arguments for which it holds, or require it where the type is written: in the function's preconditions, or in a condition on the enclosing type's parameters
+
+type_condition_after_class.ck: 1 error, 0 warnings
