@@ -1,0 +1,29 @@
+error[E0450]: cannot prove `-1 >= 0`, required to call `asked_first`
+  --> implicit_condition_inside.ck:20:20
+   |
+20 |     asked_first [] t
+   |                    ^ `asked_first` requires `ns` to be a `List Nat`, and here `ns` is `[-1]`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove `-1 >= 0`, required to call `asked_last`
+  --> implicit_condition_inside.ck:23:16
+   |
+23 |     asked_last t []
+   |                ^ `asked_last` requires `ns` to be a `List Nat`, and here `ns` is `[-1]`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0372]: `ns` is used at two types that don't agree: `List Nat` and `List (n~Int, n < 5)`
+  --> implicit_condition_inside.ck:28:43
+   |
+28 | fn neither_way v s -> r : v~V ns, s~Small ns, r~Int
+   |                                           ^^ used as a `List (n~Int, n < 5)` here
+   = help: make `ns` a `ghost` parameter and write its type, one whose values are both
+
+error[E0372]: `ns` is used at two types that don't agree: `List (n~Int, n < 5)` and `List Nat`
+  --> implicit_condition_inside.ck:31:33
+   |
+31 | fn nor_the_other s v -> r : v~V ns, s~Small ns, r~Int
+   |                                 ^^ used as a `List Nat` here
+   = help: make `ns` a `ghost` parameter and write its type, one whose values are both
+
+implicit_condition_inside.ck: 4 errors, 0 warnings
