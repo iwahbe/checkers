@@ -1,0 +1,44 @@
+error[E0450]: cannot prove `forall x : x~Int, f x == (x > n)`, the postcondition of `above`
+ --> forall_post_false.ck:6:43
+  |
+6 | fn above n -> f : n~Int, f~(Int -> Bool), forall x : x~Int, f x == (x > n)
+  |                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ promised here
+7 |     \x -> x >= n
+  |     ------------ the value returned
+  = note: counterexample: n = 0, x = 0
+  = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+error[E0450]: cannot prove `forall j : j~Nat, j < len xs, j != i, r[j] == xs[j]`, the postcondition of `sets_two`
+  --> forall_post_false.ck:10:25
+   |
+10 |                         forall j : j~Nat, j < len xs, j != i, r[j] == xs[j]
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ promised here
+11 |     array.set (array.set xs 0 1) i 7
+   |     -------------------------------- the value returned
+   = note: facts in scope: `i < (len xs)`
+   = note: counterexample: j = 0, xs = array.from [16, 53], i = 1
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+error[E0450]: cannot prove `r[1] == 0`, the postcondition of `asks_more`
+  --> forall_post_false.ck:17:80
+   |
+17 | fn asks_more xs -> r : xs~Array Int, len xs > 3, r~Array Int, len r == len xs, r[1] == 0
+   |                                                                                ^^^^^^^^^ promised here
+18 |     put xs 3
+   |     -------- the value returned
+   = note: facts in scope: `(len xs) > 3`
+   = note: counterexample: xs = array.from [10, 5, 19, 20]
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+error[E0371]: `clear` doesn't promise `forall i : i~Nat, at r i == 0`, which class `Clear` does
+  --> forall_post_false.ck:32:8
+   |
+23 |     fn clear x -> r : x~t, r~t, forall i : i~Nat, at r i == 0
+   |     --------------------------------------------------------- declared in class `Clear`
+...
+32 |     fn clear x -> r
+   |        ^^^^^ `forall i : i~Nat, at r i == 0` doesn't follow from this signature
+   = note: counterexample: i = 0, r = Ones 2
+   = help: promise at least what class `Clear` does: add `forall i : i~Nat, at r i == 0` to this signature, or a condition implying it
+
+forall_post_false.ck: 4 errors, 0 warnings

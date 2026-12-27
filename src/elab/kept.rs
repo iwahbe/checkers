@@ -56,6 +56,7 @@ impl Persist for Elab {
             operand_types,
             fn_meta,
             cur_fn,
+            cur_const,
             calls,
             dict_for,
             pending_uses,
@@ -126,6 +127,7 @@ impl Persist for Elab {
             proof_goal,
             admits,
             app_expected,
+            value_expected,
             alias_covered,
             check_covered,
             head_checks_aliases,
@@ -216,7 +218,7 @@ impl Persist for Elab {
             do_line_calls,
             own_later,
             own_tyvars,
-            con_uses,
+            resource_uses,
             fn_result,
             lam_doms,
             resources_to_show,
@@ -297,6 +299,7 @@ impl Persist for Elab {
         operand_types.put(w);
         fn_meta.put(w);
         cur_fn.put(w);
+        cur_const.put(w);
         calls.put(w);
         dict_for.put(w);
         pending_uses.put(w);
@@ -366,6 +369,7 @@ impl Persist for Elab {
         proof_goal.put(w);
         admits.put(w);
         app_expected.put(w);
+        value_expected.put(w);
         alias_covered.put(w);
         check_covered.put(w);
         head_checks_aliases.put(w);
@@ -460,7 +464,7 @@ impl Persist for Elab {
         do_line_calls.put(w);
         own_later.put(w);
         own_tyvars.put(w);
-        con_uses.put(w);
+        resource_uses.put(w);
         fn_result.put(w);
         lam_doms.put(w);
         resources_to_show.put(w);
@@ -544,6 +548,7 @@ impl Persist for Elab {
         e.operand_types = Persist::get(r)?;
         e.fn_meta = Persist::get(r)?;
         e.cur_fn = Persist::get(r)?;
+        e.cur_const = Persist::get(r)?;
         e.calls = Persist::get(r)?;
         e.dict_for = Persist::get(r)?;
         e.pending_uses = Persist::get(r)?;
@@ -613,6 +618,7 @@ impl Persist for Elab {
         e.proof_goal = Persist::get(r)?;
         e.admits = Persist::get(r)?;
         e.app_expected = Persist::get(r)?;
+        e.value_expected = Persist::get(r)?;
         e.alias_covered = Persist::get(r)?;
         e.check_covered = Persist::get(r)?;
         e.head_checks_aliases = Persist::get(r)?;
@@ -699,7 +705,7 @@ impl Persist for Elab {
         e.do_line_calls = Persist::get(r)?;
         e.own_later = Persist::get(r)?;
         e.own_tyvars = Persist::get(r)?;
-        e.con_uses = Persist::get(r)?;
+        e.resource_uses = Persist::get(r)?;
         e.fn_result = Persist::get(r)?;
         e.lam_doms = Persist::get(r)?;
         e.resources_to_show = Persist::get(r)?;
@@ -774,8 +780,9 @@ persist_struct!(Listed { module, path, names });
 persist_struct!(ListedName { name, at, local });
 persist_struct!(FnMeta { name, span, partial, decreasing, is_fn, member, params, n_implicit, inner, builtin, result });
 persist_struct!(ClosedLemma { module, span, def, pres, tm, sides, open });
-persist_struct!(CallRec { caller, callee, args, same, span, conds, through, used, code });
-persist_struct!(PendingUse { cx, call, span, head, owner, ghost });
+persist_struct!(CallRec { caller, callee, args, same, span, conds, through, used, code, compared });
+persist_struct!(PendingUse { cx, call, span, head, owner, ghost, called, givens });
+persist_struct!(Called { elem, ty });
 persist_struct!(ElemSub { p, cond });
 persist_struct!(ElemPromise { k, j, pred, c, s });
 persist_struct!(Local { name, ty, mult, bound, param, sub, sub_cond, span, refined, def, part_of, known, in_place });
@@ -853,6 +860,8 @@ persist_enum!(tyeq::WantedKind {
 persist_struct!(tyeq::AliasTeq { lhs, rhs, text, ty, params, shown });
 persist_struct!(tyeq::TypeTeq { tid, args, q });
 persist_struct!(hidden::ConUse { con, cx, args, spans, span, owner, givens, own_tyvars });
+persist_struct!(hidden::CownUse { cx, ty, made, actor, span, owner, givens, own_tyvars });
+persist_enum!(hidden::ResourceUse { Con(a), Cown(a) });
 persist_struct!(join::JoinBranch { ty, cx, tm, span });
 persist_struct!(reach::Origin { ty, con, field });
 persist_enum!(eq::Bad { NoEq(a), Unsure(a), Unknown(a, b), Var(a) });

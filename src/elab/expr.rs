@@ -440,9 +440,11 @@ impl Elab {
                 if matches!(e.kind, ExprKind::Lambda(..)) && join.is_some() {
                     self.lam_doms = Some(exp.clone());
                 }
+                self.value_expected = matches!(exp, Val::Pi(_, _, Icit::Expl, ..)).then(|| exp.clone());
                 let (t, ty) = self.infer(cx, e);
                 self.lam_doms = None;
                 self.app_expected = None;
+                self.value_expected = None;
                 // A call with `own` under a type parameter the type
                 // expected here decided (`lift_call`).
                 let lifted = self.once_call.take().filter(|(s, ..)| *s == e.span);
@@ -553,6 +555,7 @@ impl Elab {
         // (`(if c then f else g) x`) uses it as a value.
         let named = matches!(e.kind, ExprKind::Var(_) | ExprKind::Con(_) | ExprKind::Field(..));
         let poly = std::mem::take(&mut self.poly_use);
+        self.value_expected.take_if(|_| !named && !matches!(e.kind, ExprKind::App(..)));
         let head = std::mem::take(&mut self.in_app_head);
         self.in_app_head = head && named;
         let (t, mut ty) = self.infer_expr(cx, e);
@@ -714,7 +717,9 @@ impl Elab {
                     let (f, fty) = self.sym_term(cx, Sym::Def(m), e.span);
                     self.name_span = e.span;
                     let (f, fty) = self.insert(cx, f, fty);
-                    return self.apply_tm(cx, f, fty, t, &xty, x.span);
+                    let (t, ty) = self.apply_tm(cx, f, fty, t, &xty, x.span);
+                    self.implied_call(cx, &t, e.span);
+                    return (t, ty);
                 }
                 // Its type not known yet: `neg` or the built-in negation,
                 // decided once it is (§9.8).
@@ -1033,12 +1038,12 @@ impl Elab {
 
     /// A reference recorded for termination (`note_reference`).
     fn note_call(&mut self, d: DefId, span: Span) {
-        let Some(caller) = self.cur_fn else { return };
+        let Some(caller) = self.cur_fn.or(self.cur_const) else { return };
         let (args, conds) = match self.map_elem_sub.take() {
             Some(e) => (vec![Some(e.p)], e.cond.map(|c| (0, c)).into_iter().collect()),
             None => (vec![], vec![]),
         };
-        self.calls.push(CallRec { caller, callee: d, args, same: Vec::new(), span, conds, through: None, used: Vec::new(), code: true });
+        self.calls.push(CallRec { caller, callee: d, args, same: Vec::new(), span, conds, through: None, used: Vec::new(), code: true, compared: None });
     }
 
     /// The declaration `s`, used at `span` by a name for it, whichever that
@@ -1049,6 +1054,7 @@ impl Elab {
         if self.class_as_value(s, cx.type_pos, span) {
             return (Tm::Error, Val::Error);
         }
+        let called = Called { elem: self.map_elem_sub, ty: self.value_expected.take() };
         if let Sym::Def(d) = s {
             self.note_reference(d, span);
         }
@@ -1057,6 +1063,7 @@ impl Elab {
         if self.in_app_head {
             return (t, ty);
         }
+        self.spec_calls(cx, &t, span, span, called);
         // As a value, a function with a specification (#579) or a
         // constructor with invariants (§7.1) is only as good as they say.
         let ty = self.refined_fn_type(cx, &t, ty);
@@ -1196,11 +1203,12 @@ impl Elab {
 
     fn elab_app(&mut self, cx: &mut Cx, e: &Expr) -> (Tm, Val) {
         let want = self.app_expected.take();
+        let given_to = self.value_expected.take();
         let checked = want.is_some();
         let saved_checks = std::mem::replace(&mut self.head_checks_aliases, false);
         let start = self.once_lifted.len();
         let saved_use = self.app_use.take();
-        let r = self.elab_app_inner(cx, e, want);
+        let r = self.elab_app_inner(cx, e, want, given_to);
         if let Some(head_use) = std::mem::replace(&mut self.app_use, saved_use) {
             self.explicit_type_args(cx, &r.0, head_use);
         }
@@ -1344,7 +1352,7 @@ impl Elab {
         }
     }
 
-    fn elab_app_inner(&mut self, cx: &mut Cx, e: &Expr, want: Option<Val>) -> (Tm, Val) {
+    fn elab_app_inner(&mut self, cx: &mut Cx, e: &Expr, want: Option<Val>, given_to: Option<Val>) -> (Tm, Val) {
         let mut args: Vec<&Expr> = Vec::new();
         let mut head = e;
         while let ExprKind::App(f, a) = &head.kind {
@@ -1640,11 +1648,16 @@ impl Elab {
             Some(ity) => (ity, true),
             None => (ty, false),
         };
+        self.spec_calls(cx, &t, e.span, head.span, Called { elem: elem_sub, ty: given_to });
         self.call_obligations(cx, &t, e.span, head.span, typed);
         if let (Tm::Con(c), given) = t.spine() {
             let given: Vec<Rc<Tm>> = given.into_iter().cloned().collect();
             let spans: Vec<Span> = args.iter().map(|a| a.span).collect();
             self.note_con_use(cx, *c, &given, &spans, e.span);
+        }
+        if let (Tm::Def(d), given) = t.spine() {
+            let given: Vec<Rc<Tm>> = given.into_iter().cloned().collect();
+            self.note_new_cown(cx, *d, &given, e.span);
         }
         // A partial application (#578).
         let ty = self.refined_fn_type(cx, &t, ty);
@@ -2086,7 +2099,6 @@ impl Elab {
 
     /// Preconditions of a call and invariants of a constructor application (§7.1).
     fn call_obligations(&mut self, cx: &Cx, t: &Tm, span: Span, head_span: Span, typed: bool) {
-        self.spec_calls(cx, t, span, head_span);
         let (h, args) = t.spine();
         let args: Vec<Rc<Tm>> = args.into_iter().cloned().collect();
         match h {
@@ -2112,15 +2124,13 @@ impl Elab {
                 let Some(spec) = self.specs.get(d) else { return };
                 let (n, measured, pres) = (spec.n_binders, spec.measure.is_some(), spec.preds.iter().any(|p| !p.is_post));
                 if args.len() >= n {
+                    self.saturated_heads.insert(head_span);
                     let caller_measured = self.cur_fn.and_then(|c| self.specs.get(&c)).is_some_and(|s| s.measure.is_some());
                     if measured && caller_measured {
                         let env: Vec<Val> = args[..n].iter().map(|a| self.eval(cx, a)).collect();
-                        self.measure_obligation(cx, *d, &env, span, head_span, None);
-                    } else {
-                        self.saturated_heads.insert(head_span);
-                        if !measured && !caller_measured {
-                            self.note_rec_call(cx, *d, &args[..n], span);
-                        }
+                        self.measure_obligation(cx, *d, &env, span, None);
+                    } else if !measured && !caller_measured {
+                        self.note_rec_call(cx, *d, &args[..n], span);
                     }
                 }
                 if !pres {
@@ -2522,8 +2532,7 @@ impl Elab {
     /// A call of `callee` from a function with a measure: the callee's measure at
     /// the arguments must be lexicographically below the caller's (§5.3).
     /// Kept only if both turn out to be in one recursive group.
-    pub(super) fn measure_obligation(&mut self, cx: &Cx, callee: DefId, args: &[Val], span: Span, head_span: Span, via: Option<Text>) {
-        self.saturated_heads.insert(head_span);
+    pub(super) fn measure_obligation(&mut self, cx: &Cx, callee: DefId, args: &[Val], span: Span, via: Option<Text>) {
         let Some(caller) = self.cur_fn else { return };
         let (Some(cs), Some(ks)) = (self.specs.get(&caller).cloned(), self.specs.get(&callee).cloned()) else { return };
         let (Some((mine, text, _)), Some((theirs, their_text, _))) = (cs.measure, ks.measure) else { return };
@@ -2580,12 +2589,8 @@ impl Elab {
         let ExprKind::Forall(vs, cs) = &e.kind else { return (Tm::Error, Val::Error) };
         if self.forall_ok == 0 {
             self.err(
-                Diagnostic::error("E0289", text!("`forall` is only allowed in a named precondition or a lemma's `ensures`"), e.span)
-                    .with_help(text!(
-                        "write it as a precondition with a name, `{}`, and use it in the body with `{}`",
-                        self.prelude_example("name: forall …", false),
-                        self.prelude_example("have name …", false)
-                    )),
+                Diagnostic::error("E0289", text!("`forall` can only be in a signature"), e.span)
+                    .with_help(text!("it says something of every value, which no program can compute: write it as a named precondition (`{}`), in a postcondition, or in a lemma's `ensures`", self.prelude_example("name: forall …", false))),
             );
             return (Tm::Error, Val::Error);
         }
@@ -3591,6 +3596,7 @@ impl Elab {
         let (a, b) = if swap { (rt, lt) } else { (lt, rt) };
         let (f1, ty1) = self.apply_tm(cx, f, fty, a, lty, span);
         let (t, ty) = self.apply_tm(cx, f1, ty1, b, lty, span);
+        self.implied_call(cx, &t, span);
         if negate {
             let b = self.bool_ty();
             return Some((self.if_tm(t, self.bool_lit(false), self.bool_lit(true)), b));
@@ -4521,7 +4527,9 @@ impl Elab {
         self.solve_instances(false);
         self.do_line_calls = self.bind_calls(cx, &bind_f).map(|c| (c, self.eval(cx, &at), aty.clone()));
         let k = self.lambda_against(cx, pat.span, std::slice::from_ref(pat), ArmBody::Rest(rest, result), (m, &a, &c, once), &kexp, false);
-        Tm::App(Rc::new(f1), Rc::new(k), Icit::Expl, kmult, crate::core::Pos::new(act.span))
+        let t = Tm::App(Rc::new(f1), Rc::new(k), Icit::Expl, kmult, crate::core::Pos::new(act.span));
+        self.implied_call(cx, &t, act.span);
+        t
     }
 
     /// When a `do` block's line's `bind` (`f`, given its arguments up to
@@ -4828,6 +4836,9 @@ impl Elab {
             tys.push(inner);
         }
         self.oblige_distinct_cowns(cx, w, &cowns, &tys);
+        for ((_, c), ty) in w.binds.iter().zip(&tys) {
+            self.note_cown(cx, quote(&self.g, cx.lvl(), ty), None, false, c.span);
+        }
         let start = cx.lvl();
         // The contents' refinements (a cown invariant, §8.5): facts on entry;
         // the body is an action giving contents of the cowns' types, so
@@ -4894,7 +4905,8 @@ pub fn negative_forall(e: &Expr, positive: bool) -> Option<Span> {
     }
 }
 
-fn any_forall(e: &Expr) -> Option<Span> {
+/// The first `forall` in `e`.
+pub fn any_forall(e: &Expr) -> Option<Span> {
     let mut found = None;
     fn go(e: &Expr, found: &mut Option<Span>) {
         if found.is_some() {

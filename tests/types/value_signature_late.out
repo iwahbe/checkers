@@ -1,0 +1,9 @@
+error[E0301]: cannot show that `same` terminates: no argument gets structurally smaller in this recursive call
+  --> value_signature_late.ck:16:11
+   |
+16 |     apply via_same (the (Tag n m) (Tag 1))
+   |           ^^^^^^^^ recursive call
+   = note: the signature of `via_same` calls `same n m` here
+   = help: recurse on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of `same`, or mark it `partial`
+
+value_signature_late.ck: 1 error, 0 warnings

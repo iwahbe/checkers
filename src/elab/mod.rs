@@ -35,6 +35,7 @@ pub use qualify::{collect_unmarked, take_unmarked};
 pub use pattern::BINDING_HELP;
 mod reach;
 mod refine;
+mod promise;
 pub mod seq;
 pub mod settle;
 mod template;
@@ -324,10 +325,14 @@ pub struct CallRec {
     /// Compiled: not in a proof or a type, where a dictionary is only the
     /// functions used of it.
     pub code: bool,
+    /// Whether measures are compared at its arguments, where a use brings
+    /// it in; `None` for one written there, whose head says
+    /// (`Elab::saturated_heads`).
+    pub compared: Option<bool>,
 }
 
-/// A use whose conditions' calls are found once the dictionaries they are
-/// at are known, at the module's end (`Elab::spec_calls`).
+/// A use whose conditions' calls are found once what they are at (their
+/// dictionaries, implicit arguments) is known (`Elab::spec_calls`).
 #[derive(Clone)]
 pub struct PendingUse {
     pub cx: Cx,
@@ -339,6 +344,21 @@ pub struct PendingUse {
     /// In a proof or a type, where a class's function or lemma at a known
     /// instance is the instance's own (§9.8).
     pub ghost: bool,
+    /// What the arguments it lacks may be, where it is a function value.
+    pub called: Called,
+    /// The type equations that hold there (#209).
+    pub givens: Vec<tyeq::Given>,
+}
+
+/// What a function value is called with, where it is given: a name there is
+/// as a lambda around a call of it.
+#[derive(Clone, Default)]
+pub struct Called {
+    /// The first explicit argument, if a part of a parameter (#102).
+    pub elem: Option<ElemSub>,
+    /// The function type expected there, whose refinements its arguments
+    /// meet.
+    pub ty: Option<Val>,
 }
 
 /// Where a function value passed to a call gets its argument (#102): a
@@ -1591,6 +1611,9 @@ pub struct Elab {
     pub operand_types: Option<(Val, Val)>,
     pub fn_meta: HashMap<DefId, FnMeta>,
     pub cur_fn: Option<DefId>,
+    /// The constant whose value is being checked: what it uses is part of
+    /// its value, which can't need itself (`termination_verdict`).
+    pub cur_const: Option<DefId>,
     pub calls: Vec<CallRec>,
     /// While a dictionary is found for an instance's context: the instances
     /// it is for, outermost first (`find_dict`).
@@ -1782,6 +1805,8 @@ pub struct Elab {
     /// An application checked against a type with a refinement inside: its
     /// result type is unified with this before its arguments are checked (#554).
     pub app_expected: Option<Val>,
+    /// The function type a value checked now is given to (`Called::ty`).
+    pub value_expected: Option<Val>,
     /// The argument being checked is for a parameter or field declared with a
     /// refinement alias, so the call's own obligations cover it (#554).
     pub alias_covered: bool,
@@ -1801,7 +1826,7 @@ pub struct Elab {
     /// The uses that bring calls in with the conditions of what they use
     /// (`spec_calls`): a note naming the first, for termination's
     /// diagnostics there.
-    pub spec_vias: HashMap<Span, Text>,
+    pub spec_vias: HashMap<(Span, DefId), Text>,
     /// For each function, `Seq.size` of what its sequence patterns take
     /// apart (§9.8): a term at a level, and its text; measures to guess.
 
@@ -1812,8 +1837,8 @@ pub struct Elab {
     /// Functions recursing by `decreasing` that end without their
     /// preconditions, found while proving.
     pub ends_everywhere: std::sync::Mutex<HashSet<DefId>>,
-    /// Heads of saturated calls (recursion through a partial application
-    /// can't have its measure checked, E0303).
+    /// Heads of the calls written with all their arguments (recursion through
+    /// a partial application can't have its measure checked, E0303).
     pub saturated_heads: HashSet<Span>,
     /// Closed lemmas whose statements run (§7.2): decided by running them.
     pub closed_lemmas: Vec<ClosedLemma>,
@@ -2053,8 +2078,9 @@ pub struct Elab {
     /// parameters: each may be a resource there (§8.4).
     pub own_tyvars: Vec<usize>,
     /// Constructors used in the declaration being checked that hide a type
-    /// parameter, asked once its types are known (`check_hidden`).
-    pub con_uses: Vec<hidden::ConUse>,
+    /// parameter, and cowns, asked once its types are known
+    /// (`check_hidden`).
+    pub resource_uses: Vec<hidden::ResourceUse>,
     /// Checking a function's body, outside the lambdas and behaviours in
     /// it: an expression in a tail position there is its result.
     pub fn_result: bool,
@@ -2219,6 +2245,7 @@ impl Elab {
             cur_fn: None,
             calls: Vec::new(),
             dict_for: Vec::new(),
+            cur_const: None,
             pending_uses: Vec::new(),
             def_refs: HashMap::new(),
             module_fns: Vec::new(),
@@ -2303,6 +2330,7 @@ impl Elab {
             tail_owes: None,
             admits: Vec::new(),
             app_expected: None,
+            value_expected: None,
             alias_covered: false,
             check_covered: false,
             head_checks_aliases: false,
@@ -2389,7 +2417,7 @@ impl Elab {
             do_line_calls: None,
             own_later: None,
             own_tyvars: Vec::new(),
-            con_uses: Vec::new(),
+            resource_uses: Vec::new(),
             fn_result: false,
             lam_doms: None,
             resources_to_show: Vec::new(),
@@ -2593,7 +2621,7 @@ impl Elab {
                 self.late_refinements.len(),
                 self.pending_uses.len(),
                 self.seq_sites.len(),
-                self.con_uses.len(),
+                self.resource_uses.len(),
             ],
         }
     }
@@ -2602,9 +2630,9 @@ impl Elab {
     /// diagnostics, obligations or requests behind. (The unknowns it solved
     /// stay solved: elaborating the same text again solves them the same way.)
     pub fn rollback(&mut self, m: &Mark) {
-        let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, class_call_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed, with_errors, late, uses, seqs, con_uses] = m.lens;
+        let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, class_call_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed, with_errors, late, uses, seqs, resource_uses] = m.lens;
         self.seq_sites.truncate(seqs);
-        self.con_uses.truncate(con_uses);
+        self.resource_uses.truncate(resource_uses);
         self.index.truncate(index);
         self.diags.truncate(diags);
         self.with_errors.truncate(with_errors);
@@ -5772,7 +5800,9 @@ impl Elab {
                         let (f, fty) = self.sym_term(&cx, Sym::Def(m), site.span);
                         self.name_span = site.span;
                         let (f, fty) = self.insert(&cx, f, fty);
-                        self.apply_tm(&cx, f, fty, x, &ty, site.span)
+                        let (t, ty) = self.apply_tm(&cx, f, fty, x, &ty, site.span);
+                        self.implied_call(&cx, &t, site.span);
+                        (t, ty)
                     }),
                 };
                 match call {

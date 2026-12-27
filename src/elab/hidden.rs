@@ -5,6 +5,9 @@
 //! resource (`hides_own`, read by `ty_lin`), and what a `match` takes out of
 //! it may be one (`own_type_field`). Any other field may not: a constructor
 //! given one there is E0401 (`check_hidden`).
+//!
+//! A cown can't hold a resource (§8.5): one made or held at a type that is
+//! one is E0405, asked with those (`CownUse`).
 
 use super::{eval, Cx, Elab};
 use crate::core::{field_named, local_named, quote, show_marked, text::Text, ConId, DefId, Elim, Env, Head, Mult, Name, Tm, TyId, Val};
@@ -27,6 +30,32 @@ pub struct ConUse {
     pub owner: DefId,
     pub givens: Vec<super::tyeq::Given>,
     pub own_tyvars: Vec<usize>,
+}
+
+/// A cown made (`cown.new None s`) or held by a `when`: the type of what it
+/// holds isn't a resource.
+#[derive(Clone)]
+pub struct CownUse {
+    pub cx: Cx,
+    /// What it holds, by type.
+    pub ty: Tm,
+    /// The value it is made with, unless a `when` holds it: a local that is
+    /// a resource is reported there (`usage`).
+    pub made: Option<Tm>,
+    /// Made by `actor.new`.
+    pub actor: bool,
+    pub span: Span,
+    pub owner: DefId,
+    pub givens: Vec<super::tyeq::Given>,
+    pub own_tyvars: Vec<usize>,
+}
+
+/// What is asked of a use once the types of the declaration it is in are
+/// known.
+#[derive(Clone)]
+pub enum ResourceUse {
+    Con(ConUse),
+    Cown(CownUse),
 }
 
 impl Elab {
@@ -78,7 +107,7 @@ impl Elab {
         if self.class_defs.contains_key(&ci.ty) || !(0..ci.fields.len()).any(|k| ci.fields[k].1 != Mult::Zero && !self.hidden_in(con, k).is_empty()) {
             return;
         }
-        self.con_uses.push(ConUse {
+        self.resource_uses.push(ResourceUse::Con(ConUse {
             con,
             cx: cx.clone(),
             args: args.iter().map(|a| (**a).clone()).collect(),
@@ -87,16 +116,79 @@ impl Elab {
             owner,
             givens: self.givens.clone(),
             own_tyvars: self.own_tyvars.clone(),
-        });
+        }));
+    }
+
+    /// Note a call of `cown.new` or `actor.new`, given `args`.
+    pub fn note_new_cown(&mut self, cx: &Cx, d: DefId, args: &[Rc<Tm>], span: Span) {
+        let info = &self.g.defs[d.0 as usize];
+        let actor = match (&*info.module, &*info.name) {
+            ("std.cown", "new") => false,
+            ("std.actor", "new") => true,
+            _ => return,
+        };
+        if let [ty, v, ..] = args {
+            self.note_cown(cx, (**ty).clone(), Some((**v).clone()), actor, span);
+        }
+    }
+
+    /// Note a cown that holds a `ty`, for `check_hidden`.
+    pub fn note_cown(&mut self, cx: &Cx, ty: Tm, made: Option<Tm>, actor: bool, span: Span) {
+        let Some(owner) = self.cur_fn else { return };
+        if self.in_spec > 0 || self.in_proof > 0 || self.in_erased > 0 || cx.type_pos {
+            return;
+        }
+        let (givens, own_tyvars) = (self.givens.clone(), self.own_tyvars.clone());
+        self.resource_uses.push(ResourceUse::Cown(CownUse { cx: cx.clone(), ty, made, actor, span, owner, givens, own_tyvars }));
+    }
+
+    fn check_cown_use(&mut self, u: &CownUse) {
+        if u.made.as_ref().is_some_and(|v| self.holds_once(&u.cx, v, 0).is_some()) {
+            return;
+        }
+        let ty = self.eval(&u.cx, &u.ty);
+        let ty = self.rep_deep(u.cx.lvl(), &ty);
+        let itself = self.linear_with(&ty, &[]);
+        if !itself && !self.linear_with(&ty, &u.own_tyvars) {
+            return;
+        }
+        let shown = self.show_resource(&u.cx, &ty);
+        let what = if u.actor { text!("an actor's state") } else { text!("a cown") };
+        let message = match (itself, u.made.is_some()) {
+            (true, true) => text!("`{shown}` is the type of a resource, which can't be put in {what}"),
+            (false, true) => text!("`{shown}` may be the type of a resource, since an `own` parameter's type mentions it, and a resource can't be put in {what}"),
+            (true, false) => text!("this cown's contents are of type `{shown}`, a resource, which a cown can't hold"),
+            (false, false) => {
+                text!("this cown's contents are of type `{shown}`, which may be a resource, since an `own` parameter's type mentions it, and a cown can't hold one")
+            }
+        };
+        let d = Diagnostic::error("E0405", message, u.span)
+            .with_note(text!("a cown's handle can be shared, so nothing would make sure what it holds is closed"))
+            .with_help(text!(
+                "keep the resource with one owner, passing it on through calls, `{}` and `{}`; a cown may hold the rest of the state",
+                self.std_named("std.future", "fork"),
+                self.std_named("std.future", "join")
+            ));
+        let before = self.cur_fn.replace(u.owner);
+        self.err(d);
+        self.cur_fn = before;
     }
 
     /// Each constructor used in the declaration just checked: given a
-    /// resource its type hides, E0401.
+    /// resource its type hides, E0401. Each cown: holding one, E0405.
     pub fn check_hidden(&mut self) {
         let (givens, own) = (std::mem::take(&mut self.givens), std::mem::take(&mut self.own_tyvars));
-        for u in std::mem::take(&mut self.con_uses) {
-            self.givens = u.givens.clone();
-            self.check_con_use(&u);
+        for u in std::mem::take(&mut self.resource_uses) {
+            match u {
+                ResourceUse::Con(u) => {
+                    self.givens = u.givens.clone();
+                    self.check_con_use(&u);
+                }
+                ResourceUse::Cown(u) => {
+                    self.givens = u.givens.clone();
+                    self.check_cown_use(&u);
+                }
+            }
         }
         (self.givens, self.own_tyvars) = (givens, own);
     }

@@ -200,10 +200,10 @@ constraint ::= lname ':' expr
 expr       ::= 'forall' lname { lname } ':' constraints
 ```
 
-A precondition may be named, `name: e`, and then a named precondition may state something of all values: `forall x y : x~a, y~a, le x y or le y x`. Its clauses are typings for its variables, then the predicates that follow and mention one of them; the last is its conclusion. A predicate that mentions none of them ends the `forall`, so one that comes right after the typings is an error (E0126): write it into the conclusion, `p implies …`, or make it a precondition of its own. A `forall` may appear only in a named precondition or in a lemma's `ensures` (E0289), in a positive place: the whole condition, a side of `and` or `or`, the right side of `implies`, or another `forall`'s conclusion.
+A precondition may be named, `name: e`, and then a named precondition may state something of all values: `forall x y : x~a, y~a, le x y or le y x`. Its clauses are typings for its variables, then the predicates that follow and mention one of them; the last is its conclusion. A predicate that mentions none of them ends the `forall`, so one that comes right after the typings is an error (E0126): write it into the conclusion, `p implies …`, or make it a precondition of its own. A `forall` may appear only in a named precondition, a function's postcondition or a lemma's `ensures` (E0289), in a positive place: the whole condition, a side of `and` or `or`, the right side of `implies`, or another `forall`'s conclusion.
 
-- **At a call**, it is an obligation, proved for fresh, arbitrary values of its variables.
-- **In the body**, it is not given to Z3 as it stands. `have name a b` gives what it says of the values `a`, `b`, filled in for its variables left to right (E0290 if the count doesn't match).
+- **At a call**, a precondition's is an obligation, proved for fresh, arbitrary values of its variables.
+- **In the body**, a precondition's is not given to Z3 as it stands. `have name a b` gives what it says of the values `a`, `b`, filled in for its variables left to right (E0290 if the count doesn't match).
 - **A lemma** may conclude a `forall`. In its `proof` the variables are in scope by name and the premises are facts. `have l x` with the lemma's own arguments brings the `forall` into scope; adding values for its variables fills them in.
 
 ```checkers
@@ -218,6 +218,23 @@ fn max_by le x y -> r : le~(a -> a -> Bool), x~a, y~a,
 lemma max_by_picks_larger
     ensures max_by (\a b -> a <= b) 3 5 == 5
 ```
+
+A function may also promise a `forall`, in a postcondition. It is proved as a lemma's is, and a caller has it with nothing written, at each value it reads the result at:
+
+```checkers
+import std.collection.array
+
+fn clear xs i -> r : xs~Array Int, i~Nat, i < len xs, r~Array Int, len r == len xs,
+                     r[i] == 0, forall j : j~Nat, j < len xs, j != i, r[j] == xs[j]
+    array.set xs i 0
+
+lemma keeps_the_others xs : xs~Array Int, len xs > 5
+    ensures (clear xs 2)[4] == xs[4]
+```
+
+- **A read** is an index, a call or a field that has both the result and the variable: `r[j]`, `lookup j r`. One at something computed from the variable, `r[j - 1]`, isn't, though the statement may have those too: `r[j] == r[j - 1] + 1` is used wherever a caller reads `r[j]`.
+- **Each variable needs a read** (E0289): no caller could use `forall j : j~Nat, j < n, r > j`. State that as a lemma.
+- **A function given as an argument** is known by its type there, which leaves out the `forall`s it promises. A test can't promise one (E0381).
 
 ## What proofs rest on
 
