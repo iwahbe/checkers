@@ -845,13 +845,18 @@ impl Elab {
     }
 
     /// A module this one imports that declares `name` without exporting
-    /// it, for a `help:` on an unknown or unexported name.
+    /// it, for a `help:` on an unknown or unexported name. The type of a
+    /// proof counts in every module: messages show it to all, whatever they
+    /// import.
     pub fn private_in_imports(&self, name: &str) -> Option<String> {
         let m = self.module();
         let mut imported: Vec<&String> = m.qualifiers.values().chain(m.listed.iter().map(|l| &l.module)).collect();
         imported.sort();
         imported.dedup();
-        imported.into_iter().find(|m| self.declares_privately(m, name)).cloned()
+        imported.into_iter().find(|m| self.declares_privately(m, name)).cloned().or_else(|| {
+            let t = &self.g.tys[self.g.well_known.proof?.0 as usize];
+            (*t.name == *name).then(|| t.module.to_string())
+        })
     }
 
     /// A `help:` for `name`, a function of a class in scope that isn't in
