@@ -1,0 +1,50 @@
+error[E0450]: cannot prove `n >= 0`, required to call `asked_first`
+  --> implicit_condition.ck:18:20
+   |
+18 |     asked_first [] t
+   |                    ^ `asked_first` requires `n >= 0`, and here `n` is `-1`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove `n >= 0`, required to call `asked_last`
+  --> implicit_condition.ck:21:18
+   |
+21 |     asked_last t []
+   |                  ^^ `asked_last` requires `n >= 0`, and here `n` is `-1`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove `n >= 0`, required to call `asked_last`
+  --> implicit_condition.ck:24:24
+   |
+24 |     let f = asked_last t
+   |                        ^ `asked_last` requires `n >= 0`, and here `n` is `-1`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove `n < 5`, required to call `by_two`
+  --> implicit_condition.ck:31:15
+   |
+31 |     by_two [] [] t
+   |               ^^ `by_two` requires `n < 5`, and here `n` is `5`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove `n >= 0`, required to call `in_result`
+  --> implicit_condition.ck:37:15
+   |
+37 |     in_result t == []
+   |               ^ `in_result` requires `n >= 0`, and here `n` is `-1`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove `n >= 0`, required to call `at_least`
+  --> implicit_condition.ck:44:22
+   |
+44 |     have at_least [] t
+   |                      ^ `at_least` requires `n >= 0`, and here `n` is `-1`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove `n >= 0`, required to build `Held`
+  --> implicit_condition.ck:51:13
+   |
+51 |     Held [] t
+   |             ^ `Held` requires `n >= 0`, and here `n` is `-1`
+   = help: check the value before building it, e.g. with an `if`
+
+implicit_condition.ck: 7 errors, 0 warnings
