@@ -1456,7 +1456,9 @@ pub struct Admit {
 
 /// Where elaboration's records ended (`Elab::mark`).
 pub struct Mark {
-    lens: [usize; 27],
+    /// How many sequences whose type wasn't known (`Elab::seq_sites`).
+    seqs: usize,
+    lens: [usize; 26],
 }
 
 impl Mark {
@@ -2624,9 +2626,9 @@ impl Elab {
                 self.with_errors.len(),
                 self.late_refinements.len(),
                 self.pending_uses.len(),
-                self.seq_sites.len(),
                 self.resource_uses.len(),
             ],
+            seqs: self.seq_sites.len(),
         }
     }
 
@@ -2634,8 +2636,8 @@ impl Elab {
     /// diagnostics, obligations or requests behind. (The unknowns it solved
     /// stay solved: elaborating the same text again solves them the same way.)
     pub fn rollback(&mut self, m: &Mark) {
-        let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, class_call_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed, with_errors, late, uses, seqs, resource_uses] = m.lens;
-        self.seq_sites.truncate(seqs);
+        let [index, diags, deferred, arith, calls, obligations, probes, vacuities, refs, observed, wanted, insts, dict_insts, class_call_insts, elem_conds, class_pres, class_calls, alias_dicts, value_uses, local_calls, ty_cond, postponed, with_errors, late, uses, resource_uses] = m.lens;
+        self.seq_sites.truncate(m.seqs);
         self.resource_uses.truncate(resource_uses);
         self.index.truncate(index);
         self.diags.truncate(diags);

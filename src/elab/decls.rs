@@ -1410,7 +1410,7 @@ impl Elab {
                 // A sequence not decided yet: covariant in its elements, as
                 // every type it may turn out to be read from is
                 // (`Globals::builds`).
-                let kind = Tm::Pi(Rc::from("_"), Mult::Many, Icit::Expl, Rc::new(Tm::Univ(0)), Rc::new(Tm::Univ(0)), false);
+                let kind = Elab::pi_of(&[(Rc::from("_"), Mult::Many, Icit::Expl, Tm::Univ(0))], Tm::Univ(0));
                 let list = &self.g.tys[tid.0 as usize];
                 let (name, module) = (list.name.clone(), list.module.clone());
                 self.g.tys.push(TyInfo {
