@@ -34,6 +34,13 @@ enum Tagged t
 fn no_resource x -> r : x~Both Option Int, r~(Both Option Int, Both Option Int)
     (x, x)
 
+record Chosen
+    b~Bool
+    x~(if b then List else Option) Int
+
+fn no_resource_chosen x -> r : x~Chosen, r~(Chosen, Chosen)
+    (x, x)
+
 # Errors.
 fn by_constructor x -> r : x~Applied Option, r~(Applied Option, Applied Option)
     (x, x)

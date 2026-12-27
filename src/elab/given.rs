@@ -361,7 +361,7 @@ impl Elab {
     /// Does a value of type `t` (its aliases unfolded) hold what it holds as
     /// it is, with no function or action in it that could give more?
     fn holds_only_data(&self, t: &Tm) -> bool {
-        fn within(el: &Elab, t: &Tm, seen: &mut BTreeSet<TyId>, todo: &mut Vec<TyId>) -> bool {
+        fn within(t: &Tm, seen: &mut BTreeSet<TyId>, todo: &mut Vec<TyId>) -> bool {
             match t {
                 Tm::Pi(..) => return false,
                 Tm::TyCon(id) | Tm::TyConApp(id, _) if seen.insert(*id) => todo.push(*id),
@@ -369,10 +369,10 @@ impl Elab {
                 Tm::Def(_) | Tm::Field(..) | Tm::Case(..) => return false,
                 _ => {}
             }
-            !t.any_sub(|x, _| !within(el, x, seen, todo))
+            !t.any_sub(|x, _| !within(x, seen, todo))
         }
         let (mut seen, mut todo) = (BTreeSet::new(), Vec::new());
-        if !within(self, t, &mut seen, &mut todo) {
+        if !within(t, &mut seen, &mut todo) {
             return false;
         }
         while let Some(id) = todo.pop() {
@@ -384,7 +384,7 @@ impl Elab {
                 let fields = &self.g.cons[c.0 as usize].fields;
                 for (k, f) in fields.iter().enumerate() {
                     let ty = self.unfold_types(&f.3, ti.params.len() + k, &mut Vec::new());
-                    if !crate::core::is_type_former(&ty) && !within(self, &ty, &mut seen, &mut todo) {
+                    if !crate::core::is_type_former(&ty) && !within(&ty, &mut seen, &mut todo) {
                         return false;
                     }
                 }

@@ -1,0 +1,41 @@
+error[E0236]: `Any` would have to hold itself
+  --> universe_self_in_loop.ck:12:50
+   |
+12 |     if n == 0 then v else by_record (n - 1) (Any Any v)
+   |                           ----------------------------- but `by_record` takes and returns the same `Any`
+   |                                                  ^^^ this `Any` must be smaller than the one it is put in
+   = note: `Any` holds a type, and a type that holds types can't hold itself
+
+error[E0236]: `Any` would have to hold itself
+  --> universe_self_in_loop.ck:24:68
+   |
+24 |     if n == 0 then v else by_equation (n - 1) (Any (other (MkAlike Any)) v)
+   |                           ------------------------------------------------- but `by_equation` takes and returns the same `Any`
+   |                                                                    ^^^ this `Any` must be smaller than the one it is put in
+   = note: `Any` holds a type, and a type that holds types can't hold itself
+
+error[E0236]: `Any` would have to hold itself
+  --> universe_self_in_loop.ck:38:49
+   |
+38 |     if n == 0 then v else by_class (n - 1) (Any Any (mine v))
+   |                           ----------------------------------- but `by_class` takes and returns the same `Any`
+   |                                                 ^^^ this `Any` must be smaller than the one it is put in
+   = note: `Any` holds a type, and a type that holds types can't hold itself
+
+error[E0236]: `Any` would have to hold itself
+  --> universe_self_in_loop.ck:46:58
+   |
+46 |     if n == 0 then v else by_argument (n - 1) (Any (same Any) v)
+   |                           -------------------------------------- but `by_argument` takes and returns the same `Any`
+   |                                                          ^^^ this `Any` must be smaller than the one it is put in
+   = note: `Any` holds a type, and a type that holds types can't hold itself
+
+error[E0236]: `Erased` would have to hold itself
+  --> universe_self_in_loop.ck:55:52
+   |
+55 |     if n == 0 then v else by_ghost (n - 1) (Erased Erased v)
+   |                           ---------------------------------- but `by_ghost` takes and returns the same `Erased`
+   |                                                    ^^^^^^ this `Erased` must be smaller than the one it is put in
+   = note: `Erased` holds a type, and a type that holds types can't hold itself
+
+universe_self_in_loop.ck: 5 errors, 0 warnings

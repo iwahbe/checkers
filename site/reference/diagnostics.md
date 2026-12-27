@@ -76,6 +76,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0227` | an import from a package that isn't a declared dependency |
 | `E0228` | two imports that bring in one name for different declarations |
 | `E0235` | a `do` block's line that isn't a computation of the block's monad, or a `do` block where no computation is expected |
+| `E0236` | a type that holds types would have to hold itself |
 | `E0240` | a `match`, or a pattern, doesn't cover a case that can occur |
 | `E0241` | a constructor of another type in a pattern |
 | `E0242` | a constructor pattern with the wrong number of fields |
@@ -127,7 +128,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0353` | a constructor's constraint gives a type to a name that isn't its field |
 | `E0354` | a type occurring negatively in its own constructors, or a recursive type as the argument of a type constructor parameter |
 | `E0355` | a constraint gives a type to a name that isn't a parameter or the result (a type's header: one of its parameters) |
-| `E0356` | `__builtin` outside the standard library |
+| `E0356` | `__builtin` or `__resource` outside the standard library |
 | `E0357` | a lemma's `let` binding more than a name |
 | `E0358` | `own` on a type that can't be a resource |
 | `E0359` | an abstract type's polarity mark contradicted by its fields |
@@ -158,7 +159,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 
 | Code | Meaning |
 |---|---|
-| `E0401` | a resource used zero times or more than once, captured by a closure or an action that may be used more than once, held across a `do` block's line outside `Io`, or given to a constructor's field whose type the type built doesn't mention |
+| `E0401` | a resource used zero times or more than once, captured by a closure or an action that may be used more than once, held across a `do` block's line outside `Io`, given to a constructor's field whose type the type built doesn't mention, given to a type parameter that no `own` parameter mentions, or given by an instance for a class's type |
 | `E0402` | a resource used on some paths and not others |
 | `E0403` | a `ghost` value used in code that runs |
 | `E0404` | a resource dropped by `_` or by a record pattern |

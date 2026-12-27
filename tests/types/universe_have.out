@@ -1,0 +1,9 @@
+error[E0236]: `Any` would have to hold itself
+  --> universe_have.ck:20:41
+   |
+20 |         have same (by_have (n - 1) (Any Any v))
+   |                    --------------------------- but `by_have` takes and returns the same `Any`
+   |                                         ^^^ this `Any` must be smaller than the one it is put in
+   = note: `Any` holds a type, and a type that holds types can't hold itself
+
+universe_have.ck: 1 error, 0 warnings

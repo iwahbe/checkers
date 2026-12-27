@@ -9,7 +9,7 @@ There are two kinds of capability:
 | Kind | Types | Used |
 |---|---|---|
 | authority | `System`, `Term`, `Fs`, `Env`, `Proc`, `Net`, `Clock`, `Sched` | any number of times, and may go unused |
-| resource | `File`, `Child`, and every type that holds one | exactly once on every path |
+| resource | `File`, `Child`, `Listener`, `Conn`, and every type that holds one | exactly once on every path |
 
 ## `main`
 
@@ -245,6 +245,24 @@ A generic function might copy or drop a value of its type parameter, so it may b
 fn keep x -> r : x~own a, r~a
     x
 ```
+
+The same holds where no argument is a resource, but the function would get one: from an action (`act~Io a`), a function (`g~(Unit -> a)`), a field or a class's function, or through a function it gives back. The signature alone decides, never the body. Give `twice` an `act` that opens a file and it is E0401:
+
+```checkers,compile_fail,E0401
+import std.files
+import std.files (File, Fs, IoError)
+import std.io (Io)
+
+fn twice act -> r : act~Io a, r~Io (a, a)
+    do
+        x <- act
+        pure (x, x)
+
+fn open_twice path fs -> r : path~Bytes, fs~Fs, r~Io (Result IoError File, Result IoError File)
+    twice (files.open path fs)
+```
+
+A parameter `act~own (Io a)` may be given that action. So may a function that can get no `a` at all, whatever `a` is: `fn nope n -> r : n~Int, r~Option a` can only give `None`. For the same reason, `traverse (\p -> files.open p fs) paths` is refused, since `traverse` doesn't say `own` of what its function gives: write a recursive function whose types name `File`, where each one is used exactly once.
 
 A constructor's field may have a type that the type built doesn't mention: with `enum Hidden` and `Hidden x : x~a`, nothing in the type `Hidden` says what `a` is. Such a field may be given a resource only if it is declared `own` (E0401 otherwise). Then every value of the type is a resource, and so is what a `match` takes out of it.
 

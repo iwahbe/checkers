@@ -14,6 +14,13 @@ error[E0354]: `Hidden` occurs in a negative position in field `f`
   = note: in a `match` arm for `MkHidden`, `List t == List Hidden` holds, so `Hidden` is in field `f`'s type
   = help: a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent
 
+error[E0236]: `Loop` would have to hold itself
+  --> positivity_equation.ck:17:22
+   |
+17 |     MkLoop b : b~Box Loop
+   |                      ^^^^ this `Loop` must be smaller than the one it is put in
+   = note: `Loop` holds a type, and a type that holds types can't hold itself
+
 error[E0354]: `Loop` occurs in field `b` as an argument of `Box`, which may use it in a negative position
   --> positivity_equation.ck:17:22
    |
@@ -21,4 +28,4 @@ error[E0354]: `Loop` occurs in field `b` as an argument of `Box`, which may use 
    |                      ^^^^
    = help: a recursive type may appear only where it is strictly positive; `Box` uses that parameter to the left of an `->`
 
-positivity_equation.ck: 3 errors, 0 warnings
+positivity_equation.ck: 4 errors, 0 warnings
