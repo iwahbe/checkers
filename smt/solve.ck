@@ -4880,8 +4880,9 @@ check len ELEMENTS.steps == 2 and contains ELEMENTS.steps (NthUnit CY)
 # Charged: adding `(seq.nth x 0)` (`adding_cost`); at it, the one node the
 # element pass looks at, a unit, one per member of `x`'s class (3) and of
 # `0`'s (1), and one per step (2); and `bool_structure`'s unit per step,
-# with finding `NthUnit`'s equality's sort (`NthLeft` names none). That
-# equality isn't between `Bool`s, so no element is expanded.
+# with finding `NthUnit`'s equality's sort (`NthLeft` names none). `CY`
+# isn't declared in `WITH_S`, so that equality has no sort, and no
+# element is expanded.
 check ELEMENTS.left
       == 1000 - adding_cost UNIT_AND_CONCAT [NTH_X] - (1 + 3 + 1 + 2)
          - (1 + term.sort_cost (term.signature WITH_S) [] (App (Prim SeqNth) [App (Prim SeqUnit) [CY], App (Num 0) []])) - 1

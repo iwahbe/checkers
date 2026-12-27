@@ -397,8 +397,9 @@ check solved FLAG_AND 100000 == Proved
 # More of the same: equal constructions whose fields are a connective and
 # `p` (an `Inject` step, whose certificate has it); `true` and `false` as a
 # field and `false` as a unit's element; a connective inside a connective,
-# each of whose structures is added. A connective under a `let` is not
-# split: `expand` keeps its parts as `let` terms, atoms with no tie to `u`.
+# each of whose structures is added. A connective under a `let` is split
+# too, but its parts are `let` terms, atoms that nothing ties to what
+# they bind (`u`).
 let DT_HEAD = b"(set-logic ALL)(declare-datatypes ((B 0)) (((mk (flag Bool)))))(declare-const u Bool)(declare-const v Bool)(declare-const w Bool)(declare-const p Bool)"
 let FLAG_INJECT = DT_HEAD ++ b"(assert (= (mk (and u v)) (mk p)))(assert p)(assert (not u))(check-sat)"
 let FLAG_TRUE = DT_HEAD ++ b"(assert (not (flag (mk true))))(check-sat)"
