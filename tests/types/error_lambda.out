@@ -1,0 +1,13 @@
+error[E0204]: unknown name `Missing`
+ --> error_lambda.ck:9:21
+  |
+9 | fn takes f -> r : f~Missing, r~Int
+  |                     ^^^^^^^ not found
+
+error[E0204]: unknown name `missing`
+  --> error_lambda.ck:19:5
+   |
+19 |     missing (\f -> f (\x -> x.n))
+   |     ^^^^^^^ not found
+
+error_lambda.ck: 2 errors, 0 warnings

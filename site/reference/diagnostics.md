@@ -76,6 +76,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0227` | an import from a package that isn't a declared dependency |
 | `E0228` | two imports that bring in one name for different declarations |
 | `E0235` | a `do` block's line that isn't a computation of the block's monad, or a `do` block where no computation is expected |
+| `E0236` | a type that holds types would have to hold itself |
 | `E0240` | a `match`, or a pattern, doesn't cover a case that can occur |
 | `E0241` | a constructor of another type in a pattern |
 | `E0242` | a constructor pattern with the wrong number of fields |
@@ -127,7 +128,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0353` | a constructor's constraint gives a type to a name that isn't its field |
 | `E0354` | a type occurring negatively in its own constructors, or a recursive type as the argument of a type constructor parameter |
 | `E0355` | a constraint gives a type to a name that isn't a parameter or the result (a type's header: one of its parameters) |
-| `E0356` | `__builtin` outside the standard library |
+| `E0356` | `__builtin` or `__resource` outside the standard library |
 | `E0357` | a lemma's `let` binding more than a name |
 | `E0358` | `own` on a type that can't be a resource |
 | `E0359` | an abstract type's polarity mark contradicted by its fields |

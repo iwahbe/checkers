@@ -140,6 +140,10 @@ impl Elab {
                 return false;
             }
         }
+        // Nor one that isn't known to have levels (SPEC §4): it may never end.
+        if self.loading.last().is_some_and(|l| l == module) && !members.iter().all(|m| self.has_levels(*m)) {
+            return false;
+        }
         let with_errors = self.decls_with_errors(Some(module), &[]);
         if members.iter().any(|m| with_errors.contains(&Sym::Def(*m))) {
             return false;

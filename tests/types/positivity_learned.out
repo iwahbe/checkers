@@ -14,6 +14,13 @@ error[E0354]: `ByIs` occurs in a negative position in field `f`
    = note: in a `match` arm for `MkByIs`, field `e` can say that `t` is a type that holds `ByIs`, so `ByIs` can be in field `f`'s type: constructor `Refl` of `Is` fixes its parameter with `a == b`
    = help: a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent
 
+error[E0236]: `ByChain` would have to hold itself
+  --> positivity_learned.ck:22:39
+   |
+22 |     MkByChain e f : e~Option (Chain t ByChain), f~(t -> Nat)  # error E0354
+   |                                       ^^^^^^^ this `ByChain` must be smaller than the one it is put in
+   = note: `ByChain` holds a type, and a type that holds types can't hold itself
+
 error[E0354]: `ByChain` occurs in a negative position in field `f`
   --> positivity_learned.ck:22:51
    |
@@ -21,6 +28,13 @@ error[E0354]: `ByChain` occurs in a negative position in field `f`
    |                                                   ^^^^^^^^^^
    = note: in a `match` arm for `MkByChain`, field `e` can say that `t` is a type that holds `ByChain`, so `ByChain` can be in field `f`'s type: field `x` of `Chain` holds it in an `Is`, and constructor `Refl` of `Is` fixes its parameter with `a == b`
    = help: a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent
+
+error[E0236]: `ByTakes` would have to hold itself
+  --> positivity_learned.ck:29:27
+   |
+29 |     MkByTakes x : x~Takes ByTakes                           # error E0354
+   |                           ^^^^^^^ this `ByTakes` must be smaller than the one it is put in
+   = note: `ByTakes` holds a type, and a type that holds types can't hold itself
 
 error[E0354]: `ByTakes` occurs in field `x` as an argument of `Takes`, which may use it in a negative position
   --> positivity_learned.ck:29:27
@@ -101,4 +115,4 @@ error[E0359]: `Marked` marks `+a`, but an equation in constructor `Marked` relat
    = note: nothing says where that type's values are used, so `a` must match exactly
    = help: remove the mark
 
-positivity_learned.ck: 13 errors, 0 warnings
+positivity_learned.ck: 15 errors, 0 warnings

@@ -166,6 +166,7 @@ impl Elab {
     /// `Tm::Error`) is a checkers bug: it is set aside the same way, never
     /// run, and each definition, type or closed lemma holding it is returned
     /// as an internal error, by module, so that the program isn't run either.
+    /// So is one whose levels weren't checked for an error (`levels.failed`).
     pub fn set_aside_broken(&mut self, extra: &[(String, Span)]) -> Vec<(String, Diagnostic)> {
         let reported = !extra.is_empty() || self.diags.iter().any(|(_, d)| d.is_error());
         let defs = (0..self.g.defs.len() as u32).map(|k| Sym::Def(DefId(k)));
@@ -185,7 +186,7 @@ impl Elab {
             let bug = |what: &Text, span: Span| {
                 Diagnostic::error("internal", text!("{what} has a type error that no error reports"), span).with_note(text!("this is a bug in checkers: this code is not run"))
             };
-            for (s, _) in nodes.iter().filter(|(_, m)| m.error) {
+            for (s, _) in nodes.iter().filter(|(s, m)| m.error || self.levels.failed.contains(s)) {
                 let module = match s {
                     Sym::Ty(t) => &self.g.tys[t.0 as usize].module,
                     Sym::Def(d) => &self.g.defs[d.0 as usize].module,
