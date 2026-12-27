@@ -114,10 +114,17 @@ impl Elab {
         }
         let covered = std::mem::take(&mut self.alias_covered);
         // A name of the signature whose type isn't written takes the types
-        // it is used at (§9.3); being compared with a value isn't one.
-        let compared = std::mem::take(&mut self.compared);
-        let name = if compared { None } else { self.untyped_name(cx, e) };
-        let settled = name.and_then(|l| self.settle_name(cx, l, expected, e.span));
+        // it is used at, and what they ask of it, or of arithmetic on it, is
+        // asked of the signature's uses (§9.3): not here. An operand is
+        // asked nothing.
+        let operand = std::mem::take(&mut self.operand);
+        let name = if operand { None } else { self.untyped_name(cx, e) };
+        let noted = name.is_some() || !operand && self.untyped_arithmetic(cx, e);
+        let at = expected;
+        let settled = match name {
+            Some(l) => self.settle_name(cx, l, expected, e.span),
+            None => (noted && self.refinement_at(cx, expected).is_some()).then(|| self.base(expected)),
+        };
         let expected = settled.as_ref().unwrap_or(expected);
         // A value the function returns: its postconditions must hold of it (§7.1).
         let returned = tail
@@ -136,7 +143,7 @@ impl Elab {
         };
         let inferred = self.last_inferred.take();
         self.last_checked = inferred.clone();
-        if name.is_some_and(|l| self.note_name_use(cx, l, expected, e.span)) {
+        if noted && !matches!(t, Tm::Error) && self.note_name_use(cx, &t, if name.is_some() { expected } else { at }, e.span, covered) {
             return t;
         }
         // A value checked against a refinement alias must satisfy it (#554),
@@ -301,8 +308,8 @@ impl Elab {
             {
                 // The result has the operands' type, so check both against it
                 // (as written: a mismatch names `Small`, not `Nat`).
-                let (lt, lown) = self.check_addend(cx, l, expected);
-                let (rt, rown) = self.check_addend(cx, r, expected);
+                let (lt, lown) = self.check_operand(cx, l, expected);
+                let (rt, rown) = self.check_operand(cx, r, expected);
                 self.operand_types = Some((lown.unwrap_or_else(|| expected.clone()), rown.unwrap_or_else(|| expected.clone())));
                 self.finish_arith(cx, *op, lt, rt, expected.clone(), (l, r), e.span).0
             }
@@ -3165,14 +3172,7 @@ impl Elab {
     /// An operand checked against `ty`, and its own type if it was
     /// inferred (an operand needn't have `ty`'s refinements, #554).
     fn check_operand(&mut self, cx: &mut Cx, e: &Expr, ty: &Val) -> (Tm, Option<Val>) {
-        self.compared = true;
-        self.check_addend(cx, e, ty)
-    }
-
-    /// An operand of arithmetic whose result is expected to be a `ty`
-    /// (`n + 1` in `V (n + 1)`). As `check_operand`, but one of a signature
-    /// whose type isn't written has this one (`names::Untyped`).
-    fn check_addend(&mut self, cx: &mut Cx, e: &Expr, ty: &Val) -> (Tm, Option<Val>) {
+        self.operand = true;
         self.alias_covered = true;
         self.last_checked = None;
         let t = self.check(cx, e, ty, false);

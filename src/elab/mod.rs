@@ -1756,9 +1756,8 @@ pub struct Elab {
     /// The argument being checked is for a parameter or field declared with a
     /// refinement alias, so the call's own obligations cover it (#554).
     pub alias_covered: bool,
-    /// What `check` checks next is an operand that takes the other's type,
-    /// not its refinement (`check_operand`).
-    pub compared: bool,
+    /// What `check` checks next is an operator's operand (`check_operand`).
+    pub operand: bool,
     /// The names of the declaration being elaborated whose types aren't
     /// written, and the types they are used at (`names::Untyped`).
     pub untyped: names::Untyped,
@@ -2268,7 +2267,7 @@ impl Elab {
             admits: Vec::new(),
             app_expected: None,
             alias_covered: false,
-            compared: false,
+            operand: false,
             untyped: Default::default(),
             check_covered: false,
             head_checks_aliases: false,

@@ -122,7 +122,7 @@ impl Persist for Elab {
             admits,
             app_expected,
             alias_covered,
-            compared,
+            operand,
             untyped,
             check_covered,
             head_checks_aliases,
@@ -358,7 +358,7 @@ impl Persist for Elab {
         admits.put(w);
         app_expected.put(w);
         alias_covered.put(w);
-        compared.put(w);
+        operand.put(w);
         untyped.put(w);
         check_covered.put(w);
         head_checks_aliases.put(w);
@@ -601,7 +601,7 @@ impl Persist for Elab {
         e.admits = Persist::get(r)?;
         e.app_expected = Persist::get(r)?;
         e.alias_covered = Persist::get(r)?;
-        e.compared = Persist::get(r)?;
+        e.operand = Persist::get(r)?;
         e.untyped = Persist::get(r)?;
         e.check_covered = Persist::get(r)?;
         e.head_checks_aliases = Persist::get(r)?;
@@ -827,7 +827,7 @@ persist_struct!(refine::Chain { names, at });
 persist_struct!(refine::LateRefinement { cx, expected, found, span, check, arg_of, givens, owner });
 persist_enum!(refine::LateCheck { Top { own, tm }, Parts, Inferred { v, asked } });
 persist_struct!(names::Untyped { names, uses });
-persist_struct!(names::NameUse { cx, level, at, span, in_spec });
+persist_struct!(names::NameUse { cx, value, at, span, in_spec, covered });
 persist_struct!(inferred::Asked { span, kind, built });
 persist_struct!(tyeq::TyEq { lhs, rhs, text, span });
 persist_struct!(tyeq::ClassTeq { on, sides });

@@ -3,13 +3,16 @@
 //! is what its uses in the signature make it: the first gives it, and each
 //! type it is used at is one of its typings, as several written ones are
 //! (`Elab::combine_typings`). So which use comes first decides nothing, and
-//! what each asks is a condition on it, which every call is asked.
+//! what each asks is a condition on it, which every call is asked. Of
+//! arithmetic on it (`n + 1` in `V (n + 1)`), the same is asked of the
+//! result, and nothing of the name.
 
 use super::{Cx, Elab, ObKind, Pred};
-use crate::core::{Name, Tm, Val, force_meta, quote, solve_again, text::Text, unify};
+use crate::core::{Head, Name, Tm, Val, force_meta, quote, solve_again, text::Text, unify};
 use crate::diag::Diagnostic;
 use crate::source::Span;
 use crate::syntax::ast::{Expr, ExprKind};
+use crate::syntax::token::Op;
 use std::rc::Rc;
 
 #[derive(Clone, Default)]
@@ -21,14 +24,17 @@ pub struct Untyped {
     pub uses: Vec<NameUse>,
 }
 
-/// A name used where a refinement alias, `at`, is expected.
+/// A name, or arithmetic on one, used where a refinement alias, `at`, is
+/// expected.
 #[derive(Clone)]
 pub struct NameUse {
     pub cx: Cx,
-    pub level: usize,
+    pub value: Val,
     pub at: Val,
     pub span: Span,
     pub in_spec: usize,
+    /// What it is an argument of asks the refinement itself.
+    pub covered: bool,
 }
 
 impl Elab {
@@ -54,7 +60,7 @@ impl Elab {
     /// is the one it has.
     pub(super) fn settle_name(&mut self, cx: &Cx, l: usize, at: &Val, span: Span) -> Option<Val> {
         let has = cx.ty_of(l);
-        if matches!(force_meta(&self.g, has.clone()), Val::Neutral(crate::core::Head::Meta(_), _)) || !self.refined_inside(at, cx.lvl()) {
+        if matches!(force_meta(&self.g, has.clone()), Val::Neutral(Head::Meta(_), _)) || !self.refined_inside(at, cx.lvl()) {
             return None;
         }
         if unify(&self.g, cx.lvl(), at, &has).is_err() || self.plainly(cx, at, &has) {
@@ -94,42 +100,84 @@ impl Elab {
         })
     }
 
-    /// The untyped name at level `l` is used at type `at`: what a
-    /// refinement there asks of it is noted, a condition of the
-    /// declaration's (`name_conditions`), and true returned.
-    pub(super) fn note_name_use(&mut self, cx: &Cx, l: usize, at: &Val, span: Span) -> bool {
-        if self.refinement_at(cx, at).is_none() || self.gives_refinement(cx, &cx.ty_of(l), at) {
+    /// Is `e` arithmetic (or `++`) with an untyped name among its operands?
+    pub(super) fn untyped_arithmetic(&self, cx: &Cx, e: &Expr) -> bool {
+        if self.untyped.names.is_empty() {
             return false;
         }
-        self.untyped.uses.push(NameUse { cx: cx.clone(), level: l, at: at.clone(), span, in_spec: self.in_spec });
+        let of = |x: &Expr| self.untyped_name(cx, x).is_some() || self.untyped_arithmetic(cx, x);
+        match &e.kind {
+            ExprKind::Binary(Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem | Op::Concat, l, r) => of(l) || of(r),
+            ExprKind::Neg(x) => of(x),
+            _ => false,
+        }
+    }
+
+    /// `t`, an untyped name or arithmetic on one, is used at type `at`: what
+    /// a refinement there asks of it is noted, a condition of the
+    /// declaration's (`name_conditions`), and true returned. `covered`: what
+    /// it is given to asks that too.
+    pub(super) fn note_name_use(&mut self, cx: &Cx, t: &Tm, at: &Val, span: Span, covered: bool) -> bool {
+        if self.refinement_at(cx, at).is_none() || self.name_gives(cx, &self.eval(cx, t), at) {
+            return false;
+        }
+        self.untyped.uses.push(NameUse { cx: cx.clone(), value: self.eval(cx, t), at: at.clone(), span, in_spec: self.in_spec, covered });
         true
     }
 
+    /// The local `v` is, if it is one.
+    fn as_name(&self, v: &Val) -> Option<usize> {
+        match force_meta(&self.g, v.clone()) {
+            Val::Neutral(Head::Var(l), sp) if sp.is_empty() => Some(l),
+            _ => None,
+        }
+    }
+
+    /// Is `v` a name whose type is the refinement `at`?
+    fn name_gives(&self, cx: &Cx, v: &Val, at: &Val) -> bool {
+        self.as_name(v).is_some_and(|l| self.gives_refinement(cx, &cx.ty_of(l), at))
+    }
+
     /// The conditions the uses noted since the last call put on untyped
-    /// names, over `cx`, each with its name's level. One that isn't among
-    /// `known`, and that the name's type doesn't have. A use under a binder
-    /// of its own whose type mentions it (`f~(k~Int -> Above k n)`) says
-    /// nothing of the name alone: it is asked there.
+    /// names, over `cx`. One that isn't among `known`, and that the names'
+    /// types don't give. A use that depends on more than the declaration's
+    /// names, a binder of its own (`f~(k~Int -> Above k n)`) or a branch's
+    /// condition, says nothing of them alone: it is asked there.
     pub(super) fn name_conditions(&mut self, cx: &Cx, known: &[Pred]) -> Vec<Pred> {
         let mut out: Vec<Pred> = Vec::new();
-        for u in std::mem::take(&mut self.untyped.uses) {
-            if self.gives_refinement(&u.cx, &u.cx.ty_of(u.level), &u.at) {
+        let total = cx.lvl();
+        // The names first: arithmetic on a `Nat` is one, wherever `n` is
+        // said to be (`V n` after `V (n + 1)`).
+        let (names, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.untyped.uses).into_iter().partition(|u| self.as_name(&u.value).is_some());
+        let mut typed = cx.clone();
+        for u in names.into_iter().chain(rest) {
+            if self.name_gives(&u.cx, &u.value, &u.at) {
                 continue;
             }
             let ty = self.computed_at(&u.cx, &u.at);
-            let shared = (0..u.cx.lvl().min(cx.lvl())).take_while(|&k| Rc::ptr_eq(&u.cx.locals[k].name, &cx.locals[k].name)).count();
+            let l = u.cx.lvl();
+            let shared = (0..l.min(total)).take_while(|&k| Rc::ptr_eq(&u.cx.locals[k].name, &cx.locals[k].name)).count();
             let mut used = Vec::new();
-            super::free_levels(&quote(&self.g, u.cx.lvl(), &ty), u.cx.lvl(), 0, &mut used);
-            if used.iter().any(|k| *k >= shared) {
+            for v in [&ty, &u.value] {
+                super::free_levels(&quote(&self.g, l, v), l, 0, &mut used);
+            }
+            let same = |a: &Val, b: &Val| crate::core::tm_eq(&quote(&self.g, l.max(total), a), &quote(&self.g, l.max(total), b));
+            let branch = u.cx.facts.len() > cx.facts.len() || u.cx.facts.iter().zip(cx.facts.iter()).any(|(a, b)| !same(&a.v, &b.v));
+            if branch || used.iter().any(|k| *k >= shared) {
                 let saved = std::mem::replace(&mut self.in_spec, u.in_spec);
-                if let Some((d, args)) = self.refined_alias(&ty) {
-                    self.refined_obligation(&u.cx, d, args, Val::var(u.level), u.span);
+                if let (Some((d, args)), false) = (self.refined_alias(&ty), u.covered) {
+                    self.refined_obligation(&u.cx, d, args, u.value, u.span);
                 }
                 self.in_spec = saved;
                 continue;
             }
-            let total = cx.lvl();
-            for (fact, text, _, via) in self.alias_facts(cx, total, &quote(&self.g, total, &ty), Val::var(u.level)) {
+            let nat = crate::core::is_nat(&self.g, &ty);
+            match self.as_name(&u.value) {
+                Some(l) if nat => typed.local_mut(l).ty = ty.clone(),
+                None if nat && self.nat_by_closure(&typed, &u.value) => continue,
+                _ => {}
+            }
+            for (fact, text, _, via) in self.alias_facts(cx, total, &quote(&self.g, total, &ty), u.value.clone()) {
                 let tm = quote(&self.g, total, &fact);
                 if !known.iter().chain(&out).any(|p| crate::core::tm_eq(&p.tm, &tm)) {
                     out.push(Pred { tm, text, span: u.span, is_post: false, alias: None, via });
