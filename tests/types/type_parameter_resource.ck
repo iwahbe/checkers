@@ -6,6 +6,7 @@ module type_parameter_resource
 import std.files
 import std.files (File, Fs)
 import std.io (Io)
+import type_parameter_resource.lib
 
 record Reader a
     read~(Unit -> a)
@@ -60,6 +61,10 @@ fn alias g -> r : g~(Unit -> File), r~Int
 
 fn result n -> r : n~Int, r~Writer File
     from_result n
+
+# As far as another module's signature says, it gives any type.
+fn unknown g -> r : g~(Unit -> lib.sealed True), r~Int
+    from_function g
 
 # A function used as a value.
 fn value n -> r : n~Int, r~((Unit -> File) -> Int)

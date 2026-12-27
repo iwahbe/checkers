@@ -20,7 +20,7 @@ fn block path fs -> r : path~Bytes, fs~Fs, r~Io Unit
     do
         opened <- run (files.open path fs)
         match opened
-            Ok f ->
+            Ok f  ->
                 do
                     files.close f
                     pure ()
