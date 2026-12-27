@@ -4,7 +4,7 @@ error[E0450]: `auto` cannot prove `z >= y`
 32 |         have both p y
    |         ^^^^ the goal here
    = note: facts in scope: `p z`, `y < 100 and forall ((t~Nat) -> p t implies t >= y)`
-   = note: no counterexample: the one Z3 found breaks a `forall` in scope, which the prover uses only by name, with `have`
+   = note: no counterexample: the one Z3 found breaks a `forall` in scope, which the prover uses only at values given with `have`
    = help: split into cases with `match`, or add facts with `have`
 
 forall_conjunct.ck: 1 error, 0 warnings

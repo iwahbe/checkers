@@ -1,0 +1,16 @@
+error[E0303]: `as_value` is used here as a value, so its `decreasing` measure can't be checked
+  --> value_signature_masked.ck:10:15
+   |
+10 |     1 + apply as_value n
+   |               ^^^^^^^^ recursive use without all its arguments
+   = help: call it with all its arguments here, e.g. inside a lambda, or make the recursion structural
+
+error[E0303]: `in_lambda` is called here on a lambda's parameter in a condition, so its `decreasing` measure can't be checked
+  --> value_signature_masked.ck:14:5
+   |
+14 |     given n
+   |     ^^^^^^^ recursive call inside a condition's lambda
+   = note: the signature of `given` calls `in_lambda` here
+   = help: state the condition without calling `in_lambda` inside a lambda, e.g. with a `match`, or make the recursion structural
+
+value_signature_masked.ck: 2 errors, 0 warnings

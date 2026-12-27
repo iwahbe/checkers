@@ -1,0 +1,91 @@
+error[E0301]: cannot show that `passed` terminates: no measure found that every recursive call makes smaller
+ --> value_signature.ck:9:11
+  |
+9 |     apply by_passed n
+  |           ^^^^^^^^^ recursive call
+  = note: the signature of `by_passed` calls `passed n` here, for any `n`
+  = note: measures tried, none shown smaller here: `n`
+  = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+error[E0301]: cannot show that `given_one` terminates: no measure found that every recursive call makes smaller
+  --> value_signature.ck:15:11
+   |
+15 |     apply (by_given_one 0) n
+   |           ^^^^^^^^^^^^^^^^ recursive call
+   = note: the signature of `by_given_one` calls `given_one n` here, for any `n`
+   = note: measures tried, none shown smaller here: `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+error[E0301]: cannot show that `in_let` terminates: no measure found that every recursive call makes smaller
+  --> value_signature.ck:21:13
+   |
+21 |     let f = by_let
+   |             ^^^^^^ recursive call
+   = note: the signature of `by_let` calls `in_let n` here, for any `n`
+   = note: measures tried, none shown smaller here: `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+error[E0301]: cannot show that `in_branch` terminates: no measure found that every recursive call makes smaller
+  --> value_signature.ck:28:21
+   |
+28 |     (if n == 0 then by_branch else by_branch) n
+   |                     ^^^^^^^^^ recursive call
+   = note: the signature of `by_branch` calls `in_branch n` here, for any `n`
+   = note: measures tried, none shown smaller here: `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+error[E0301]: cannot show that `in_lambda` terminates: no measure found that every recursive call makes smaller
+  --> value_signature.ck:34:18
+   |
+34 |     apply (\x -> by_lambda x) n
+   |                  ^^^^^^^^^^^ recursive call
+   = note: the signature of `by_lambda` calls `in_lambda x` here
+   = note: measures tried, none shown smaller here: `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+error[E0301]: cannot show that `in_section` terminates: no measure found that every recursive call makes smaller
+  --> value_signature.ck:40:14
+   |
+40 |     apply (+ by_section 0) n
+   |              ^^^^^^^^^^^^ recursive call
+   = note: the signature of `by_section` calls `in_section 0` here
+   = note: measures tried, none shown smaller here: `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+error[E0301]: cannot show that `returned`, `gives` terminate: no measure found that every recursive call makes smaller
+  --> value_signature.ck:49:5
+   |
+49 |     by_returned
+   |     ^^^^^^^^^^^ recursive call
+   = note: the signature of `by_returned` calls `returned n` here, for any `n`
+   = note: measures tried, none shown smaller here: `n` and `m`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+error[E0301]: cannot show that `stored` terminates: no measure found that every recursive call makes smaller
+  --> value_signature.ck:58:18
+   |
+58 |     let h = Held by_stored
+   |                  ^^^^^^^^^ recursive call
+   = note: the signature of `by_stored` calls `stored n` here, for any `n`
+   = note: measures tried, none shown smaller here: `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+error[E0301]: cannot show that `given_more` terminates: no measure found that every recursive call makes smaller
+  --> value_signature.ck:66:5
+   |
+66 |     by_more n n
+   |     ^^^^^^^^^^^ recursive call
+   = note: the signature of `by_more` calls `given_more n` here
+   = note: measures tried, none shown smaller here: `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+error[E0301]: cannot show that `named` terminates: no measure found that every recursive call makes smaller
+  --> value_signature.ck:73:5
+   |
+73 |     by_name + n
+   |     ^^^^^^^ recursive call
+   = note: the signature of `by_name` calls `named 0` here
+   = note: measures tried, none shown smaller here: `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+value_signature.ck: 10 errors, 0 warnings

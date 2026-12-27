@@ -674,6 +674,10 @@ impl Elab {
         match (a, b) {
             (Val::TyCon(t1, x1), Val::TyCon(t2, x2)) => t1 == t2 && x1.len() == x2.len() && x1.iter().zip(x2.iter()).all(|(x, y)| self.same_type(x, y)),
             (Val::Univ(u1), Val::Univ(u2)) => u1 == u2,
+            // A value a type is given (`Vec 3 a`), or what makes a clause's
+            // dictionary (`d.$super#0 ()`).
+            (Val::Con(c1, x1), Val::Con(c2, x2)) => c1 == c2 && x1.len() == x2.len() && x1.iter().zip(x2.iter()).all(|(x, y)| self.same_type(x, y)),
+            (Val::Lit(l1), Val::Lit(l2)) => l1 == l2,
             (Val::Neutral(h1, s1), Val::Neutral(h2, s2)) => self.same_neutral(h1, s1, h2, s2),
             _ => false,
         }
@@ -1086,7 +1090,7 @@ impl Elab {
         } else {
             (a, av)
         };
-        let m = if r.own || self.type_linear(&a) { Mult::One } else { Mult::Many };
+        let m = if r.own || self.new_type_linear(&a) { Mult::One } else { Mult::Many };
         cx.bind(&x, av, Mult::Zero);
         // The types written in the result: their conditions are asked with
         // this function type's preconditions known (below).
@@ -1476,7 +1480,8 @@ impl Elab {
         };
         let res: Name = Rc::from(d.and_then(|d| self.fn_meta.get(d)).and_then(|m| m.result.clone()).unwrap_or_else(|| "result".to_string()).as_str());
         let mut posts = Vec::new();
-        for p in spec_preds.iter().filter(|p| p.is_post && last(p) == Some(n)) {
+        // A function's value doesn't promise its `forall`s (#1107).
+        for p in spec_preds.iter().filter(|p| p.is_post && last(p) == Some(n) && Self::forall_free(&p.tm)) {
             let mut e = env.clone();
             e.push(Val::var(l));
             posts.push(self.subst_pred(p, e, l + 1, &cx2, &res));

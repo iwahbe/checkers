@@ -1,0 +1,89 @@
+error[E0450]: cannot prove `forall j : j~Nat, j < len xs, r[j] == xs[j] + 1`, the postcondition of `unmet`
+ --> forall_post_absurd.ck:6:64
+  |
+6 | fn unmet xs -> r : xs~Array Int, r~Array Int, len r == len xs, forall j : j~Nat, j < len xs, r[j] == xs[j] + 1
+  |                                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ promised here
+7 |     xs
+  |     -- the value returned
+  = note: counterexample: j = 0, xs = array.from [5]
+  = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+error[E0450]: cannot prove `forall j : j~Nat, r j > r j`, the postcondition of `itself`
+  --> forall_post_absurd.ck:10:43
+   |
+10 | fn itself n -> r : n~Nat, r~(Nat -> Nat), forall j : j~Nat, r j > r j
+   |                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^ promised here
+11 |     itself n
+   |     -------- the value returned
+   = note: counterexample: j = 38, n = 0
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+error[E0301]: cannot show that `itself` terminates: no measure found that every recursive call makes smaller
+  --> forall_post_absurd.ck:11:5
+   |
+11 |     itself n
+   |     ^^^^^^^^ recursive call
+   = note: measures tried, none shown smaller here: `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+error[E0450]: cannot prove `forall j : j~Nat, r j > r j`, the postcondition of `forever`
+  --> forall_post_absurd.ck:13:52
+   |
+13 | partial fn forever n -> r : n~Nat, r~(Nat -> Nat), forall j : j~Nat, r j > r j
+   |                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^ promised here
+14 |     forever n
+   |     --------- the value returned
+   = note: counterexample: j = 7719, n = 0
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+error[E0450]: cannot prove lemma `of_it`
+  --> forall_post_absurd.ck:22:13
+   |
+22 |     ensures forall j : j~Nat, by_lemma n j > j
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `forall j : j~Nat, by_lemma n j > j`
+   = note: counterexample: j = 0, n = 0
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0301]: cannot show that `Rising One.rise` terminates: no argument gets structurally smaller in this recursive call
+  --> forall_post_absurd.ck:33:9
+   |
+33 |         rise y
+   |         ^^^^ recursive call
+   = help: recurse on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of `Rising One.rise`, or mark it `partial`
+
+error[E0450]: cannot prove lemma `uses_vacuous`
+  --> forall_post_absurd.ck:40:13
+   |
+40 |     ensures n > 100
+   |             ^^^^^^^ `n > 100`
+   = note: facts in scope: `(vacuous n) == (vacuous n)`
+   = note: counterexample: n = 0
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `outside`
+  --> forall_post_absurd.ck:49:13
+   |
+49 |     ensures forall n : n~Nat, of_big n 5
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `forall n : n~Nat, of_big n 5`
+   = note: counterexample: n = 0
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `unreached`
+  --> forall_post_absurd.ck:56:13
+   |
+56 |     ensures False
+   |             ^^^^^ `False`
+   = note: facts in scope: `(if n > 0 then positive n 0 else 1) == 1`
+   = note: counterexample: n = -21238
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove `forall y : y~a, r y`, the postcondition of `only`
+  --> forall_post_absurd.ck:59:44
+   |
+59 | fn only x -> r : Eq a, x~a, r~(a -> Bool), forall y : y~a, r y
+   |                                            ^^^^^^^^^^^^^^^^^^^ promised here
+60 |     \y -> y == x
+   |     ------------ the value returned
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+forall_post_absurd.ck: 10 errors, 0 warnings

@@ -1,3 +1,14 @@
+error[E0456]: `Seq` at `(ys~List Int, ys != [])` runs `List Int`'s instance, whose `uncons` isn't shown to return a `(ys~List Int, ys != [])` (`ys != []`)
+  --> counterexample_two_locals.ck:12:5
+   |
+11 | fn walk xs -> n : xs~(ys~List Int, ys != []), n~Nat
+   |         -- `xs1` is this `xs`
+12 |     count xs
+   |     ^^^^^ `Seq` is used at `(ys~List Int, ys != [])` here, by code that may call `uncons` with any arguments
+   = note: facts in scope: `xs1 != []`
+   = note: counterexample: xs1 = [-1, -1], xs = [-1]
+   = help: use `List Int` here instead of `(ys~List Int, ys != [])`; or promise it, for every argument, in a signature of `instance Seq (List Int)`'s `uncons`
+
 error[E0456]: `Seq` at `(ys~List Int, ys != [])` runs `List Int`'s instance, whose `split_at` isn't shown to return a `(ys~List Int, ys != [])` (`ys != []`)
   --> counterexample_two_locals.ck:12:5
    |
@@ -9,4 +20,4 @@ error[E0456]: `Seq` at `(ys~List Int, ys != [])` runs `List Int`'s instance, who
    = note: counterexample: xs1 = [-1], n = 1, xs = [1]
    = help: use `List Int` here instead of `(ys~List Int, ys != [])`; or promise it, for every argument, in a signature of `instance Seq (List Int)`'s `split_at`
 
-counterexample_two_locals.ck: 1 error, 0 warnings
+counterexample_two_locals.ck: 2 errors, 0 warnings

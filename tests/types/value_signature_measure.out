@@ -1,0 +1,11 @@
+error[E0450]: cannot prove that `walk` terminates: `n` may not get smaller in this call
+ --> value_signature_measure.ck:9:12
+  |
+9 |     upto n any
+  |            ^^^ `decreasing n` must be smaller here than on entry to `walk`
+  = note: the signature of `any` calls `walk m` here, for any `m`
+  = note: facts in scope: `m <= n`
+  = note: counterexample: n = 0, m = 0
+  = help: make sure the recursive call's arguments make the measure smaller, e.g. by checking a bound first
+
+value_signature_measure.ck: 1 error, 0 warnings

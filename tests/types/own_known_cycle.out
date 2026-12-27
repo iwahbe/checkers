@@ -1,12 +1,8 @@
-error[E0450]: cannot prove `r >= 0`, the postcondition of `by_constant`
-  --> own_known_cycle.ck:19:21
-   |
-19 | fn by_constant k -> r : k~Int, r~Nat
-   |                     ^ promised here
-20 |     if k < 0 then LIMIT else 0
-   |                   ----- the value returned
-   = note: facts in scope: `(k < 0)`
-   = note: counterexample: k = -1
-   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+error[E0225]: `LIMIT` depends on itself: `LIMIT` → `outer` → `inner` → `LIMIT`
+ --> own_known_cycle.ck:9:5
+  |
+9 | let LIMIT = outer 6
+  |     ^^^^^
+  = help: a type, signature or constant can't need its own value; break the chain (recursion between function bodies is fine)
 
 own_known_cycle.ck: 1 error, 0 warnings

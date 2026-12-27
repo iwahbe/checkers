@@ -8,14 +8,15 @@ $ ckc doc tests/doc/pkg/shapes.ck
 {"kind":"decl","what":"enum","name":"Handle","line":24,"signature":"export abstract enum Handle","doc":"Its constructors are hidden, so they aren't shown.","items":[]}
 {"kind":"decl","what":"type","name":"Even","line":27,"signature":"export type Even = n~Nat, n % 2 == 0","doc":"An even number.","items":[]}
 {"kind":"decl","what":"fn","name":"double_area","line":31,"signature":"export fn double_area s -> a : s~Shape,\n                               a~Nat","doc":"Twice the area, in whole units (`Circle` uses 3 for pi). A long\nsignature keeps its lines:","items":[]}
-{"kind":"decl","what":"fn","name":"down","line":38,"signature":"export fn down n -> r : n~Nat, r~Nat","doc":"Counts down; `decreasing` isn't part of the signature.","items":[]}
-{"kind":"decl","what":"lemma","name":"nonneg","line":43,"signature":"export lemma nonneg s : s~Shape\n    ensures double_area s >= 0","doc":"Areas aren't negative.","items":[]}
-{"kind":"decl","what":"fn","name":"kind","line":50,"signature":"export fn kind s -> k : s~Shape, k~Kind, k == Round or k == b.Square","doc":"Links: `Kind` through the import's names, `b.Square` through its name;\n`Round` isn't one (the import doesn't bring it in).","items":[]}
-{"kind":"decl","what":"fn","name":"same","line":55,"signature":"export fn same k -> r : k~b.Kind, r~b.Kind","doc":null,"items":[]}
-{"kind":"decl","what":"fn","name":"maybe","line":60,"signature":"export fn maybe s -> m : s~Shape, m~Option Shape, m == Some s or s == Circle 0","doc":"`Circle` is a constructor here; `Option` and `Some` are the prelude's, not\nthis package's.","items":[]}
-{"kind":"decl","what":"let","name":"UNIT","line":63,"signature":"export let UNIT = 1","doc":null,"items":[]}
-{"kind":"decl","what":"let","name":"TABLE","line":66,"signature":"export let TABLE = …","doc":"A table too long to show.","items":[]}
-{"kind":"decl","what":"fn","name":"undocumented","line":68,"signature":"export fn undocumented x -> y : x~Int, y~Int","doc":null,"items":[]}
+{"kind":"decl","what":"fn","name":"above","line":38,"signature":"export fn above n -> f : n~Int, f~(Int -> Bool),\n                         forall x : x~Int, f x == (x > n)","doc":"Whether each number is larger than `n`.","items":[]}
+{"kind":"decl","what":"fn","name":"down","line":43,"signature":"export fn down n -> r : n~Nat, r~Nat","doc":"Counts down; `decreasing` isn't part of the signature.","items":[]}
+{"kind":"decl","what":"lemma","name":"nonneg","line":48,"signature":"export lemma nonneg s : s~Shape\n    ensures double_area s >= 0","doc":"Areas aren't negative.","items":[]}
+{"kind":"decl","what":"fn","name":"kind","line":55,"signature":"export fn kind s -> k : s~Shape, k~Kind, k == Round or k == b.Square","doc":"Links: `Kind` through the import's names, `b.Square` through its name;\n`Round` isn't one (the import doesn't bring it in).","items":[]}
+{"kind":"decl","what":"fn","name":"same","line":60,"signature":"export fn same k -> r : k~b.Kind, r~b.Kind","doc":null,"items":[]}
+{"kind":"decl","what":"fn","name":"maybe","line":65,"signature":"export fn maybe s -> m : s~Shape, m~Option Shape, m == Some s or s == Circle 0","doc":"`Circle` is a constructor here; `Option` and `Some` are the prelude's, not\nthis package's.","items":[]}
+{"kind":"decl","what":"let","name":"UNIT","line":68,"signature":"export let UNIT = 1","doc":null,"items":[]}
+{"kind":"decl","what":"let","name":"TABLE","line":71,"signature":"export let TABLE = …","doc":"A table too long to show.","items":[]}
+{"kind":"decl","what":"fn","name":"undocumented","line":73,"signature":"export fn undocumented x -> y : x~Int, y~Int","doc":null,"items":[]}
 {"kind":"private","name":"hidden"}
 {"kind":"private","name":"shared"}
 {"kind":"private","name":"down_reaches_zero"}
@@ -113,6 +114,7 @@ A test package: its README is the package page's description. *Markdown* works, 
 <li><a href="#enum-handle"><span class="kind">enum</span> Handle</a></li>
 <li><a href="#type-even"><span class="kind">type</span> Even</a></li>
 <li><a href="#fn-double_area"><span class="kind">fn</span> double_area</a></li>
+<li><a href="#fn-above"><span class="kind">fn</span> above</a></li>
 <li><a href="#fn-down"><span class="kind">fn</span> down</a></li>
 <li><a href="#lemma-nonneg"><span class="kind">lemma</span> nonneg</a></li>
 <li><a href="#fn-kind"><span class="kind">fn</span> kind</a></li>
@@ -159,6 +161,11 @@ description; its first sentence is shown in the package's index.</p>
 </code></pre>
 <p>Twice the area, in whole units (<code>Circle</code> uses 3 for pi). A long
 signature keeps its lines:</p>
+<h2 id="fn-above">fn <code>above</code></h2>
+<pre><code class="language-checkers"><span class="kw">fn</span> above n -&gt; f : n~<span class="ty">Int</span>, f~(<span class="ty">Int</span> -&gt; <span class="ty">Bool</span>),
+                  <span class="kw">forall</span> x : x~<span class="ty">Int</span>, f x == (x &gt; n)
+</code></pre>
+<p>Whether each number is larger than <code>n</code>.</p>
 <h2 id="fn-down">fn <code>down</code></h2>
 <pre><code class="language-checkers"><span class="kw">fn</span> down n -&gt; r : n~<span class="ty">Nat</span>, r~<span class="ty">Nat</span>
 </code></pre>
@@ -252,6 +259,15 @@ fn double_area s -> a : s~Shape,
 
 Twice the area, in whole units (`Circle` uses 3 for pi). A long
 signature keeps its lines:
+
+## fn `above`
+
+```checkers,ignore
+fn above n -> f : n~Int, f~(Int -> Bool),
+                  forall x : x~Int, f x == (x > n)
+```
+
+Whether each number is larger than `n`.
 
 ## fn `down`
 

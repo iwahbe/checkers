@@ -81,8 +81,6 @@ enum SeqPart {
     Concat(String, String),
     /// `(seq.extract src from n)`.
     Extract(String, String, String),
-    /// `(seq.unit x)`.
-    Unit(String),
 }
 
 /// A builtin with a meaning of its own in the solver, translated exactly.
@@ -109,9 +107,6 @@ enum Exact {
     ArraySlice,
     /// `std.bytes.matches_at`: the Rust primitive, exactly.
     MatchesAt,
-    /// `std.collection.array.set`: the elements before the one set, it, and those
-    /// after.
-    ArraySet,
     /// `std.core.size`: its definition, by its argument's sort (§5.3).
     Size,
 }
@@ -134,17 +129,24 @@ fn exact(e: &Elab, d: DefId) -> Option<Exact> {
         ("std.collection.array", "array_rest") => Exact::ArrayRest,
         ("std.collection.array", "array_slice") => Exact::ArraySlice,
         ("std.bytes", "matches_at") => Exact::MatchesAt,
-        ("std.collection.array", "set") => Exact::ArraySet,
         ("std.core", "size") => Exact::Size,
         _ => return None,
     })
+}
+
+/// Whether a call of `d` is an application in what the prover is given,
+/// which a fact can be used at (`reads`): not one it has as arithmetic or a
+/// sequence built of others.
+pub fn applied(e: &Elab, d: DefId) -> bool {
+    matches!(exact(e, d), None | Some(Exact::BagCount))
 }
 
 /// What the prover is given of a function at its calls, by how they are
 /// translated.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Known {
-    /// A builtin with a meaning of its own in the solver.
+    /// A builtin with a meaning of its own in the solver, or whose
+    /// postconditions say all there is of its result.
     Exactly,
     /// Its definition (`define-fun-rec`, or a constant's value).
     Reflected,
@@ -174,7 +176,10 @@ fn visible(e: &Elab, user: &str, d: DefId) -> bool {
 /// (`member_app` gives that function's postconditions too).
 pub fn known(e: &Elab, user: &str, d: DefId, class_fn: Option<DefId>) -> Known {
     let posts = |d: DefId| e.specs.get(&d).is_some_and(|s| s.preds.iter().any(|p| p.is_post));
-    if exact(e, d).is_some() {
+    let info = &e.g.defs[d.0 as usize];
+    // `array.set`: the result's length, and each element.
+    let whole = (&*info.module, &*info.name) == ("std.collection.array", "set");
+    if whole || exact(e, d).is_some() {
         Known::Exactly
     } else if visible(e, user, d) {
         Known::Reflected
@@ -623,6 +628,9 @@ struct PostUse {
     /// callee's parameters; and that environment.
     types: Vec<Tm>,
     caller: Vec<Ent>,
+    /// `types` with the type arguments put in without refinements, `Array
+    /// Int` for `Array U32` (`wide_types`).
+    wide: Option<Vec<Tm>>,
     /// Where the callee has a `forall` precondition and a body the solver
     /// sees: what the calls in its body give where this call is reached,
     /// its `reached_fn` (the name, and applied to the arguments).
@@ -2135,6 +2143,12 @@ pub struct Builder<'a> {
     /// Give `forall` facts to Z3, quantified: only to check a counterexample
     /// against them, never to prove (#632).
     foralls: bool,
+    /// Where the call is among the variables of a postcondition with a
+    /// `forall`, translated to be assumed (`promised`).
+    promise: Option<usize>,
+    /// What `index_parts` says of a read at a `forall`'s variable, which
+    /// goes in its body.
+    bound_parts: Option<Vec<String>>,
     /// Give each array's elements their type's refinement at every index,
     /// quantified: only to make a counterexample's elements values of their
     /// type, never to prove (#692): quantifiers make Z3 search more.
@@ -2273,6 +2287,8 @@ impl<'a> Builder<'a> {
             real_values: Vec::new(),
             based: BTreeSet::new(),
             foralls: false,
+            promise: None,
+            bound_parts: None,
             elements: false,
             elements_left: false,
             element_arrays: BTreeSet::new(),
@@ -2965,37 +2981,42 @@ impl<'a> Builder<'a> {
                             };
                             venv.push(v);
                         }
-                        let v = self.force_type(crate::core::eval(&self.e.g, &crate::core::Env::from(venv), t));
+                        let venv = crate::core::Env::from(venv);
+                        let v = self.force_type(crate::core::eval(&self.e.g, &venv, t));
                         match &v {
-                            Val::Neutral(crate::core::Head::Var(l), sp) if sp.len() == 1 && *l < n => {
-                                let crate::core::Elim::Field(c, i) = sp[0] else { return out("a class's type at an instance it can't name") };
+                            // Read from a dictionary in scope, or from one of
+                            // a known dictionary's arguments that is one
+                            // (`Seq s` of `Seq (Wrap s)`).
+                            Val::Neutral(crate::core::Head::Var(l), sp) if !sp.is_empty() && *l < n + extra.len() => {
+                                let ent = if *l < n { self.resolve(env, n - 1 - l)? } else { extra[*l - n].clone() };
+                                let Ent::Term(_, dict) = ent else { return out("a class's type at an instance it can't name") };
                                 // The sort of the type the dictionary is for.
-                                match self.resolve(env, n - 1 - l)? {
-                                    Ent::Term(_, Sort::Data(_, sargs)) if !sargs.is_empty() => Ok(self.dict_field_sort(c, i, &sargs)),
-                                    // A dictionary Z3 can't see into (a class
-                                    // over a type constructor): named by the
-                                    // class's arguments, a type constructor
-                                    // by a sort of its own.
-                                    Ent::Term(_, Sort::Unin(..)) => {
-                                        let cn = args.len() - 1;
-                                        let mut ss = Vec::with_capacity(cn);
-                                        for a in &args[..cn] {
-                                            ss.push(self.class_arg_sort(env, a)?);
-                                        }
-                                        Ok(self.assoc_sort(c, i, ss))
-                                    }
-                                    _ => out("a class's type at an instance it can't name"),
+                                if let Some(s) = self.class_type_sort(&dict, sp) {
+                                    return Ok(s);
                                 }
+                                // A class over a type constructor: named by
+                                // the class's arguments, a type constructor by
+                                // a sort of its own; as written, if the type
+                                // equations of a class don't make it another's.
+                                let (Sort::Unin(..), Some((c, i, cn))) = (&dict, self.e.g.assoc_def(*d)) else {
+                                    return out("a class's type at an instance it can't name");
+                                };
+                                let from = self.force_type(crate::core::eval(&self.e.g, &venv, &args[cn]));
+                                let last = matches!(sp.last(), Some(crate::core::Elim::Field(c2, i2)) if (*c2, *i2) == (c, i));
+                                let whole = Val::Neutral(crate::core::Head::Var(*l), Rc::new(sp[..sp.len() - 1].to_vec()));
+                                let depth = n + extra.len();
+                                if !last || self.e.g.class_type_read(sp).is_none() || !crate::core::tm_eq(&quote(&self.e.g, depth, &from), &quote(&self.e.g, depth, &whole)) {
+                                    return out("a class's type at an instance it can't name");
+                                }
+                                let mut ss = Vec::with_capacity(cn);
+                                for a in &args[..cn] {
+                                    ss.push(self.class_arg_sort(env, a)?);
+                                }
+                                Ok(self.assoc_sort(c, i, ss))
                             }
                             // Reduced to a variable: a type parameter, or a
                             // dictionary's argument (`type E = a`).
                             Val::Neutral(crate::core::Head::Var(_), sp) if sp.is_empty() => self.sort_under(env, extra, &v),
-                            // At a known dictionary's argument that is a
-                            // dictionary itself (`Seq s` of `Seq (Wrap s)`).
-                            Val::Neutral(crate::core::Head::Var(l), sp) if sp.len() == 1 && *l >= n && *l - n < extra.len() => match (&sp[0], &extra[*l - n]) {
-                                (crate::core::Elim::Field(c, i), Ent::Term(_, Sort::Data(_, sargs))) if !sargs.is_empty() => Ok(self.dict_field_sort(*c, *i, sargs)),
-                                _ => out("a class's type at an instance it can't name"),
-                            },
                             Val::Neutral(..) => out("a class's type at an instance it can't name"),
                             _ => match name {
                                 Some(name) => {
@@ -3086,16 +3107,51 @@ impl<'a> Builder<'a> {
             Tm::Univ(_) => out("a universe"),
             // A class's type read from a dictionary in scope (`$d.$Unit`, as
             // its functions' fields have it): the sort of `C.Name t`.
-            Tm::Field(x, c, i, _) if self.e.g.is_type_field(*c, *i) => match &**x {
-                Tm::Var(l) => match self.resolve(env, *l)? {
-                    Ent::Term(_, Sort::Data(_, sargs)) if !sargs.is_empty() => Ok(self.dict_field_sort(*c, *i, &sargs)),
-                    _ => out("a class's type at an instance it can't name"),
-                },
-                _ => out("a class's type at an instance it can't name"),
-            },
+            Tm::Field(_, c, i, _) if self.e.g.is_type_field(*c, *i) => {
+                let vars = (0..env.len()).map(Val::var).collect::<crate::core::Env>();
+                let sort = match eval(&self.e.g, &vars, t) {
+                    Val::Neutral(crate::core::Head::Var(l), sp) if l < env.len() => match self.resolve(env, env.len() - 1 - l)? {
+                        Ent::Term(_, dict) => self.class_type_sort(&dict, &sp),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                sort.ok_or(Outside::Phrase("a class's type at an instance it can't name"))
+            }
             Tm::Case(..) => out(VALUE_TYPE),
             _ => out("an unsupported type"),
         }
+    }
+
+    /// The sort of a class's type read, by `sp`, from a dictionary of sort
+    /// `dict`: its own, or another class's through the clauses it holds
+    /// (`Globals::class_type_read`). Not where a class on the way is over a
+    /// type constructor, which its dictionary's sort doesn't say.
+    fn class_type_sort(&mut self, dict: &Sort, sp: &[crate::core::Elim]) -> Option<Sort> {
+        let (path, (c, i)) = self.e.g.class_type_read(sp)?;
+        let mut sargs = match dict {
+            Sort::Data(_, sargs) | Sort::Unin(_, sargs) => sargs.clone(),
+            _ => return None,
+        };
+        // In a datatype's declaration, no sort variable stands for another
+        // class's type, as one does for a dictionary's own.
+        if !path.is_empty() && sargs.iter().any(grow::mentions_param) {
+            return None;
+        }
+        for (con, k) in path {
+            let class = self.e.g.cons[con.0 as usize].ty;
+            if !self.over_types(class) {
+                return None;
+            }
+            sargs = self.clause_sorts(class, k, &sargs)?.1;
+        }
+        let class = self.e.g.cons[c.0 as usize].ty;
+        (self.over_types(class) && sargs.len() >= self.class_params(c)).then(|| self.dict_field_sort(c, i, &sargs))
+    }
+
+    /// Whether each of class `class`'s parameters is a `Type`.
+    fn over_types(&self, class: TyId) -> bool {
+        self.e.g.tys[class.0 as usize].params.iter().all(|(_, t)| self.is_type(t))
     }
 
     /// The sort standing for a class's argument in its types' sorts: a
@@ -3175,7 +3231,8 @@ impl<'a> Builder<'a> {
         let mut found = None;
         for (m, r) in self.reps.clone() {
             let Val::Neutral(crate::core::Head::Var(l), sp) = force(&self.e.g, m.clone()) else { continue };
-            if sp.len() != 1 || !matches!(sp[0], crate::core::Elim::Field(c2, i2) if c2 == c && i2 == i) || l >= self.ctx_src.len() {
+            let Some((path, read)) = self.e.g.class_type_read(&sp) else { continue };
+            if read != (c, i) || l >= self.ctx_src.len() {
                 continue;
             }
             // The dictionary's class's arguments' sorts, as written for it.
@@ -3190,7 +3247,13 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
-            if ps == args {
+            // Then those of the class it is read from, through its clauses.
+            let mut through = Some(ps);
+            for (con, k) in path {
+                let class = self.e.g.cons[con.0 as usize].ty;
+                through = through.filter(|_| self.over_types(class)).and_then(|ps| self.clause_sorts(class, k, &ps)).map(|(_, ps)| ps);
+            }
+            if through.as_deref() == Some(args) {
                 let n = self.ctx_src.len();
                 let tm = quote(&self.e.g, n, &r);
                 let env: Vec<Ent> = (0..n).map(|k| Ent::Opaque(format!("@{k}"))).collect();
@@ -3618,23 +3681,37 @@ impl<'a> Builder<'a> {
         self.e.class_defs.get(&ty).is_some_and(|cd| cd.clauses.iter().any(|(_, _, f)| *f == k) || cd.supers.iter().any(|(_, _, f)| *f == k))
     }
 
-    /// The sort of the dictionary a clause on class `class`'s parameters
-    /// (#1272) holds, in field `k`, given the holder's sort's arguments
-    /// (its parameters of kind `Type`): the clause's class at those of its
-    /// parameters.
-    fn super_sort(&mut self, class: TyId, k: usize, sargs: &[Sort]) -> Tx<Option<Sort>> {
-        let Some((d, ps, _)) = self.e.class_defs.get(&class).and_then(|cd| cd.supers.iter().find(|(_, _, f)| *f == k)).cloned() else { return Ok(None) };
-        let cparams = self.e.g.tys[class.0 as usize].params.clone();
+    /// The class of the clause whose dictionary class `class`'s makes in
+    /// field `k`, and the sorts of the types it is at, given the holder's
+    /// sort's arguments (its parameters of kind `Type`, then its types'
+    /// where it has them): those of its parameters a clause on them names
+    /// (#1272), or its type's that the clause is on.
+    fn clause_sorts(&mut self, class: TyId, k: usize, sargs: &[Sort]) -> Option<(TyId, Vec<Sort>)> {
+        let cd = self.e.class_defs.get(&class)?;
+        if let Some((t, d, _)) = cd.clauses.iter().find(|(_, _, f)| *f == k).copied() {
+            let con = *self.e.g.tys[class.0 as usize].ctors.first()?;
+            if !self.over_types(class) || sargs.len() < self.class_params(con) {
+                return None;
+            }
+            return Some((d, vec![self.dict_field_sort(con, t, sargs)]));
+        }
+        let (d, ps, _) = cd.supers.iter().find(|(_, _, f)| *f == k)?.clone();
+        let cparams = &self.e.g.tys[class.0 as usize].params;
         let typed: Vec<usize> = (0..cparams.len()).filter(|j| self.is_type(&cparams[*j].1)).collect();
-        let dparams = self.e.g.tys[d.0 as usize].params.clone();
         let mut dargs = Vec::new();
-        for (j, (_, pty)) in dparams.iter().enumerate() {
+        for (j, (_, pty)) in self.e.g.tys[d.0 as usize].params.iter().enumerate() {
             if self.is_type(pty) {
-                let Some(at) = ps.get(j).and_then(|p| typed.iter().position(|t| t == p)) else { return Ok(None) };
-                let Some(s) = sargs.get(at) else { return Ok(None) };
-                dargs.push(s.clone());
+                let at = ps.get(j).and_then(|p| typed.iter().position(|t| t == p))?;
+                dargs.push(sargs.get(at)?.clone());
             }
         }
+        Some((d, dargs))
+    }
+
+    /// The sort of the dictionary a clause of class `class` holds, in field
+    /// `k` (`clause_sorts`).
+    fn clause_sort(&mut self, class: TyId, k: usize, sargs: &[Sort]) -> Tx<Option<Sort>> {
+        let Some((d, dargs)) = self.clause_sorts(class, k, sargs) else { return Ok(None) };
         Ok(Some(self.sort_at(d, dargs)?))
     }
 
@@ -6060,10 +6137,7 @@ impl<'a> Builder<'a> {
             // At the class's arguments and the dictionary in scope.
             let base = Val::Neutral(h.clone(), Rc::new(sp[..sp.len() - 1].to_vec()));
             let dict = quote(&self.e.g, n, &base);
-            if let Ok((dt, ds @ Sort::Data(_, _))) = self.term(env, &dict) {
-                let Sort::Data(_, sargs) = &ds else { unreachable!() };
-                let mut inner: Vec<Ent> = sargs.iter().take(self.class_params(*c)).map(|s| Ent::Ty(s.clone(), None, Bound::Widest)).collect();
-                inner.push(Ent::Term(dt, ds.clone()));
+            if let Some(inner) = self.class_env(env, *c, &dict) {
                 for b in &bases {
                     out.extend(self.alias_terms(&inner, b, x, xs));
                 }
@@ -6074,14 +6148,11 @@ impl<'a> Builder<'a> {
         let Some(preds) = self.e.class_type_preds.get(&(*c, *i)).cloned() else { return out };
         let base = Val::Neutral(h.clone(), Rc::new(sp[..sp.len() - 1].to_vec()));
         let dict = quote(&self.e.g, n, &base);
-        let Ok((dt, ds @ Sort::Data(..))) = self.term(env, &dict) else {
+        // The class's parameters, its dictionary, the value.
+        let Some(mut inner) = self.class_env(env, *c, &dict) else {
             self.gap = true;
             return out;
         };
-        let Sort::Data(_, sargs) = &ds else { unreachable!() };
-        // The class's parameters, its dictionary, the value.
-        let mut inner: Vec<Ent> = sargs.iter().take(self.class_params(*c)).map(|s| Ent::Ty(s.clone(), None, Bound::Widest)).collect();
-        inner.push(Ent::Term(dt, ds.clone()));
         inner.push(Ent::Term(x.to_string(), xs.clone()));
         for p in preds {
             match self.term(&inner, &p.tm) {
@@ -6090,6 +6161,23 @@ impl<'a> Builder<'a> {
             }
         }
         out
+    }
+
+    /// What a class's types' predicates and base types are over: the
+    /// parameters of the class with constructor `c`, then its dictionary,
+    /// `dict` over `env`, one Z3 can't see into too. `None` where the
+    /// dictionary has no term, or its sort doesn't say what the class is at.
+    fn class_env(&mut self, env: &[Ent], c: ConId, dict: &Tm) -> Option<Vec<Ent>> {
+        let (dt, ds) = self.term(env, dict).ok()?;
+        let n = self.class_params(c);
+        let sargs = match &ds {
+            Sort::Data(_, sargs) => sargs,
+            Sort::Unin(_, sargs) if self.over_types(self.e.g.cons[c.0 as usize].ty) && sargs.len() >= n => sargs,
+            _ => return None,
+        };
+        let mut inner: Vec<Ent> = sargs.iter().take(n).map(|s| Ent::Ty(s.clone(), None, Bound::Widest)).collect();
+        inner.push(Ent::Term(dt, ds));
+        Some(inner)
     }
 
     /// The predicates of the refinement alias `ty` at `x`, as terms.
@@ -6282,11 +6370,11 @@ impl<'a> Builder<'a> {
 
     /// An element of a sequence built of others is an element of one of
     /// them, by where the index falls: of `a ++ b`, one of `a`'s or one of
-    /// `b`'s; of a slice, the source's at the slice's offset; of a sequence
-    /// of one element, that element. Valid facts about `(seq.nth s i)`, so
-    /// Z3 needn't solve the word equation its sequence theory makes of that
-    /// element, whose cost depends on the order of its case splits (and so
-    /// on how symbols are spelled). Through nested parts too.
+    /// `b`'s; of a slice, the source's at the slice's offset. Valid facts
+    /// about `(seq.nth s i)`, so Z3 needn't solve the word equation its
+    /// sequence theory makes of that element, whose cost depends on the order
+    /// of its case splits (and so on how symbols are spelled). Through nested
+    /// parts too.
     fn index_parts(&mut self, s: &str, i: &str) {
         let Some(part) = self.parts.get(s).cloned() else { return };
         if !self.fact_seen.insert(format!("part-index {s} {i}")) {
@@ -6298,26 +6386,29 @@ impl<'a> Builder<'a> {
                 let la = format!("(seq.len {a})");
                 let lb = format!("(seq.len {b})");
                 let j = format!("(- {i} {la})");
-                self.asserts.push(format!("(=> (and (<= 0 {i}) (< {i} {la})) (= {at} (seq.nth {a} {i})))"));
-                self.asserts.push(format!("(=> (and (<= {la} {i}) (< {i} (+ {la} {lb}))) (= {at} (seq.nth {b} {j})))"));
+                self.part_fact(format!("(=> (and (<= 0 {i}) (< {i} {la})) (= {at} (seq.nth {a} {i})))"));
+                self.part_fact(format!("(=> (and (<= {la} {i}) (< {i} (+ {la} {lb}))) (= {at} (seq.nth {b} {j})))"));
                 self.index_parts(&a, i);
                 self.index_parts(&b, &j);
             }
             SeqPart::Extract(src, from, n) => {
                 let j = format!("(+ {from} {i})");
-                self.asserts.push(format!(
+                self.part_fact(format!(
                     "(=> (and (<= 0 {from}) (<= 0 {i}) (< {i} {n}) (<= (+ {from} {n}) (seq.len {src}))) (= {at} (seq.nth {src} {j})))"
                 ));
                 self.index_parts(&src, &j);
             }
-            SeqPart::Unit(x) => self.asserts.push(format!("(=> (= {i} 0) (= {at} {x}))")),
         }
+    }
+
+    fn part_fact(&mut self, t: String) {
+        self.bound_parts.as_mut().unwrap_or(&mut self.asserts).push(t);
     }
 
     /// `a ++ b` of sequences, its elements known by `index_parts`.
     fn seq_concat(&mut self, a: &str, b: &str) -> String {
         let t = format!("(seq.++ {a} {b})");
-        if !self.in_def {
+        if !self.in_def || self.bound_parts.is_some() {
             self.parts.insert(t.clone(), SeqPart::Concat(a.into(), b.into()));
         }
         t
@@ -6326,17 +6417,8 @@ impl<'a> Builder<'a> {
     /// The `n` elements of `src` from `from`, known by `index_parts`.
     fn seq_extract(&mut self, src: &str, from: &str, n: &str) -> String {
         let t = format!("(seq.extract {src} {from} {n})");
-        if !self.in_def {
+        if !self.in_def || self.bound_parts.is_some() {
             self.parts.insert(t.clone(), SeqPart::Extract(src.into(), from.into(), n.into()));
-        }
-        t
-    }
-
-    /// The sequence of the one element `x`, known by `index_parts`.
-    fn seq_unit(&mut self, x: &str) -> String {
-        let t = format!("(seq.unit {x})");
-        if !self.in_def {
-            self.parts.insert(t.clone(), SeqPart::Unit(x.into()));
         }
         t
     }
@@ -6435,12 +6517,12 @@ impl<'a> Builder<'a> {
                 if xs == Sort::Str {
                     return Ok((self.bytes_of(&xt), Sort::Seq(Box::new(Sort::Int))));
                 }
-                // A clause on the class's parameters (#1272) of a dictionary
-                // Z3 can't see into: a function of it, the same for every
-                // call, giving the clause's dictionary.
+                // A clause (`made_clause`) of a dictionary Z3 can't see
+                // into: a function of it, the same for every call, giving
+                // the clause's dictionary.
                 if let (Sort::Unin(_, sargs), true) = (&xs, self.made_clause(*c, *i)) {
                     let class = self.e.g.cons[c.0 as usize].ty;
-                    if let Some(r) = self.super_sort(class, *i, sargs)? {
+                    if let Some(r) = self.clause_sort(class, *i, sargs)? {
                         let unit = self.sort_of(&[], &crate::core::unit_ty_tm(&self.e.g))?;
                         let s = Sort::Fun(Box::new(unit), Box::new(r.clone()));
                         let name = sym(&format!("{}@{}", sel_sym(self.e, *c, *i).trim_matches('|'), xs.render(self.e)));
@@ -6553,7 +6635,9 @@ impl<'a> Builder<'a> {
                 let args: Vec<Tm> = args.clone();
                 self.con_app(env, *c, &args)
             }
+            Tm::PrimApp(Prim::Forall(_), args, _) if args.len() == 1 && self.promise.is_some() => self.promised(env, &args[0]),
             Tm::PrimApp(Prim::Forall(_) | Prim::SameValues, args, _) if args.len() == 1 => self.forall(env, &args[0]),
+            Tm::PrimApp(Prim::Have, args, _) => self.term(env, &args[1]),
             Tm::PrimApp(p, args, _) => self.prim(env, p, args),
             Tm::Case(s, c) => self.case(env, s, c),
             Tm::Lam(..) => out("a lambda"),
@@ -6871,8 +6955,11 @@ impl<'a> Builder<'a> {
     fn goal_at_fresh(&mut self, lvl: usize, t: &Tm, whole: bool, sets: &mut Vec<(Vec<String>, Vec<Sort>)>, facts: &mut Vec<String>) -> Tx<String> {
         if let Tm::PrimApp(Prim::Forall(_), a, _) = t {
             if let [pi] = a.as_slice() {
+                let one = merged(self.wk(), pi);
+                let outer = pis(pi);
+                let pi = one.as_ref().unwrap_or(pi);
                 let sorts = self.forall_sorts(lvl, pi)?;
-                let first = sets.iter().map(|s| s.0.len()).sum::<usize>();
+                let first = self.goal_vars;
                 let names: Vec<String> = (0..sorts.len()).map(|k| format!("|forall.{}|", first + k)).collect();
                 for (n, s) in names.iter().zip(&sorts) {
                     self.consts.push(format!("(declare-const {n} {})", s.render(self.e)));
@@ -6884,6 +6971,10 @@ impl<'a> Builder<'a> {
                     }
                 }
                 let (g, domain) = self.forall_body_at(lvl, pi, &names, &sorts)?.ok_or(Outside::Phrase("a `forall`"))?;
+                // A fact over the outer one's variables only is given too.
+                if one.is_some() {
+                    sets.push((names[..outer].to_vec(), sorts[..outer].to_vec()));
+                }
                 sets.push((names, sorts));
                 if whole {
                     facts.extend(domain);
@@ -6923,7 +7014,11 @@ impl<'a> Builder<'a> {
     fn fact_at_fresh(&mut self, lvl: usize, t: &Tm, sets: &[(Vec<String>, Vec<Sort>)]) -> Option<String> {
         if let Tm::PrimApp(Prim::Forall(_), a, _) = t {
             let [pi] = a.as_slice() else { return None };
-            let at: Vec<String> = sets.iter().filter_map(|(n, s)| self.premise_at(lvl, pi, n, s)).collect();
+            let one = merged(self.wk(), pi);
+            let mut at: Vec<String> = sets.iter().filter_map(|(n, s)| self.premise_at(lvl, pi, n, s)).collect();
+            if let Some(one) = &one {
+                at.extend(sets.iter().filter_map(|(n, s)| self.premise_at(lvl, one, n, s)));
+            }
             return Some(match at.len() {
                 0 => "true".to_string(),
                 1 => at.into_iter().next().unwrap_or_default(),
@@ -7029,6 +7124,75 @@ impl<'a> Builder<'a> {
         }
         let all = format!("(forall ({}) {})", binds.join(" "), implies(&guards, bt));
         Ok((name_binders(&all, &d), Sort::Bool))
+    }
+
+    /// A callee's postcondition's `forall`, assumed of the call (#1107): a
+    /// fact of every value of its variables' types, which Z3 uses wherever
+    /// the query reads the call's result as the statement does (`reads`).
+    /// `true`, nothing given, where a variable's type says something the
+    /// prover can't state: the fact would be of values it needn't hold of.
+    fn promised(&mut self, env: &[Ent], pi: &Tm) -> Tx<(String, Sort)> {
+        let nothing = Ok(("true".to_string(), Sort::Bool));
+        let Some(Ent::Term(call, _)) = self.promise.and_then(|k| env.get(k)).cloned() else { return nothing };
+        let mark = self.binder_mark();
+        let (mut inner, mut names, mut sorts, mut guards) = (env.to_vec(), Vec::new(), Vec::new(), Vec::new());
+        let mut t = merged(self.wk(), pi).unwrap_or_else(|| pi.clone());
+        while let Tm::Pi(_, _, _, a, b, _) = t {
+            let s = self.sort_of(&inner, &a)?;
+            let n = format!("|all{mark}.{}|", names.len());
+            let Some(g) = self.guard_terms(&inner, &a, &n, &s) else { return nothing };
+            guards.extend(g);
+            inner.push(Ent::Term(n.clone(), s.clone()));
+            names.push(n);
+            sorts.push(s);
+            t = (*b).clone();
+        }
+        // A read of `a ++ b` or of a slice at a variable is of its parts, as
+        // one the query makes is (`index_parts`).
+        let saved = (self.bound_parts.replace(Vec::new()), self.fact_seen.clone());
+        let said = self.under_forall(&names, &sorts, &mark, &guards, |x| x.term(&inner, &t));
+        self.fact_seen = saved.1;
+        let parts = std::mem::replace(&mut self.bound_parts, saved.0).unwrap_or_default();
+        let (said, s) = said?;
+        if s != Sort::Bool {
+            return out("a `forall` that is not a `Bool`");
+        }
+        let body = implies(&guards, said);
+        let at = reads(&body, &names, &call);
+        if at.is_empty() {
+            return nothing;
+        }
+        // Z3 rewrites `seq.nth` to a conditional on whether the index is in
+        // range, which a trigger of `seq.nth` then never matches at an index
+        // it can't decide: the trigger is the read in range.
+        let at: String = at
+            .iter()
+            .map(|p| format!(" :pattern ({})", p.iter().map(|x| super::print_sx(x).replace("(seq.nth ", "(seq.nth_i ")).collect::<Vec<_>>().join(" ")))
+            .collect();
+        let body = if parts.is_empty() { body } else { format!("(and {body} {})", parts.join(" ")) };
+        let binds: Vec<String> = names.iter().zip(&sorts).map(|(n, s)| format!("({n} {})", s.render(self.e))).collect();
+        Ok((name_binders(&format!("(forall ({}) (! {body}{at}))", binds.join(" ")), &mark), Sort::Bool))
+    }
+
+    /// `f`, translating under a `forall` over `names`, reached where
+    /// `guards` hold. A call it makes of them has its callee's
+    /// postcondition, wherever Z3 has that call (`lam_axioms`).
+    fn under_forall<R>(&mut self, names: &[String], sorts: &[Sort], mark: &str, guards: &[String], f: impl FnOnce(&mut Self) -> Tx<R>) -> Tx<R> {
+        // In a definition's axiom, its parameters would be free in them.
+        let top = !self.in_def && self.lam_depth == 0;
+        let saved_posts = if top { self.lam_posts.replace((Vec::new(), HashSet::new())) } else { None };
+        let saved = std::mem::replace(&mut self.in_def, true);
+        self.lam_depth += 1;
+        let r = self.reached_under(guards, f);
+        self.lam_depth -= 1;
+        self.in_def = saved;
+        if top {
+            let posts = std::mem::replace(&mut self.lam_posts, saved_posts).map(|p| p.0).unwrap_or_default();
+            if r.is_ok() {
+                self.lam_axioms(posts, names, sorts, mark);
+            }
+        }
+        r
     }
 
     /// Apply the function value `ft` (of sort `s`) to `args` (#630).
@@ -8103,17 +8267,6 @@ impl<'a> Builder<'a> {
                 let (xs, i, j) = (&vals[0], &vals[1], &vals[2]);
                 return Ok((self.seq_extract(xs, i, &format!("(- {j} {i})")), rs));
             }
-            // `xs` with element `i` replaced by `x`: the elements before it,
-            // `x`, and the elements after it, so each element of the result
-            // is known (`index_parts`), and so is its length.
-            Some(Exact::ArraySet) => {
-                let (xs, i, x) = (&vals[0], &vals[1], &vals[2]);
-                let before = self.seq_extract(xs, "0", i);
-                let after = self.seq_extract(xs, &format!("(+ {i} 1)"), &format!("(- (seq.len {xs}) (+ {i} 1))"));
-                let one = self.seq_unit(x);
-                let rest = self.seq_concat(&one, &after);
-                return Ok((self.seq_concat(&before, &rest), rs));
-            }
             // `word` occurs in `src` at `i` (the Rust primitive, exactly).
             Some(Exact::MatchesAt) => {
                 let (src, i, w) = (&vals[0], &vals[1], &vals[2]);
@@ -8146,7 +8299,7 @@ impl<'a> Builder<'a> {
                     if (has_post || nat) && !self.post_gathered(&app) {
                         post_env.push(Ent::Term(app.clone(), rs.clone()));
                         let path = self.path.clone();
-                        self.gather_post(&app, PostUse { def: d, env: post_env, nat, parts: Vec::new(), path, types: self.arg_types(env.len(), &info_ty, args), caller: env.to_vec(), reached: None, tys: closed_tys.clone(), free: Vec::new(), extra: Vec::new(), given: self.in_given });
+                        self.gather_post(&app, PostUse { def: d, env: post_env, nat, parts: Vec::new(), path, types: self.arg_types(env.len(), &info_ty, args), caller: env.to_vec(), wide: None, reached: None, tys: closed_tys.clone(), free: Vec::new(), extra: Vec::new(), given: self.in_given });
                     }
                 }
                 return Ok((app, rs));
@@ -8177,7 +8330,7 @@ impl<'a> Builder<'a> {
                     if (has_post || !parts.is_empty()) && !self.post_gathered(&app) {
                         post_env.push(Ent::Term(app.clone(), rs.clone()));
                         let path = self.path.clone();
-                        self.gather_post(&app, PostUse { def: d, env: post_env, nat: false, parts, path, types: self.arg_types(env.len(), &info_ty, args), caller: env.to_vec(), reached: None, tys: closed_tys.clone(), free: Vec::new(), extra: Vec::new(), given: self.in_given });
+                        self.gather_post(&app, PostUse { def: d, env: post_env, nat: false, parts, path, types: self.arg_types(env.len(), &info_ty, args), caller: env.to_vec(), wide: None, reached: None, tys: closed_tys.clone(), free: Vec::new(), extra: Vec::new(), given: self.in_given });
                     }
                 }
                 return Ok((app, rs));
@@ -8248,9 +8401,11 @@ impl<'a> Builder<'a> {
                 (f, at)
             });
             if (has_post || nat || reached.is_some() || !parts.is_empty() || self.measured(d)) && !self.post_gathered(&app) {
+                // One given descriptors is a function of its own at each.
+                let wide = if inst.descs.is_empty() && inst.tables.is_empty() { self.wide_types(env.len(), &info_ty, args) } else { None };
                 post_env.push(Ent::Term(app.clone(), rs.clone()));
                 let path = self.path.clone();
-                self.gather_post(&app, PostUse { def: d, env: post_env, nat, parts, path, types: self.arg_types(env.len(), &info_ty, args), caller: env.to_vec(), reached, tys: closed_tys.clone(), free: Vec::new(), extra: Vec::new(), given: self.in_given });
+                self.gather_post(&app, PostUse { def: d, env: post_env, nat, parts, path, types: self.arg_types(env.len(), &info_ty, args), caller: env.to_vec(), wide, reached, tys: closed_tys.clone(), free: Vec::new(), extra: Vec::new(), given: self.in_given });
             }
         }
         Ok((app, rs))
@@ -8396,7 +8551,9 @@ impl<'a> Builder<'a> {
                 let t = format!("(seq.nth {} {})", ts[0].0, ts[1].0);
                 // An element has its type's refinement (#624): a `U8` of
                 // `Bytes` is `>= 0` and `< 256`.
-                if !self.in_def && self.first_met(&t) {
+                if self.in_def && self.bound_parts.is_some() {
+                    self.index_parts(&ts[0].0, &ts[1].0);
+                } else if !self.in_def && self.first_met(&t) {
                     self.index_parts(&ts[0].0, &ts[1].0);
                     if let Some(ety) = args.get(2) {
                         let facts = self.value_terms(env, ety, &t, &elem);
@@ -8415,6 +8572,7 @@ impl<'a> Builder<'a> {
                 None => text!("the builtin `{}`", verbatim(n)),
             })),
             Prim::Forall(_) | Prim::SameValues => out("a `forall`"),
+            Prim::Have => unreachable!("its value is its last argument (`term`)"),
         }
     }
 
@@ -10235,22 +10393,13 @@ impl<'a> Builder<'a> {
     /// guard holds: the postconditions, a `Nat` result, what its type says,
     /// and what the calls in its body give (`reached_fn`).
     fn post_goals(&mut self, p: &PostUse) -> Vec<String> {
-        let spec = self.e.specs.get(&p.def).cloned().unwrap_or_default();
         let mut goals = Vec::new();
         if p.nat {
             if let Some(Ent::Term(r, _)) = p.env.last() {
                 goals.push(format!("(>= {r} 0)"));
             }
         }
-        for pred in spec.preds.iter().filter(|x| x.is_post) {
-            // At other types, one that mentions none of them says the same.
-            if !p.free.is_empty() && !p.free.iter().any(|(m, _)| self.has_unknown(&pred.tm, *m)) {
-                continue;
-            }
-            if let Ok(t) = self.said(p, &pred.tm) {
-                goals.push(t);
-            }
-        }
+        goals.extend(self.posts_said(p));
         goals.extend(p.parts.iter().cloned());
         if let Some((_, at)) = &p.reached {
             goals.push(at.clone());
@@ -10260,6 +10409,28 @@ impl<'a> Builder<'a> {
         // what it knows of each part to unfold the call.
         if self.measured(p.def) {
             goals.extend(self.type_domain(&p.env, &p.caller, &p.types).into_iter().flatten());
+        }
+        goals
+    }
+
+    /// The postconditions of the call `p`.
+    fn posts_said(&mut self, p: &PostUse) -> Vec<String> {
+        let spec = self.e.specs.get(&p.def).cloned().unwrap_or_default();
+        let mut goals = Vec::new();
+        for pred in spec.preds.iter().filter(|x| x.is_post) {
+            // At other types, one that mentions none of them says the same.
+            if !p.free.is_empty() && !p.free.iter().any(|(m, _)| self.has_unknown(&pred.tm, *m)) {
+                continue;
+            }
+            let call = has_forall(&pred.tm).then(|| p.env.len() - 1);
+            let saved = std::mem::replace(&mut self.promise, call);
+            let said = self.said(p, &pred.tm);
+            self.promise = saved;
+            if let Ok(t) = said {
+                if t != "true" {
+                    goals.push(t);
+                }
+            }
         }
         goals
     }
@@ -10430,12 +10601,15 @@ impl<'a> Builder<'a> {
             });
             let body = match (by_args, reached) {
                 (Some(b), _) => b,
-                (None, Some((mut guard, mut goals))) if !goals.is_empty() => {
-                    dedup(&mut guard);
-                    dedup(&mut goals);
-                    implies(&guard, if goals.len() == 1 { goals.remove(0) } else { format!("(and {})", goals.join(" ")) })
-                }
-                _ => continue,
+                (None, Some((guard, goals))) => match implied(guard, goals) {
+                    Some(b) => b,
+                    None => continue,
+                },
+                (None, None) => continue,
+            };
+            let body = match if self.forall_pre(p.def) { None } else { self.wide_implication(&p) } {
+                Some(wide) => format!("(and {body} {wide})"),
+                None => body,
             };
             let axiom = if params.is_empty() { body } else { format!("(forall ({}) (! {body} :pattern ({app})))", binds.join(" ")) };
             self.body_axioms.insert(format!("{}#post{k}", name.trim_matches('|')), axiom);
@@ -10451,14 +10625,25 @@ impl<'a> Builder<'a> {
     fn post_implication(&mut self, p: &PostUse) -> Option<String> {
         let mut pres = self.arg_domains(&p.env[..p.env.len() - 1], &p.caller, &p.types)?;
         pres.extend(self.post_guard(p)?);
-        let mut goals = self.post_goals(p);
-        dedup(&mut pres);
-        dedup(&mut goals);
-        if goals.is_empty() {
+        let goals = self.post_goals(p);
+        implied(pres, goals)
+    }
+
+    /// The postconditions of a gathered call where its arguments are of its
+    /// parameters' types but for the type arguments' refinements
+    /// (`wide_types`): that the result of `array.set` at `Array U32` is as
+    /// long as the array is true of any array. The query may not know the
+    /// array to be of `U32`, given as bytes or in a list of them. `None` where
+    /// those types ask the same of the arguments.
+    fn wide_implication(&mut self, p: &PostUse) -> Option<String> {
+        let env = &p.env[..p.env.len() - 1];
+        let mut pres = self.arg_domains(env, &p.caller, p.wide.as_ref()?)?;
+        if self.arg_domains(env, &p.caller, &p.types)? == pres {
             return None;
         }
-        let goal = if goals.len() == 1 { goals.pop().unwrap_or_default() } else { format!("(and {})", goals.join(" ")) };
-        Some(implies(&pres, goal))
+        pres.extend(self.post_guard(p)?);
+        let goals = self.posts_said(p);
+        implied(pres, goals)
     }
 
     /// The postconditions of the calls in the body of a lambda of the query
@@ -10478,8 +10663,15 @@ impl<'a> Builder<'a> {
             let Some(Ent::Term(app, _)) = p.env.last().cloned() else { continue };
             let mentions = |t: &str| names.iter().any(|n| t.contains(n.as_str()));
             if !mentions(&app) {
-                // Of no parameter: a fact.
-                let Some(body) = self.post_implication(&p) else { continue };
+                // Of no parameter: a fact, where some parameters' values
+                // reach it. Z3 finds the values itself: no term of them
+                // names the call.
+                let Some(mut body) = self.post_implication(&p) else { continue };
+                if mentions(&body) {
+                    let binds: Vec<String> =
+                        names.iter().zip(sorts).filter(|(n, _)| body.contains(n.as_str())).map(|(n, s)| format!("({n} {})", s.render(self.e))).collect();
+                    body = format!("(forall ({}) {body})", binds.join(" "));
+                }
                 let axiom = name_binders(&body, mark);
                 if self.fact_seen.insert(axiom.clone()) {
                     self.asserts.push(axiom);
@@ -10545,7 +10737,28 @@ impl<'a> Builder<'a> {
         self.param_types(n, ty, &args)
     }
 
+    /// `arg_types`, each type argument without refinements. A postcondition
+    /// is proved for every type, so it holds at these too, where the call is
+    /// the same one. `None` where it may not be (a dictionary or a type
+    /// equation is of the types), and for a parameter that is a function,
+    /// which may take only refined values.
+    fn wide_types<'t>(&self, n: usize, ty: &Tm, args: impl IntoIterator<Item = &'t (Tm, Mult)>) -> Option<Vec<Tm>> {
+        let g = &self.e.g;
+        let args: Vec<Option<&Tm>> = args.into_iter().map(|a| Some(&a.0)).collect();
+        let types = self.param_types_by(n, ty, &args, &|a| self.e.unrefined(&a));
+        let fixed = |(k, t): (usize, &Tm)| {
+            let vars = (0..n + k).map(Val::var).collect::<crate::core::Env>();
+            self.is_dict_ty(t) || self.is_eq_dict_ty(t) || matches!(force(g, eval(g, &vars, t)), Val::Pi(..))
+        };
+        (!types.iter().enumerate().any(fixed)).then_some(types)
+    }
+
     fn param_types(&self, n: usize, ty: &Tm, args: &[Option<&Tm>]) -> Vec<Tm> {
+        self.param_types_by(n, ty, args, &|a| a)
+    }
+
+    /// `param_types`, each type argument put in as `by` gives it.
+    fn param_types_by(&self, n: usize, ty: &Tm, args: &[Option<&Tm>], by: &dyn Fn(Val) -> Val) -> Vec<Tm> {
         let g = &self.e.g;
         let vars = (0..n).map(Val::var).collect::<crate::core::Env>();
         let mut v = eval(g, &crate::core::Env::new(), ty);
@@ -10554,7 +10767,7 @@ impl<'a> Builder<'a> {
             let Val::Pi(_, _, _, dom, c, _) = force(g, v) else { break };
             let dom = quote(g, n + k, &dom);
             let at = match a {
-                Some(a) if self.is_type(&dom) || self.is_kind(&dom) => eval(g, &vars, a),
+                Some(a) if self.is_type(&dom) || self.is_kind(&dom) => by(eval(g, &vars, a)),
                 _ => Val::var(n + k),
             };
             out.push(dom);
@@ -12073,6 +12286,131 @@ impl Conn {
     }
 }
 
+/// `goals` where `pres` hold. `None` if there are none.
+fn implied(mut pres: Vec<String>, mut goals: Vec<String>) -> Option<String> {
+    dedup(&mut pres);
+    dedup(&mut goals);
+    let goal = match goals.len() {
+        0 => return None,
+        1 => goals.remove(0),
+        _ => format!("(and {})", goals.join(" ")),
+    };
+    Some(implies(&pres, goal))
+}
+
+/// The number of variables of a `forall`'s Π.
+fn pis(t: &Tm) -> usize {
+    match t {
+        Tm::Pi(_, _, _, _, b, _) => 1 + pis(b),
+        _ => 0,
+    }
+}
+
+/// The Π of a `forall` whose conclusion is another, under any premises, as
+/// one over the variables of both: `forall x : p, forall y : q` is
+/// `forall x y : p implies q`. `None` where its conclusion isn't one.
+pub fn merged(wk: &crate::core::WellKnown, pi: &Tm) -> Option<Tm> {
+    /// The `forall` `t` concludes: its Π.
+    fn concluded<'t>(wk: &crate::core::WellKnown, t: &'t Tm) -> Option<&'t Tm> {
+        match t {
+            Tm::PrimApp(Prim::Forall(_), a, _) => a.first(),
+            _ => match connective(wk, t) {
+                Some((Conn::Implies, _, b)) => concluded(wk, b),
+                _ => None,
+            },
+        }
+    }
+    /// `t` with `new` in place of the `forall` it concludes.
+    fn conclude(wk: &crate::core::WellKnown, t: &Tm, new: Tm) -> Tm {
+        let Tm::Case(s, c) = t else { return new };
+        let branches = c.branches.iter().map(|(k, n, b)| (*k, *n, if Some(*k) == wk.true_con { conclude(wk, b, new.clone()) } else { b.clone() })).collect();
+        Tm::Case(s.clone(), Rc::new(crate::core::CaseTm { branches, lits: Vec::new(), default: None, moot: Vec::new(), arms: c.arms.clone(), names: c.names.clone() }))
+    }
+    /// `body`, under the variables of the `forall` it concludes.
+    fn under(wk: &crate::core::WellKnown, inner: &Tm, body: &Tm) -> Tm {
+        match inner {
+            Tm::Pi(x, m, i, a, b, o) => Tm::Pi(x.clone(), *m, *i, a.clone(), Rc::new(under(wk, b, &crate::core::shift(body, 1, 0))), *o),
+            _ => conclude(wk, body, inner.clone()),
+        }
+    }
+    if let Tm::Pi(x, m, i, a, b, o) = pi {
+        return Some(Tm::Pi(x.clone(), *m, *i, a.clone(), Rc::new(merged(wk, b)?), *o));
+    }
+    let inner = concluded(wk, pi)?;
+    let inner = merged(wk, inner).unwrap_or_else(|| inner.clone());
+    Some(under(wk, &inner, pi))
+}
+
+/// Where Z3 uses a fact about every value of `names` (`promised`): at each
+/// smallest read of `call` in `body` that has all of them, or, where none
+/// has, at the smallest reads that have them all together. A read applies a
+/// function, an index or a field to `call`, or to a read of it, and to the
+/// variables: never an operator Z3 interprets, which no trigger matches. No
+/// set where a variable is in no read: E0289 at the signature
+/// (`Elab::check_promises`, which asks the same of its terms).
+fn reads(body: &str, names: &[String], call: &str) -> Vec<Vec<Sx>> {
+    const INTERPRETED: [&str; 20] =
+        ["=", "<", "<=", ">", ">=", "+", "-", "*", "div", "mod", "ite", "and", "or", "not", "=>", "xor", "distinct", "seq.++", "seq.unit", "seq.extract"];
+    fn vars(x: &Sx, names: &[String], out: &mut BTreeSet<String>) {
+        match x {
+            Sx::Atom(a) if names.contains(a) => {
+                out.insert(a.clone());
+            }
+            Sx::Atom(_) => {}
+            Sx::List(items) => items.iter().for_each(|y| vars(y, names, out)),
+        }
+    }
+    fn vars_of(x: &Sx, names: &[String]) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        vars(x, names, &mut out);
+        out
+    }
+    // A part with no variable (an argument of the call) is a term like any
+    // other, whatever its operator.
+    fn matched(x: &Sx, names: &[String]) -> bool {
+        match x {
+            Sx::List(items) if !vars_of(x, names).is_empty() => {
+                !is_binder(items) && !matches!(items.first(), Some(Sx::Atom(h)) if INTERPRETED.contains(&h.as_str())) && items.iter().all(|y| matched(y, names))
+            }
+            _ => true,
+        }
+    }
+    fn within(x: &Sx, y: &Sx) -> bool {
+        x == y || matches!(y, Sx::List(items) if items.iter().any(|z| within(x, z)))
+    }
+    fn go(x: &Sx, names: &[String], call: &Sx, out: &mut Vec<(Sx, BTreeSet<String>)>) {
+        let Sx::List(items) = x else { return };
+        if is_binder(items) || x == call {
+            return;
+        }
+        items.iter().for_each(|y| go(y, names, call, out));
+        let vs = vars_of(x, names);
+        if !vs.is_empty() && matched(x, names) && within(call, x) && !out.iter().any(|(y, _)| y == x) {
+            out.push((x.clone(), vs));
+        }
+    }
+    let Some(call) = super::parse_sx(call).pop() else { return Vec::new() };
+    let mut all = Vec::new();
+    for x in super::parse_sx(body) {
+        go(&x, names, &call, &mut all);
+    }
+    // The smallest with the variables it has: `r[i]`, not `f r[i]`.
+    let small: Vec<&(Sx, BTreeSet<String>)> = all.iter().filter(|(x, v)| !all.iter().any(|(y, w)| y != x && w == v && within(y, x))).collect();
+    let whole: Vec<Vec<Sx>> = small.iter().filter(|(_, v)| v.len() == names.len()).map(|(x, _)| vec![x.clone()]).collect();
+    if !whole.is_empty() {
+        return whole;
+    }
+    let mut had = BTreeSet::new();
+    let mut set = Vec::new();
+    for (x, v) in small {
+        if !v.is_subset(&had) {
+            had.extend(v.iter().cloned());
+            set.push(x.clone());
+        }
+    }
+    if had.len() == names.len() { vec![set] } else { Vec::new() }
+}
+
 fn has_forall(t: &Tm) -> bool {
     matches!(t, Tm::PrimApp(Prim::Forall(_), _, _)) || t.any_sub(|x, _| has_forall(x))
 }
@@ -12111,6 +12449,13 @@ pub fn goal_vars(wk: &crate::core::WellKnown, module: &str, t: &Tm, out: &mut Ve
                 out.push((x.clone(), bound.at(module, k)));
                 k += 1;
                 pt = b;
+            }
+            // One it concludes is proved with it (`merged`).
+            while let Some((Conn::Implies, _, b)) = connective(wk, pt) {
+                pt = b;
+            }
+            if matches!(pt, Tm::PrimApp(Prim::Forall(_), ..)) {
+                goal_vars(wk, module, pt, out);
             }
             return;
         }

@@ -1,0 +1,8 @@
+error[E0225]: `Keyed Box.key` depends on itself: `Keyed Box.key` → `Keyed Box.plain` → `Keyed Box.key`
+  --> instance_signature_type.ck:15:8
+   |
+15 |     fn key x
+   |        ^^^
+   = help: a type, signature or constant can't need its own value; break the chain (recursion between function bodies is fine)
+
+instance_signature_type.ck: 1 error, 0 warnings

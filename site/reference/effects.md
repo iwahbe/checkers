@@ -246,6 +246,28 @@ fn keep x -> r : x~own a, r~a
     x
 ```
 
+A constructor's field may have a type that the type built doesn't mention: with `enum Hidden` and `Hidden x : x~a`, nothing in the type `Hidden` says what `a` is. Such a field may be given a resource only if it is declared `own` (E0401 otherwise). Then every value of the type is a resource, and so is what a `match` takes out of it.
+
+```checkers,compile_fail,E0401
+import std.files (File)
+
+enum Hidden
+    Hidden x : x~a
+
+fn hide f -> r : f~File, r~Hidden
+    Hidden f
+```
+
+```checkers
+import std.files (File)
+
+enum Any
+    Any x : x~own a
+
+fn hold f -> r : f~File, r~Any
+    Any f
+```
+
 ## Files and streams
 
 `std.files` and `std.terminal` give every byte stream as a `File`: a file opened with `files.open` or `files.create`, the standard streams (`terminal.stdin term`, `stdout`, `stderr`), and the pipes of a child process. The same operations read and write all of them, each action giving the `File` again:

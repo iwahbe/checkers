@@ -1,0 +1,25 @@
+error[E0201]: type mismatch: expected `List a`, found `a`
+  --> header_class_type_messages.ck:18:9
+   |
+18 |         x
+   |         ^ this expression has type `a`
+
+error[E0201]: type mismatch: expected `List a`, found `a`
+  --> header_class_type_messages.ck:22:9
+   |
+22 |         x
+   |         ^ this expression has type `a`
+
+error[E0201]: type mismatch: expected `Int`, found `String`
+  --> header_class_type_messages.ck:25:10
+   |
+25 |     make "a"
+   |          ^^^ this expression has type `String`
+
+error[E0201]: type mismatch: expected `Has.Elem s`, found `s`
+  --> header_class_type_messages.ck:28:10
+   |
+28 |     make x
+   |          ^ this expression has type `s`
+
+header_class_type_messages.ck: 4 errors, 0 warnings

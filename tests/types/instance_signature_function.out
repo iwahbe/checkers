@@ -1,0 +1,18 @@
+error[E0301]: cannot show that `direct` terminates: no measure found that every recursive call makes smaller
+  --> instance_signature_function.ck:10:13
+   |
+10 |     the Int (bare n)
+   |             ^^^^^^^^ recursive call
+   = note: the signature of `Bare Int.bare` calls `direct n` here
+   = note: measures tried, none shown smaller here: `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+error[E0301]: cannot show that `given` terminates: no argument gets structurally smaller in this recursive call
+  --> instance_signature_function.ck:20:5
+   |
+20 |     next n
+   |     ^^^^ recursive call
+   = note: the signature of `Bare Bool.bare` uses `given`
+   = help: recurse on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of `given`, or mark it `partial`
+
+instance_signature_function.ck: 2 errors, 0 warnings

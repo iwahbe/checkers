@@ -148,15 +148,16 @@ impl U<'_> {
             let func = crate::core::plain(ty).starts_with("own (");
             // An action holding a resource (`own (Io a)`): to run exactly once.
             let action = crate::core::plain(ty).starts_with("own (Io ");
-            let generic = self.e.own_generic.contains(&(self.did, key.clone()));
+            let generic = self.e.own_generic.get(&(self.did, key.clone())).copied();
             let (held, what, verb, verbs) = if action {
                 (text!("`{name}` is `{ty}`"), text!("`{name}` is `{ty}`, an action that holds a resource, to run exactly once"), text!("run"), text!("runs"))
             } else if func {
                 (text!("`{name}` is `{ty}`"), text!("`{name}` is `{ty}`, a function to call exactly once"), text!("call"), text!("calls"))
-            } else if generic {
+            } else if let Some(field) = generic {
+                let of = if field { text!("field") } else { text!("parameter") };
                 (
                     text!("`{name}` (`{ty}`) may hold a resource"),
-                    text!("`{name}` (`{ty}`) may hold a resource, since an `own` parameter's type may be one, so it must be used exactly once"),
+                    text!("`{name}` (`{ty}`) may hold a resource, since an `own` {of}'s type may be one, so it must be used exactly once"),
                     text!("use"),
                     text!("uses"),
                 )
@@ -218,7 +219,7 @@ impl U<'_> {
                             .with_help(text!("mark that parameter of `{callee}` with `own` (as in `{}`) so it can take a resource", self.e.prelude_example("x~own a", true))),
                         None if action => d.with_help(text!("an action of type `own ({} …)` is used up when it runs", self.e.std_named("std.io", "Io"))),
                         None if func => d.with_help(text!("a function of type `own (…)` is used up by its call")),
-                        None if generic => d.with_help(text!("a value built from an `own` value is used up by its use, as the `own` value is")),
+                        None if generic.is_some() => d.with_help(text!("a value built from an `own` value is used up by its use, as the `own` value is")),
                         None if crate::core::plain(ty).contains("own (") => {
                             d.with_help(text!("a value holding a function of type `own (…)` is used up by its use, as the function is by its call"))
                         }

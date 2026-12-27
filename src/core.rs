@@ -163,6 +163,11 @@ pub enum Prim {
     /// a `forall`, of the same shape, only ever a fact, given to the prover
     /// as it is; never written, evaluated or compiled.
     SameValues,
+    /// What a `have` states, and what follows it, which is its value: only
+    /// for the check of levels (`elab::levels`), which types the statement at
+    /// the levels of the code around it. No term kept has one
+    /// (`levels::without_haves`).
+    Have,
 }
 
 /// Where a `forall`'s variables are bound in the source: the module, and
@@ -516,6 +521,7 @@ pub struct DefInfo {
     pub measure: Option<Vec<Tm>>,
 }
 
+#[derive(Clone)]
 pub struct TyInfo {
     pub name: Name,
     pub module: Name,
@@ -602,6 +608,9 @@ fn released(g: &Globals, m: MetaId) -> ! {
     panic!("internal error: unknown ?{} ({}) used after it was released", m.0, g.meta_name(m))
 }
 
+/// A constructor's field, by its position.
+pub type FieldAt = (ConId, usize);
+
 pub struct Globals {
     pub defs: Vec<DefInfo>,
     pub tys: Vec<TyInfo>,
@@ -632,10 +641,12 @@ pub struct Globals {
     /// `C.Name ?u` with `C.Name s`, takes `?u` as `s`: set only once nothing
     /// else has told `?u` (§9.8, `Elab::default_class_types`).
     pub class_types_by_args: Cell<bool>,
-    /// The types each instance gives for its class's types (its dictionary's
-    /// first fields), as functions of the dictionary's parameters, while its
-    /// dictionary has no body yet: reading one needs only these.
-    pub inst_types: HashMap<DefId, Vec<Tm>>,
+    /// What each instance gives for its class's types and the clauses on
+    /// them and on its parameters (its dictionary's first fields), as
+    /// functions of the dictionary's parameters, while its dictionary has no
+    /// body yet: reading a type, or one through a clause, needs only these.
+    /// `None` for one with an error, which its body reports.
+    pub inst_types: HashMap<DefId, Vec<Option<Tm>>>,
     /// Unknowns compared with an error: what they are isn't known because
     /// of an error already reported, so what follows from them isn't
     /// reported either.
@@ -1078,6 +1089,29 @@ impl Globals {
         self.is_type_field(c, k) && self.cons[c.0 as usize].fields[k].0.starts_with('$')
     }
 
+    /// Does field `k` of constructor `c`, a class's dictionary's, make the
+    /// dictionary of a clause on one of the class's types or on its
+    /// parameters (`$Item#0`, `$super#0`)?
+    pub fn is_clause_field(&self, c: ConId, k: usize) -> bool {
+        self.cons[c.0 as usize].fields.get(k).is_some_and(|f| f.0.starts_with('$') && f.0.contains('#'))
+    }
+
+    /// The path from a dictionary to a class's type read from it: the
+    /// class's own (`d.$Elem`), or, through the dictionaries its clauses
+    /// make, another class's (`d.$super#0 ().$Elem`): the field of each
+    /// clause on the way, and the type's.
+    pub fn class_type_read(&self, sp: &[Elim]) -> Option<(Vec<FieldAt>, FieldAt)> {
+        let (Elim::Field(c, i), path) = sp.split_last()? else { return None };
+        if !self.is_dict_type_field(*c, *i) || path.len() % 2 != 0 {
+            return None;
+        }
+        let steps = path.chunks(2).map(|p| match p {
+            [Elim::Field(c, k), Elim::App(_, Icit::Expl)] if self.is_clause_field(*c, *k) => Some((*c, *k)),
+            _ => None,
+        });
+        Some((steps.collect::<Option<Vec<_>>>()?, (*c, *i)))
+    }
+
     /// Whether field `k` of constructor `c` is kept at run time.
     pub fn is_runtime_field(&self, c: ConId, k: usize) -> bool {
         self.cons[c.0 as usize].fields[k].1 != Mult::Zero || self.is_dict_type_field(c, k)
@@ -1415,13 +1449,14 @@ pub fn unfold(g: &Globals, v: &Val) -> Option<Val> {
     Some(r)
 }
 
-/// A class's type read from the dictionary `d`, not elaborated yet, given
-/// `sp`: the type its instance gives (`Globals::inst_types`).
+/// A class's type, or a clause's dictionary, read from the dictionary `d`,
+/// not elaborated yet, given `sp`: what its instance gives
+/// (`Globals::inst_types`).
 fn inst_type_value(g: &Globals, d: DefId, sp: &[Elim]) -> Option<Val> {
     let types = g.inst_types.get(&d)?;
     let at = sp.iter().position(|e| matches!(e, Elim::Field(..)))?;
     let Elim::Field(_, k) = &sp[at] else { return None };
-    let t = types.get(*k)?;
+    let t = types.get(*k)?.as_ref()?;
     if g.fuel.get() == 0 {
         return None;
     }
@@ -2430,6 +2465,7 @@ fn prim_value(g: &Globals, p: &Prim, args: &[Val], forcing: bool) -> Option<Val>
             _ => None,
         },
         Prim::Par => Some(args[0].clone()),
+        Prim::Have => Some(args[1].clone()),
         _ => None,
     };
     r
@@ -4045,8 +4081,8 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
                 None => "_".into(),
             },
         },
-        Tm::Univ(0) => "Type".into(),
-        Tm::Univ(u) => format!("Type {u}"),
+        // Its level is never shown (SPEC §4).
+        Tm::Univ(_) => "Type".into(),
         Tm::Pi(_, _, _, _, _, arrow) => {
             let s = show_arrow(g, ns, t);
             // A function used exactly once (§8.4), with its arrows after the first.
@@ -4587,7 +4623,7 @@ mod kept {
     persist_newtype!(Pos(a));
     persist_newtype!(Bound(a));
     persist_enum!(Lit { Num(a), Big(a), Str(a), Bytes(a) });
-    persist_enum!(Prim { Add, Sub, Mul, Div, Rem, Neg, Eq, Ne, Lt, Le, Gt, Ge, Concat, Len, Index, Par, When, Builtin(a), Forall(a), SameValues });
+    persist_enum!(Prim { Add, Sub, Mul, Div, Rem, Neg, Eq, Ne, Lt, Le, Gt, Ge, Concat, Len, Index, Par, When, Builtin(a), Forall(a), SameValues, Have });
     persist_enum!(Tm {
         Var(a),
         Def(a),

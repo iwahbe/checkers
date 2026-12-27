@@ -1,0 +1,18 @@
+error[E0301]: cannot show that `on_parameter` terminates: no argument gets structurally smaller in this recursive call
+ --> value_signature_condition.ck:9:5
+  |
+9 |     in_lambda n
+  |     ^^^^^^^^^^^ recursive call
+  = note: the signature of `in_lambda` calls `on_parameter` here
+  = help: recurse on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of `on_parameter`, or mark it `partial`
+
+error[E0301]: cannot show that `passed` terminates: no measure found that every recursive call makes smaller
+  --> value_signature_condition.ck:18:5
+   |
+18 |     passing n
+   |     ^^^^^^^^^ recursive call
+   = note: the signature of `passing` calls `passed n` here, for any `n`
+   = note: measures tried, none shown smaller here: `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+value_signature_condition.ck: 2 errors, 0 warnings
