@@ -68,7 +68,7 @@ A result type that isn't written is one type for every call: it may be a type pa
 
 **`decreasing e`**, on the first line of a body, gives the measure that proves the recursion ends ([Termination](termination.md#decreasing)).
 
-**Builtins.** A body that is `__builtin` alone marks a function the runtime implements. Only the standard library may declare one (E0356).
+**Builtins.** A body that is `__builtin` alone marks a function the runtime implements, and an enum whose one line is `__resource` is a [resource](effects.md#resources) the runtime implements. Only the standard library may declare one (E0356).
 
 ## Enums
 

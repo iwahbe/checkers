@@ -113,7 +113,7 @@ impl Elab {
                 self.once_expr(ensures);
                 proof.iter_mut().for_each(|b| self.once_block(b));
             }
-            DeclKind::Enum { name, params, constraints, ctors } => {
+            DeclKind::Enum { name, params, constraints, ctors, .. } => {
                 self.once_type_header(name, params, constraints);
                 for c in ctors {
                     let n = c.name.name.clone();

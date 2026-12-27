@@ -21,6 +21,7 @@ export abstract enum Io +a
 # resource (an open file, a function to call exactly once). It is an `Io a`
 # in every other way.
 enum IoOnce a
+    __resource
 
 # `pure x` does nothing and gives `x`, which may be a resource; `map2 g
 # act1 act2` runs `act1`, then `act2`, and gives `g` of what they gave.
