@@ -76,6 +76,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0227` | an import from a package that isn't a declared dependency |
 | `E0228` | two imports that bring in one name for different declarations |
 | `E0235` | a `do` block's line that isn't a computation of the block's monad, or a `do` block where no computation is expected |
+| `E0236` | a type that holds types would have to hold itself |
 | `E0240` | a `match`, or a pattern, doesn't cover a case that can occur |
 | `E0241` | a constructor of another type in a pattern |
 | `E0242` | a constructor pattern with the wrong number of fields |

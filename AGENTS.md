@@ -62,6 +62,7 @@ src/elab/qualify.rs  filing a diagnostic (`Elab::finish`, the one way every diag
 src/elab/hidden.rs   resources behind a type parameter a constructor hides (§8.4): a field declared `own` may hold one, and makes its type a resource; any other given one is E0401 (#1620)
 src/elab/effects.rs  calls with effects (§7.1): given a capability or a `Sched`, each a value of its own to the prover (`Prim::Effect`); builtins never run when compiling (those with effects, `std.hint.blackbox`)
 src/elab/errors.rs   declarations with errors, and what mentions one: set aside (§12 *Past errors*), never compiled or run
+src/elab/levels.rs   universe levels (SPEC §4): inferred once a module is elaborated, a group of declarations that use each other at a time, before anything computes with it, and again at the module's end; what `have`s state (`Prim::Have`) is kept for it; E0236
 src/elab/eq.rs       `==` never compares functions: in compiled code, and through type parameters (#614)
 src/elab/descr.rs    showing values by type (#170): which type parameters get descriptors, closed over calls; E0293
 src/doc.rs           `ckc doc FILE`: a module's exported declarations and descriptions as JSON lines (§15.6, #623)
