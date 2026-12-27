@@ -1,0 +1,56 @@
+error[E0450]: cannot prove `-1 >= 0`, required to build a `V [1, -1]`
+  --> type_condition_built_inside.ck:32:8
+   |
+32 |     (V t).tag.x
+   |        ^ `V` requires `ns` to be a `List Nat`, and here `ns` is `[1, -1]`
+   = help: give arguments for which it holds, or make it true first, e.g. with an `if` or a precondition of this function
+
+error[E0450]: cannot prove `n >= 0`, required to build a `V ns`
+  --> type_condition_built_inside.ck:35:8
+   |
+35 |     (V t).tag.x
+   |        ^ `V` requires `ns` to be a `List Nat`
+   = note: counterexample: n = -1
+   = help: give arguments for which it holds, or make it true first, e.g. with an `if` or a precondition of this function
+
+error[E0450]: cannot prove `n >= 0`, required to build a `V (if n > 0 then [] else [n])`
+  --> type_condition_built_inside.ck:38:8
+   |
+38 |     (V t).tag.x
+   |        ^ `V` requires `ns` to be a `List Nat`, and here `ns` is `if n > 0 then [] else [n]`
+   = note: facts in scope: `not (n > 0)`
+   = note: counterexample: n = -1
+   = help: give arguments for which it holds, or make it true first, e.g. with an `if` or a precondition of this function
+
+error[E0450]: cannot prove `n >= 0`, required to build a `W ints`
+  --> type_condition_built_inside.ck:41:8
+   |
+41 |     (W t).fn1.x
+   |        ^ `W` requires `f` to be an `Int -> Nat`, and here `f` is `ints`
+   = note: counterexample: n = -1
+   = help: give arguments for which it holds, or make it true first, e.g. with an `if` or a precondition of this function
+
+error[E0450]: cannot prove `-1 >= 0`, required to build a `W (\x11 -> -1)`
+  --> type_condition_built_inside.ck:44:8
+   |
+44 |     (W t).fn1.x
+   |        ^ `W` requires `f` to be an `Int -> Nat`, and here `f` is `\x11 -> -1`
+   = help: give arguments for which it holds, or make it true first, e.g. with an `if` or a precondition of this function
+
+error[E0450]: cannot prove `n >= 0`, required to build a `U (\x1 -> x1)`
+  --> type_condition_built_inside.ck:47:8
+   |
+47 |     (U t).gn.x
+   |        ^ `U` requires `f` to be an `Int -> Int`, and here `f` is `\x1 -> x1`
+   = note: it may be called with an `Int`, and is known only to take a `Nat`
+   = note: counterexample: n = -1
+   = help: give arguments for which it holds, or make it true first, e.g. with an `if` or a precondition of this function
+
+error[E0450]: cannot prove `-1 >= 0`, required to build a `Several [-1]`
+  --> type_condition_built_inside.ck:50:19
+   |
+50 |     (Several None t).tag.x
+   |                   ^ `Several` requires `ns` to be a `List Nat`, and here `ns` is `[-1]`
+   = help: give arguments for which it holds, or make it true first, e.g. with an `if` or a precondition of this function
+
+type_condition_built_inside.ck: 7 errors, 0 warnings

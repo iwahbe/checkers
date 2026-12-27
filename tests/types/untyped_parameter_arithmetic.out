@@ -1,0 +1,61 @@
+error[E0450]: cannot prove `(n + 1) >= 0`, required to call `sum_first`
+  --> untyped_parameter_arithmetic.ck:21:15
+   |
+21 |     sum_first [] t
+   |               ^^ `sum_first` requires `(n + 1) >= 0`, and here `n` is `-2`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove `(n + 1) >= 0`, required to call `sum_last`
+  --> untyped_parameter_arithmetic.ck:24:14
+   |
+24 |     sum_last t []
+   |              ^ `sum_last` requires `(n + 1) >= 0`, and here `n` is `-2`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove `r >= 0`, the postcondition of `not_a_nat`
+  --> untyped_parameter_arithmetic.ck:29:22
+   |
+29 | fn not_a_nat n vs -> r : vs~List (V (n + 1)), r~Nat
+   |                      ^ promised here
+30 |     n
+   |     - the value returned
+   = note: facts in scope: `(n + 1) >= 0`
+   = note: counterexample: n = -1
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+error[E0450]: cannot prove `n >= 0`, required to call `name_last`
+  --> untyped_parameter_arithmetic.ck:39:18
+   |
+39 |     name_last [] [] t + name_first t [] []
+   |                  ^^ `name_last` requires `n >= 0`, and here `n` is `-1`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove `n >= 0`, required to call `name_first`
+  --> untyped_parameter_arithmetic.ck:39:38
+   |
+39 |     name_last [] [] t + name_first t [] []
+   |                                      ^^ `name_first` requires `n >= 0`, and here `n` is `-1`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove `natural (2 * n - 3) >= 0`, required to call `in_condition`
+  --> untyped_parameter_arithmetic.ck:48:22
+   |
+48 |     in_condition 2 + in_condition 1
+   |                      ^^^^^^^^^^^^^^ `in_condition` requires `natural (2 * n - 3) >= 0`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove `((2 * n) - 3) >= 0`, required to call `in_condition`
+  --> untyped_parameter_arithmetic.ck:48:22
+   |
+48 |     in_condition 2 + in_condition 1
+   |                      ^^^^^^^^^^^^^^ `in_condition` requires `((2 * n) - 3) >= 0`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove `(n + 1) >= 0`, required to build `Held`
+  --> untyped_parameter_arithmetic.ck:54:10
+   |
+54 |     Held [] t
+   |          ^^ `Held` requires `(n + 1) >= 0`, and here `n` is `-2`
+   = help: check the value before building it, e.g. with an `if`
+
+untyped_parameter_arithmetic.ck: 8 errors, 0 warnings
