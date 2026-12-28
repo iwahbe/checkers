@@ -1,0 +1,12 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-datatypes ((|#std.core.Option| 1)) ((par (|#T0|) ((|#std.core.None|) (|#std.core.Some| (|#std.core.Some.0| |#T0|))))))
+(declare-const |#o#0| (|#std.core.Option| Int))
+(declare-const |#$x#2| Int)
+(assert (= |#o#0| ((as |#std.core.Some| (|#std.core.Option| Int)) |#$x#2|)))
+(assert (not false))
+(check-sat)
+(get-value (|#o#0|))
+;; reachable?

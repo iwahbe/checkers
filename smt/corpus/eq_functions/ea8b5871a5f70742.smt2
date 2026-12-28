@@ -1,0 +1,8 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(define-funs-rec ((|#eq_functions.inc| ((p0 Int)) Int)) ((+ p0 1)))
+(assert (forall ((|lam0.0| Int)) (! (=> (>= |lam0.0| 0) (>= (|#eq_functions.inc| |lam0.0|) 0)) :pattern ((|#eq_functions.inc| |lam0.0|)))))
+(assert (not (= (lambda ((|lam0.0| Int)) (ite (>= |lam0.0| 0) (select (lambda ((|lam0.0| Int)) (|#eq_functions.inc| |lam0.0|)) |lam0.0|) 0)) (lambda ((|lam0.0| Int)) (ite (>= |lam0.0| 0) (select (lambda ((|lam0.0| Int)) (|#eq_functions.inc| |lam0.0|)) |lam0.0|) 0)))))
+(check-sat)

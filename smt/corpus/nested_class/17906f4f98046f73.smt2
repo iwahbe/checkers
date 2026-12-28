@@ -1,0 +1,12 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-sort |#nested_class.Grow.Next'| 1)
+(declare-datatypes ((|#nested_class.Chain<Int,(_#nested_class.Grow.Next'_ Int)>| 0)) (((|#nested_class.End<Int,(_#nested_class.Grow.Next'_ Int)>|) (|#nested_class.More<Int,(_#nested_class.Grow.Next'_ Int)>| (|#nested_class.More.0<Int,(_#nested_class.Grow.Next'_ Int)>| Int) (|#nested_class.More.1<Int,(_#nested_class.Grow.Next'_ Int)>| |#nested_class.Chain<Int,(_#nested_class.Grow.Next'_ Int)>|)))))
+(declare-const |#c#0| |#nested_class.Chain<Int,(_#nested_class.Grow.Next'_ Int)>|)
+(assert (= |#c#0| (as |#nested_class.End<Int,(_#nested_class.Grow.Next'_ Int)>| |#nested_class.Chain<Int,(_#nested_class.Grow.Next'_ Int)>|)))
+(assert (not false))
+(check-sat)
+(get-value (|#c#0|))
+;; reachable?

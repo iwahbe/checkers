@@ -1,0 +1,12 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(define-sort |#std.string.String| () (Seq Int))
+(declare-const |#dir#0| |#std.string.String|)
+(assert true)
+(assert (= (= |#dir#0| (seq.unit 46)) true))
+(assert (not false))
+(check-sat)
+(get-value (|#dir#0|))
+;; reachable?

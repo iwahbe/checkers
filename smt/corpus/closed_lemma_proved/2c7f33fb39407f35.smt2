@@ -1,0 +1,7 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(define-funs-rec ((|#closed_lemma_proved.inc| ((p0 Int)) Int) (|#closed_lemma_proved.plus_one| ((p0 Int)) Int)) ((+ p0 1) (+ 1 p0)))
+(assert (not (= (lambda ((|lam0.0| Int)) (|#closed_lemma_proved.inc| |lam0.0|)) (lambda ((|lam0.0| Int)) (|#closed_lemma_proved.plus_one| |lam0.0|)))))
+(check-sat)

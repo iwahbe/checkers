@@ -1,0 +1,5 @@
+;; work 848
+sat
+((|#t#0| (|#computed_field_match.Full| |#held value!val!0|))
+ (|#field #t#0.0| 0))
+(:rlimit 848)

@@ -1,0 +1,13 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-fun |#std.string.valid_utf8| ((Seq Int)) Bool)
+(declare-const |#b#0| (Seq Int))
+(assert true)
+(assert (|#std.string.valid_utf8| (seq.unit 48)))
+(assert (= (= |#b#0| (seq.unit 48)) true))
+(assert (not false))
+(check-sat)
+(get-value (|#b#0|))
+;; reachable?
