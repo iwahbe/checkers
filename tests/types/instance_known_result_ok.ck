@@ -27,8 +27,10 @@ fn by_type b -> r : b~Box, r~Nat
 fn by_post p x -> r : p~Pair, x~Int, r~Nat
     pos p x
 
-check by_type (Box 0) == 0
-check by_post (Pair 0) (-5) == 25
+lemma by_type_clamps
+    ensures by_type (Box 0) == 0
+lemma by_post_squares
+    ensures by_post (Pair 0) (-5) == 25
 
 type Small = n~Nat, n < 10
 
@@ -43,4 +45,5 @@ instance Pos Clamp
 fn by_refinement c -> r : c~Clamp, r~Nat
     pos c (-5)
 
-check by_refinement (Clamp 0) == 0
+lemma by_refinement_zero
+    ensures by_refinement (Clamp 0) == 0

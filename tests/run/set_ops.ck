@@ -2,7 +2,7 @@
 # they run when the program does.
 module set_ops
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal

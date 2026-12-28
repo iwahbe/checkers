@@ -6,8 +6,9 @@ module residual_reported
 # bug. The program doesn't run. The condition depends on the program's
 # arguments, so it isn't always true.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode

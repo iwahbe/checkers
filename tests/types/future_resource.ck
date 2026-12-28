@@ -2,8 +2,11 @@
 # once, so a resource made in a behaviour can't be dropped with its future.
 module future_resource
 
+import std.files
 import std.files (Fs, File, IoError)
+import std.cown
 import std.cown (Cown, Sched)
+import std.future
 import std.future (Future)
 import std.io (Io)
 

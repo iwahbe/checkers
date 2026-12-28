@@ -14,7 +14,7 @@
 //! `C.Name a`) needs `Eq` found in turn. Another module's abstract type is
 //! not walked: its module's `instance Eq` decides it.
 //!
-//! `==`/`!=` in compiled code (function bodies, `check`s) on a type that
+//! `==`/`!=` in compiled code (function bodies, closed lemmas that run) on a type that
 //! doesn't compare is E0263.
 
 use super::*;
@@ -60,7 +60,6 @@ impl reach::Holds for Comparable {
                 None => Look::Hit,
             },
             Val::TyCon(id, _) if e.ghost_field(*id).is_some() => Look::Hit,
-            Val::TupleTy(ts) => Look::Parts(ts.to_vec()),
             Val::TyCon(id, args) => Look::Fields(*id, args.to_vec()),
             // A type parameter, one applied, or a class's type at one: what
             // it is, the caller decides.
@@ -129,7 +128,7 @@ impl Elab {
     /// The declared `instance Eq` for type constructor `id`, if any.
     fn eq_instance(&self, id: TyId) -> Option<&super::classes::InstInfo> {
         let eq = self.eq_class()?;
-        self.instances.get(&(eq, super::classes::HeadKey::Ty(id)))?.first()
+        self.instances.get(&(eq, id))?.first()
     }
 
     /// Where `id` at `args` compares by its module's `instance Eq`: the
@@ -158,7 +157,7 @@ impl Elab {
     }
 
     /// The names of `d`'s leading binders.
-    fn binder_names(&self, d: DefId) -> Vec<Name> {
+    pub(super) fn binder_names(&self, d: DefId) -> Vec<Name> {
         let mut out = Vec::new();
         let mut v = eval(&self.g, &crate::core::Env::new(), &self.g.defs[d.0 as usize].ty);
         while let Val::Pi(x, _, _, _, c, _) = self.force(&v) {
@@ -170,21 +169,21 @@ impl Elab {
 
     /// What a built-in type without equality is (#614 c): `None` for the
     /// built-in types that compare and for every declared type.
-    fn no_equality(&self, id: TyId) -> Option<&'static str> {
+    fn no_equality(&self, id: TyId) -> Option<Text> {
         let ti = &self.g.tys[id.0 as usize];
         if !ti.is_abstract || !ti.ctors.is_empty() || !ti.module.starts_with("std.") {
             return None;
         }
         match &*ti.name {
             "Int" | "String" | "Bytes" | "Bag" | "Decimal" | "IoError" | "Size" => None,
-            "Cown" => Some("a cown"),
-            "Future" => Some("a future"),
-            "File" => Some("a file"),
-            "Child" | "Killer" => Some("a process handle"),
+            "Cown" => Some(text!("a cown")),
+            "Future" => Some(text!("a future")),
+            "File" => Some(text!("a file")),
+            "Child" | "Killer" => Some(text!("a process handle")),
             // An action is a function of the world (§8.1).
-            "Io" | "IoOnce" if &*ti.module == "std.io" => Some("an action"),
-            "World" if &*ti.module == "std.io" => Some("the world"),
-            _ => Some("a capability"),
+            "Io" | "IoOnce" if &*ti.module == "std.io" => Some(text!("an action")),
+            "World" if &*ti.module == "std.io" => Some(text!("the world")),
+            _ => Some(text!("a capability")),
         }
     }
 
@@ -212,65 +211,65 @@ impl Elab {
 
     /// A type's ghost field, as a message names it: "field `tag`", or
     /// "constructor `Line`'s field `n`" for a type with several.
-    fn ghost_field_shown(&self, id: TyId) -> Option<String> {
+    fn ghost_field_shown(&self, id: TyId) -> Option<Text> {
         let (c, i) = self.ghost_field(id)?;
         let ci = &self.g.cons[c.0 as usize];
-        let field = &ci.fields[i].0;
+        let field = field_named(&ci.fields[i].0);
         Some(if self.g.tys[id.0 as usize].ctors.len() == 1 {
-            format!("field `{field}`")
+            text!("field `{field}`")
         } else {
-            format!("constructor `{}`'s field `{field}`", self.named_con(c))
+            text!("constructor `{}`'s field `{field}`", self.named_con(c))
         })
     }
 
     /// What a type that can't be compared is, or contains: "it is a
     /// function type", "it contains a capability, `Term`", "it has a ghost
     /// field `tag` is ghost, …".
-    fn why_not<S: crate::core::Scope + ?Sized>(&self, names: &S, lvl: usize, ty: &Val, bad: &Val) -> String {
+    fn why_not<S: crate::core::Scope + ?Sized>(&self, names: &S, lvl: usize, ty: &Val, bad: &Val) -> Text {
         let shown = || crate::core::show_marked(&self.g, names, &quote(&self.g, lvl, bad));
         let same = tm_eq(&quote(&self.g, lvl, ty), &quote(&self.g, lvl, bad));
         let (what, ghost) = match self.force(bad) {
             Val::TyCon(id, _) if self.no_equality(id).is_none() && self.fields_hidden(id) => {
-                let home = &self.g.tys[id.0 as usize].module;
-                let eq = self.eq_class().map(|c| self.named_ty(c)).unwrap_or_else(|| "Eq".into());
+                let home = module_named(&self.g.tys[id.0 as usize].module);
+                let eq = self.eq_class().map(|c| self.named_ty(c)).unwrap_or_else(|| text!("Eq"));
                 return if same {
-                    format!("it is abstract, and `{home}` declares no `instance {eq}` for it")
+                    text!("it is abstract, and `{home}` declares no `instance {eq}` for it")
                 } else {
-                    format!("it contains `{}`, which is abstract, and `{home}` declares no `instance {eq}` for it", shown())
+                    text!("it contains `{}`, which is abstract, and `{home}` declares no `instance {eq}` for it", shown())
                 };
             }
             Val::TyCon(id, _) => match self.no_equality(id) {
                 Some(w) => (w, None),
-                None => ("a function", self.ghost_field_shown(id)),
+                None => (text!("a function"), self.ghost_field_shown(id)),
             },
-            _ => ("a function", None),
+            _ => (text!("a function"), None),
         };
         match ghost {
-            Some(field) if same => format!("its {field} is ghost, and isn't kept when the program runs"),
-            Some(field) => format!("it contains `{}`, whose {field} is ghost, and isn't kept when the program runs", shown()),
-            None if matches!(self.force(ty), Val::Pi(..)) => "it is a function type".to_string(),
-            None if same => format!("it is {what}"),
-            None => format!("it contains {what}, `{}`", shown()),
+            Some(field) if same => text!("its {field} is ghost, and isn't kept when the program runs"),
+            Some(field) => text!("it contains `{}`, whose {field} is ghost, and isn't kept when the program runs", shown()),
+            None if matches!(self.force(ty), Val::Pi(..)) => text!("it is a function type"),
+            None if same => text!("it is {what}"),
+            None => text!("it contains {what}, `{}`", shown()),
         }
     }
 
     /// Why a type holding `t` (`Bad::Unsure`) can't be compared.
-    fn unsure_why<S: crate::core::Scope + ?Sized>(&self, names: &S, lvl: usize, t: &Val) -> String {
+    fn unsure_why<S: crate::core::Scope + ?Sized>(&self, names: &S, lvl: usize, t: &Val) -> Text {
         let shown = crate::core::show_marked(&self.g, names, &quote(&self.g, lvl, t));
-        format!("it holds `{shown}`, whose parts' types are computed from its arguments at every depth, so whether one is a function can't be known")
+        text!("it holds `{shown}`, whose parts' types are computed from its arguments at every depth, so whether one is a function can't be known")
     }
 
     /// Why a type holding `t` (`Bad::Unknown`), a type computed from a
     /// value, can't be compared: "its field `v` has type `ty b`, computed
     /// from its field `b`, …".
-    fn unknown_why<S: crate::core::Scope + ?Sized>(&self, names: &S, lvl: usize, ty: &Val, t: &Val, origin: &Option<Rc<reach::Origin>>) -> String {
+    fn unknown_why<S: crate::core::Scope + ?Sized>(&self, names: &S, lvl: usize, ty: &Val, t: &Val, origin: &Option<Rc<reach::Origin>>) -> Text {
         let same = |v: &Val| tm_eq(&quote(&self.g, lvl, &self.force(ty)), &quote(&self.g, lvl, &self.force(v)));
         let shown = |v: &Val| crate::core::show_marked(&self.g, names, &quote(&self.g, lvl, v));
         let Some(o) = origin else {
             return if same(t) {
-                "it is computed from a value, so whether it is a function can't be known".to_string()
+                text!("it is computed from a value, so whether it is a function can't be known")
             } else {
-                format!("it contains `{}`, computed from a value, so whether that is a function can't be known", shown(t))
+                text!("it contains `{}`, computed from a value, so whether that is a function can't be known", shown(t))
             };
         };
         let ci = &self.g.cons[o.con.0 as usize];
@@ -282,21 +281,21 @@ impl Elab {
         let fty = &ci.fields[o.field].3;
         let mut free = std::collections::BTreeSet::new();
         crate::core::free_vars(fty, 0, &mut free);
-        let from: Vec<String> = free.iter().filter(|j| **j < o.field).rev().map(|j| format!("`{}`", ci.fields[o.field - 1 - j].0)).collect();
+        let from: Vec<Text> = free.iter().filter(|j| **j < o.field).rev().map(|j| text!("`{}`", field_named(&ci.fields[o.field - 1 - j].0))).collect();
         let from = match from.as_slice() {
-            [one] => format!("its field {one}"),
-            [init @ .., last] => format!("its fields {} and {last}", init.join(", ")),
-            [] => "its fields".to_string(),
+            [one] => text!("its field {one}"),
+            [init @ .., last] => text!("its fields {} and {last}", init.joined(", ")),
+            [] => text!("its fields"),
         };
-        let field = format!(
+        let field = text!(
             "field `{}` has type `{}`, computed from {from}, so whether that is a function can't be known",
-            ci.fields[o.field].0,
+            field_named(&ci.fields[o.field].0),
             crate::core::show_marked(&self.g, &scope, fty)
         );
         if same(&o.ty) {
-            format!("its {field}")
+            text!("its {field}")
         } else {
-            format!("it contains `{}`, whose {field}", shown(&o.ty))
+            text!("it contains `{}`, whose {field}", shown(&o.ty))
         }
     }
 
@@ -324,7 +323,7 @@ impl Elab {
 
     /// Why `ty`, holding the bad type `bad`, can't be compared: "it is a
     /// function type", "it contains `a`, which could be a function type".
-    fn bad_why<S: crate::core::Scope + ?Sized>(&self, names: &S, lvl: usize, ty: &Val, bad: &Bad) -> String {
+    fn bad_why<S: crate::core::Scope + ?Sized>(&self, names: &S, lvl: usize, ty: &Val, bad: &Bad) -> Text {
         match bad {
             Bad::NoEq(f) => self.why_not(names, lvl, ty, f),
             Bad::Unknown(t, o) => self.unknown_why(names, lvl, ty, t, o),
@@ -337,7 +336,7 @@ impl Elab {
     /// (`find_dict`): `Eq` holds of each type the walk of its parts leaves
     /// to be decided. `None` where the type is left to an instance, or
     /// isn't known yet.
-    pub(super) fn eq_structural(&mut self, req: &super::classes::InstReq, ty: &Val, outer: &mut Vec<(TyId, Vec<Tm>)>) -> Option<Result<Tm, String>> {
+    pub(super) fn eq_structural(&mut self, req: &super::classes::InstReq, ty: &Val, outer: &mut Vec<(TyId, Vec<Tm>)>) -> Option<Result<Tm, super::classes::NoDict>> {
         let eq = self.eq_class()?;
         let t = self.force(ty);
         match self.shape(req.lvl, &t) {
@@ -349,7 +348,7 @@ impl Elab {
             Ok(l) => l,
             Err(bad) => {
                 self.note_eq_missing(&t, bad);
-                return Some(Err("none".into()));
+                return Some(Err(super::classes::NoDict::None));
             }
         };
         let whole = quote(&self.g, req.lvl, &t);
@@ -357,7 +356,7 @@ impl Elab {
             if tm_eq(&quote(&self.g, req.lvl, &leaf), &whole) {
                 // Headed by a variable, with no `Eq` for it in scope.
                 self.note_eq_missing(&t, Bad::Var(leaf));
-                return Some(Err("none".into()));
+                return Some(Err(super::classes::NoDict::None));
             }
             if let Err(e) = self.find_dict(req, eq, std::slice::from_ref(&leaf), outer) {
                 return Some(Err(e));
@@ -383,32 +382,32 @@ impl Elab {
 
     /// Why `Eq` wasn't found for `ty` (at level `lvl`), as an E0284 for it
     /// says after the type: ": it is a function type". Empty if not known.
-    pub(super) fn eq_missing_why<S: crate::core::Scope + ?Sized>(&mut self, names: &S, lvl: usize, ty: &Val) -> String {
-        let Some((t, bad)) = self.eq_missing.take() else { return String::new() };
+    pub(super) fn eq_missing_why<S: crate::core::Scope + ?Sized>(&mut self, names: &S, lvl: usize, ty: &Val) -> Text {
+        let Some((t, bad)) = self.eq_missing.take() else { return Text::new() };
         if !tm_eq(&quote(&self.g, lvl, &self.force(&t)), &quote(&self.g, lvl, &self.force(ty))) {
-            return String::new();
+            return Text::new();
         }
-        format!(": {}", self.bad_why(names, lvl, &t, &bad))
+        text!(": {}", self.bad_why(names, lvl, &t, &bad))
     }
 
     /// The clause `Eq t`, as a message writes it.
-    fn eq_clause_shown(&self, shown: &str) -> String {
-        let eq = self.eq_class().map(|c| self.named_ty(c)).unwrap_or_else(|| "Eq".into());
+    fn eq_clause_shown(&self, shown: &Text) -> Text {
+        let eq = self.eq_class().map(|c| self.named_ty(c)).unwrap_or_else(|| text!("Eq"));
         if shown.contains(' ') {
-            format!("{eq} ({shown})")
+            text!("{eq} ({shown})")
         } else {
-            format!("{eq} {shown}")
+            text!("{eq} {shown}")
         }
     }
 
     /// Where the clause `Eq t` for `t`, headed by the variable at level
     /// `l`, goes for code in `owner` to compare values of it: a `help:`.
-    fn eq_help(&self, owner: Option<DefId>, l: usize, clause: &str) -> Option<String> {
+    fn eq_help(&self, owner: Option<DefId>, l: usize, clause: &Text) -> Option<Text> {
         let owner = owner?;
         // A type variable of the class's function's own: the clause goes
         // in the class's signature of it.
         if let Some((class, f)) = self.class_own_var(owner, l) {
-            return Some(format!("add `{clause}` to `{f}`'s signature in class `{}`", self.named_ty(class)));
+            return Some(text!("add `{clause}` to `{f}`'s signature in class `{}`", self.named_ty(class)));
         }
         // An instance's function, or its dictionary: its variables are
         // the instance's, whose context gives clauses.
@@ -418,9 +417,9 @@ impl Elab {
             }
             let h = self.instance_header(owner)?;
             return Some(if h.contains(" : ") {
-                format!("add `{clause}` to the instance's context: `{h}, {clause}`")
+                text!("add `{clause}` to the instance's context: `{h}, {clause}`")
             } else {
-                format!("add `{clause}` to the instance's context: `{h} : {clause}`")
+                text!("add `{clause}` to the instance's context: `{h} : {clause}`")
             });
         }
         // A class's default is checked in the class, with the clause on
@@ -428,7 +427,7 @@ impl Elab {
         if self.default_defs.contains_key(&owner) {
             return None;
         }
-        (l < self.binder_names(owner).len()).then(|| format!("add `{clause}` to `{}`'s signature", self.named_def(owner)))
+        (l < self.binder_names(owner).len()).then(|| text!("add `{clause}` to `{}`'s signature", self.named_def(owner)))
     }
 
     /// The instance of this module whose dictionary or function `owner` is.
@@ -454,7 +453,7 @@ impl Elab {
     /// variable (`u` in `fn same x y : x~u, y~u` of `class Same t`, not
     /// `t`) binder `l` of `owner` is, where `owner` is an instance's
     /// function or a class's default.
-    pub(super) fn class_own_var(&self, owner: DefId, l: usize) -> Option<(TyId, String)> {
+    pub(super) fn class_own_var(&self, owner: DefId, l: usize) -> Option<(TyId, Text)> {
         let (class, member) = if let Some(inst) = self.inst_of(owner) {
             if owner == inst.def || self.is_inst_var(inst, owner, l) {
                 return None;
@@ -480,7 +479,7 @@ impl Elab {
         // instance's function.
         let f = match self.class_fn_sym(&cd.module, &member) {
             Some(Sym::Def(d)) => crate::core::mark(crate::core::Marked::Def(d), &member),
-            _ => member,
+            _ => local_named(&member),
         };
         Some((class, f))
     }
@@ -517,15 +516,15 @@ impl Elab {
     /// Why `ty`, holding `v`, can't be compared in `owner`, where `v` is a
     /// class's function's own type variable: the class's signature lets it
     /// be any type, a function type included.
-    fn own_var_why<S: crate::core::Scope + ?Sized>(&self, names: &S, lvl: usize, ty: &Val, v: &Val, owner: Option<DefId>) -> Option<String> {
+    fn own_var_why<S: crate::core::Scope + ?Sized>(&self, names: &S, lvl: usize, ty: &Val, v: &Val, owner: Option<DefId>) -> Option<Text> {
         let Val::Neutral(Head::Var(l), sp) = self.force(v) else { return None };
         if !sp.is_empty() {
             return None;
         }
         let (class, f) = self.class_own_var(owner?, l)?;
         let var = crate::core::show_marked(&self.g, names, &quote(&self.g, lvl, v));
-        let any = format!("class `{}`'s `{f}` lets `{var}` be any type, a function type included, so its instances can't compare values of it", self.named_ty(class));
-        Some(if tm_eq(&quote(&self.g, lvl, &self.force(ty)), &quote(&self.g, lvl, v)) { any } else { format!("it contains `{var}`, and {any}") })
+        let any = text!("class `{}`'s `{f}` lets `{var}` be any type, a function type included, so its instances can't compare values of it", self.named_ty(class));
+        Some(if tm_eq(&quote(&self.g, lvl, &self.force(ty)), &quote(&self.g, lvl, v)) { any } else { text!("it contains `{var}`, and {any}") })
     }
 
     /// `==` or `!=` in compiled code: its operands' type must compare.
@@ -553,19 +552,24 @@ impl Elab {
             _ => None,
         };
         let why = why.unwrap_or_else(|| self.bad_why(&names, d.lvl, &d.ty, &bad));
-        let mut diag = Diagnostic::error("E0263", format!("{} can't compare `{shown}`: {why}", d.what), d.span).with_label(format!("has type `{shown}`"));
+        let mut diag = Diagnostic::error("E0263", text!("{} can't compare `{shown}`: {why}", d.what), d.span).with_label(text!("has type `{shown}`"));
+        // Compared with `None`: whether it holds a value needs no `Eq`.
+        if let Some(help) = d.none_test.as_ref().and_then(|t| self.none_test_help(&d.what, t)) {
+            self.err(diag.with_help(help));
+            return;
+        }
         match &bad {
             Bad::NoEq(f) => match self.force(f) {
-                Val::Pi(..) => diag = diag.with_help("compare what the functions return instead, such as `f x == g x`"),
+                Val::Pi(..) => diag = diag.with_help(text!("compare what the functions return instead, such as `{}`", self.prelude_example("f x == g x", false))),
                 Val::TyCon(id, _) if self.is_action(&Val::TyCon(id, vec![].into())) => {
-                    diag = diag.with_help("compare what the actions give instead: bind each with `<-` in a `do` block")
+                    diag = diag.with_help(text!("compare what the actions give instead: bind each with `<-` in a `do` block"))
                 }
                 Val::TyCon(id, _) if self.fields_hidden(id) => {
                     if let Some(h) = self.eq_instance_help(id) {
                         diag = diag.with_help(h);
                     }
                 }
-                Val::TyCon(id, _) if self.no_equality(id).is_none() => diag = diag.with_help("compare the fields that are kept when the program runs instead"),
+                Val::TyCon(id, _) if self.no_equality(id).is_none() => diag = diag.with_help(text!("compare the fields that are kept when the program runs instead")),
                 _ => {}
             },
             Bad::Var(v) => {
@@ -579,6 +583,22 @@ impl Elab {
             _ => {}
         }
         self.err(diag);
+    }
+
+    /// The `help:` for `what` (`==` or `!=`) comparing `side` (as quoted,
+    /// and whether it is one term) with `None`, at a type that can't be
+    /// compared: `std.core`'s `is_none` or `is_some`, which need no `Eq`.
+    fn none_test_help(&self, what: &str, (side, atom): &(Text, bool)) -> Option<Text> {
+        let (f, says) = if what == "`!=`" { ("is_some", text!("holds a value")) } else { ("is_none", text!("holds no value")) };
+        let def = match self.modules.get("std.core")?.values.get(f)? {
+            Sym::Def(d) => *d,
+            _ => return None,
+        };
+        let arg = if *atom { side.clone() } else { text!("({side})") };
+        // Named as this module refers to it, by a path that resolves
+        // there: `is_some` in scope, else through `std.core` as imported
+        // (`core.is_some`), else in full (`std.core.is_some`).
+        Some(text!("`{} {arg}` says whether `{side}` {says}, without comparing it", self.named_def(def)))
     }
 
     /// `Eq` for each of the types `d`'s comparison leaves to be decided:
@@ -611,7 +631,7 @@ impl Elab {
             match self.find_dict(&req, eq, std::slice::from_ref(&leaf), &mut Vec::new()) {
                 Ok(_) => {}
                 // Not known: reported where it is.
-                Err(e) if e == "unknown" => {}
+                Err(super::classes::NoDict::Unknown) => {}
                 Err(_) => {
                     return Some(match self.eq_missing.take() {
                         // The leaf itself, a variable.
@@ -629,7 +649,7 @@ impl Elab {
     /// The `help:` for comparing another module's abstract type `id` that
     /// has no `instance Eq`: the instance its module can declare, where
     /// that module is in this package (§6 rule 7) and its fields compare.
-    pub(super) fn eq_instance_help(&self, id: TyId) -> Option<String> {
+    pub(super) fn eq_instance_help(&self, id: TyId) -> Option<Text> {
         let ti = &self.g.tys[id.0 as usize];
         if self.package_of(&ti.module) != self.package_of(&self.cur) {
             return None;
@@ -639,12 +659,12 @@ impl Elab {
         let names: Vec<Name> = ti.params.iter().map(|(x, _)| x.clone()).collect();
         let generic = Val::TyCon(id, (0..ti.params.len()).map(Val::var).collect::<Vec<_>>().into());
         // The parameters its fields need `Eq` of.
-        let mut needs: Vec<String> = Vec::new();
+        let mut needs: Vec<Text> = Vec::new();
         for (f, _) in self.field_types_of(&generic, id) {
             for leaf in self.eq_leaves(&f, ti.params.len()).ok()? {
                 match self.force(&leaf) {
                     Val::Neutral(Head::Var(l), sp) if sp.is_empty() && l < n => {
-                        let c = self.eq_clause_shown(&names[l]);
+                        let c = self.eq_clause_shown(&local_named(&names[l]));
                         if !needs.contains(&c) {
                             needs.push(c);
                         }
@@ -653,10 +673,10 @@ impl Elab {
                 }
             }
         }
-        let head = std::iter::once(self.named_ty(id)).chain(names[..n].iter().map(|x| x.to_string())).collect::<Vec<_>>().join(" ");
-        let head = if n > 0 { format!("({head})") } else { head };
-        let ctx = if needs.is_empty() { String::new() } else { format!(" : {}", needs.join(", ")) };
-        Some(format!("declare `instance {} {head}{ctx}` in `{}`", self.named_ty(eq), ti.module))
+        let head = std::iter::once(self.named_ty(id)).chain(names[..n].iter().map(|x| local_named(x))).collect::<Vec<_>>().joined(" ");
+        let head = if n > 0 { text!("({head})") } else { head };
+        let ctx = if needs.is_empty() { Text::new() } else { text!(" : {}", needs.joined(", ")) };
+        Some(text!("declare `instance {} {head}{ctx}` in `{}`", self.named_ty(eq), module_named(&ti.module)))
     }
 
     /// The types of the fields of type constructor `id` at `t`'s
@@ -683,7 +703,7 @@ impl Elab {
         let mine: Vec<super::classes::InstInfo> =
             self.instances.iter().filter(|((c, _), _)| *c == eq).flat_map(|(_, v)| v.iter()).filter(|i| i.module == self.cur).cloned().collect();
         for inst in mine {
-            let Some(super::classes::InstPat::Head(super::classes::HeadKey::Ty(id), vs)) = inst.pats.first().cloned() else { continue };
+            let Some(super::classes::InstPat::Head(id, vs)) = inst.pats.first().cloned() else { continue };
             let (n, dicts, one_ctor) = {
                 let ti = &self.g.tys[id.0 as usize];
                 if ti.ctors.is_empty() {
@@ -718,11 +738,11 @@ impl Elab {
                 self.err(
                     Diagnostic::warning(
                         "W025",
-                        format!("`instance {eq_name}` for `{ty_shown}` is redundant: `{ty_shown}`'s fields are visible wherever it is, so `{eq_name}` is found from them"),
+                        text!("`instance {eq_name}` for `{ty_shown}` is redundant: `{ty_shown}`'s fields are visible wherever it is, so `{eq_name}` is found from them"),
                         inst.span,
                     )
-                    .with_label("this instance can go")
-                    .with_help("remove the instance"),
+                    .with_label(text!("this instance can go"))
+                    .with_help(text!("remove the instance")),
                 );
             }
             for (ft, (c, i)) in self.field_types_of(&ty, id) {
@@ -730,12 +750,13 @@ impl Elab {
                     Err(bad) => Some(bad),
                     Ok(leaves) => {
                         let d = Deferred {
+                            none_test: None,
                             givens: Vec::new(),
                             scope: None,
                             ty: ft.clone(),
                             kind: OpClass::Comparable,
                             span: inst.span,
-                            what: String::new(),
+                            what: Text::new(),
                             lvl,
                             names: names[..lvl.min(names.len())].iter().cloned().collect(),
                             owner: Some(inst.def),
@@ -747,11 +768,11 @@ impl Elab {
                 };
                 let Some(bad) = bad else { continue };
                 let why = self.bad_why(&names, lvl, &ft, &bad);
-                let why = why.strip_prefix("it ").unwrap_or(&why);
-                let field = &self.g.cons[c.0 as usize].fields[i].0;
-                let field = if one_ctor { format!("field `{field}`") } else { format!("constructor `{}`'s field `{field}`", self.named_con(c)) };
-                let mut diag = Diagnostic::error("E0263", format!("`{ty_shown}`'s {field} {why}, so `{ty_shown}` can't be compared"), inst.span)
-                    .with_label(format!("`{ty_shown}`'s values can't be compared"));
+                let why = if why.starts_with("it ") { why.part(3..) } else { why };
+                let field = field_named(&self.g.cons[c.0 as usize].fields[i].0);
+                let field = if one_ctor { text!("field `{field}`") } else { text!("constructor `{}`'s field `{field}`", self.named_con(c)) };
+                let mut diag = Diagnostic::error("E0263", text!("`{ty_shown}`'s {field} {why}, so `{ty_shown}` can't be compared"), inst.span)
+                    .with_label(text!("`{ty_shown}`'s values can't be compared"));
                 if let Bad::Var(v) = &bad {
                     if let Val::Neutral(Head::Var(l), _) = self.force(v) {
                         let clause = self.eq_clause_shown(&crate::core::show_marked(&self.g, &names, &quote(&self.g, lvl, v)));
@@ -768,11 +789,11 @@ impl Elab {
 
     /// Why a type holding `t` (`Bad::Var`), headed by a variable, can't
     /// be compared.
-    fn var_why<S: crate::core::Scope + ?Sized>(&self, names: &S, lvl: usize, ty: &Val, t: &Val) -> String {
+    fn var_why<S: crate::core::Scope + ?Sized>(&self, names: &S, lvl: usize, ty: &Val, t: &Val) -> Text {
         if tm_eq(&quote(&self.g, lvl, &self.force(ty)), &quote(&self.g, lvl, &self.force(t))) {
-            "it could be a function type".to_string()
+            text!("it could be a function type")
         } else {
-            format!("it contains `{}`, which could be a function type", crate::core::show_marked(&self.g, names, &quote(&self.g, lvl, t)))
+            text!("it contains `{}`, which could be a function type", crate::core::show_marked(&self.g, names, &quote(&self.g, lvl, t)))
         }
     }
 

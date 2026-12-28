@@ -9,5 +9,6 @@ import known.predicate
 export fn value x -> n : x~Nat, n~Nat
     if predicate.positive x then 1 else 0
 
-export lemma by_value
+# (Its parameter makes the prover decide it: a lemma without one is run.)
+export lemma by_value n : n~Nat
     ensures value 1 == 1

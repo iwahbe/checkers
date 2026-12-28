@@ -1,0 +1,9 @@
+error[E0450]: cannot prove lemma `wrong`
+  --> axiom_class_type.ck:22:13
+   |
+22 |     ensures (if n > 0 then pass c n else n) == n and n > 0
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(if n > 0 then pass c n else n) == n and n > 0`
+   = note: counterexample: c = Crate, n = 0
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+axiom_class_type.ck: 1 error, 0 warnings

@@ -5,8 +5,9 @@
 # `accept` takes it.
 module net_deadlines
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
+import std.net
 import std.net (Accepted, Deadlines, SocketAddr, LISTEN_DEFAULTS, LOOPBACK_V4, NO_DEADLINES)
 import std.time (now, add, millis)
 import std.time

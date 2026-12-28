@@ -1,31 +1,31 @@
 error[E0450]: cannot prove `x != y`, required to call `exchange`
-  --> when_distinct_calls.ck:16:5
+  --> when_distinct_calls.ck:17:5
    |
-16 |     exchange c c sched
+17 |     exchange c c sched
    |     ^^^^^^^^^^^^^^^^^^ `exchange` requires `x != y`
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
 error[E0450]: cannot prove `x != y`, required to call `exchange`
-  --> when_distinct_calls.ck:35:9
+  --> when_distinct_calls.ck:36:9
    |
-35 |         exchange c e sched
+36 |         exchange c e sched
    |         ^^^^^^^^^^^^^^^^^^ `exchange` requires `x != y`
    = note: facts in scope: `d != c`
    = note: counterexample: c = e
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
 error[E0450]: cannot prove `x != y`, required to call `exchange`
-  --> when_distinct_calls.ck:41:9
+  --> when_distinct_calls.ck:42:9
    |
-41 |         exchange c d sched
+42 |         exchange c d sched
    |         ^^^^^^^^^^^^^^^^^^ `exchange` requires `x != y`
    = note: counterexample: c = d
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
 error[E0450]: cannot prove `x != y`, required to call `exchange`
-  --> when_distinct_calls.ck:65:9
+  --> when_distinct_calls.ck:66:9
    |
-65 |         exchange d e sched              # `make_two` may give one cown twice
+66 |         exchange d e sched              # `make_two` may give one cown twice
    |         ^^^^^^^^^^^^^^^^^^ `exchange` requires `x != y`
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 

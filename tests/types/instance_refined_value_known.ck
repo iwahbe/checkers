@@ -38,6 +38,9 @@ fn apply_pos g -> r : g~(x~Int -> Nat, x > 0), r~Nat
 fn passed_pos b -> r : b~Box, r~Nat
     apply_pos (pos b)
 
-check by_let_int (Box 0) == -5
-check by_let_pos (Box 0) == 5
-check passed_pos (Box 0) == 5
+lemma by_let_int_negative
+    ensures by_let_int (Box 0) == -5
+lemma by_let_pos_positive
+    ensures by_let_pos (Box 0) == 5
+lemma passed_pos_positive
+    ensures passed_pos (Box 0) == 5

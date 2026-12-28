@@ -1,0 +1,61 @@
+error[E0450]: cannot prove lemma `nested`
+  --> facts_where_reached.ck:14:13
+   |
+14 |     ensures match p
+   |             ^^^^^^^ `match p …`
+   = note: `match p …` in full:
+               match p
+               Some (Below x) -> x != -7
+               None           -> high > 0
+   = note: counterexample: high = 0, p = None
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `tuple`
+  --> facts_where_reached.ck:19:13
+   |
+19 |     ensures match p
+   |             ^^^^^^^ `match p …`
+   = note: `match p …` in full:
+               match p
+               Some (_, x) -> x != -7
+               None        -> high > 0
+   = note: counterexample: high = 0, p = None
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `element`
+  --> facts_where_reached.ck:24:13
+   |
+24 |     ensures if len xs > 0 then xs[0] != -7 else high > 0
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `if len xs > 0 then xs[0] != -7 else high > 0`
+   = note: counterexample: high = 0, xs = std.collection.array.from []
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `call`
+  --> facts_where_reached.ck:27:13
+   |
+27 |     ensures match p
+   |             ^^^^^^^ `match p …`
+   = note: `match p …` in full:
+               match p
+               Some b -> first high b < high
+               None   -> high > 0
+   = note: counterexample: high = 0, p = None
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `operand`
+  --> facts_where_reached.ck:32:13
+   |
+32 |     ensures (len xs == 0 or xs[0] != -7) and high > 0
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(len xs == 0 or xs[0] != -7) and high > 0`
+   = note: counterexample: high = 0, xs = std.collection.array.from []
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `variable`
+  --> facts_where_reached.ck:35:13
+   |
+35 |     ensures high > 0 and forall x : x~(n~Int, n > -1, n < high), first high (Below x) < high
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `high > 0 and forall x : x~(n~Int, n > -1, n < high), first high (Below x) < high`
+   = note: counterexample: high = 0, x = 0
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+facts_where_reached.ck: 6 errors, 0 warnings

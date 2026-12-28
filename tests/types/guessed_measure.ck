@@ -6,7 +6,8 @@ module guessed_measure
 fn fib x -> n : x~Nat
     if x == 0 or x == 1 then 1 else fib (x - 1) + fib (x - 2)
 
-check fib 6 == 13
+lemma fib_of_six
+    ensures fib 6 == 13
 
 # Any integer the facts show is `>= 0`, refined or not.
 fn halves x -> n : x~Nat, x % 2 == 0
@@ -20,9 +21,12 @@ fn count_from i n -> r : i~Nat, n~Nat
 fn up x -> n : x~Int
     if x < 0 then up (x + 1) + 1 else 0
 
-check halves 6 == 3
-check count_from 2 5 == 3
-check up (-3) == 3
+lemma halves_of_six
+    ensures halves 6 == 3
+lemma count_from_to_bound
+    ensures count_from 2 5 == 3
+lemma up_from_negative
+    ensures up (-3) == 3
 
 # Up to a bound that is an expression (`decreasing len src - i`).
 fn skip_spaces src i -> j : src~Bytes, i~Nat, i <= len src, j~Nat
@@ -39,5 +43,7 @@ fn odd n : n~Nat
 fn grow x -> n : x~Int
     if x > 100 then 0 else grow (x - 1) + 1
 
-check skip_spaces b"  x" 0 == 2
-check even 4
+lemma skip_spaces_to_text
+    ensures skip_spaces b"  x" 0 == 2
+lemma even_of_four
+    ensures even 4

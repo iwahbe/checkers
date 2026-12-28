@@ -1,7 +1,7 @@
 warning[W011]: match on `s` itself, not on `Seq.uncons s`
-  --> string_seq.ck:30:11
+  --> string_seq.ck:33:11
    |
-30 |     match Seq.uncons s
+33 |     match Seq.uncons s
    |           ^^^^^^^^^^^^ `[]` and `x :: rest` take a sequence apart with `Seq.uncons`
    = help: write `match s`, with `[]` for `None` and `_ :: rest` for `Some (_, rest)`
 

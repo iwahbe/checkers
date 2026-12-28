@@ -6,9 +6,9 @@ error[E0297]: module `gives_nothing.private_only` exports nothing
   = help: mark what this module uses from `gives_nothing.private_only` `internal` there
 
 error[E0297]: module `gives_nothing.private_instance` exports nothing
-  --> gives_nothing.ck:10:8
+  --> gives_nothing.ck:11:8
    |
-10 | import gives_nothing.private_instance
+11 | import gives_nothing.private_instance
    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing here this module can use
    = help: mark what this module uses from `gives_nothing.private_instance` `internal` there
 

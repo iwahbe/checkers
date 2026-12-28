@@ -5,8 +5,9 @@ module specialize
 # `count[c = 10]`, only passes `c` on, deciding nothing with it: it doesn't
 # pay, so it calls `count` itself, which loops.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string
 import std.string (debug)

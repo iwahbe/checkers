@@ -8,8 +8,9 @@ module unboxed_results
 # each other in tail position, a failure (a division by zero, checked
 # because it rests on an `admit`, §13.3), and arguments that actions gave.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 

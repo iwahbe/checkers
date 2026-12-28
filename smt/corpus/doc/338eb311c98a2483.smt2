@@ -1,0 +1,13 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(define-sort |#std.string.String| () (Seq Int))
+(declare-datatypes ((|#std.collection.list.List| 1)) ((par (|#T0|) ((|#std.collection.list.Nil|) (|#std.collection.list.Cons| (|#std.collection.list.Cons.0| |#T0|) (|#std.collection.list.Cons.1| (|#std.collection.list.List| |#T0|)))))))
+(declare-const |#names#3| (|#std.collection.list.List| |#std.string.String|))
+(assert true)
+(assert (= |#names#3| (as |#std.collection.list.Nil| (|#std.collection.list.List| |#std.string.String|))))
+(assert (not false))
+(check-sat)
+(get-value (|#names#3|))
+;; reachable?

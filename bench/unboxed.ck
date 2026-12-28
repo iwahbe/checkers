@@ -10,8 +10,9 @@ module unboxed
 #                    constructors, each taken apart by its caller
 #   unboxed nested   results of nested constructors: `Some (Ok n, k)`
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 import std.bytes

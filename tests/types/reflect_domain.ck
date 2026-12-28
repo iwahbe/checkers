@@ -9,7 +9,8 @@ fn half x -> r : x~Nat, x >= 1, r~Nat
     if x == 1 then 0 else 1 + half (x / 2)
 
 # Inside its domain the definition unfolds as before.
-lemma half_eight
+# (Its parameter makes the prover decide it: a lemma without one is run.)
+lemma half_eight n : n~Nat
     ensures half 8 == 3
     proof
         auto

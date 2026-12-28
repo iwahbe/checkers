@@ -3,10 +3,11 @@
 # `Exhausted`; then close them all and carry on.
 module exhausted
 
-import std.system (System, ExitCode, Net)
+import std.system (System, ExitCode, Success, Failure, Net)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal
+import std.net
 import std.net (Accepted, Conn, Listener, NetError, SocketAddr, LISTEN_DEFAULTS, LOOPBACK_V4)
 import std.string (debug)
 

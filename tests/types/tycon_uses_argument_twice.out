@@ -1,0 +1,8 @@
+error[E0284]: no instance of `Hold` for `\y -> Two y y`
+  --> tycon_uses_argument_twice.ck:20:5
+   |
+20 |     use (\y -> Two y y) x
+   |     ^^^ needs `Hold (\y -> Two y y)`
+   = help: declare `instance Hold …` for this type, beside the class or the type
+
+tycon_uses_argument_twice.ck: 1 error, 0 warnings

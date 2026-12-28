@@ -1,9 +1,9 @@
 error[E0450]: cannot prove `r`, the postcondition of `wrong`
-  --> array_order.ck:27:68
+  --> array_order.ck:33:68
    |
-27 | fn wrong xs ys -> r : xs~Bytes, ys~Bytes, len xs < len ys, r~Bool, r
+33 | fn wrong xs ys -> r : xs~Bytes, ys~Bytes, len xs < len ys, r~Bool, r
    |                                                                    ^ promised here
-28 |     xs <= ys
+34 |     xs <= ys
    |     -------- the value returned
    = note: facts in scope: `(len xs) < (len ys)`
    = note: counterexample: xs = b"\x11", ys = b"\x10\x97"

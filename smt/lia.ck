@@ -46,7 +46,9 @@ module lia
 import std.collection.array
 import std.collection.list
 import term (Term, App, Prim, Num, Le, Lt, Ge, Gt, Add, Sub, Mul, Neg)
+import term
 import cert (Lit, Constraint)
+import cert
 
 # Literals that can't all be true, and how: `cert.farkas` accepts their constraints
 # multiplied by `ks`.
@@ -790,58 +792,81 @@ let R_DOUBLE = Row [(0, 2), (1, -4)] 6 [(0, 1)]
 let R_SAME = Row [(0, 1), (1, -2)] 3 [(1, 1)]
 let R_TIGHTER = Row [(0, 1), (1, -2)] 2 [(2, 1)]
 let R_OTHER = Row [(0, -1), (1, 2)] 3 [(3, 1)]
-check direction R_DOUBLE.terms == [(0, 1), (1, -2)] and direction R_SAME.terms == [(0, 1), (1, -2)]
-check direction R_OTHER.terms != direction R_SAME.terms
-check as_tight R_DOUBLE R_SAME and as_tight R_SAME R_DOUBLE
-check as_tight R_TIGHTER R_DOUBLE and not (as_tight R_DOUBLE R_TIGHTER)
+lemma direction_divides_factor
+    ensures direction R_DOUBLE.terms == [(0, 1), (1, -2)] and direction R_SAME.terms == [(0, 1), (1, -2)]
+lemma direction_other_differs
+    ensures direction R_OTHER.terms != direction R_SAME.terms
+lemma as_tight_same_direction
+    ensures as_tight R_DOUBLE R_SAME and as_tight R_SAME R_DOUBLE
+lemma as_tight_tighter_row
+    ensures as_tight R_TIGHTER R_DOUBLE and not (as_tight R_DOUBLE R_TIGHTER)
 # A tie keeps the row already there; a tighter row takes the place of the
 # looser one; another direction, and rows without terms, stay.
-check (distinct [R_DOUBLE, R_SAME, R_OTHER] 1000).rows == [R_DOUBLE, R_OTHER]
-check (distinct [R_DOUBLE, R_OTHER, R_TIGHTER] 1000).rows == [R_TIGHTER, R_OTHER]
+lemma distinct_tie_keeps_first
+    ensures (distinct [R_DOUBLE, R_SAME, R_OTHER] 1000).rows == [R_DOUBLE, R_OTHER]
+lemma distinct_tighter_replaces
+    ensures (distinct [R_DOUBLE, R_OTHER, R_TIGHTER] 1000).rows == [R_TIGHTER, R_OTHER]
 # Of rows without terms, a bound that isn't negative says nothing and is
 # dropped; each negative one stays, in order (each a conflict), unless one
 # made by the same combination of the inputs (`how`) came before it.
-check (distinct [Row [] 1 [], Row [] (0 - 1) []] 1000).rows == [Row [] (0 - 1) []]
-check (distinct [Row [] (0 - 2) [(0, 1)], Row [] (0 - 3) [(1, 1)], Row [] (0 - 3) [(2, 1)], Row [] 0 [(3, 1)]] 1000).rows
-      == [Row [] (0 - 2) [(0, 1)], Row [] (0 - 3) [(1, 1)], Row [] (0 - 3) [(2, 1)]]
+lemma distinct_drops_nonnegative_termless
+    ensures (distinct [Row [] 1 [], Row [] (0 - 1) []] 1000).rows == [Row [] (0 - 1) []]
+lemma distinct_keeps_negative_termless
+    ensures (distinct [Row [] (0 - 2) [(0, 1)], Row [] (0 - 3) [(1, 1)], Row [] (0 - 3) [(2, 1)], Row [] 0 [(3, 1)]] 1000).rows
+            == [Row [] (0 - 2) [(0, 1)], Row [] (0 - 3) [(1, 1)], Row [] (0 - 3) [(2, 1)]]
 # The charge, pinned: making the table of 7 buckets and sorting 3 rows,
 # 7 + 3 (1 + 2); each row's unit and weight, and its bucket's weights.
 let DISTINCT_WORK = 39
-check (distinct [R_DOUBLE, R_SAME, R_OTHER] 1000).left == 1000 - DISTINCT_WORK
-check (distinct [R_DOUBLE, R_SAME, R_OTHER] DISTINCT_WORK).done and not (distinct [R_DOUBLE, R_SAME, R_OTHER] (DISTINCT_WORK - 1)).done
+lemma distinct_work_pinned
+    ensures (distinct [R_DOUBLE, R_SAME, R_OTHER] 1000).left == 1000 - DISTINCT_WORK
+lemma distinct_done_within_work
+    ensures (distinct [R_DOUBLE, R_SAME, R_OTHER] DISTINCT_WORK).done and not (distinct [R_DOUBLE, R_SAME, R_OTHER] (DISTINCT_WORK - 1)).done
 # Many rows without terms cost a unit and their weight each, not the
 # others': 40 of them, beyond the table (81 buckets) and the sort.
 fn termless n -> rs : n~Nat, rs~List Row
     decreasing n
     if n == 0 then [] else Row [] 1 [(n, 1)] :: termless (n - 1)
 
-check (distinct (termless 40) 100000).left == 100000 - (81 + 40 * (1 + term.numeral_bits 40)) - len (termless 40)
-      - size (termless 40)
-check (distinct (termless 40) 100000).rows == []
+lemma distinct_termless_rows_cost
+    ensures (distinct (termless 40) 100000).left == 100000 - (81 + 40 * (1 + term.numeral_bits 40)) - len (termless 40)
+            - size (termless 40)
+lemma distinct_drops_termless_rows
+    ensures (distinct (termless 40) 100000).rows == []
 # A conflict made in the same round as a duplicate: both found.
-check (distinct [R_DOUBLE, Row [] (0 - 1) [(4, 1)], R_SAME] 1000).rows == [R_DOUBLE, Row [] (0 - 1) [(4, 1)]]
+lemma distinct_conflict_beside_duplicate
+    ensures (distinct [R_DOUBLE, Row [] (0 - 1) [(4, 1)], R_SAME] 1000).rows == [R_DOUBLE, Row [] (0 - 1) [(4, 1)]]
 # Negative bounds and unequal factors: `2 x - 4 y <= -6` is `x - 2 y <= -3`,
 # tighter than `x - 2 y <= -2`, as tight as `3 x - 6 y <= -9`.
 let N_DOUBLE = Row [(0, 2), (1, -4)] (0 - 6) [(5, 1)]
 let N_LOOSE = Row [(0, 1), (1, -2)] (0 - 2) [(6, 1)]
 let N_TRIPLE = Row [(0, 3), (1, -6)] (0 - 9) [(7, 1)]
-check as_tight N_DOUBLE N_LOOSE and not (as_tight N_LOOSE N_DOUBLE)
-check as_tight N_DOUBLE N_TRIPLE and as_tight N_TRIPLE N_DOUBLE
+lemma as_tight_negative_bound
+    ensures as_tight N_DOUBLE N_LOOSE and not (as_tight N_LOOSE N_DOUBLE)
+lemma as_tight_unequal_factors
+    ensures as_tight N_DOUBLE N_TRIPLE and as_tight N_TRIPLE N_DOUBLE
 # A looser row with a larger factor after a tighter one: left out.
-check (distinct [N_DOUBLE, Row [(0, 4), (1, -8)] (0 - 8) [(8, 1)]] 1000).rows == [N_DOUBLE]
+lemma distinct_drops_looser_larger_factor
+    ensures (distinct [N_DOUBLE, Row [(0, 4), (1, -8)] (0 - 8) [(8, 1)]] 1000).rows == [N_DOUBLE]
 # Two directions in one bucket (`x <= 1` and `x5 <= 2` hash alike modulo
 # the 5 buckets of two rows): both stay.
-check direction_hash [(0, 1)] % 5 == direction_hash [(5, 1)] % 5
-check (distinct [Row [(0, 1)] 1 [(0, 1)], Row [(5, 1)] 2 [(1, 1)]] 1000).rows == [Row [(0, 1)] 1 [(0, 1)], Row [(5, 1)] 2 [(1, 1)]]
+lemma direction_hash_collides
+    ensures direction_hash [(0, 1)] % 5 == direction_hash [(5, 1)] % 5
+lemma distinct_keeps_colliding_directions
+    ensures (distinct [Row [(0, 1)] 1 [(0, 1)], Row [(5, 1)] 2 [(1, 1)]] 1000).rows == [Row [(0, 1)] 1 [(0, 1)], Row [(5, 1)] 2 [(1, 1)]]
 # No row or one: nothing to tell apart, nothing charged.
-check distinct [] 7 == Kept [] 7 True and distinct [R_SAME] 7 == Kept [R_SAME] 7 True
+lemma distinct_few_rows_free
+    ensures distinct [] 7 == Kept [] 7 True and distinct [R_SAME] 7 == Kept [R_SAME] 7 True
 # The table alone costs more than the budget: nothing left.
-check not (distinct [R_DOUBLE, R_SAME] 5).done
+lemma distinct_table_over_budget
+    ensures not (distinct [R_DOUBLE, R_SAME] 5).done
 # Two conflicts made by the same combination of the inputs (one `how`):
 # the second is left out; another combination stays.
-check (distinct [Row [] (0 - 1) [(0, 1), (1, 1)], Row [] (0 - 1) [(0, 1), (1, 1)], Row [] (0 - 1) [(0, 1), (2, 1)]] 1000).rows
-      == [Row [] (0 - 1) [(0, 1), (1, 1)], Row [] (0 - 1) [(0, 1), (2, 1)]]
+lemma distinct_drops_repeated_how
+    ensures (distinct [Row [] (0 - 1) [(0, 1), (1, 1)], Row [] (0 - 1) [(0, 1), (1, 1)], Row [] (0 - 1) [(0, 1), (2, 1)]] 1000).rows
+            == [Row [] (0 - 1) [(0, 1), (1, 1)], Row [] (0 - 1) [(0, 1), (2, 1)]]
 # Two conflicts of different combinations in one bucket (their `how`s
 # hash alike modulo the table's 5 buckets): both stay.
-check how_hash [(0, 1)] % 5 == how_hash [(5, 1)] % 5
-check (distinct [Row [] (0 - 1) [(0, 1)], Row [] (0 - 1) [(5, 1)]] 1000).rows == [Row [] (0 - 1) [(0, 1)], Row [] (0 - 1) [(5, 1)]]
+lemma how_hash_collides
+    ensures how_hash [(0, 1)] % 5 == how_hash [(5, 1)] % 5
+lemma distinct_keeps_colliding_hows
+    ensures (distinct [Row [] (0 - 1) [(0, 1)], Row [] (0 - 1) [(5, 1)]] 1000).rows == [Row [] (0 - 1) [(0, 1)], Row [] (0 - 1) [(5, 1)]]

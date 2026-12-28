@@ -3,13 +3,14 @@
 
 module json
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
 import std.terminal
 import std.files
 import std.string
 import std.char
-import std.json (Error, ErrorKind)
+import std.json
+import std.json (Error, ErrorKind, DuplicateKey)
 
 # Line and column (from 1) of byte `pos` in `src`.
 fn line_col src pos -> r : src~Bytes, pos~Nat, pos <= len src, r~(Nat, Nat)
@@ -64,7 +65,11 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
                             terminal.eprint_line (describe src e) term
                             pure (Failure 1)
 
-check line_col b"[1,\n 2,]" 7 == (2, 4)
-check explain (DuplicateKey "a") == "the key \"a\" twice"
-check shown ']' == "']'"
-check shown 0x0A == "byte 10"
+lemma line_col_second_line
+    ensures line_col b"[1,\n 2,]" 7 == (2, 4)
+lemma explain_names_key
+    ensures explain (DuplicateKey "a") == "the key \"a\" twice"
+lemma shown_quotes_char
+    ensures shown ']' == "']'"
+lemma shown_control_byte
+    ensures shown 0x0A == "byte 10"

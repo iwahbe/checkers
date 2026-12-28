@@ -82,7 +82,8 @@ fn next b -> n : b~U8, n~Nat
 fn byte n -> b : n~Nat, n < 256, b~U8
     n
 
-check next 255 == 256
+lemma next_past_byte
+    ensures next 255 == 256
 ```
 
 **Arithmetic.** `+ - * / %` take two numbers. The result of `+`, `*`, `/` and `%` on `Nat`s is a `Nat`; on anything else, an `Int`. `a - b` on `Nat`s is a `Nat` too, and needs `a >= b` to be proven (an obligation); on `Int`s it needs nothing. Division and remainder are Euclidean: the remainder is never negative (`-7 / 2 == -4`, `-7 % 2 == 1`), and the divisor must be proven non-zero.
@@ -99,8 +100,10 @@ fn offset a b -> d : a~Nat, b~Nat, d~Int
     let d = a + (-b)
     d
 
-check offset 1 3 == -2
-check offset 3 1 == 2
+lemma offset_negative
+    ensures offset 1 3 == -2
+lemma offset_positive
+    ensures offset 3 1 == 2
 ```
 
 **Ranges.** Where each operand's bounds are constants, from a literal or from a type such as `U8`, the result keeps them: for a `U8` `x`, `x + 1` has type `(n~Nat, 1 <= n, n <= 256)`. Multiplication takes the extreme products, `%` by a constant `c` gives `0` to `c - 1`, and a bound that isn't a constant is dropped. The branches of an `if` whose type is inferred get the smallest range holding both. Ranges are what let `x % 16` be stored in a byte ([Arrays](#arrays)).
@@ -109,13 +112,17 @@ check offset 3 1 == 2
 
 ### Text
 
-A `String` is UTF-8 text; it can't hold invalid UTF-8. It is a record of its bytes, `bytes~Bytes, valid_utf8 bytes`, and is stored as them, so `s.bytes` (or `string.bytes s`) costs nothing. `len s` is its number of **characters**, which takes time linear in its length to count, and `len s.bytes` its number of bytes, at once. Building a string from bytes needs them proven UTF-8: `String b` where `valid_utf8 b` is known, or `string.from_utf8 b`, which checks. The prover knows every string's bytes are UTF-8. A `Char` is one Unicode scalar value, written `c'é'`; a byte literal `'a'` is a `U8`. Joining strings is `++`.
+A `String` is UTF-8 text; it can't hold invalid UTF-8. It is a record of its bytes, `bytes~Bytes, valid_utf8 bytes`, and is stored as them, so `s.bytes` (or `string.bytes s`) costs nothing. `len s` is its number of **characters**, which takes time linear in its length to count, and `len s.bytes` its number of bytes, at once. Building a string from bytes needs them proven UTF-8: `String b` where `valid_utf8 b` is known, or `string.from_utf8 b`, which checks. The prover sees a string as its characters, and knows every string's bytes are UTF-8. A `Char` is one Unicode scalar value, written `c'é'`; a byte literal `'a'` is a `U8`. Joining strings is `++`.
 
 ```checkers
-check len "é" == 1
-check len "é".bytes == 2
-check "ab" ++ "c" == "abc"
-check "é".bytes == b"\xC3\xA9"
+lemma len_counts_chars
+    ensures len "é" == 1
+lemma bytes_len_counts_bytes
+    ensures len "é".bytes == 2
+lemma strings_append
+    ensures "ab" ++ "c" == "abc"
+lemma bytes_are_utf8
+    ensures "é".bytes == b"\xC3\xA9"
 
 fn checked b -> r : b~Bytes, r~Option String
     if valid_utf8 b then Some (String b) else None
@@ -133,8 +140,10 @@ import std.collection.array
 fn last xs -> x : xs~Array Int, len xs > 0, x~Int
     xs[len xs - 1]
 
-check last (array.from [1, 2, 3]) == 3
-check b"hi"[0] == 'h'
+lemma last_of_array
+    ensures last (array.from [1, 2, 3]) == 3
+lemma byte_index_is_char
+    ensures b"hi"[0] == 'h'
 ```
 
 ### Lists
@@ -156,8 +165,10 @@ fn rest p -> r : p~(a, b, c), r~(b, c)
     let (_, more) = p
     more
 
-check rest (1, 2, 3) == (2, 3)
-check (1, (2, 3)) == (1, 2, 3)
+lemma rest_of_triple
+    ensures rest (1, 2, 3) == (2, 3)
+lemma tuples_nest_right
+    ensures (1, (2, 3)) == (1, 2, 3)
 ```
 
 ## Function types
@@ -181,8 +192,10 @@ fn apply f x -> r : f~(x~Int -> y~Int, x >= 5, y >= 0), x~Big, r~Int, r >= 0
 fn sub5 x -> y : x~Int, x >= 5, y~Int, y >= 0
     x - 5
 
-check apply sub5 7 == 2
-check apply (\x -> x - 5) 6 == 1
+lemma apply_named_function
+    ensures apply sub5 7 == 2
+lemma apply_lambda
+    ensures apply (\x -> x - 5) 6 == 1
 ```
 
 Calling such a function obliges its preconditions, and gives its postconditions as facts about the result. Passing a function where a refined function type is expected obliges two things, both proved by the compiler: the expected precondition implies the function's own, and the function's postcondition (given the expected precondition) implies the expected one.
@@ -196,7 +209,8 @@ fn under f n -> r : f~(i~Int -> Int, i < n), n~Int, r~Int
 fn small i -> r : i~Int, i < 3, r~Int
     i
 
-check under small 3 == 0
+lemma under_bounds_argument
+    ensures under small 3 == 0
 ```
 
 Here `under` may call `f` only below `n`, and so `small`, which needs an argument below 3, may be passed with `n` = 3. Applied to `f` alone, `under small` asks more: without `n`, `f` must accept every `Int`. `list.map`, `list.all` and `list.any` promise this way that they call their function only with elements of the list: `f~(x~a -> b, contains xs x)`.
@@ -225,9 +239,9 @@ A refinement inside another type means the same thing: every element of a `List 
 
 Losing it is free and **weakening** it is an obligation: a `List (n~Int, n >= 6)` may be used as a `List (n~Int, n >= 5)` once the compiler proves that `n >= 6` implies `n >= 5`. This follows **variance**: an `Option`, `List`, tuple, record or `Result` is covariant in each parameter used only in its fields, a function type is contravariant in its parameter and covariant in its result, and an abstract type is as its polarity marks say ([Modules](modules.md#abstract-types)).
 
-But a refinement is never gained through a type argument of an existing value: a `List Int` can't be used as a `List Nat` (E0262), since that would take a proof about every element. Give the value the refined type where it is built.
+An existing value gains a refinement inside its type only where every value of the type has it: a `List Int` can't be used as a `List Nat` (E0450), whatever is known of the elements of this list. Give the value the refined type where it is built.
 
-```checkers,compile_fail,E0262
+```checkers,compile_fail,E0450
 fn narrow xs -> ys : xs~List Int, ys~List Nat
     xs
 ```
@@ -240,7 +254,8 @@ A lowercase name in a type that isn't in scope is a **type parameter**: an impli
 fn pair x y -> p : x~a, y~b, p~(a, b)
     (x, y)
 
-check pair 1 "one" == (1, "one")
+lemma pair_mixes_types
+    ensures pair 1 "one" == (1, "one")
 ```
 
 A type parameter applied to arguments is a type constructor: in `xs~f Int`, `f` has kind `Type -> Type`, and may be `List`, `Option` or `Array`. Such parameters are usually constrained by a class ([Classes](classes.md#classes-over-type-constructors)).

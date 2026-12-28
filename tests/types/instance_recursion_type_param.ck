@@ -20,7 +20,8 @@ instance Count Ones
     fn evens xs t
         count xs t
 
-check Count.count [1, 2, 1] Ones == 2
+lemma count_ones_recursive
+    ensures Count.count [1, 2, 1] Ones == 2
 
 record Twos
     seen~Nat
@@ -36,7 +37,8 @@ instance Count Twos
             []        -> 0
             _ :: rest -> 1 + count rest a
 
-check Count.count [1, 2, 1] Twos == 1
+lemma count_twos_mutual
+    ensures Count.count [1, 2, 1] Twos == 1
 
 class Bound a
     fn size xs a -> r : xs~List Int, a~ghost Type, r~Int

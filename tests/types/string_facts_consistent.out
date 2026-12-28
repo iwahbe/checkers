@@ -1,0 +1,55 @@
+error[E0450]: cannot prove lemma `two_bytes`
+  --> string_facts_consistent.ck:12:13
+   |
+12 |     ensures False
+   |             ^^^^^ `False`
+   = note: facts in scope: `(len s) == 1`, `(len s.bytes) == 2`, `s.bytes[0] == 195`, `s.bytes[1] == 169`
+   = note: counterexample: s = "é"
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `from_bytes`
+  --> string_facts_consistent.ck:15:13
+   |
+15 |     ensures False
+   |             ^^^^^ `False`
+   = note: facts in scope: `valid_utf8 b`, `s == (String b)`, `(len s) < (len b)`
+   = note: counterexample: b = b"\xc2\x80", s = "\u{80}"
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `in_record`
+  --> string_facts_consistent.ck:18:13
+   |
+18 |     ensures False
+   |             ^^^^^ `False`
+   = note: facts in scope: `(len h.text.bytes) == 3`, `(len h.text) == 1`, `h.more == [h.text, "é"]`
+   = note: counterexample: h = Holds "ࠀ" ["ࠀ", "é"]
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `function_result`
+  --> string_facts_consistent.ck:21:13
+   |
+21 |     ensures False
+   |             ^^^^^ `False`
+   = note: facts in scope: `(f s) == "é"`, `(len (f s).bytes) == 2`
+   = note: counterexample: f = \x -> "é", s = "é"
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `appended`
+  --> string_facts_consistent.ck:24:13
+   |
+24 |     ensures False
+   |             ^^^^^ `False`
+   = note: facts in scope: `(utf8.encode (a ++ b)) == b"\xc3\xa9a"`, `(len a) == 1`
+   = note: counterexample: a = "é", b = "a"
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `one_character`
+  --> string_facts_consistent.ck:27:13
+   |
+27 |     ensures False
+   |             ^^^^^ `False`
+   = note: facts in scope: `c < 1114112`, `c < 55296 or 57344 <= c`, `(uncons s) == (Some (c, rest))`, `(len rest) == 0`, `(len s.bytes) == 3`
+   = note: counterexample: s = "㥘", c = 14680, rest = ""
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+string_facts_consistent.ck: 6 errors, 0 warnings

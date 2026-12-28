@@ -13,9 +13,11 @@ replaces 7:15-7:15
   Nil                constructor     Nil  (of `List`)
   None               constructor     None  (of `Option`)
   Ok                 constructor     Ok x : x~a  (of `Result`)
+  Pair               constructor     export record Pair a b : a~Type, b~Type  (documented)
   Some               constructor     Some x : x~a  (of `Option`)
   String             constructor     export record String  (documented)
   True               constructor     True  (of `Bool`)
+  Unit               constructor     export record Unit  (documented)
   View               constructor     export record View s  (documented)
   add                function        fn add x y -> r : x~a, y~a, r~a
   all                function        export transparent fn all p xs -> r : Seq s, p~(Seq.Elem s -> Bool), xs~s, r~Bool  (documented)

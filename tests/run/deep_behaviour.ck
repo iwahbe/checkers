@@ -2,10 +2,11 @@
 # stack of its own, as deep as a worker's (#564, §13.8).
 module deep_behaviour
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.collection.list (map)
+import std.future
 import std.future (Future)
 import std.string (debug)
 

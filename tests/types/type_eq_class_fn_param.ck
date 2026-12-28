@@ -17,7 +17,8 @@ instance C Int
 fn by_class x -> r : x~Int, r~Int
     f [Same 0] x
 
-check by_class 7 == 7
+lemma by_class_keeps_argument
+    ensures by_class 7 == 7
 
 fn as_bool x -> r : x~Int, r~Bool
     f [] x

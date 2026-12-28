@@ -10,5 +10,7 @@
   (match xs
       ([] -> [])
       ((:: x rs) -> (:: (f x) (map f rs)))))
-(check (== '\"' 34))
-(check (== (++ "'" "s") "'s"))
+(lemma char_literal_quote ()
+  (ensures (== '\"' 34)))
+(lemma string_literal_apostrophe ()
+  (ensures (== (++ "'" "s") "'s")))

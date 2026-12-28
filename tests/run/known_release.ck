@@ -5,9 +5,10 @@ module known_release
 # here, and as its value in a release build. Either way the program prints
 # the same.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.string (debug)
+import std.terminal
 import std.terminal (Term)
 
 fn spin n -> r : n~Nat, r~Int

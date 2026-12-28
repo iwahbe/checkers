@@ -20,7 +20,7 @@ fn program(make: &str, n: usize, cut: bool) -> String {
     format!(
         "module scaling
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)
@@ -104,7 +104,7 @@ fn guarded_loop(n: usize) -> String {
     format!(
         "module guarded
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

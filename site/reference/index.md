@@ -9,7 +9,7 @@ Every example on these pages is compiled when the site is built. An example mark
 1. [Notation](notation.md): how the rules on these pages are written.
 2. [Lexical structure](lexical.md): characters, tokens, literals, comments, and how lines and indentation make blocks.
 3. [Modules and packages](modules.md): files, imports, exports, sealing, and packages with dependencies.
-4. [Declarations](declarations.md): functions, enums, records, type aliases, constants, `check`, and the order they are checked in.
+4. [Declarations](declarations.md): functions, enums, records, type aliases, constants, facts checked by running them, tests, and the order they are checked in.
 5. [Types and constraints](types.md): constraint lists, the built-in types, refinements, function types, generics, `ghost` and `own`.
 6. [Expressions](expressions.md): blocks, `let`, application, operators, `if`, lambdas, `do` blocks, and what each evaluates to.
 7. [Patterns and `match`](patterns.md): patterns, guards, which cases a `match` must cover, and arms that never run.

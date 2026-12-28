@@ -4,7 +4,7 @@ module string_seq
 # by a `match` at `String`, by generic `Seq` code and by `Seq.uncons`:
 # multi-byte characters, one character, the empty string, a long string.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.collection.array

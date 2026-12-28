@@ -1,0 +1,14 @@
+error[E0221]: module `same_name.a` has no export named `size`
+ --> named_no_export.ck:4:21
+  |
+4 | import same_name.a (size)
+  |                     ^^^^
+
+error[E0206]: module `same_name.b` has no export named `size`
+  --> named_no_export.ck:11:7
+   |
+11 |     b.size
+   |       ^^^^
+   = help: `size` is in scope here without a module's name
+
+named_no_export.ck: 2 errors, 0 warnings

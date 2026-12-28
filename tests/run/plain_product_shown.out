@@ -1,0 +1,7 @@
+-- stdout
+Two 0 (Two 2 3)
+Two 0 (Two 2 3)
+Two 0 (2, 3)
+((0, 2), Two 3 4)
+-- stderr
+-- exit 0

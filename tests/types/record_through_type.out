@@ -1,0 +1,43 @@
+error[E0206]: `Point` is a record, which has no constructors to name through it
+  --> record_through_type.ck:11:11
+   |
+11 |     Point.Point 1
+   |           ^^^^^
+   = help: a record and its constructor are one name: write `Point`
+
+error[E0206]: `S` is a record, which has no constructors to name through it
+  --> record_through_type.ck:14:7
+   |
+14 |     S.Size 1
+   |       ^^^^
+   = help: a record and its constructor are one name: write `S`
+
+error[E0206]: `S` is a record, which has no constructors to name through it
+  --> record_through_type.ck:17:7
+   |
+17 |     S.S 1
+   |       ^
+   = help: a record and its constructor are one name: write `S`
+
+error[E0206]: `Point` is a record, which has no constructors to name through it
+  --> record_through_type.ck:20:18
+   |
+20 |     shapes.Point.Point 1
+   |                  ^^^^^
+   = help: a record and its constructor are one name: write `Point`
+
+error[E0206]: `Place` is an alias, which has no constructors
+  --> record_through_type.ck:23:11
+   |
+23 |     Place.Point 1
+   |           ^^^^^
+   = help: it stands for the record `Point`: write `Point`
+
+error[E0206]: `Point` is a record, which has no constructors to name through it
+  --> record_through_type.ck:26:11
+   |
+26 |     Point.Other 1
+   |           ^^^^^
+   = help: a record and its constructor are one name: write `Point`
+
+record_through_type.ck: 6 errors, 0 warnings

@@ -3,7 +3,7 @@ module big_distinct
 # `Some 0` and `Some (2^68 + 2^63)`: different known arguments, two copies
 # of the function.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

@@ -3,7 +3,7 @@ module os_env
 # An environment variable's value, by a name given as an argument: both are
 # the operating system's bytes.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
 import std.string (debug)
 import std.terminal

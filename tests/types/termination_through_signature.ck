@@ -16,7 +16,7 @@ fn by_post x -> r : x~Nat, r~Nat, r > x
 fn names_it x -> r : x~Nat, r~Nat, r == by_post x
     x
 
-# The same with no measure to guess: structural recursion, not smaller.
+# The same with only a size to guess: structural recursion, not smaller.
 fn walk t -> r : t~Tree, r~Nat, r > 0
     named t
 

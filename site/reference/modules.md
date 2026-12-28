@@ -22,7 +22,8 @@ fn sum xs -> n : xs~List Nat, n~Nat
         []        -> 0
         x :: rest -> x + sum rest
 
-check total [1, 2, 3] == len [0, 0, 0, 0, 0, 0]
+lemma total_sums_list
+    ensures total [1, 2, 3] == len [0, 0, 0, 0, 0, 0]
 ```
 
 A file without a `module` line is error E0101; an import after a declaration is E0103. A module name is lowercase, its parts separated by `.`. Inside a program, the module `a.b` is the file `a/b.ck` below the program's root directory, and that file must declare `module a.b` (E0223). The root is the directory the module names are relative to: for the file `tools/ck/syntax.ck` declaring `module ck.syntax`, it is `tools/`.
@@ -30,20 +31,23 @@ A file without a `module` line is error E0101; an import after a declaration is 
 ## Imports
 
 ```text
-import ::= [ 'export' | 'internal' ] 'import' qname [ '(' name { ',' name } ')' ] [ 'as' lname ]
+import ::= [ 'export' | 'internal' ] 'import' qname [ 'as' lname | '(' [ item { ',' item } ] ')' ]
+item   ::= name [ 'as' name ]
 ```
 
-An import makes a module's exported names available through a **qualifier**, by default the last part of the module's name; `as` chooses another. A list in parentheses also brings those names in unqualified.
+An import brings in one of two things. Without a list, it brings a **qualifier**, through which the module's exported names are used: the last part of the module's name, or the name after `as`. With a list, it brings exactly the names in the list, each by its own name or the one after `as`, and no qualifier. A module that wants both writes two lines.
 
 ```checkers
-import std.collection.list                 # list.map, len
-import std.string as str        # str.concat
-import std.files (Fs, IoError)  # files.read; Fs and IoError unqualified
+import std.collection.list                        # list.map
+import std.string as str                          # str.concat
+import std.files                                  # files.read
+import std.files (Fs, IoError as FileError)       # Fs, and IoError by the name FileError
 
 fn count xs -> n : xs~List String, n~Nat
     len xs
 
-check str.concat ["a", "b"] == "ab"
+lemma str_concat_joins
+    ensures str.concat ["a", "b"] == "ab"
 ```
 
 **Where a module comes from** is decided by the first part of its name:
@@ -52,9 +56,45 @@ check str.concat ["a", "b"] == "ab"
 2. the name of a dependency of the package ([Packages](#packages)): that package's module;
 3. otherwise a module of this program or package, from its file.
 
-An unknown standard-library module is E0220; a package that isn't a declared dependency is E0227; a module that imports itself, directly or through others, is E0222. Two imports with the same qualifier are E0226; give one of them `as`. Two imports that bring in one name for different declarations are E0228, whichever comes first: import one of them by name and use the other through its module's name. One declaration imported twice, by two lines or through a module that re-exports it, is no clash.
+An unknown standard-library module is E0220; a package that isn't a declared dependency is E0227; a module that imports itself, directly or through others, is E0222. Two imports with the same qualifier are E0226; give one of them `as`. Two imports that bring in one name for different declarations are E0228, whichever comes first: give one of them another name with `as`, or use it through its module's name. One declaration imported twice, by two lines or through a module that re-exports it, is no clash.
 
-**Importing a type imports its constructors**: `import std.system (ExitCode)` makes `Success` and `Failure` available unqualified. A record's fields are always reached with `.field`, so they are never imported.
+**Constructors and class members are listed like any other name.** `import std.system (ExitCode)` brings in the type `ExitCode` and none of its constructors, and a class listed brings none of its functions. A dot reaches inside a name, so the type or the class is usually enough: `ExitCode.Success` is a type's constructor, `Display.display` a class's function, and `system.ExitCode.Success` the first through its module. To write a constructor by itself, list it: `import std.system (ExitCode, Success)`. In a pattern no import is needed: a constructor is found by the type of the value it matches. A record's constructor and its type are one name: one entry in a list brings both, and a record is written by that name alone (`Point 1`, `shapes.Point 1`), never as `Point.Point`. Through a dot a name means what it means alone: where a type is expected `shapes.Point` is the type, as `Point` is. A record's fields are always reached with `.field`, so they are never imported.
+
+```checkers
+module shape
+
+export enum Shape
+    Circle r : r~Nat
+    Square w : w~Nat
+
+export transparent fn area s -> n : s~Shape, n~Nat
+    match s
+        Circle r -> 3 * r * r
+        Square w -> w * w
+```
+
+```checkers
+module drawing
+
+import shape (Shape, Circle, area as area_of)
+
+lemma listed_by_itself
+    ensures area_of (Circle 1) == 3
+
+lemma through_its_type
+    ensures area_of (Shape.Square 2) == 4
+```
+
+```checkers,compile_fail,E0204
+module outline
+
+import shape (Shape)
+
+fn unit -> s : s~Shape
+    Circle 1
+```
+
+The name after `as` is capitalised as the name it replaces is (E0133). A list with `as` after it (`import shape (Shape) as s`) is E0132, since a list brings no qualifier to rename.
 
 **The prelude** is imported into every module without being named: `Int`, `Nat`, `Bool`, `String`, `List`, `Option`, `Result`, the classes `Ord` and `Functor`, and the rest listed in [Types](types.md#the-prelude) and [Classes](classes.md#the-prelude-s-classes). It is what the module `std.prelude` re-exports (`export import`), each name imported as `import std.prelude (Int, …)` would import it, but with no `prelude.` qualifier. The standard library's own modules have no prelude: each imports what it uses, such as `import std.core (List, Option)`.
 
@@ -107,7 +147,7 @@ A module whose declarations are all `internal` (or private) gives another packag
 
 ### Re-exports
 
-`export import m (x, y)` imports as `import m (x, y)` does, and also exports `x` and `y` from the module: whoever imports it gets them as it gets the module's own exports, by name or through its qualifier. A module that gathers a package's interface from several modules re-exports from each:
+`export import m (x, y)` imports as `import m (x, y)` does, and also exports `x` and `y` from the module: whoever imports it gets them as it gets the module's own exports, by name or through its qualifier. `x as y` in the list exports `y`. The list brings and exports exactly its names: a type re-exported gives its constructors through it (`Shape.Circle`), and by themselves only if the list has them. A module that gathers a package's interface from several modules re-exports from each:
 
 ```checkers
 module circle
@@ -139,8 +179,10 @@ module uses_shapes
 import shapes (Circle, area)
 import shapes
 
-check area (Circle 2) == 12
-check shapes.side_area 3 == 9
+lemma circle_area_imported
+    ensures area (Circle 2) == 12
+lemma side_area_qualified
+    ensures shapes.side_area 3 == 9
 ```
 
 A re-export is the declaration itself, not a copy: it is sealed or `transparent` as declared, a type comes with its constructors, and importing it from both `circle` and `shapes` imports one declaration. `internal import` re-exports to the package's own modules only.

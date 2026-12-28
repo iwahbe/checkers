@@ -3,9 +3,10 @@ module folded_distinct
 # Two calls computed when compiling that differ only in a constructor
 # without fields each have their own value: one `False`, one `True`.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.string (debug)
+import std.terminal
 import std.terminal (Term)
 import std.collection.list
 

@@ -4,8 +4,9 @@ module par_actions
 # given a function that makes actions, `par (f (), f ())` makes two actions
 # and runs neither. Each runs when a `do` block's line runs it, in order.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 
 fn both f -> p : f~(Unit -> Io Nat), p~(Io Nat, Io Nat)

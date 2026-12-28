@@ -5,7 +5,7 @@
 # arithmetic counted.)
 module wide_int_inline
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal

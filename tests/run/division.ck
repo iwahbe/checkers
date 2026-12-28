@@ -2,7 +2,7 @@
 # small numbers and large, and at the edge of what fits in a word (§14).
 module division
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal

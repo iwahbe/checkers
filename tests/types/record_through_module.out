@@ -1,0 +1,8 @@
+error[E0206]: `shapes.Point` is a record, which has no constructors to name through it
+ --> record_through_module.ck:7:18
+  |
+7 |     shapes.Point.Point 1
+  |                  ^^^^^
+  = help: a record and its constructor are one name: write `shapes.Point`
+
+record_through_module.ck: 1 error, 0 warnings

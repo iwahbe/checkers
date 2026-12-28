@@ -2,8 +2,10 @@ module effects
 
 import std.system (System, ExitCode)
 import std.io (Io)
+import std.files
 import std.files (File)
 import std.cown (Cown, Sched)
+import std.future
 import std.future (Future)
 
 fn bind_on_authority path fs -> r : path~Bytes, fs~files.Fs, r~Io Nat

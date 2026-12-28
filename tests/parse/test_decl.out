@@ -1,0 +1,30 @@
+(module test_decl)
+(test adds_below (a b) -> c
+  (: (a~Int) (b~Int) (c~Int) (< a b) (< c (+ a b)))
+  (+ a b))
+(test works () -> ok
+  (: (ok~Bool) ok)
+  True)
+(test no_result ()
+  (: True)
+  True)
+(export test exported () -> ok
+  (: (ok~Bool) ok)
+  True)
+
+error[E0130]: test `no_result` has no result
+  --> test_decl.ck:11:6
+   |
+11 | test no_result : True
+   |      ^^^^^^^^^
+   |               - `-> r` expected here
+   = help: a test returns a result and states what it must meet: `-> ok : ok~Bool, ok`
+
+error[E0131]: a test can't be `export`
+  --> test_decl.ck:14:1
+   |
+14 | export test exported -> ok : ok~Bool, ok
+   | ^^^^^^ no code can call a test
+   = help: remove `export`: `checkers test` runs every test of a package
+
+test_decl.ck: 2 errors, 0 warnings

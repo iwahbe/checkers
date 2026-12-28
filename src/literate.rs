@@ -11,6 +11,7 @@
 //! comment; W033 for a `compile_fail` block that compiles, or fails with
 //! another error). Running blocks (W034) is `checkers doc`'s.
 
+use crate::core::{module_named, verbatim, Text};
 use crate::diag::Diagnostic;
 use crate::elab::index::Target;
 use crate::elab::{Elab, Sym};
@@ -47,7 +48,7 @@ pub struct Sample {
     pub starts: Vec<usize>,
     pub info: String,
     /// The lines it was given, which aren't the file's: a `module` line, and
-    /// the import of the documented module (#650).
+    /// the imports of the documented module (#650).
     pub given: Vec<usize>,
 }
 
@@ -325,8 +326,8 @@ pub struct Own {
 }
 
 impl Own {
-    /// From the module's syntax: the names it exports (a type's
-    /// constructors come with it, #530).
+    /// From the module's syntax: the names it exports, a type's
+    /// constructors after it.
     pub fn of(module: &Module) -> Option<Own> {
         use crate::syntax::ast::Export;
         let name = module.name.as_ref()?.dotted();
@@ -346,19 +347,27 @@ impl Own {
                 | DeclKind::Class { name, .. } => name.name.clone(),
                 _ => continue,
             };
-            if !names.contains(&n) {
-                names.push(n);
+            let ctors = match &d.kind {
+                DeclKind::Enum { ctors, .. } if d.export != Export::Abstract => ctors.as_slice(),
+                _ => &[],
+            };
+            for n in std::iter::once(n).chain(ctors.iter().map(|c| c.name.name.clone())) {
+                if !names.contains(&n) {
+                    names.push(n);
+                }
             }
         }
         Some(Own { module: name, names })
     }
 
-    fn import(&self) -> String {
-        if self.names.is_empty() {
-            format!("import {}", self.module)
-        } else {
-            format!("import {} ({})", self.module, self.names.join(", "))
+    /// The lines that import it: for its qualifier, and for its names (§6
+    /// rule 15).
+    fn imports(&self) -> Vec<String> {
+        let mut out = vec![format!("import {}", self.module)];
+        if !self.names.is_empty() {
+            out.push(format!("import {} ({})", self.module, self.names.join(", ")));
         }
+        out
     }
 }
 
@@ -399,8 +408,10 @@ pub fn sample(b: &Block, k: usize, own: Option<&Own>) -> Sample {
         if !imports_it {
             // Just after the `module` line.
             let at = lines.iter().position(|(t, _)| t.trim().starts_with("module ")).map_or(0, |i| i + 1);
-            lines.insert(at, (o.import(), b.fence));
-            given.push(at);
+            for (k, line) in o.imports().into_iter().enumerate() {
+                lines.insert(at + k, (line, b.fence));
+                given.push(at + k);
+            }
         }
     }
     let text = lines.iter().map(|(t, _)| format!("{t}\n")).collect::<String>();
@@ -457,7 +468,7 @@ fn resolve(e: &Elab, user: &str, parts: &[&str]) -> Option<bool> {
             return resolve_in(e, &x, &parts[k..]);
         }
     }
-    // `Type.member`: a constructor or a field.
+    // `Type.member`: an enum's constructor, or a field.
     if parts.len() == 2 {
         let ty = m.types.get(parts[0]).or_else(|| m.import_types.get(parts[0])).copied();
         if let Some(Sym::Ty(t)) = ty {
@@ -485,10 +496,7 @@ fn resolve_in(e: &Elab, module: &str, rest: &[&str]) -> Option<bool> {
 }
 
 fn has_member(e: &Elab, t: crate::core::TyId, member: &str) -> bool {
-    e.g.tys[t.0 as usize].ctors.iter().any(|c| {
-        let ci = &e.g.cons[c.0 as usize];
-        ci.name.as_ref() == member || ci.fields.iter().any(|f| f.0.as_ref() == member)
-    })
+    e.constructor(t, member).is_some() || e.g.tys[t.0 as usize].ctors.iter().any(|c| e.g.cons[c.0 as usize].fields.iter().any(|f| f.0.as_ref() == member))
 }
 
 /// The names a link's path looks up, from where it starts.
@@ -525,11 +533,11 @@ pub fn link_targets(e: &Elab, user: &str, r: &Ref) -> Vec<(Span, Target)> {
             .copied()
     };
     let member = |t: crate::core::TyId, n: &str| -> Option<Target> {
+        if let Some(c) = e.constructor(t, n) {
+            return Some(Target::Con(c));
+        }
         for c in &e.g.tys[t.0 as usize].ctors {
             let ci = &e.g.cons[c.0 as usize];
-            if ci.name.as_ref() == n {
-                return Some(Target::Con(*c));
-            }
             if let Some(k) = ci.fields.iter().position(|f| f.0.as_ref() == n) {
                 return Some(Target::Field(*c, k));
             }
@@ -600,19 +608,19 @@ pub fn links_and_samples(text: &str, module: &Module, e: &Elab, user: &str) -> (
         let (blocks, refs) = scan(&region);
         for r in refs {
             let Some(parts) = path_of(&r.label) else { continue };
-            let shown = parts.join(".");
+            let shown = verbatim(parts.join("."));
             match resolve(e, user, &parts) {
                 Some(true) => {}
                 Some(false) => diags.push(Diagnostic::warning(
                     "W031",
-                    format!("`{shown}` isn't exported, so it has no documentation to link to"),
+                    text!("`{shown}` isn't exported, so it has no documentation to link to"),
                     r.span,
                 )
-                .with_label("not exported")),
+                .with_label(text!("not exported"))),
                 None => diags.push(
-                    Diagnostic::warning("W030", format!("no symbol `{shown}` to link to"), r.span)
-                        .with_label("not found")
-                        .with_help("a link names a declaration, a module, or a constructor or field (`Type.name`) in this module's scope; write `\\[` for a bracket that isn't one"),
+                    Diagnostic::warning("W030", text!("no symbol `{shown}` to link to"), r.span)
+                        .with_label(text!("not found"))
+                        .with_help(text!("a link names a declaration, a module, or a constructor or field (`Type.name`) in this module's scope; write `\\[` for a bracket that isn't one")),
                 ),
             }
         }
@@ -636,14 +644,14 @@ pub fn sample_diagnostics(s: &Sample, dir: &std::path::Path, user: &str) -> Vec<
     if a.contains(&"compile_fail") {
         let code = a.iter().find(|x| x.len() == 5 && x.starts_with('E')).copied();
         if c.errors() == 0 {
-            return vec![Diagnostic::warning("W033", "this example compiles, but is marked `compile_fail`", here)
-                .with_help("remove `compile_fail`, or make the example fail")];
+            return vec![Diagnostic::warning("W033", text!("this example compiles, but is marked `compile_fail`"), here)
+                .with_help(text!("remove `compile_fail`, or make the example fail"))];
         }
         if let Some(code) = code {
             if !c.diags.iter().any(|d| d.code == code) {
                 let got: Vec<&str> = c.diags.iter().filter(|d| d.is_error()).map(|d| d.code).collect();
-                return vec![Diagnostic::warning("W033", format!("this example fails, but not with {code}"), here)
-                    .with_note(format!("it fails with {}", got.join(", ")))];
+                return vec![Diagnostic::warning("W033", text!("this example fails, but not with {}", verbatim(code)), here)
+                    .with_note(text!("it fails with {}", verbatim(got.join(", "))))];
             }
         }
         return Vec::new();
@@ -654,7 +662,7 @@ pub fn sample_diagnostics(s: &Sample, dir: &std::path::Path, user: &str) -> Vec<
         .map(|d| {
             let start = s.place(d.span.start as usize);
             let end = s.place((d.span.end as usize).max(d.span.start as usize));
-            let mut w = Diagnostic::warning("W032", format!("this example has {}[{}]: {}", kind(d), d.code, d.message), Span::new(start, end));
+            let mut w = Diagnostic::warning("W032", text!("this example has {}[{}]: {}", kind(d), verbatim(d.code), d.message), Span::new(start, end));
             w.label = d.label.clone();
             w.notes = d.notes.clone();
             w.help = d.help.clone();
@@ -677,16 +685,16 @@ pub fn sample_diagnostics(s: &Sample, dir: &std::path::Path, user: &str) -> Vec<
         .collect();
     for (name, _, ds) in c.others.iter().filter(|(name, _, _)| name != user) {
         for d in ds {
-            out.push(Diagnostic::warning("W032", format!("this example's import `{name}` has {}[{}]: {}", kind(d), d.code, d.message), here));
+            out.push(Diagnostic::warning("W032", text!("this example's import `{}` has {}[{}]: {}", module_named(name), kind(d), verbatim(d.code), d.message), here));
         }
     }
     out
 }
 
-fn kind(d: &Diagnostic) -> &'static str {
+fn kind(d: &Diagnostic) -> Text {
     if d.is_error() {
-        "error"
+        text!("error")
     } else {
-        "warning"
+        text!("warning")
     }
 }

@@ -19,8 +19,10 @@ record ByInvariant
 fn by_type t -> r : t~ghost Type, t == (Int, Bool), r~t
     (1, True)
 
-check by_pre (1, 2) == 1
-check by_post == (1, 2)
+lemma by_pre_first
+    ensures by_pre (1, 2) == 1
+lemma by_post_pair
+    ensures by_post == (1, 2)
 
 fn wrong -> n : n~Int
     by_pre (2, 1)

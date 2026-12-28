@@ -5,7 +5,7 @@ module debug_instance_own_type
 # when the program runs (`nest`'s recursion at a new type each time).
 
 import std.collection.list
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

@@ -25,11 +25,11 @@ error[E0201]: type mismatch: expected `Int`, found `(Option ?a, Option ?a1)`
    |     ^^^^^^^^^^^^^^^^^^^^^ this expression has type `(Option ?a, Option ?a1)`
    = note: `?a` is `nothing`'s type parameter `a`; `?a1` is `none`'s type parameter `a`
 
-error[E0201]: type mismatch: expected `Int`, found `((Option ?a, Option ?b), (Option ?a1, Option ?b1))`
+error[E0201]: type mismatch: expected `Int`, found `((Option ?a, Option ?b), Option ?a1, Option ?b1)`
   --> unknowns_same_name.ck:34:5
    |
 34 |     (empty (), empty ())
-   |     ^^^^^^^^^^^^^^^^^^^^ this expression has type `((Option ?a, Option ?b), (Option ?a1, Option ?b1))`
+   |     ^^^^^^^^^^^^^^^^^^^^ this expression has type `((Option ?a, Option ?b), Option ?a1, Option ?b1)`
    |      ----- `?a` and `?b` are from this `empty`
    |                ----- `?a1` and `?b1` are from this `empty`
    = note: `?a` and `?b` are `empty`'s type parameters `a` and `b`; `?a1` and `?b1` are `empty`'s type parameters `a` and `b`

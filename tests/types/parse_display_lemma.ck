@@ -5,6 +5,7 @@ module parse_display_lemma
 # with a digit by `string.parse_display`.
 
 import std.parse (Parsable)
+import std.string
 import std.string (NumberError, display)
 
 fn alone n -> r : n~Int, r~Result NumberError (Int, Bytes), r == Ok (n, b"")

@@ -6,7 +6,7 @@ module residual_over_applied
 # check reports it as a compiler bug. The program doesn't run. `adder` is
 # recursive, so it isn't inlined.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

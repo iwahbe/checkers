@@ -1,8 +1,9 @@
 module debug_clause_tycon
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.string (debug)
+import std.terminal
 import std.terminal (Term)
 
 # Generic code shows values of a type constructor parameter applied, `f

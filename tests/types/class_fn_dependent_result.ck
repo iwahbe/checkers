@@ -46,9 +46,12 @@ fn given b -> r : b~Box 2, r~Int
 fn passed x -> r : x~Int, r~Int
     by_fn (\n -> Tagged n) x
 
-check (by_class 7).tag == 7
-check given (Box 5) == 5
-check passed 4 == 4
+lemma by_class_keeps_tag
+    ensures (by_class 7).tag == 7
+lemma given_reads_tag
+    ensures given (Box 5) == 5
+lemma passed_function_tags
+    ensures passed 4 == 4
 
 fn wrong_result x -> r : x~Bool, r~Box 4
     f 3 x

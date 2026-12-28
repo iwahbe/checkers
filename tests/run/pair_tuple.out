@@ -1,0 +1,9 @@
+-- stdout
+(0, True, "a")
+(True, "a")
+(0, 3)
+(0, [2])
+10
+[(0, True), (0, False)]
+-- stderr
+-- exit 0

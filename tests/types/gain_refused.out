@@ -1,0 +1,70 @@
+error[E0450]: cannot prove that every `Int` is a `Nat`
+  --> gain_refused.ck:15:5
+   |
+15 |     xs
+   |     ^^ `xs` holds `Int` values where `Nat` values are expected
+   = note: it needs `n >= 0`
+   = note: a refinement inside a type is gained only where every `Int` meets it: what is known of the values `xs` holds doesn't count
+   = note: facts in scope: `list.all (\x -> x >= 0) xs`
+   = note: counterexample: xs = [], n = -1
+   = help: give the values the type `Nat` where they are built, so that each is checked there
+
+error[E0450]: cannot prove that every `Int` is a `Nat`
+  --> gain_refused.ck:18:5
+   |
+18 |     b
+   |     ^ `b` holds `Int` values where `Nat` values are expected
+   = note: it needs `n >= 0`
+   = note: a refinement inside a type is gained only where every `Int` meets it: what is known of the values `b` holds doesn't count
+   = note: facts in scope: `b.val >= 0`
+   = note: counterexample: b = Box 0, n = -1
+   = help: give the values the type `Nat` where they are built, so that each is checked there
+
+error[E0450]: cannot prove that every `Int` is a `Nat`
+  --> gain_refused.ck:21:5
+   |
+21 |     xs
+   |     ^^ `xs` holds `Int` values where `Nat` values are expected
+   = note: it needs `n >= 0`
+   = note: a refinement inside a type is gained only where every `Int` meets it: what is known of the values `xs` holds doesn't count
+   = note: counterexample: n = -1
+   = help: give the values the type `Nat` where they are built, so that each is checked there
+
+error[E0450]: cannot prove that every `Int` is a `Nat`
+  --> gain_refused.ck:24:5
+   |
+24 |     p
+   |     ^ `p` holds `Int` values where `Nat` values are expected
+   = note: it needs `n >= 0`
+   = note: a refinement inside a type is gained only where every `Int` meets it: what is known of the values `p` holds doesn't count
+   = note: counterexample: n = -1
+   = help: give the values the type `Nat` where they are built, so that each is checked there
+
+error[E0450]: cannot prove that `f` returns a `(r~Int, r >= n)`
+  --> gain_refused.ck:27:5
+   |
+27 |     f
+   |     ^ its result is an `Int`, which must be a `(r~Int, r >= n)`
+   = note: it needs `r >= n`
+   = note: counterexample: n = 0, r = -1
+   = help: pass a function whose result is always a `(r~Int, r >= n)`
+
+error[E0450]: cannot prove that `fs` can be called here
+  --> gain_refused.ck:30:5
+   |
+30 |     fs
+   |     ^^ this may be called with any `Int`
+   = note: it needs `n >= 0`
+   = note: counterexample: n = -1
+   = help: pass a function that accepts every `Int`
+
+error[E0450]: cannot prove that every `Int` is a `Nat`
+  --> gain_refused.ck:33:5
+   |
+33 |     s
+   |     ^ `s` accepts only `Nat` values, but any `Int` may be given to it here
+   = note: it needs `n >= 0`
+   = note: counterexample: n = -1
+   = help: use one that accepts every `Int`
+
+gain_refused.ck: 7 errors, 0 warnings

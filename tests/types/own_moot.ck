@@ -37,7 +37,8 @@ fn apply x f -> r : x~own a, f~own (v~own a -> b), r~b
     f x
 
 # At `Nat`, the closure's parameter may be used twice.
-check apply 3 (\n -> n * n) == 9
+lemma apply_squares
+    ensures apply 3 (\n -> n * n) == 9
 
 fn close_both f g -> r : f~File, g~File, r~Io Unit
     apply f $ \h -> do

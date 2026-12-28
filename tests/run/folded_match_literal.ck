@@ -5,7 +5,7 @@ module folded_match_literal
 # static data, `pow 2 70` a number past a word. Each arm adds the number of
 # arguments, so only it is left to run.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

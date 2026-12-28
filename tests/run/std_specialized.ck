@@ -4,7 +4,7 @@ module std_specialized
 # specialized on it: `at_least 2` and `take 2` get copies taking only the
 # list. Called with every argument known, it is computed when compiling.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

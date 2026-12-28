@@ -34,11 +34,17 @@ fn int(n: usize, span: Span) -> Expr {
     mk(ExprKind::Lit(ast::Lit::Int(n.to_string())), span)
 }
 
+/// `s` without the blanks around it.
+fn trimmed(s: &Text) -> Text {
+    let start = s.len() - s.trim_start().len();
+    s.part(start..start + s.trim().len())
+}
+
 /// `s` without parentheses around all of it.
-fn unparen(s: &str) -> String {
+fn unparen(s: &Text) -> Text {
     let b = s.as_bytes();
     if b.first() != Some(&b'(') || b.last() != Some(&b')') {
-        return s.to_string();
+        return s.clone();
     }
     let mut depth = 0;
     for (i, c) in b.iter().enumerate() {
@@ -47,13 +53,13 @@ fn unparen(s: &str) -> String {
             b')' => {
                 depth -= 1;
                 if depth == 0 && i + 1 < b.len() {
-                    return s.to_string();
+                    return s.clone();
                 }
             }
             _ => {}
         }
     }
-    unparen(s[1..s.len() - 1].trim())
+    unparen(&trimmed(&s.part(1..s.len() - 1)))
 }
 
 impl Elab {
@@ -82,30 +88,30 @@ impl Elab {
 
     /// Help for an unknown name that the standard library exports: the
     /// import that brings it in.
-    pub(super) fn std_export_help(&self, n: &str) -> Option<String> {
+    pub(super) fn std_export_help(&self, n: &str) -> Option<Text> {
         let ms = crate::elab::stdlib::exporters(n);
-        let first = ms.first()?;
-        let others = ms[1..].iter().map(|m| format!("`{m}`")).collect::<Vec<_>>();
-        let rest = if others.is_empty() { String::new() } else { format!(" (or {})", others.join(", ")) };
-        Some(format!("`{n}` is in `{first}`: add `import {first} ({n})`{rest}"))
+        let first = module_named(ms.first()?);
+        let others = ms[1..].iter().map(|m| text!("`{}`", module_named(m))).collect::<Vec<_>>();
+        let rest = if others.is_empty() { Text::new() } else { text!(" (or {})", others.joined(", ")) };
+        Some(text!("`{}` is in `{first}`: add `import {first} ({})`{rest}", verbatim(n), verbatim(n)))
     }
 
     /// Help for an unknown qualifier `q` (or name) that is a standard
     /// library module: the import that brings it in, the shortest one
     /// first.
-    pub(super) fn std_module_help(&self, q: &str) -> Option<String> {
+    pub(super) fn std_module_help(&self, q: &str) -> Option<Text> {
         let ms = crate::elab::stdlib::modules_named(q, &self.package_of(&self.cur));
-        let first = ms.first()?;
-        let others = ms[1..].iter().map(|m| format!("`import {m}`")).collect::<Vec<_>>();
-        let rest = if others.is_empty() { String::new() } else { format!(" (or {})", others.join(", ")) };
-        Some(format!("`{q}` is a standard library module; add `import {first}`{rest}"))
+        let first = module_named(ms.first()?);
+        let others = ms[1..].iter().map(|m| text!("`import {}`", module_named(m))).collect::<Vec<_>>();
+        let rest = if others.is_empty() { Text::new() } else { text!(" (or {})", others.joined(", ")) };
+        Some(text!("`{}` is a standard library module; add `import {first}`{rest}", module_named(q)))
     }
 
     /// A call of a template's tag, `tag x` (#126): a function whose result
     /// has a `Template` instance, called outside a template. A type error
     /// at the call or at its first argument gets a help line saying so.
     pub(super) fn note_tag_call(&mut self, cx: &Cx, head: &Expr, ft: &Val, call: Span, arg: &Expr) {
-        let ExprKind::Var(n) = &head.kind else { return };
+        let ExprKind::Var(_) = &head.kind else { return };
         if self.in_tag {
             return;
         }
@@ -117,12 +123,12 @@ impl Elab {
             lvl += 1;
         }
         let Val::TyCon(id, _) = ty else { return };
-        if !self.instances.contains_key(&(class, HeadKey::Ty(id))) {
+        if !self.instances.contains_key(&(class, id)) {
             return;
         }
-        let x = unparen(self.src_text(arg.span).trim());
+        let x = unparen(&trimmed(&self.src_marked(cx, arg.span, false)));
         let tag = self.src_marked(cx, head.span, false);
-        let help = format!("`{tag}` is a template's tag: write `{n}\"…{{{x}}}…\"` to put `{x}` in a template");
+        let help = text!("`{tag}` is a template's tag: write `{tag}\"…{{{x}}}…\"` to put `{x}` in a template");
         for s in [call, arg.span] {
             self.tag_calls.insert((self.cur.clone(), s.start, s.end), help.clone());
         }
@@ -193,13 +199,13 @@ impl Elab {
                 let template = self.std_named("std.string", "Template");
                 let param = matches!(self.force(&ty0), Val::Neutral(Head::Var(_), _));
                 let help = if param {
-                    format!("add `{template} {shown}` to the function's signature (`{template}` is `std.string`'s)")
+                    text!("add `{template} {shown}` to the function's signature (`{template}` is `std.string`'s)")
                 } else {
-                    format!("a tag gives a formatter: a type with an instance of `{template}` (from `std.string`)")
+                    text!("a tag gives a formatter: a type with an instance of `{template}` (from `std.string`)")
                 };
                 self.err(
-                    Diagnostic::error("E0284", format!("no instance of `{template}` for `{shown}`: `{tag_text}` isn't a template's tag"), ts)
-                        .with_label(format!("its result is `{shown}`"))
+                    Diagnostic::error("E0284", text!("no instance of `{template}` for `{shown}`: `{tag_text}` isn't a template's tag"), ts)
+                        .with_label(text!("its result is `{shown}`"))
                         .with_help(help),
                 );
             }
@@ -249,9 +255,7 @@ impl Elab {
         let has = |k: HeadKey| self.instances.contains_key(&(class, k));
         match self.force(ty) {
             Val::Neutral(Head::Meta(_), _) => true,
-            Val::TyCon(id, _) => has(HeadKey::Ty(id)),
-            Val::TupleTy(xs) if xs.is_empty() => has(HeadKey::Unit),
-            Val::TupleTy(_) => has(HeadKey::Pair),
+            Val::TyCon(id, _) => has(id),
             t @ Val::Neutral(..) => {
                 // A type parameter: a dictionary of `Template` for it.
                 let tq = format!("{:?}", quote(&self.g, cx.lvl(), &t));

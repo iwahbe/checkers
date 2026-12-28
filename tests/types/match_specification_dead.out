@@ -1,0 +1,31 @@
+warning[W022]: this arm never runs: `Above` builds a `G hi (n~Int, n > hi)`, and this is a `G hi (n~Int, n > lo)`
+  --> match_specification_dead.ck:12:9
+   |
+12 |         Above -> hi > lo
+   |         ^^^^^ this case can't occur
+   = note: facts in scope: `lo < hi`
+
+warning[W022]: this arm never runs: `Above` builds a `G hi (n~Int, n > hi)`, and this is a `G hi (n~Int, n > lo)`
+  --> match_specification_dead.ck:17:9
+   |
+17 |         Above -> hi > lo
+   |         ^^^^^ this case can't occur
+   = note: facts in scope: `lo < hi`
+
+warning[W022]: this arm never runs
+  --> match_specification_dead.ck:23:9
+   |
+23 |         []     -> False
+   |         ^^ no value that can reach this `match` matches it
+   = note: facts in scope: `xs != []`
+   = help: remove it: a `match` needs no arm for a case that can't occur
+
+warning[W022]: this arm never runs
+  --> match_specification_dead.ck:28:9
+   |
+28 |         []     -> False
+   |         ^^ no value that can reach this `match` matches it
+   = note: facts in scope: `xs != []`
+   = help: remove it: a `match` needs no arm for a case that can't occur
+
+match_specification_dead.ck: 0 errors, 4 warnings; 3 obligations proved

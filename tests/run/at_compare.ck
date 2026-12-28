@@ -6,9 +6,10 @@ module at_compare
 # too big to be inlined themselves, and each function is called from two
 # places (`line` and `line_again`), so it stays a function of its own.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.string (debug)
+import std.terminal
 import std.terminal (Term)
 import std.hint (blackbox)
 

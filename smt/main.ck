@@ -26,6 +26,7 @@ module main
 
 import std.system (System, ExitCode, Success, Failure)
 import std.terminal (Term)
+import std.terminal
 import std.files
 import std.io (Io)
 import std.files (Fs, Entry)
@@ -33,6 +34,7 @@ import std.string
 import std.bytes
 import std.collection.list
 import smtlib (Shape, Group)
+import smtlib
 import term
 import models
 import reply

@@ -25,7 +25,8 @@ fn below n k -> r : n~Nat, k~Nat, k < n, h : n > 0 implies forall i : i~Nat, i <
     have h k
     k + 1 <= n
 
-check uses and below 3 1
+lemma foralls_hold
+    ensures uses and below 3 1
 
 # Wrong uses.
 fn unnamed x -> r : x~Int, forall a : a~Int, a == a, r~Bool

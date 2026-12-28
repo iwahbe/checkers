@@ -24,6 +24,7 @@ import smtlib (Atom, Symbol, Keyword, Numeral, SExpr, Leaf, Node)
 import term
 import term (Name, Sort, Bool, Int, Seq, Arr, Data, Unin, Param, Ctor, Datatype, Sig)
 import model (Value, Truth, Integer, Sequence, Constructed, Element, ArrayElem, Domain)
+import model
 
 # ── Checked terms ────────────────────────────────────────────────────────────
 

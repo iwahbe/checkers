@@ -1,0 +1,8 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-const |#n#2| Int)
+(assert (not (ite (not (>= |#n#2| 0)) (< |#n#2| 0) true)))
+(check-sat)
+(get-value (|#n#2|))

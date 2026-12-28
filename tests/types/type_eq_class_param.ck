@@ -29,8 +29,10 @@ instance Count Ones Int
             []        -> 0
             x :: rest -> (if x == 1 then 1 else 0) + count rest a
 
-check Count.count [Plus, Digit 1, Plus] Pluses == 2
-check Count.count [1, 2, 1] Ones == 2
+lemma count_pluses
+    ensures Count.count [Plus, Digit 1, Plus] Pluses == 2
+lemma count_int_ones
+    ensures Count.count [1, 2, 1] Ones == 2
 
 fn mixed -> r : r~Nat
     Count.count [1, 2] Pluses

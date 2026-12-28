@@ -2,7 +2,7 @@
 # description; its first sentence is shown in the package's index.
 module pkg.shapes
 
-import pkg.sub.broken (Kind)
+import pkg.sub.broken (Kind, Round, Square)
 import pkg.sub.broken as b
 
 # A point. The fields are shown, each with its description.
@@ -76,4 +76,5 @@ fn hidden x -> y : x~Int, y~Int
 internal fn shared x -> y : x~Int, y~Int
     x
 
-check down 3 == 0
+lemma down_reaches_zero
+    ensures down 3 == 0

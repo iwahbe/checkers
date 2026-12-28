@@ -1,6 +1,7 @@
 //! Lexer: characters → raw tokens → logical lines with INDENT/DEDENT (§9.1, #515).
 
 use super::token::{Kw, Op, TemplatePart, Tok, Token};
+use crate::core::{verbatim, wording, Text};
 use crate::diag::Diagnostic;
 use crate::source::Span;
 
@@ -109,7 +110,7 @@ impl<'a> RawLexer<'a> {
         self.src.get(self.pos + n).copied()
     }
 
-    fn err(&mut self, msg: impl Into<String>, start: usize, end: usize) {
+    fn err(&mut self, msg: Text, start: usize, end: usize) {
         self.diags.push(Diagnostic::error("E0001", msg, Span::new(start, end)));
     }
 
@@ -135,7 +136,7 @@ impl<'a> RawLexer<'a> {
                 }
                 b'\t' => {
                     if first_on_line && leading_ws_ok {
-                        self.err("tabs are not allowed in indentation; use spaces", self.pos, self.pos + 1);
+                        self.err(wording("tabs are not allowed in indentation; use spaces"), self.pos, self.pos + 1);
                         leading_ws_ok = false;
                     }
                     self.pos += 1;
@@ -224,7 +225,7 @@ impl<'a> RawLexer<'a> {
         if c >= 0x80 {
             let ch = self.text[start..].chars().next().unwrap();
             self.pos += ch.len_utf8();
-            self.err(format!("unexpected character `{ch}`"), start, self.pos);
+            self.err(text!("unexpected character `{}`", verbatim(ch)), start, self.pos);
             return None;
         }
         let two = |a: u8, b: u8| c == a && self.peek_at(1) == Some(b);
@@ -272,7 +273,7 @@ impl<'a> RawLexer<'a> {
                 b'=' => Tok::Eq,
                 _ => {
                     self.pos += 1;
-                    self.err(format!("unexpected character `{}`", c as char), start, self.pos);
+                    self.err(text!("unexpected character `{}`", verbatim(c as char)), start, self.pos);
                     return None;
                 }
             };
@@ -308,7 +309,7 @@ impl<'a> RawLexer<'a> {
         }
         let digits: String = self.text[digits_start..self.pos].chars().filter(|c| *c != '_').collect();
         if bad || digits.is_empty() {
-            self.err(format!("invalid number literal `{}`", &self.text[start..self.pos]), start, self.pos);
+            self.err(text!("invalid number literal `{}`", verbatim(&self.text[start..self.pos])), start, self.pos);
             return None;
         }
         Some(Tok::Int(if hex { format!("0x{}", digits.to_ascii_lowercase()) } else { digits }))
@@ -355,13 +356,13 @@ impl<'a> RawLexer<'a> {
                 let h = &self.text.get(self.pos..self.pos + 2).unwrap_or("");
                 let v = u32::from_str_radix(h, 16).ok().filter(|_| h.len() == 2);
                 let Some(v) = v else {
-                    self.err("`\\x` must be followed by two hex digits", esc_start, self.pos);
+                    self.err(wording("`\\x` must be followed by two hex digits"), esc_start, self.pos);
                     return None;
                 };
                 self.pos += 2;
                 if v > 0x7f && matches!(kind, LitKind::String | LitKind::Char) {
                     self.err(
-                        "`\\x` escapes above 0x7f are only allowed in byte and bytes literals; use `\\u{…}`",
+                        wording("`\\x` escapes above 0x7f are only allowed in byte and bytes literals; use `\\u{…}`"),
                         esc_start,
                         self.pos,
                     );
@@ -371,11 +372,11 @@ impl<'a> RawLexer<'a> {
             }
             b'u' => {
                 if kind == LitKind::Byte {
-                    self.err("`\\u{…}` is not allowed in a byte literal", esc_start, self.pos);
+                    self.err(wording("`\\u{…}` is not allowed in a byte literal"), esc_start, self.pos);
                     return None;
                 }
                 if self.peek() != Some(b'{') {
-                    self.err("expected `{` after `\\u`", esc_start, self.pos);
+                    self.err(wording("expected `{` after `\\u`"), esc_start, self.pos);
                     return None;
                 }
                 self.pos += 1;
@@ -385,19 +386,19 @@ impl<'a> RawLexer<'a> {
                 }
                 let h = &self.text[hs..self.pos];
                 if self.peek() != Some(b'}') || h.is_empty() || h.len() > 6 {
-                    self.err("expected 1–6 hex digits and `}` in `\\u{…}`", esc_start, self.pos);
+                    self.err(wording("expected 1–6 hex digits and `}` in `\\u{…}`"), esc_start, self.pos);
                     return None;
                 }
                 self.pos += 1;
                 let v = u32::from_str_radix(h, 16).unwrap();
                 if char::from_u32(v).is_none() {
-                    self.err(format!("`\\u{{{h}}}` is not a Unicode scalar value"), esc_start, self.pos);
+                    self.err(text!("`\\u{{{}}}` is not a Unicode scalar value", verbatim(h)), esc_start, self.pos);
                     return None;
                 }
                 v
             }
             _ => {
-                self.err(format!("unknown escape `\\{ch}`"), esc_start, self.pos);
+                self.err(text!("unknown escape `\\{}`", verbatim(ch)), esc_start, self.pos);
                 return None;
             }
         };
@@ -407,12 +408,12 @@ impl<'a> RawLexer<'a> {
     fn byte_lit(&mut self, start: usize) -> Option<Tok> {
         let v = match self.peek_in_line() {
             None | Some(b'\'') => {
-                self.err("empty or unterminated byte literal", start, self.pos);
+                self.err(wording("empty or unterminated byte literal"), start, self.pos);
                 return None;
             }
             Some(b'\\') if self.backslash_ends_line() => {
                 self.pos += 1;
-                self.err("empty or unterminated byte literal", start, self.pos);
+                self.err(wording("empty or unterminated byte literal"), start, self.pos);
                 return None;
             }
             Some(b'\\') => {
@@ -430,7 +431,7 @@ impl<'a> RawLexer<'a> {
                 self.pos += ch.len_utf8();
                 self.skip_to_quote(b'\'');
                 self.err(
-                    format!("`'{ch}'` is not a byte: byte literals hold one ASCII character; use `c'{ch}'` for a Char"),
+                    text!("`'{ch}'` is not a byte: byte literals hold one ASCII character; use `c'{ch}'` for a Char", ch = verbatim(ch)),
                     start,
                     self.pos,
                 );
@@ -443,7 +444,7 @@ impl<'a> RawLexer<'a> {
         };
         if self.peek() != Some(b'\'') {
             self.skip_to_quote(b'\'');
-            self.err("byte literal must contain exactly one character; use `\"…\"` for a String", start, self.pos);
+            self.err(wording("byte literal must contain exactly one character; use `\"…\"` for a String"), start, self.pos);
             return None;
         }
         self.pos += 1;
@@ -453,12 +454,12 @@ impl<'a> RawLexer<'a> {
     fn char_lit(&mut self, start: usize) -> Option<Tok> {
         let ch = match self.peek_in_line() {
             None | Some(b'\'') => {
-                self.err("empty or unterminated char literal", start, self.pos);
+                self.err(wording("empty or unterminated char literal"), start, self.pos);
                 return None;
             }
             Some(b'\\') if self.backslash_ends_line() => {
                 self.pos += 1;
-                self.err("empty or unterminated char literal", start, self.pos);
+                self.err(wording("empty or unterminated char literal"), start, self.pos);
                 return None;
             }
             Some(b'\\') => {
@@ -479,7 +480,7 @@ impl<'a> RawLexer<'a> {
         };
         if self.peek() != Some(b'\'') {
             self.skip_to_quote(b'\'');
-            self.err("char literal must contain exactly one character", start, self.pos);
+            self.err(wording("char literal must contain exactly one character"), start, self.pos);
             return None;
         }
         self.pos += 1;
@@ -506,7 +507,7 @@ impl<'a> RawLexer<'a> {
         loop {
             match self.peek_in_line() {
                 None => {
-                    self.err("unterminated string literal", start, self.pos);
+                    self.err(wording("unterminated string literal"), start, self.pos);
                     return None;
                 }
                 Some(b'"') => {
@@ -557,7 +558,7 @@ impl<'a> RawLexer<'a> {
         loop {
             match self.peek_in_line() {
                 None => {
-                    self.err("unterminated string literal", start, self.pos);
+                    self.err(wording("unterminated string literal"), start, self.pos);
                     return None;
                 }
                 Some(b'"') => {
@@ -589,9 +590,9 @@ impl<'a> RawLexer<'a> {
                 }
                 Some(b'}') => {
                     self.diags.push(
-                        Diagnostic::error("E0005", "a `}` in a template is written `}}`", Span::new(self.pos, self.pos + 1))
-                            .with_label("no hole is open here")
-                            .with_help("write `}}` for the character `}`"),
+                        Diagnostic::error("E0005", wording("a `}` in a template is written `}}`"), Span::new(self.pos, self.pos + 1))
+                            .with_label(text!("no hole is open here"))
+                            .with_help(wording("write `}}` for the character `}`")),
                     );
                     self.pos += 1;
                     ok = false;
@@ -623,9 +624,9 @@ impl<'a> RawLexer<'a> {
         let mut space_before = false;
         let unclosed = |lx: &mut Self| {
             lx.diags.push(
-                Diagnostic::error("E0006", "this hole is never closed", Span::new(open, open + 1))
-                    .with_label("the hole opened here")
-                    .with_help("close it with `}`, or write `{{` for the character `{`"),
+                Diagnostic::error("E0006", text!("this hole is never closed"), Span::new(open, open + 1))
+                    .with_label(text!("the hole opened here"))
+                    .with_help(wording("close it with `}`, or write `{{` for the character `{`")),
             );
             None
         };
@@ -645,8 +646,8 @@ impl<'a> RawLexer<'a> {
                 Some(b'#') => {
                     // Not a comment: the hole would never close.
                     self.diags.push(
-                        Diagnostic::error("E0001", "a comment can't be written inside a hole", Span::new(self.pos, self.pos + 1))
-                            .with_help("close the hole with `}` first; a comment ends the line"),
+                        Diagnostic::error("E0001", text!("a comment can't be written inside a hole"), Span::new(self.pos, self.pos + 1))
+                            .with_help(wording("close the hole with `}` first; a comment ends the line")),
                     );
                     self.pos += 1;
                     toks.push(Token { tok: Tok::Error, span: Span::new(self.pos - 1, self.pos), space_before });
@@ -713,7 +714,7 @@ fn never_bracketed(t: &Tok) -> bool {
                 | Kw::Lemma
                 | Kw::Class
                 | Kw::Instance
-                | Kw::Check
+                | Kw::Test
                 | Kw::Let
                 | Kw::Have
                 | Kw::When
@@ -746,14 +747,14 @@ fn layout(raws: Vec<Raw>, eof: usize, diags: &mut Vec<Diagnostic>) -> Vec<Token>
         if raw.first_on_line && !open.is_empty() && raw.col <= open[0].2 && never_bracketed(&raw.tok) {
             let (_, at, _) = &open[0];
             let (what, closer) = match open[0].0 {
-                Tok::RBracket => ("`[`", "`]`"),
-                Tok::RBrace => ("`{`", "`}`"),
-                _ => ("`(`", "`)`"),
+                Tok::RBracket => (text!("`[`"), text!("`]`")),
+                Tok::RBrace => (wording("`{`"), wording("`}`")),
+                _ => (text!("`(`"), text!("`)`")),
             };
             diags.push(
-                Diagnostic::error("E0004", format!("{what} is never closed"), *at)
-                    .with_label("opened here")
-                    .with_help(format!("add the {closer} that closes it")),
+                Diagnostic::error("E0004", text!("{what} is never closed"), *at)
+                    .with_label(text!("opened here"))
+                    .with_help(text!("add the {closer} that closes it")),
             );
             let end = out.last().map(|t| t.span.end).unwrap_or(0);
             while let Some((closer, _, _)) = open.pop() {
@@ -776,7 +777,7 @@ fn layout(raws: Vec<Raw>, eof: usize, diags: &mut Vec<Diagnostic>) -> Vec<Token>
                 let top = indents.last().unwrap().0;
                 if raw.col > top {
                     if !have_line {
-                        diags.push(Diagnostic::error("E0002", "unexpected indentation at start of file", raw.span));
+                        diags.push(Diagnostic::error("E0002", text!("unexpected indentation at start of file"), raw.span));
                     } else {
                         indents.push((raw.col, phys_cont && raw.col > phys_col));
                         out.push(Token { tok: Tok::Indent, span: here, space_before: true });
@@ -797,8 +798,8 @@ fn layout(raws: Vec<Raw>, eof: usize, diags: &mut Vec<Diagnostic>) -> Vec<Token>
                         indents.push((raw.col, false));
                     } else if raw.col != indents.last().unwrap().0 {
                         diags.push(
-                            Diagnostic::error("E0003", "unindent does not match any outer indentation level", raw.span)
-                                .with_label("this line's indentation"),
+                            Diagnostic::error("E0003", text!("unindent does not match any outer indentation level"), raw.span)
+                                .with_label(text!("this line's indentation")),
                         );
                         // Recover: the line stays in the innermost block it is indented inside.
                         out.pop();

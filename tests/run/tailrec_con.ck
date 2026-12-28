@@ -2,7 +2,7 @@
 # and what the fields compute runs in the same order.
 module tailrec_con
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal

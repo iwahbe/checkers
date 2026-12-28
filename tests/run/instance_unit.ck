@@ -3,7 +3,7 @@ module instance_unit
 # `()`, written so or as `Unit`, has instances as `Bool` does; one for
 # tuples recurses over `(a, b)` down to `()`.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

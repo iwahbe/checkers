@@ -11,7 +11,7 @@
 # set operations using treaps*, 1998).
 module std.collection.treap
 
-import std.core (Bool, Eq, Nat, Option, Ord, antisym, le, not, refl, size, the, total, trans)
+import std.core (Bool, True, False, Eq, Nat, Option, Some, None, Ord, antisym, le, not, refl, size, the, total, trans)
 import std.seq (Seq)
 import std.collection.list (List)
 import std.hash (Hash, hash)
@@ -108,7 +108,7 @@ internal fn split_at n t -> r : n~Nat, t~Tree k v, n <= len t, r~(Tree k v, Tree
         split_rank n t
 
 # `split_at`, cutting one or more keys off.
-fn split_rank n t -> r : n~Nat, t~Tree k v, n <= len t, r~(Tree k v, Tree k v),
+fn split_rank n t -> r : n~Nat, n > 0, t~Tree k v, n <= len t, r~(Tree k v, Tree k v),
                          match r
                              (piece, rest) -> size rest <= size t and len rest + n == len t and len piece == n
     match t
@@ -123,11 +123,11 @@ fn split_rank n t -> r : n~Nat, t~Tree k v, n <= len t, r~(Tree k v, Tree k v),
             have ok_bare c.hi None None None
             have weight_count c.lo
             have weight_count c.hi
-            have rank_size n u
+            have rank_fewer n u (recorded u)
             have close_spine u Leaf
             match z
                 Step x d _ _ _ ->
-                    have spine_le x d c.hi Leaf u Leaf
+                    have spine_fewer x d c.hi u
                     have make_size c.hi t
                     (make c.lo, make c.hi)
                 _              -> (make c.lo, make c.hi)
@@ -295,8 +295,20 @@ internal lemma get_union_with x f s t : Ord k, Hash k, x~k, f~(k -> v -> v -> v)
         have union_with f s t == make (tree_union f (root s) (root t))
         have get_root x s
         have get_root x t
-        have get_root x (union_with f s t)
+        have get_make x (tree_union f (root s) (root t))
         have union_get x f (root s) (root t) None None None
+        have union_match f x (get x (union_with f s t)) (get x s) (get x t)
+
+# `union_value`, written out.
+lemma union_match f x g a b : f~(k -> v -> v -> v), x~k, g~Option v, a~Option v, b~Option v, g == union_value f x a b
+    ensures g == match a
+        Some p ->
+            match b
+                Some q -> Some (f x p q)
+                None   -> Some p
+        None   -> b
+    proof
+        auto
 
 # An intersection has the keys of both trees, with `f`'s value at each.
 internal lemma get_inter_with x f s t : Ord k, Hash k, x~k, f~(k -> v -> wv -> uv), s~Tree k v, t~Tree k wv
@@ -313,8 +325,20 @@ internal lemma get_inter_with x f s t : Ord k, Hash k, x~k, f~(k -> v -> wv -> u
         have inter_with f s t == make (tree_inter f (root s) (root t))
         have get_root x s
         have get_root x t
-        have get_root x (inter_with f s t)
+        have get_make x (tree_inter f (root s) (root t))
         have inter_get x f (root s) (root t) None None None
+        have inter_match f x (get x (inter_with f s t)) (get x s) (get x t)
+
+# `inter_value`, written out.
+lemma inter_match f x g a b : f~(k -> v -> wv -> uv), x~k, g~Option uv, a~Option v, b~Option wv, g == inter_value f x a b
+    ensures g == match a
+        Some p ->
+            match b
+                Some q -> Some (f x p q)
+                None   -> None
+        None   -> None
+    proof
+        auto
 
 # A difference has the keys of the first tree not in the second.
 internal lemma get_difference x s t : Ord k, Hash k, x~k, s~Tree k v, t~Tree k wv
@@ -326,7 +350,7 @@ internal lemma get_difference x s t : Ord k, Hash k, x~k, s~Tree k v, t~Tree k w
         have difference s t == make (tree_diff (root s) (root t))
         have get_root x s
         have has_root x t
-        have get_root x (difference s t)
+        have get_make x (tree_diff (root s) (root t))
         have diff_get x (root s) (root t) None None None
 
 # `split y t` has the keys before `y`, the value at `y`, and the keys
@@ -345,8 +369,18 @@ internal lemma get_split x y t : Ord k, Hash k, x~k, y~k, t~Tree k v
         have split y t == (make c.lo, c.found, make c.hi)
         have get_root x t
         have get_root y t
-        have get_root x (make c.lo)
-        have get_root x (make c.hi)
+        have get_make x c.lo
+        have get_make x c.hi
+        have split_three x y (get x (make c.lo)) (get x (make c.hi)) c.found (get x t) (get y t) (value x c.lo) (value x c.hi) (value x (root t)) (value y (root t))
+
+# A split's values at `x`, from its treap's: `a` and `b` are the values of
+# the parts' treaps, `c` and `e` those of the tree's at `x` and `y`.
+lemma split_three x y p q o g h a b c e : Ord k, x~k, y~k, p~Option v, q~Option v, o~Option v, g~Option v, h~Option v,
+                                          a~Option v, b~Option v, c~Option v, e~Option v, p == a, q == b, g == c, h == e, o == e,
+                                          a == (if lt x y then c else None), b == (if lt y x then c else None)
+    ensures p == (if x < y then g else None) and o == h and q == (if y < x then g else None)
+    proof
+        auto
 
 # `range lo hi t` has the keys of `t` from `lo` up to `hi`, not including
 # `hi`.
@@ -355,8 +389,8 @@ internal lemma get_range x lo hi t : Ord k, Hash k, x~k, lo~k, hi~k, t~Tree k v,
     proof
         have root_ok t
         have get_root x t
-        have get_root x (range lo hi t)
         have range lo hi t == make (range_tree lo hi (root t))
+        have get_make x (range_tree lo hi (root t))
         have range_get x lo hi (root t)
 
 # `filter p t` has the keys of `t` whose values satisfy `p`.
@@ -434,11 +468,24 @@ internal lemma last_get x t : Ord k, Hash k, x~k, t~Tree k v
             Tree n z ->
                 have has_close x z Leaf
                 have peak_get x z Leaf
-                match peak z
+                have last t == peak z
+                have root t == close z Leaf
+                match last t
                     Some (m, d) ->
                         have get_root m t
                         have get_close m z Leaf
+                        have last_three (get m t) (value m (root t)) (value m z) d (has x t) (has_key x (root t)) (x <= m)
                     None        -> have get_close x z Leaf
+
+# What the largest key of a path says of its tree: `g` and `c` are the
+# values at the key of the tree and of the path's tree, `z` that of the
+# path, `h` and `a` whether they have another key, `b` whether that key is
+# before or with the largest.
+lemma last_three g c z d h a b : g~Option v, c~Option v, z~Option v, d~v, h~Bool, a~Bool, b~Bool, g == c, c == either None z,
+                                 z == Some d, h == a, a implies b
+    ensures g == Some d and (h implies b)
+    proof
+        auto
 
 # `pop` gives the smallest key, its value, and the tree of the others.
 internal lemma pop_get x t : Ord k, Hash k, x~k, t~Tree k v
@@ -457,19 +504,48 @@ internal lemma pop_get x t : Ord k, Hash k, x~k, t~Tree k v
                         have pop t == Some (y, d, rest)
                         have get_root x rest
                         have has_root x rest
-                        have close_spine r up
-                        have get_close x up (node Leaf y d r hy)
-                        have get_close x up r
-                        have has_close x up r
-                        have close_focus up (node Leaf y d r hy)
-                        have bound_if x r (Some y) (first_key up) (Some y)
-                        have has_get_node x up
-                        have has_get_node x r
-                        if has_key x up
-                            have path_after x y up (node Leaf y d r hy)
+                        have pop_value x y d r up hy
+                        if has x rest
+                            have pop_after x y d r up hy
                         else
                             auto
                     _                -> have get_close x z Leaf
+
+# The tree of a path whose first step is `y`, at `x`: `y`'s value, or the
+# tree's without `y`, where `y`'s right subtree's left spine takes its
+# place.
+lemma pop_value x y d r up hy : Ord k, Hash k, x~k, y~k, d~v, r~Node k v, up~Node k v, hy~Nat, path up, bare r,
+                                ok (tree (Step y d r up hy)) None None None, ok (tree (spine r up)) None None None
+    ensures value x (tree (Step y d r up hy)) == (if x == y then Some d else value x (tree (spine r up)))
+    proof
+        have close_spine r up
+        have tree (Step y d r up hy) == close up (node Leaf y d r hy)
+        have tree (spine r up) == close up r
+        have get_close x up (node Leaf y d r hy)
+        have get_close x up r
+        have value_first x y d r hy
+
+# A node with no left subtree has its value at its key, and its right
+# subtree's elsewhere.
+lemma value_first x y d r h : Eq k, x~k, y~k, d~v, r~Node k v, h~Nat
+    ensures value x (node Leaf y d r h) == (if x == y then Some d else value x r)
+    proof
+        auto
+
+# Without the first step `y` of a path, where `y`'s right subtree's left
+# spine takes its place, the tree's keys come after `y`.
+lemma pop_after x y d r up hy : Ord k, Hash k, x~k, y~k, d~v, r~Node k v, up~Node k v, hy~Nat, path up, bare r,
+                                ok (tree (Step y d r up hy)) None None None, has_key x (tree (spine r up))
+    ensures lt y x
+    proof
+        have close_spine r up
+        have has_close x up r
+        if has_key x up
+            have path_after x y up (node Leaf y d r hy)
+        else
+            have close_focus up (node Leaf y d r hy)
+            have node_parts Leaf y d r hy None (first_key up) (first_key up)
+            have bound_if x r (Some y) (first_key up) (Some y)
 
 # Trees with the same values at the same keys are equal (`==`): a tree's
 # form is decided by its keys and values.
@@ -776,6 +852,13 @@ lemma node_ok l x d r lo hi top : Ord k, Hash k, l~Node k v, x~k, d~v, r~Node k 
     proof
         auto
 
+# What a treap built with `node` says of its parts.
+lemma node_parts l x d r h lo hi top : Ord k, Hash k, l~Node k v, x~k, d~v, r~Node k v, h~Nat, lo~Option k, hi~Option k, top~Option k,
+                                       ok (node l x d r h) lo hi top
+    ensures ok l lo (Some x) (Some x) and ok r (Some x) hi (Some x) and after lo x and before x hi and under x top and h == hash x
+    proof
+        auto
+
 # A node built with `node` has its key and its subtrees' keys.
 lemma has_node w l x d r h : Eq k, w~k, l~Node k v, x~k, d~v, r~Node k v, h~Nat
     ensures has_key w (node l x d r h) == (w == x or has_key w l or has_key w r)
@@ -981,7 +1064,7 @@ lemma spine_size w e t z : w~k, e~v, t~Node k v, z~Node k v, bare t
     ensures size (spine t z) < size (Step w e t z 0)
     proof
         match t
-            Branch l x d r _ hx -> have spine_size x d l (Step x d r z hx)
+            Branch l x d r _ hx -> have spine_size w e l (Step x d r z hx)
             _                   -> auto
 
 # Where a path starts, its tree's keys are before the path's first key and
@@ -1001,6 +1084,8 @@ lemma close_replace z t u : Ord k, Hash k, z~Node k v, t~Node k v, u~Node k v, p
         match z
             Step x d r up hx ->
                 have close_focus up (node t x d r hx)
+                have node_parts t x d r hx None (first_key up) (first_key up)
+                have node_ok u x d r None (first_key up) (first_key up)
                 have close_replace up (node t x d r hx) (node u x d r hx)
             _                -> auto
 
@@ -1011,20 +1096,36 @@ lemma get_close w z t : Ord k, Hash k, w~k, z~Node k v, t~Node k v, path z, ok (
     proof
         match z
             Step x d r up hx ->
-                have close_focus up (node t x d r hx)
-                have close_focus z t
-                have get_close w up (node t x d r hx)
+                let n = node t x d r hx
+                have close_focus up n
+                have node_parts t x d r hx None (first_key up) (first_key up)
+                have get_close w up n
                 have value_node w t x d r None (first_key up) (Some x)
                 have value_out w t None (Some x) (Some x)
                 have value_out w r (Some x) (first_key up) (Some x)
-                have above_path w up (node t x d r hx)
+                have above_path w up n
                 have has_get_node w up
                 have cmp w x
                 have lt_asym w x
+                let p = value w (close z t)
                 match up
-                    Step y _ _ _ _ -> have lt_trans_if x w y
-                    _              -> auto
+                    Step y _ _ _ _ ->
+                        have le_trans_if y w x
+                        have close_three w x d p (value w n) (value w up) (value w t) (value w r) (value w z)
+                    _              -> have close_three w x d p (value w n) (value w up) (value w t) (value w r) (value w z)
             _                -> auto
+
+# A path's tree's value at `w`, from its first step `x`: `p` is the tree's,
+# `n` that of the node at `x`, `u` that of the rest of the path, `t` and
+# `r` those of the focus and the right subtree, `z` that of the path.
+lemma close_three w x d p n u t r z : Ord k, w~k, x~k, d~v, p~Option v, n~Option v, u~Option v, t~Option v, r~Option v, z~Option v,
+                                      p == either n u, n == (if w == x then Some d else if lt w x then t else r),
+                                      z == (if w == x then Some d else either r u), not (lt w x) implies t == None,
+                                      not (lt x w) implies r == None and u == None
+    ensures p == either t z
+    proof
+        have cmp w x
+        have lt_asym w x
 
 # Whether `w` is in the tree the path `z` stands for, without building it:
 # up the path while the next step's key is at most `w`, then down the
@@ -1136,6 +1237,7 @@ lemma rest_canonical n x d r up hx : Ord k, Hash k, n~Nat, x~k, d~v, r~Node k v,
     ensures n >= 1 and bare r and canonical (n - 1) (spine r up)
     proof
         have close_focus up (node Leaf x d r hx)
+        have node_parts Leaf x d r hx None (first_key up) (first_key up)
         have ok_bare r (Some x) (first_key up) (Some x)
         have close_spine r up
         have spine_path r up
@@ -1180,8 +1282,18 @@ lemma split_le p t : Ord k, p~k, t~Node k v
     proof
         match t
             Branch l x d r _ hx ->
-                have split_le p l
-                have split_le p r
+                if le p x and le x p
+                    auto
+                else if le p x
+                    let c = cut p l
+                    have cut p t == Cut c.lo c.found (node c.hi x d r hx)
+                    have split_le p l
+                    have count_node c.hi x d r hx
+                else
+                    let c = cut p r
+                    have cut p t == Cut (node l x d c.lo hx) c.found c.hi
+                    have split_le p r
+                    have count_node l x d c.lo hx
             _                   -> auto
 
 # A cut keeps every key.
@@ -1249,15 +1361,48 @@ lemma split_has w p t lo hi top : Ord k, Hash k, w~k, p~k, t~Node k v, lo~Option
                     let c = cut p l
                     have cut p t == Cut c.lo c.found (node c.hi x d r hx)
                     have split_has w p l lo (Some x) (Some x)
-                    have lt_trans_if w p x
-                    have lt_trans_if p x w
+                    have has_split w t lo hi top
+                    have has_node w c.hi x d r hx
+                    have has_left w p x (has_key w t) (has_key w l) (has_key w r) (has_key w c.lo) (has_key w c.hi) (has_key w (cut p t).hi)
                 else
                     let c = cut p r
                     have cut p t == Cut (node l x d c.lo hx) c.found c.hi
                     have split_has w p r (Some x) hi (Some x)
-                    have lt_trans_if w x p
-                    have lt_trans_if p w x
+                    have has_split w t lo hi top
+                    have has_node w l x d c.lo hx
+                    have has_right w p x (has_key w t) (has_key w l) (has_key w r) (has_key w c.lo) (has_key w c.hi) (has_key w (cut p t).lo)
             _                   -> auto
+
+# The keys of a tree cut at `p` before its root's key `x`, from those of
+# the root's left subtree, cut at `p`: `t`, `l` and `r` say whether the
+# tree and its subtrees have `w`, `cl` and `ch` whether the left subtree's
+# cut has it, `h` whether the tree's cut after `p` has it.
+lemma has_left w p x t l r cl ch h : Ord k, w~k, p~k, x~k, t~Bool, l~Bool, r~Bool, cl~Bool, ch~Bool, h~Bool, lt p x,
+                                     t == (if w == x then True else if lt w x then l else r), cl == (l and lt w p),
+                                     ch == (l and lt p w), h == (w == x or ch or r), l implies lt w x, r implies lt x w
+    ensures cl == (t and lt w p) and h == (t and lt p w)
+    proof
+        have lt_trans_if w p x
+        have lt_trans_if p x w
+        have cmp w p
+        have cmp w x
+        have lt_asym w p
+        have lt_asym w x
+
+# The keys of a tree cut at `p` after its root's key `x`, from those of the
+# root's right subtree, cut at `p`, as `has_left`: `h` says whether the
+# tree's cut before `p` has `w`.
+lemma has_right w p x t l r cl ch h : Ord k, w~k, p~k, x~k, t~Bool, l~Bool, r~Bool, cl~Bool, ch~Bool, h~Bool, lt x p,
+                                      t == (if w == x then True else if lt w x then l else r), cl == (r and lt w p),
+                                      ch == (r and lt p w), h == (w == x or l or cl), l implies lt w x, r implies lt x w
+    ensures h == (t and lt w p) and ch == (t and lt p w)
+    proof
+        have lt_trans_if x p w
+        have lt_trans_if w x p
+        have cmp w p
+        have cmp w x
+        have lt_asym w p
+        have lt_asym w x
 
 # A cut's pieces hold the values before and after where it was cut, and
 # it finds the value at the key it was cut at.
@@ -1269,37 +1414,67 @@ lemma split_get w p t lo hi top : Ord k, Hash k, w~k, p~k, t~Node k v, lo~Option
         match t
             Branch l x d r _ hx ->
                 have node_same t lo hi top
-                have value_node w l x d r lo hi top
-                have value_node p l x d r lo hi top
+                have value_split p t lo hi top
                 have cmp p x
-                have cmp w x
-                have lt_asym w x
                 have lt_asym p x
-                have lt_asym w p
-                have split_ok p t lo hi top
-                have value_out w (cut p t).lo lo (Some p) top
-                have value_out w (cut p t).hi (Some p) hi top
                 if le p x and le x p
-                    auto
+                    have p == x
+                    have cut p t == Cut l (Some d) r
+                    have value_split w t lo hi top
+                    have value_out w l lo (Some x) (Some x)
+                    have value_out w r (Some x) hi (Some x)
+                    have cmp w x
+                    have lt_asym w x
                 else if le p x
                     let c = cut p l
                     have cut p t == Cut c.lo c.found (node c.hi x d r hx)
                     have split_get w p l lo (Some x) (Some x)
                     have split_ok p l lo (Some x) (Some x)
+                    have value_split w t lo hi top
                     have value_node w c.hi x d r (Some p) hi top
-                    have lt_trans_if w p x
-                    have lt_trans_if p x w
-                    have lt_trans_if p w x
+                    have cut_left w p x d (value w t) (value w l) (value w r) (value w c.lo) (value w c.hi) (value w (cut p t).hi)
                 else
                     let c = cut p r
                     have cut p t == Cut (node l x d c.lo hx) c.found c.hi
                     have split_get w p r (Some x) hi (Some x)
                     have split_ok p r (Some x) hi (Some x)
+                    have value_split w t lo hi top
                     have value_node w l x d c.lo lo (Some p) top
-                    have lt_trans_if w x p
-                    have lt_trans_if x w p
-                    have lt_trans_if x p w
+                    have cut_right w p x d (value w t) (value w l) (value w r) (value w c.lo) (value w c.hi) (value w (cut p t).lo)
             _                   -> auto
+
+# The values of a tree cut at `p` before its root's key `x`, from those of
+# the root's left subtree, cut at `p`: `t`, `l` and `r` are the values at
+# `w` of the tree and its subtrees, `cl` and `ch` those of the left
+# subtree's cut, `h` that of the tree's cut after `p`.
+lemma cut_left w p x d t l r cl ch h : Ord k, w~k, p~k, x~k, d~v, t~Option v, l~Option v, r~Option v, cl~Option v, ch~Option v, h~Option v,
+                                       lt p x, t == (if w == x then Some d else if lt w x then l else r),
+                                       cl == (if lt w p then l else None), ch == (if lt p w then l else None),
+                                       h == (if w == x then Some d else if lt w x then ch else r)
+    ensures cl == (if lt w p then t else None) and h == (if lt p w then t else None)
+    proof
+        have lt_trans_if w p x
+        have lt_trans_if p x w
+        have cmp w p
+        have cmp w x
+        have lt_asym w p
+        have lt_asym w x
+
+# The values of a tree cut at `p` after its root's key `x`, from those of
+# the root's right subtree, cut at `p`, as `cut_left`: `h` is that of the
+# tree's cut before `p`.
+lemma cut_right w p x d t l r cl ch h : Ord k, w~k, p~k, x~k, d~v, t~Option v, l~Option v, r~Option v, cl~Option v, ch~Option v, h~Option v,
+                                        lt x p, t == (if w == x then Some d else if lt w x then l else r),
+                                        cl == (if lt w p then r else None), ch == (if lt p w then r else None),
+                                        h == (if w == x then Some d else if lt w x then l else cl)
+    ensures h == (if lt w p then t else None) and ch == (if lt p w then t else None)
+    proof
+        have lt_trans_if x p w
+        have lt_trans_if w x p
+        have cmp w p
+        have cmp w x
+        have lt_asym w p
+        have lt_asym w x
 
 # The treap of `l`'s and `r`'s keys, for `l`'s all before `r`'s, in time
 # proportional to their depths.
@@ -1327,10 +1502,12 @@ lemma join_has w l r : Ord k, Hash k, w~k, l~Node k v, r~Node k v, bare l, bare 
                             have join_has w b r
                             have join l r == node a x d (join b r) hx
                             have has_node w a x d (join b r) hx
+                            have count_node a x d (join b r) hx
                         else
                             have join_has w l c
                             have join l r == node (join l c) y e f hy
                             have has_node w (join l c) y e f hy
+                            have count_node (join l c) y e f hy
                     _                   -> auto
             _                   -> auto
 
@@ -1344,16 +1521,22 @@ lemma join_ok l r m lo hi top : Ord k, Hash k, l~Node k v, r~Node k v, m~k, lo~O
                 match r
                     Branch c y e f _ hy ->
                         if below y x
+                            have hx == hash x
                             have retop r (Some m) hi top (Some x)
                             have join_ok b r m (Some x) hi (Some x)
                             have before_trans x m hi
+                            have join l r == node a x d (join b r) hx
+                            have node_ok a x d (join b r) lo hi top
                         else
+                            have hy == hash y
                             have lt_trans x m y
                             have lt_asym x y
                             have below_total x y
                             have retop l lo (Some m) top (Some y)
                             have join_ok l c m lo (Some y) (Some y)
                             have after_trans lo m y
+                            have join l r == node (join l c) y e f hy
+                            have node_ok (join l c) y e f lo hi top
                     _                   -> have widen_hi l m lo hi top
             _                   -> have widen_lo r m lo hi top
 
@@ -1366,22 +1549,22 @@ lemma join_get w l r m lo hi top : Ord k, Hash k, w~k, l~Node k v, r~Node k v, m
             Branch a x d b _ hx ->
                 match r
                     Branch c y e f _ hy ->
-                        have node_same l lo (Some m) top
-                        have node_same r (Some m) hi top
-                        have value_node w a x d b lo (Some m) top
-                        have value_node w c y e f (Some m) hi top
-                        have value_out w r (Some m) hi top
-                        have value_out w l lo (Some m) top
-                        have lt_asym w m
                         if below y x
+                            let j = join b r
+                            have hx == hash x
+                            have value_out w r (Some m) hi top
                             have retop r (Some m) hi top (Some x)
                             have join_ok b r m (Some x) hi (Some x)
                             have join_get w b r m (Some x) hi (Some x)
                             have before_trans x m hi
-                            have join l r == node a x d (join b r) hx
-                            have value_node w a x d (join b r) lo hi top
-                            have lt_trans_if w x m
+                            have join l r == node a x d j hx
+                            have value_node w a x d j lo hi top
+                            have value_split w l lo (Some m) top
+                            have join_before w x m d (value w (join l r)) (value w l) (value w r) (value w a) (value w b) (value w j)
                         else
+                            let j = join l c
+                            have hy == hash y
+                            have value_out w l lo (Some m) top
                             have lt_trans x m y
                             have lt_asym x y
                             have below_total x y
@@ -1389,11 +1572,38 @@ lemma join_get w l r m lo hi top : Ord k, Hash k, w~k, l~Node k v, r~Node k v, m
                             have join_ok l c m lo (Some y) (Some y)
                             have join_get w l c m lo (Some y) (Some y)
                             have after_trans lo m y
-                            have join l r == node (join l c) y e f hy
-                            have value_node w (join l c) y e f lo hi top
-                            have lt_trans_if m y w
+                            have join l r == node j y e f hy
+                            have value_node w j y e f lo hi top
+                            have value_split w r (Some m) hi top
+                            have join_after w y m e (value w (join l r)) (value w l) (value w r) (value w c) (value w f) (value w j)
                     _                   -> auto
             _                   -> auto
+
+# A join whose root is the left tree's, `x`, before `m`: `p`, `l` and `r`
+# are the values at `w` of the join and the trees, `a` and `b` those of the
+# left tree's subtrees, `j` that of the join of its right subtree with the
+# right tree.
+lemma join_before w x m d p l r a b j : Ord k, w~k, x~k, m~k, d~v, p~Option v, l~Option v, r~Option v, a~Option v, b~Option v, j~Option v,
+                                        lt x m, not (after (Some m) w and before w None) implies r == None,
+                                        p == (if w == x then Some d else if lt w x then a else j), j == either b r,
+                                        l == (if w == x then Some d else if lt w x then a else b)
+    ensures p == either l r
+    proof
+        have lt_trans_if w x m
+        have lt_asym w m
+
+# A join whose root is the right tree's, `y`, after `m`, as `join_before`:
+# `c` and `f` are the values of the right tree's subtrees, `j` that of the
+# join of the left tree with its left subtree.
+lemma join_after w y m e p l r c f j : Ord k, w~k, y~k, m~k, e~v, p~Option v, l~Option v, r~Option v, c~Option v, f~Option v, j~Option v,
+                                       lt m y, not (after None w and before w (Some m)) implies l == None,
+                                       p == (if w == y then Some e else if lt w y then j else f), j == either l c,
+                                       r == (if w == y then Some e else if lt w y then c else f)
+    ensures p == either l r
+    proof
+        have lt_trans_if m y w
+        have lt_asym w m
+        have cmp w y
 
 # `t` with `d` at `x`: down to where `x`'s priority is above the subtree's,
 # then the subtree cut at `x`, under it; or to `x`, whose value is replaced.
@@ -1415,11 +1625,11 @@ lemma count_node l x d r h : l~Node k v, x~k, d~v, r~Node k v, h~Nat
 
 # `ins` at a branch whose priority is below `x`'s: the branch cut at `x`,
 # under `x`.
-lemma ins_cut x d hx l y e r n hy : Ord k, Hash k, x~k, d~v, hx~Nat, l~Node k v, y~k, e~v, r~Node k v, n~Nat, hy~Nat
-    ensures if prio_lt hy y hx x
-        ins x d hx (Branch l y e r n hy) == node (cut x (Branch l y e r n hy)).lo x d (cut x (Branch l y e r n hy)).hi hx
-    else
-        True
+lemma ins_cut x d hx t : Ord k, Hash k, x~k, d~v, hx~Nat, t~Node k v,
+                         match t
+                             Branch _ y _ _ _ hy -> prio_lt hy y hx x
+                             _                   -> False
+    ensures ins x d hx t == node (cut x t).lo x d (cut x t).hi hx
 
 # `ins` at a branch, of a key before the branch's: into the left.
 lemma ins_left x d hx l y e r n hy : Ord k, Hash k, x~k, d~v, hx~Nat, l~Node k v, y~k, e~v, r~Node k v, n~Nat, hy~Nat
@@ -1435,6 +1645,12 @@ lemma ins_right x d hx l y e r n hy : Ord k, Hash k, x~k, d~v, hx~Nat, l~Node k 
     else
         True
 
+# `ins` at a branch of the same key: its value replaced.
+lemma ins_same x d hx l y e r n hy : Ord k, Hash k, x~k, d~v, hx~Nat, l~Node k v, y~k, e~v, r~Node k v, n~Nat, hy~Nat,
+                                     not (prio_lt hy y hx x), le x y, le y x
+    ensures ins x d hx (Branch l y e r n hy) == Branch l y d r n hy and
+            count (ins x d hx (Branch l y e r n hy)) == count (Branch l y e r n hy)
+
 # Putting a key in gives a treap that has it.
 lemma ins_ok x d t lo hi top : Ord k, Hash k, x~k, d~v, t~Node k v, lo~Option k, hi~Option k, top~Option k,
                                ok t lo hi top, after lo x, before x hi, under x top
@@ -1445,9 +1661,10 @@ lemma ins_ok x d t lo hi top : Ord k, Hash k, x~k, d~v, t~Node k v, lo~Option k,
                 have refl y
                 have total x y
                 if below y x
+                    have hy == hash y
                     have retop t lo hi top (Some x)
                     have split_ok x t lo hi (Some x)
-                    have ins_cut x d (hash x) l y e r n hy
+                    have ins_cut x d (hash x) t
                     have node_ok (cut x t).lo x d (cut x t).hi lo hi top
                 else if le x y and le y x
                     have antisym x y
@@ -1470,38 +1687,64 @@ lemma ins_get w x d t lo hi top : Ord k, Hash k, w~k, x~k, d~v, t~Node k v, lo~O
     proof
         match t
             Branch l y e r n hy ->
+                have hy == hash y
                 have refl y
                 have total x y
-                have node_same t lo hi top
-                have value_node w l y e r lo hi top
-                have cmp w x
-                have cmp w y
-                have lt_asym w y
-                have lt_asym w x
-                if below y x
-                    have retop t lo hi top (Some x)
+                have value_split w t lo hi top
+                if prio_lt hy y (hash x) x
+                    let c = cut x t
                     have split_ok x t lo hi (Some x)
-                    have split_get w x t lo hi (Some x)
-                    have ins_cut x d (hash x) l y e r n hy
-                    have value_node w (cut x t).lo x d (cut x t).hi lo hi top
+                    have cut_split w x t lo hi (Some x)
+                    have ins_cut x d (hash x) t
+                    have value_node w c.lo x d c.hi lo hi top
+                    have ins_root w x d (value w (ins x d (hash x) t)) (value w t) c.found (value w c.lo) (value w c.hi)
                 else if le x y and le y x
                     have antisym x y
-                    have value_node w l y d r lo hi top
+                    have ins_same x d (hash x) l y e r n hy
                 else if le x y
-                    have below_total x y
+                    let u = ins x d (hash x) l
                     have ins_ok x d l lo (Some y) (Some y)
                     have ins_get w x d l lo (Some y) (Some y)
                     have ins_left x d (hash x) l y e r n hy
-                    have value_node w (ins x d (hash x) l) y e r lo hi top
-                    have lt_trans_if w x y
+                    have value_node w u y e r lo hi top
+                    have put_before w x y (Some d) e (value w (ins x d (hash x) t)) (value w t) (value w u) (value w l) (value w r)
                 else
-                    have below_total x y
+                    let u = ins x d (hash x) r
                     have ins_ok x d r (Some y) hi (Some y)
                     have ins_get w x d r (Some y) hi (Some y)
                     have ins_right x d (hash x) l y e r n hy
-                    have value_node w l y e (ins x d (hash x) r) lo hi top
-                    have lt_trans_if y x w
+                    have value_node w l y e u lo hi top
+                    have put_after w x y (Some d) e (value w (ins x d (hash x) t)) (value w t) (value w u) (value w l) (value w r)
             _                   -> auto
+
+# A value put in at a key `x` that becomes the root: `p` and `t` are the
+# values at `w` after and before, `a` and `b` those of the cut's parts.
+lemma ins_root w x d p t o a b : Ord k, w~k, x~k, d~v, p~Option v, t~Option v, o~Option v, a~Option v, b~Option v,
+                                 p == (if w == x then Some d else if lt w x then a else b),
+                                 t == (if w == x then o else if lt w x then a else b)
+    ensures p == if w == x then Some d else t
+    proof
+        auto
+
+# A value put in at a key `x` before a root `y`, into its left subtree, or
+# taken out there (`o` is `None`): `p` and `t` are the values at `w` after
+# and before, `u` that of the left subtree after, `l` and `r` those of the
+# subtrees before.
+lemma put_before w x y o e p t u l r : Ord k, w~k, x~k, y~k, o~Option v, e~v, p~Option v, t~Option v, u~Option v, l~Option v, r~Option v,
+                                       lt x y, p == (if w == y then Some e else if lt w y then u else r),
+                                       u == (if w == x then o else l), t == (if w == y then Some e else if lt w y then l else r)
+    ensures p == if w == x then o else t
+    proof
+        have lt_asym x y
+
+# A value put in at a key `x` after a root `y`, into its right subtree, or
+# taken out there, as `put_before`: `u` is that of the right subtree after.
+lemma put_after w x y o e p t u l r : Ord k, w~k, x~k, y~k, o~Option v, e~v, p~Option v, t~Option v, u~Option v, l~Option v, r~Option v,
+                                      lt y x, p == (if w == y then Some e else if lt w y then l else u),
+                                      u == (if w == x then o else r), t == (if w == y then Some e else if lt w y then l else r)
+    ensures p == if w == x then o else t
+    proof
+        have lt_asym x y
 
 # Putting a key in adds one, where it wasn't there.
 lemma ins_count x d t lo hi top : Ord k, Hash k, x~k, d~v, t~Node k v, lo~Option k, hi~Option k, top~Option k,
@@ -1515,25 +1758,53 @@ lemma ins_count x d t lo hi top : Ord k, Hash k, x~k, d~v, t~Node k v, lo~Option
                 have lt_asym x y
                 have bound_if x l lo (Some y) (Some y)
                 have bound_if x r (Some y) hi (Some y)
-                if below y x
-                    have retop t lo hi top (Some x)
-                    have split_ok x t lo hi (Some x)
+                if prio_lt hy y (hash x) x
                     have split_count x t
-                    have bound_if x t lo hi top
-                    have below_asym x y
                     have split_get x x t lo hi (Some x)
-                    have value_out x t lo hi top
                     have has_get_node x t
-                    have ins_cut x d (hash x) l y e r n hy
+                    have ins_cut x d (hash x) t
                     have count_node (cut x t).lo x d (cut x t).hi (hash x)
+                    let c = cut x t
+                    have count_cut (count (ins x d (hash x) t)) (count c.lo) (count c.hi) c.found (count t) (has_key x t) (value x t)
                 else if le x y and le y x
                     have antisym x y
+                    have has_key x t
+                    have ins_same x d (hash x) l y e r n hy
                 else if le x y
+                    have has_split x t lo hi top
+                    have has_key x t == has_key x l
+                    let u = ins x d (hash x) l
                     have ins_count x d l lo (Some y) (Some y)
+                    have ins_left x d (hash x) l y e r n hy
+                    have count_node u y e r hy
+                    have count_side (count (ins x d (hash x) t)) (count u) (count l) (count r) (count t) (has_key x l) (has_key x t)
                 else
+                    have has_split x t lo hi top
+                    have has_key x t == has_key x r
+                    let u = ins x d (hash x) r
                     have total x y
                     have ins_count x d r (Some y) hi (Some y)
+                    have ins_right x d (hash x) l y e r n hy
+                    have count_node l y e u hy
+                    have count_side (count (ins x d (hash x) t)) (count u) (count r) (count l) (count t) (has_key x r) (has_key x t)
             _                   -> auto
+
+# Putting a key in at a cut of a tree at it, `n` keys from the tree's `c`,
+# where the tree has `g` at the key: one more where it had none.
+lemma count_cut n a b o c h g : n~Nat, a~Nat, b~Nat, o~Option v, c~Nat, h~Bool, g~Option v, n == a + b + 1, a + b + bit o == c, o == g,
+                                h == (g != None)
+    ensures n == if h then c else c + 1
+    proof
+        auto
+
+# Putting a key into one subtree, `m` keys from `c`, puts it into the
+# tree, `n` keys from `t`: one more where the subtree, and so the tree,
+# didn't have it.
+lemma count_side n m c o t h g : n~Nat, m~Nat, c~Nat, o~Nat, t~Nat, h~Bool, g~Bool, n == m + o + 1,
+                                 m == (if h then c else c + 1), t == c + o + 1, g == h
+    ensures n == if g then t else t + 1
+    proof
+        auto
 
 # `t` without `x`: `x`'s subtrees joined in its place.
 fn del x t -> u : Ord k, Hash k, x~k, t~Node k v, u~Node k v
@@ -1578,15 +1849,23 @@ lemma del_get w x t lo hi top : Ord k, Hash k, w~k, x~k, t~Node k v, lo~Option k
                     have value_out w l lo (Some y) (Some y)
                     have value_out w r (Some y) hi (Some y)
                 else if le x y
+                    let u = del x l
+                    have hy == hash y
+                    have value_split w t lo hi top
                     have del_ok x l lo (Some y) (Some y)
                     have del_get w x l lo (Some y) (Some y)
-                    have del x t == node (del x l) y e r hy
-                    have value_node w (del x l) y e r lo hi top
+                    have del x t == node u y e r hy
+                    have value_node w u y e r lo hi top
+                    have put_before w x y None e (value w (del x t)) (value w t) (value w u) (value w l) (value w r)
                 else
+                    let u = del x r
+                    have hy == hash y
+                    have value_split w t lo hi top
                     have del_ok x r (Some y) hi (Some y)
                     have del_get w x r (Some y) hi (Some y)
-                    have del x t == node l y e (del x r) hy
-                    have value_node w l y e (del x r) lo hi top
+                    have del x t == node l y e u hy
+                    have value_node w l y e u lo hi top
+                    have put_after w x y None e (value w (del x t)) (value w t) (value w u) (value w l) (value w r)
             _                   -> auto
 
 # Taking a key out takes one off the count where it was there.
@@ -1605,13 +1884,32 @@ lemma del_count x t lo hi top : Ord k, Hash k, x~k, t~Node k v, lo~Option k, hi~
                     have ok_bare r (Some y) hi (Some y)
                     have join_has x l r
                 else if le x y
+                    have has_split x t lo hi top
+                    have has_key x t == has_key x l
+                    let u = del x l
                     have del_count x l lo (Some y) (Some y)
-                    have del x t == node (del x l) y e r hy
+                    have del x t == node u y e r hy
+                    have count_node u y e r hy
+                    have count_less (count (del x t)) (count u) (count l) (count r) (count t) (has_key x l) (has_key x t)
                 else
                     have total x y
+                    have has_split x t lo hi top
+                    have has_key x t == has_key x r
+                    let u = del x r
                     have del_count x r (Some y) hi (Some y)
-                    have del x t == node l y e (del x r) hy
+                    have del x t == node l y e u hy
+                    have count_node l y e u hy
+                    have count_less (count (del x t)) (count u) (count r) (count l) (count t) (has_key x r) (has_key x t)
             _                   -> auto
+
+# Taking a key out of one subtree, `m` keys from `c`, takes it out of the
+# tree, `n` keys from `t`: one fewer where the subtree, and so the tree,
+# had it.
+lemma count_less n m c o t h g : n~Nat, m~Nat, c~Nat, o~Nat, t~Nat, h~Bool, g~Bool, n == m + o + 1,
+                                 m + (if h then 1 else 0) == c, t == c + o + 1, g == h
+    ensures n + (if g then 1 else 0) == t
+    proof
+        auto
 
 # The treap of `t`'s keys from `lo` up to `hi`, `hi` not included: `t` cut
 # at `lo` and the part after it cut at `hi`, with `lo` put back in where
@@ -1644,14 +1942,42 @@ lemma range_get x lo hi t : Ord k, Hash k, x~k, lo~k, hi~k, t~Node k v, ok t Non
         have split_ok hi a.hi None None None
         have split_get x hi a.hi None None None
         have widen_hi b.lo hi None None None
+        let u = value x (range_tree lo hi t)
         match a.found
             Some d ->
                 if lo < hi
                     have range_tree lo hi t == ins lo d (hash lo) b.lo
                     have ins_get x lo d b.lo None None None
+                    have range_three x lo hi d u (value x b.lo) (value x a.hi) (value x t)
                 else
                     have range_tree lo hi t == b.lo
-            None   -> have range_tree lo hi t == b.lo
+                    have range_rest x lo hi u (value x b.lo) (value x a.hi) (value x t)
+            None   ->
+                have range_tree lo hi t == b.lo
+                have range_rest x lo hi u (value x b.lo) (value x a.hi) (value x t)
+
+# A range's value at `x`, where its tree has `d` at `lo`: `u` is the
+# range's, `b` and `a` those of the parts the range is cut from, `t` the
+# tree's.
+lemma range_three x lo hi d u b a t : Ord k, x~k, lo~k, hi~k, d~v, u~Option v, b~Option v, a~Option v, t~Option v, lt lo hi,
+                                      u == (if x == lo then Some d else b), b == (if lt x hi then a else None),
+                                      a == (if lt lo x then t else None), x == lo implies t == Some d
+    ensures u == if lo <= x and x < hi then t else None
+    proof
+        have cmp x lo
+        have lt_asym x lo
+
+# A range's value at `x`, where `lo` isn't put back in, as `range_three`.
+lemma range_rest x lo hi u b a t : Ord k, x~k, lo~k, hi~k, u~Option v, b~Option v, a~Option v, t~Option v, lo <= hi, u == b,
+                                   b == (if lt x hi then a else None), a == (if lt lo x then t else None),
+                                   x == lo and lt lo hi implies t == None
+    ensures u == if lo <= x and x < hi then t else None
+    proof
+        have cmp x lo
+        have cmp x hi
+        have cmp lo hi
+        have lt_asym x lo
+        have lt_trans_if lo x hi
 
 # `t` cut after its first `n` keys, by the sizes its nodes record.
 fn rank n t -> c : n~Nat, t~Node k v, c~Cut k v
@@ -1689,11 +2015,29 @@ lemma rank_ok n t lo hi top : Ord k, Hash k, n~Nat, t~Node k v, lo~Option k, hi~
                     have widen_lo c.hi x lo hi (Some x)
                     have raise c.hi lo hi x top
                     have node_ok l x d c.lo lo hi top
+                    have weight_node l x d c.lo hx
+                    have rank_weights (weight (node l x d c.lo hx)) (weight c.lo) (weight c.hi) (weight l) (weight r) (weight t) n
             _                   -> auto
 
-# Cut by rank, neither piece is larger than the tree.
-lemma rank_size n t : n~Nat, t~Node k v
-    ensures size (rank n t).lo <= size t and size (rank n t).hi <= size t
+# A node built with `node` records its size.
+lemma weight_node l x d r h : l~Node k v, x~k, d~v, r~Node k v, h~Nat
+    ensures weight (node l x d r h) == weight l + weight r + 1
+    proof
+        auto
+
+# The sizes of a cut by rank `n` past a root: `a` that of the first piece,
+# the root's left subtree of `l` keys and the first `b` of its right
+# subtree's `r`, `c` that of the other piece.
+lemma rank_weights a b c l r t n : a~Nat, b~Nat, c~Nat, l~Nat, r~Nat, t~Nat, n~Nat, n > l, a == l + b + 1, b == n - l - 1, b + c == r,
+                                   t == l + r + 1
+    ensures a == n and a + c == t
+    proof
+        auto
+
+# Cut by rank, the tree of the others is no larger than the tree, nor does
+# its root record more keys.
+lemma rank_size n t : n~Nat, t~Node k v, bare t
+    ensures size (rank n t).hi <= size t and weight (rank n t).hi <= weight t
     proof
         match t
             Branch l x d r _ hx ->
@@ -1703,29 +2047,51 @@ lemma rank_size n t : n~Nat, t~Node k v
                     have rank_size (n - weight l - 1) r
             _                   -> auto
 
-# A spine put onto a path is no larger than another, when the tree and the
-# path together are no larger: `size` counts their nodes, which the spine
-# keeps but for the leaf at its bottom.
-lemma spine_le w e t z u y : w~k, e~v, t~Node k v, z~Node k v, u~Node k v, y~Node k v, bare t, bare u,
-                             size (Step w e t z 0) <= size (Step w e u y 0)
-    ensures size (spine t z) <= size (spine u y)
+# Cut by rank after one key or more, the tree of the others holds fewer
+# parts than the tree: it is smaller whatever number `h` is with it.
+lemma rank_fewer n t h : n~Nat, n > 0, n <= weight t, t~Node k v, h~Nat, bare t
+    ensures size ((rank n t).hi, h) < size (t, 0)
     proof
-        decreasing (size t, size u)
+        decreasing size t
         match t
-            Branch l x d r _ hx -> have spine_le w e l (Step x d r z hx) u y
-            _                   ->
-                match u
-                    Branch l x d r _ hx -> have spine_le w e t z l (Step x d r y hx)
-                    _                   -> auto
+            Branch l x d r _ hx ->
+                if n <= weight l
+                    have rank_fewer n l (h + weight (node (rank n l).hi x d r hx))
+                else
+                    have rank_size (n - weight l - 1) r
+            _                   -> auto
+
+# The sizes a tree's left spine records, which its steps don't.
+fn recorded t -> n : t~Node k v, n~Nat
+    match t
+        Branch l _ _ _ n _ -> n + recorded l
+        _                  -> 0
+
+# A tree's left spine put onto a path holds what the two do, but for the
+# sizes the spine recorded.
+lemma spine_holds w e t z : w~k, e~v, t~Node k v, z~Node k v, bare t
+    ensures size (Step w e Leaf (spine t z) (recorded t)) == size (Step w e t z 0)
+    proof
+        match t
+            Branch l x d r _ hx -> have spine_holds w e l (Step x d r z hx)
+            _                   -> auto
+
+# The spine of a tree of fewer parts than another's is smaller.
+lemma spine_fewer w e t u : w~k, e~v, t~Node k v, u~Node k v, bare t, bare u,
+                            size (t, recorded u) < size (u, 0)
+    ensures size (spine t Leaf) <= size (spine u Leaf)
+    proof
+        have spine_holds w e t Leaf
+        have spine_holds w e u Leaf
 
 # ── Unique representation ─────────────────────────────────────────────────────
 
 # Trees with the same root and the same values have subtrees with the same
 # values.
-lemma same_parts l1 x d1 r1 l2 d2 r2 lo hi top : Ord k, Hash k, l1~Node k v, x~k, d1~v, r1~Node k v, l2~Node k v, d2~v, r2~Node k v,
-                                                 lo~Option k, hi~Option k, top~Option k,
-                                                 ok (node l1 x d1 r1 (hash x)) lo hi top, ok (node l2 x d2 r2 (hash x)) lo hi top,
-                                                 same: forall w : w~k, value w (node l1 x d1 r1 (hash x)) == value w (node l2 x d2 r2 (hash x))
+lemma same_parts t1 t2 l1 x d1 r1 l2 d2 r2 lo hi top : Ord k, Hash k, t1~Node k v, t2~Node k v, l1~Node k v, x~k, d1~v, r1~Node k v,
+                                                       l2~Node k v, d2~v, r2~Node k v, lo~Option k, hi~Option k, top~Option k,
+                                                       t1 == node l1 x d1 r1 (hash x), t2 == node l2 x d2 r2 (hash x),
+                                                       ok t1 lo hi top, ok t2 lo hi top, same: forall w : w~k, value w t1 == value w t2
     ensures forall w : w~k, value w l1 == value w l2 and value w r1 == value w r2
     proof
         have same w
@@ -1735,6 +2101,19 @@ lemma same_parts l1 x d1 r1 l2 d2 r2 lo hi top : Ord k, Hash k, l1~Node k v, x~k
         have value_out w r1 (Some x) hi (Some x)
         have value_out w l2 lo (Some x) (Some x)
         have value_out w r2 (Some x) hi (Some x)
+        have parts_same w x d1 d2 (value w t1) (value w t2) (value w l1) (value w l2) (value w r1) (value w r2)
+
+# Nodes of one key with the same value at `w`, `v1` and `v2`, have the same
+# values there in their subtrees, `l1` and `l2` before the key, `r1` and
+# `r2` after it.
+lemma parts_same w x d1 d2 v1 v2 l1 l2 r1 r2 : Ord k, w~k, x~k, d1~v, d2~v, v1~Option v, v2~Option v, l1~Option v, l2~Option v,
+                                               r1~Option v, r2~Option v, v1 == v2,
+                                               v1 == (if w == x then Some d1 else if lt w x then l1 else r1),
+                                               v2 == (if w == x then Some d2 else if lt w x then l2 else r2),
+                                               not (lt w x) implies l1 == None and l2 == None,
+                                               not (lt x w) implies r1 == None and r2 == None
+    ensures l1 == l2 and r1 == r2
+    proof
         have cmp w x
         have lt_asym w x
 
@@ -1762,7 +2141,10 @@ lemma unique t1 t2 lo hi top : Ord k, Hash k, t1~Node k v, t2~Node k v, lo~Optio
                         have below_asym x1 x2
                         have node_same t1 lo hi top
                         have node_same t2 lo hi top
-                        have same_parts l1 x1 d1 r1 l2 d2 r2 lo hi top
+                        have x1 == x2
+                        have t1 == node l1 x1 d1 r1 (hash x1)
+                        have t2 == node l2 x1 d2 r2 (hash x1)
+                        have same_parts t1 t2 l1 x1 d1 r1 l2 d2 r2 lo hi top
                         have unique l1 l2 lo (Some x1) (Some x1)
                         have unique r1 r2 (Some x1) hi (Some x1)
                     _                        -> auto
@@ -1828,6 +2210,12 @@ lemma get_root x t : Ord k, Hash k, x~k, t~Tree k v
                 have seek_get_get x z Leaf
                 have get_close x z Leaf
 
+# A tree made from a treap has the treap's values.
+lemma get_make x u : Ord k, Hash k, x~k, u~Node k v, ok u None None None
+    ensures get x (make u) == value x u
+    proof
+        have get_root x (make u)
+
 # A treap's keys are where it has values.
 lemma has_get_tree x u : Ord k, Hash k, x~k, u~Node k v
     ensures has_key x u == (value x u != None)
@@ -1882,6 +2270,29 @@ lemma value_root w l x d r lo hi top : Ord k, Hash k, w~k, l~Node k v, x~k, d~v,
         have value_out w r (Some x) hi (Some x)
         have cmp w x
         have lt_asym w x
+
+# A treap's value at `w`: its root's, or its left or right subtree's, by
+# where `w` is from its root's key.
+lemma value_split w t lo hi top : Ord k, Hash k, w~k, t~Node k v, lo~Option k, hi~Option k, top~Option k, ok t lo hi top
+    ensures match t
+        Branch l x d r _ _ -> value w t == if w == x then Some d else if lt w x then value w l else value w r
+        _                  -> True
+    proof
+        match t
+            Branch l x d r _ _ ->
+                have node_same t lo hi top
+                have value_node w l x d r lo hi top
+            _                  -> auto
+
+# A treap's value at `w`, from its cut at `p`: what the cut found, or the
+# value in the part before or after `p`, by where `w` is from `p`.
+lemma cut_split w p t lo hi top : Ord k, Hash k, w~k, p~k, t~Node k v, lo~Option k, hi~Option k, top~Option k,
+                                  ok t lo hi top, after lo p, before p hi
+    ensures value w t == if w == p then (cut p t).found else if lt w p then value w (cut p t).lo else value w (cut p t).hi
+    proof
+        have split_get w p t lo hi top
+        have cmp w p
+        have lt_asym w p
 
 # No value where `o` has one, else `d`: a difference's at a key.
 fn absent o d -> r : o~Option wv, d~v, r~Option v
@@ -1991,65 +2402,80 @@ lemma union_get w f t1 t2 lo hi top : Ord k, Hash k, w~k, f~(k -> v -> v -> v), 
                             have split_le x t2
                             have retop t2 lo hi top (Some x)
                             have split_ok x t2 lo hi (Some x)
-                            have split_get w x t2 lo hi (Some x)
-                            have split_get x x t2 lo hi (Some x)
                             let a = tree_union f l1 c.lo
                             let b = tree_union f r1 c.hi
+                            let o = Some (merge f x d1 c.found)
                             have union_ok f l1 c.lo lo (Some x) (Some x)
                             have union_ok f r1 c.hi (Some x) hi (Some x)
                             have union_get w f l1 c.lo lo (Some x) (Some x)
                             have union_get w f r1 c.hi (Some x) hi (Some x)
-                            have tree_union f t1 t2 == pick a x (Some (merge f x d1 c.found)) b
-                            have pick_get w a x (Some (merge f x d1 c.found)) b lo hi top
-                            have value_root w l1 x d1 r1 lo hi top
-                            if w == x
-                                auto
-                            else if lt w x
-                                auto
-                            else
-                                auto
+                            have tree_union f t1 t2 == pick a x o b
+                            have pick_get w a x o b lo hi top
+                            have value_split w t1 lo hi top
+                            have cut_split w x t2 lo hi (Some x)
+                            have merge_value f x d1 c.found
+                            let v = value w (tree_union f t1 t2)
+                            have union_three f w x v (value w t1) (value w t2) o (Some d1) c.found (value w l1) (value w c.lo) (value w r1) (value w c.hi) (value w a) (value w b)
                         else
                             let c = cut y t1
                             have split_le y t1
                             let a = tree_union f c.lo l2
                             let b = tree_union f c.hi r2
-                            have value_root w l2 y d2 r2 lo hi top
+                            let o = Some (merge_right f y c.found d2)
+                            have value_split w t2 lo hi top
+                            have merge_right_value f y c.found d2
                             if x == y
                                 have refl y
                                 have cut y t1 == Cut l1 (Some d1) r1
-                                have value_root w l1 x d1 r1 lo hi top
+                                have value_split w t1 lo hi top
                                 have union_ok f l1 l2 lo (Some y) (Some y)
                                 have union_ok f r1 r2 (Some y) hi (Some y)
                                 have union_get w f l1 l2 lo (Some y) (Some y)
                                 have union_get w f r1 r2 (Some y) hi (Some y)
-                                have tree_union f t1 t2 == pick a y (Some (merge_right f y c.found d2)) b
-                                have pick_get w a y (Some (merge_right f y c.found d2)) b lo hi top
-                                if w == y
-                                    auto
-                                else if lt w y
-                                    auto
-                                else
-                                    auto
+                                have tree_union f t1 t2 == pick a y o b
+                                have pick_get w a y o b lo hi top
+                                let v = value w (tree_union f t1 t2)
+                                have union_three f w y v (value w t1) (value w t2) o c.found (Some d2) (value w l1) (value w l2) (value w r1) (value w r2) (value w a) (value w b)
                             else
                                 have below_total x y
                                 have retop t1 lo hi top (Some y)
                                 have split_ok y t1 lo hi (Some y)
-                                have split_get w y t1 lo hi (Some y)
-                                have split_get y y t1 lo hi (Some y)
+                                have cut_split w y t1 lo hi (Some y)
                                 have union_ok f c.lo l2 lo (Some y) (Some y)
                                 have union_ok f c.hi r2 (Some y) hi (Some y)
                                 have union_get w f c.lo l2 lo (Some y) (Some y)
                                 have union_get w f c.hi r2 (Some y) hi (Some y)
-                                have tree_union f t1 t2 == pick a y (Some (merge_right f y c.found d2)) b
-                                have pick_get w a y (Some (merge_right f y c.found d2)) b lo hi top
-                                if w == y
-                                    auto
-                                else if lt w y
-                                    auto
-                                else
-                                    auto
+                                have tree_union f t1 t2 == pick a y o b
+                                have pick_get w a y o b lo hi top
+                                let v = value w (tree_union f t1 t2)
+                                have union_three f w y v (value w t1) (value w t2) o c.found (Some d2) (value w c.lo) (value w l2) (value w c.hi) (value w r2) (value w a) (value w b)
                     _                      -> auto
             _                      -> auto
+
+# A union's value at a key the first tree has: `merge`'s.
+lemma merge_value f x d o : f~(k -> v -> v -> v), x~k, d~v, o~Option v
+    ensures Some (merge f x d o) == union_value f x (Some d) o
+    proof
+        auto
+
+# A union's value at a key the second tree has: `merge_right`'s.
+lemma merge_right_value f x o e : f~(k -> v -> v -> v), x~k, o~Option v, e~v
+    ensures Some (merge_right f x o e) == union_value f x o (Some e)
+    proof
+        auto
+
+# A union's value at `w`, from the values on either side of a key `x`, and
+# at `x`, of the result and of each tree.
+lemma union_three f w x p v1 v2 o o1 o2 a1 a2 b1 b2 pa pb : Ord k, f~(k -> v -> v -> v), w~k, x~k, p~Option v, v1~Option v, v2~Option v,
+                                                            o~Option v, o1~Option v, o2~Option v, a1~Option v, a2~Option v, b1~Option v,
+                                                            b2~Option v, pa~Option v, pb~Option v, o == union_value f x o1 o2,
+                                                            p == (if w == x then o else if lt w x then pa else pb),
+                                                            pa == union_value f w a1 a2, pb == union_value f w b1 b2,
+                                                            v1 == (if w == x then o1 else if lt w x then a1 else b1),
+                                                            v2 == (if w == x then o2 else if lt w x then a2 else b2)
+    ensures p == union_value f w v1 v2
+    proof
+        auto
 
 # The treap of the keys of both: as `tree_union`, keeping the root only
 # where the other tree has it.
@@ -2159,8 +2585,6 @@ lemma inter_get w f t1 t2 lo hi top : Ord k, Hash k, w~k, f~(k -> v -> wv -> uv)
                             have split_le x t2
                             have retop t2 lo hi top (Some x)
                             have split_ok x t2 lo hi (Some x)
-                            have split_get w x t2 lo hi (Some x)
-                            have split_get x x t2 lo hi (Some x)
                             let a = tree_inter f l1 c.lo
                             let b = tree_inter f r1 c.hi
                             have inter_ok f l1 c.lo lo (Some x) (Some x)
@@ -2169,55 +2593,56 @@ lemma inter_get w f t1 t2 lo hi top : Ord k, Hash k, w~k, f~(k -> v -> wv -> uv)
                             have inter_get w f r1 c.hi (Some x) hi (Some x)
                             have tree_inter f t1 t2 == pick a x (inter_value f x (Some d1) c.found) b
                             have pick_get w a x (inter_value f x (Some d1) c.found) b lo hi top
-                            have value_root w l1 x d1 r1 lo hi top
-                            if w == x
-                                auto
-                            else if lt w x
-                                auto
-                            else
-                                auto
+                            have value_split w t1 lo hi top
+                            have cut_split w x t2 lo hi (Some x)
+                            let v = value w (tree_inter f t1 t2)
+                            have inter_three f w x v (value w t1) (value w t2) (Some d1) c.found (value w l1) (value w c.lo) (value w r1) (value w c.hi) (value w a) (value w b)
                         else
                             let c = cut y t1
                             have split_le y t1
                             let a = tree_inter f c.lo l2
                             let b = tree_inter f c.hi r2
-                            have value_root w l2 y d2 r2 lo hi top
+                            have value_split w t2 lo hi top
                             if x == y
                                 have refl y
                                 have cut y t1 == Cut l1 (Some d1) r1
-                                have value_root w l1 x d1 r1 lo hi top
+                                have value_split w t1 lo hi top
                                 have inter_ok f l1 l2 lo (Some y) (Some y)
                                 have inter_ok f r1 r2 (Some y) hi (Some y)
                                 have inter_get w f l1 l2 lo (Some y) (Some y)
                                 have inter_get w f r1 r2 (Some y) hi (Some y)
                                 have tree_inter f t1 t2 == pick a y (inter_value f y c.found (Some d2)) b
                                 have pick_get w a y (inter_value f y c.found (Some d2)) b lo hi top
-                                if w == y
-                                    auto
-                                else if lt w y
-                                    auto
-                                else
-                                    auto
+                                let v = value w (tree_inter f t1 t2)
+                                have inter_three f w y v (value w t1) (value w t2) c.found (Some d2) (value w l1) (value w l2) (value w r1) (value w r2) (value w a) (value w b)
                             else
                                 have below_total x y
                                 have retop t1 lo hi top (Some y)
                                 have split_ok y t1 lo hi (Some y)
-                                have split_get w y t1 lo hi (Some y)
-                                have split_get y y t1 lo hi (Some y)
+                                have cut_split w y t1 lo hi (Some y)
                                 have inter_ok f c.lo l2 lo (Some y) (Some y)
                                 have inter_ok f c.hi r2 (Some y) hi (Some y)
                                 have inter_get w f c.lo l2 lo (Some y) (Some y)
                                 have inter_get w f c.hi r2 (Some y) hi (Some y)
                                 have tree_inter f t1 t2 == pick a y (inter_value f y c.found (Some d2)) b
                                 have pick_get w a y (inter_value f y c.found (Some d2)) b lo hi top
-                                if w == y
-                                    auto
-                                else if lt w y
-                                    auto
-                                else
-                                    auto
+                                let v = value w (tree_inter f t1 t2)
+                                have inter_three f w y v (value w t1) (value w t2) c.found (Some d2) (value w c.lo) (value w l2) (value w c.hi) (value w r2) (value w a) (value w b)
                     _                      -> auto
             _                      -> auto
+
+# An intersection's value at `w`, from the values on either side of a key
+# `x`, and at `x`, of the result and of each tree.
+lemma inter_three f w x p v1 v2 o1 o2 a1 a2 b1 b2 pa pb : Ord k, f~(k -> v -> wv -> uv), w~k, x~k, p~Option uv, v1~Option v, v2~Option wv,
+                                                          o1~Option v, o2~Option wv, a1~Option v, a2~Option wv, b1~Option v, b2~Option wv,
+                                                          pa~Option uv, pb~Option uv,
+                                                          p == (if w == x then inter_value f x o1 o2 else if lt w x then pa else pb),
+                                                          pa == inter_value f w a1 a2, pb == inter_value f w b1 b2,
+                                                          v1 == (if w == x then o1 else if lt w x then a1 else b1),
+                                                          v2 == (if w == x then o2 else if lt w x then a2 else b2)
+    ensures p == inter_value f w v1 v2
+    proof
+        auto
 
 # The treap of the keys of `t1` not in `t2`, the same way.
 fn tree_diff t1 t2 -> m : Ord k, Hash k, t1~Node k v, t2~Node k wv, m~Node k v
@@ -2311,69 +2736,99 @@ lemma diff_get w t1 t2 lo hi top : Ord k, Hash k, w~k, t1~Node k v, t2~Node k wv
                             have split_le x t2
                             have retop t2 lo hi top (Some x)
                             have split_ok x t2 lo hi (Some x)
-                            have split_has w x t2 lo hi (Some x)
-                            have split_get x x t2 lo hi (Some x)
-                            have has_get_node x t2
                             let a = tree_diff l1 c.lo
                             let b = tree_diff r1 c.hi
+                            let o = absent c.found d1
                             have diff_ok l1 c.lo lo (Some x) (Some x)
                             have diff_ok r1 c.hi (Some x) hi (Some x)
                             have diff_get w l1 c.lo lo (Some x) (Some x)
                             have diff_get w r1 c.hi (Some x) hi (Some x)
-                            have tree_diff t1 t2 == pick a x (absent c.found d1) b
-                            have pick_get w a x (absent c.found d1) b lo hi top
-                            have value_root w l1 x d1 r1 lo hi top
-                            have lt_asym w x
-                            if w == x
-                                auto
-                            else if lt w x
-                                auto
-                            else
-                                auto
+                            have tree_diff t1 t2 == pick a x o b
+                            have pick_get w a x o b lo hi top
+                            have value_split w t1 lo hi top
+                            have cut_has w x t2 lo hi (Some x)
+                            have absent_cut d1 x t2 lo hi (Some x)
+                            let v = value w (tree_diff t1 t2)
+                            have diff_three w x v (value w t1) (has_key w t2) o (Some d1) (has_key x t2) (value w l1) (has_key w c.lo) (value w r1) (has_key w c.hi) (value w a) (value w b)
                         else
                             let c = cut y t1
                             have split_le y t1
                             let a = tree_diff c.lo l2
                             let b = tree_diff c.hi r2
-                            have bound_if w l2 lo (Some y) (Some y)
-                            have bound_if w r2 (Some y) hi (Some y)
-                            have has_node w l2 y d2 r2 hy
-                            have value_root w l2 y d2 r2 lo hi top
+                            have has_split w t2 lo hi top
                             if x == y
                                 have refl y
                                 have cut y t1 == Cut l1 (Some d1) r1
-                                have value_root w l1 x d1 r1 lo hi top
+                                have value_split w t1 lo hi top
                                 have diff_ok l1 l2 lo (Some y) (Some y)
                                 have diff_ok r1 r2 (Some y) hi (Some y)
                                 have diff_get w l1 l2 lo (Some y) (Some y)
                                 have diff_get w r1 r2 (Some y) hi (Some y)
                                 have tree_diff t1 t2 == pick a y None b
                                 have pick_get w a y None b lo hi top
-                                if w == y
-                                    auto
-                                else if lt w y
-                                    auto
-                                else
-                                    auto
+                                let v = value w (tree_diff t1 t2)
+                                have diff_three w y v (value w t1) (has_key w t2) None c.found True (value w l1) (has_key w l2) (value w r1) (has_key w r2) (value w a) (value w b)
                             else
                                 have below_total x y
                                 have retop t1 lo hi top (Some y)
                                 have split_ok y t1 lo hi (Some y)
-                                have split_get w y t1 lo hi (Some y)
+                                have cut_split w y t1 lo hi (Some y)
                                 have diff_ok c.lo l2 lo (Some y) (Some y)
                                 have diff_ok c.hi r2 (Some y) hi (Some y)
                                 have diff_get w c.lo l2 lo (Some y) (Some y)
                                 have diff_get w c.hi r2 (Some y) hi (Some y)
                                 have tree_diff t1 t2 == pick a y None b
                                 have pick_get w a y None b lo hi top
-                                if w == y
-                                    auto
-                                else if lt w y
-                                    auto
-                                else
-                                    auto
+                                let v = value w (tree_diff t1 t2)
+                                have diff_three w y v (value w t1) (has_key w t2) None c.found True (value w c.lo) (has_key w l2) (value w c.hi) (has_key w r2) (value w a) (value w b)
                     _                      -> auto
             _                      -> auto
+
+# Whether a treap has `w`: whether it is its root's key, or whether its left
+# or right subtree has it, by where `w` is from its root's key.
+lemma has_split w t lo hi top : Ord k, Hash k, w~k, t~Node k v, lo~Option k, hi~Option k, top~Option k, ok t lo hi top
+    ensures match t
+        Branch l x _ r _ _ -> has_key w t == if w == x then True else if lt w x then has_key w l else has_key w r
+        _                  -> True
+    proof
+        match t
+            Branch l x _ r _ _ ->
+                have bound_if w l lo (Some x) (Some x)
+                have bound_if w r (Some x) hi (Some x)
+                have lt_asym w x
+            _                  -> auto
+
+# Whether a treap has `w`, from its cut at `p`: whether it has `p`, or
+# whether the part before or after `p` has `w`, by where `w` is from `p`.
+lemma cut_has w p t lo hi top : Ord k, Hash k, w~k, p~k, t~Node k v, lo~Option k, hi~Option k, top~Option k, ok t lo hi top
+    ensures has_key w t == if w == p then has_key p t else if lt w p then has_key w (cut p t).lo else has_key w (cut p t).hi
+    proof
+        have split_has w p t lo hi top
+        have cmp w p
+        have lt_asym w p
+
+# What a cut found at `p` says of a difference: no value where the tree has
+# `p`, else `d`.
+lemma absent_cut d p t lo hi top : Ord k, Hash k, d~v, p~k, t~Node k wv, lo~Option k, hi~Option k, top~Option k,
+                                   ok t lo hi top, after lo p, before p hi
+    ensures absent (cut p t).found d == if has_key p t then None else Some d
+    proof
+        have split_get p p t lo hi top
+        have has_get_node p t
+
+# A difference's value at `w`, from the values of the result and the first
+# tree and whether the second has a key, on either side of a key `x`, and
+# at `x`.
+lemma diff_three w x p v1 h2 o o1 h a1 ha b1 hb pa pb : Ord k, w~k, x~k, p~Option v, v1~Option v, h2~Bool, o~Option v, o1~Option v, h~Bool,
+                                                        a1~Option v, ha~Bool, b1~Option v, hb~Bool, pa~Option v, pb~Option v,
+                                                        o == (if h then None else o1),
+                                                        p == (if w == x then o else if lt w x then pa else pb),
+                                                        pa == (if ha then None else a1), pb == (if hb then None else b1),
+                                                        v1 == (if w == x then o1 else if lt w x then a1 else b1),
+                                                        h2 == (if w == x then h else if lt w x then ha else hb)
+    ensures p == if h2 then None else v1
+    proof
+        auto
 
 # ── Filtering and mapping ─────────────────────────────────────────────────────
 
@@ -2416,21 +2871,27 @@ lemma filter_get w p t lo hi top : Ord k, Hash k, w~k, p~(k -> v -> Bool), t~Nod
             Branch l x d r _ hx ->
                 let a = tree_filter p l
                 let b = tree_filter p r
-                have node_same t lo hi top
-                have value_node w l x d r lo hi top
+                let o = kept p x (Some d)
+                have hx == hash x
                 have filter_ok p l lo (Some x) (Some x)
                 have filter_ok p r (Some x) hi (Some x)
                 have filter_get w p l lo (Some x) (Some x)
                 have filter_get w p r (Some x) hi (Some x)
-                have value_out w a lo (Some x) (Some x)
-                have value_out w b (Some x) hi (Some x)
-                have cmp w x
-                have lt_asym w x
-                if p x d
-                    have value_node w a x d b lo hi top
-                else
-                    have join_get w a b x lo hi (Some x)
+                have tree_filter p t == pick a x o b
+                have pick_get w a x o b lo hi top
+                have value_split w t lo hi top
+                have filter_three p w x d (value w (tree_filter p t)) (value w t) o (value w l) (value w r) (value w a) (value w b)
             _                   -> auto
+
+# A filtered tree's value at `w`, from the values on either side of a key
+# `x`, and at `x`, of the result and of the tree.
+lemma filter_three p w x d u t o l r a b : Ord k, p~(k -> v -> Bool), w~k, x~k, d~v, u~Option v, t~Option v, o~Option v, l~Option v,
+                                           r~Option v, a~Option v, b~Option v, o == kept p x (Some d),
+                                           u == (if w == x then o else if lt w x then a else b), a == kept p w l, b == kept p w r,
+                                           t == (if w == x then Some d else if lt w x then l else r)
+    ensures u == kept p w t
+    proof
+        auto
 
 # `t` with `f x d` in place of each value `d`, in the same shape.
 fn tree_map f t -> u : f~(k -> v -> wv), t~Node k v, u~Node k wv
@@ -2514,10 +2975,8 @@ lemma peak_get w z t : Ord k, Hash k, w~k, z~Node k v, t~Node k v, path z, ok (c
                                 have value_out m r (Some x) (first_key up) (Some x)
                                 match up
                                     Step y _ _ _ _ ->
-                                        have le_trans_if y m x
-                                        have lt_asym m x
-                                        have lt_asym m y
-                                        have cmp m x
+                                        have node_parts t x d r hx None (first_key up) (first_key up)
+                                        have peak_three m x y d e (value m z) (value m r) (value m up)
                                     _              -> auto
                             None        -> auto
                     _              ->
@@ -2532,6 +2991,15 @@ lemma peak_get w z t : Ord k, Hash k, w~k, z~Node k v, t~Node k v, path z, ok (c
             Leaf             -> auto
             _                -> auto
 
+# A path's largest key `m` is past its first step `x`, so the path's value
+# there, `z`, is that of the rest of the path, `u`, not of `x` or of its
+# right subtree, `r`, whose keys come before the rest's first, `y`.
+lemma peak_three m x y d e z r u : Ord k, m~k, x~k, y~k, d~v, e~v, z~Option v, r~Option v, u~Option v, lt x y, le y m,
+                                   z == (if m == x then Some d else either r u), not (lt m y) implies r == None, u == Some e
+    ensures z == Some e
+    proof
+        have lt_asym m y
+
 # The key of a pair.
 fn key_of p -> x : p~(k, v), x~k
     match p
@@ -2545,24 +3013,34 @@ lemma rightmost_max w x d t top : Ord k, Hash k, w~k, x~k, d~v, t~Node k v, top~
     proof
         match t
             Branch l y e r _ hy ->
-                let m = key_of (rightmost y e r)
+                have rightmost x d t == rightmost y e r
                 have rightmost_max w y e r (Some y)
                 have rightmost_max y y e r (Some y)
                 have bound_if w l (Some x) (Some y) (Some y)
-                have refl x
-                have refl y
-                have cmp w y
-                have cmp x m
-                have cmp y m
-                have lt_asym x y
-                have lt_asym x m
-                have node_same t (Some x) None top
-                have value_node m l y e r (Some x) None top
-                have lt_asym m y
-                have le_trans_if w y m
-                have lt_trans_if x y m
+                match rightmost y e r
+                    (m, o) ->
+                        have value_split m t (Some x) None top
+                        have right_three w x y m d e o (value m t) (value m l) (value m r) (has_key w t) (has_key w l) (has_key w r)
             Leaf                -> have refl x
             _                   -> auto
+
+# The largest key `m` of a node after `x`, with its value `o`, from its
+# right subtree's: `t`, `l` and `r` are the values at `m` of the node and
+# its subtrees, `h`, `hl` and `hr` whether they have `w`.
+lemma right_three w x y m d e o t l r h hl hr : Ord k, w~k, x~k, y~k, m~k, d~v, e~v, o~v, t~Option v, l~Option v, r~Option v, h~Bool,
+                                                hl~Bool, hr~Bool, lt x y,
+                                                ((m == y and o == e) or (lt y m and r == Some o)) and ((w == y or hr) implies le w m),
+                                                le y m, hl implies lt w y,
+                                                t == (if m == y then Some e else if lt m y then l else r), h == (w == y or hl or hr)
+    ensures ((m == x and o == d) or (lt x m and t == Some o)) and ((w == x or h) implies le w m)
+    proof
+        have refl y
+        have le_trans_if y m x
+        have cmp x m
+        have cmp w y
+        have le_trans_if w y m
+        have lt_asym x y
+        have lt_asym m y
 
 # ── Building from a list ──────────────────────────────────────────────────────
 
@@ -2602,6 +3080,12 @@ lemma last_lookup w ps : Eq k, w~k, ps~List (k, v)
                 have last_lookup w rest
                 have list.lookup_reverse_cons w p rest
             []        -> auto
+
+# The last value for a key, of a pair and the pairs after it.
+lemma last_cons w x d rest : Eq k, w~k, x~k, d~v, rest~List (k, v)
+    ensures last_value w ((x, d) :: rest) == either (last_value w rest) (if x == w then Some d else None)
+    proof
+        auto
 
 # A list in increasing order after `lo` has no key up to `lo`.
 lemma chain_out w lo ps : Ord k, w~k, lo~Option k, ps~List (k, v), chain lo ps
@@ -2690,9 +3174,24 @@ lemma build_get w n ps lo : Ord k, Hash k, w~k, n~Nat, ps~List (k, v), lo~Option
                     have join_ok l.tree r.tree x lo (head_key r.rest) None
                     have join_get w l.tree r.tree x lo (head_key r.rest) None
                     have ins_get w x d (join l.tree r.tree) lo (head_key r.rest) None
-                    have cmp w x
-                    have lt_asym w x
+                    have last_cons w x d more
+                    let t = value w (build n ps).tree
+                    have build_three w x d (last_value w ps) (last_value w ((x, d) :: more)) (last_value w more) (last_value w r.rest) (value w l.tree) (value w r.tree) t (value w (join l.tree r.tree))
                 []             -> auto
+
+# A tree built around the pair `(x, d)` has the list's last value at `w`:
+# `g` is the list's, `p` that of the pairs from `x` on, `m` and `q` those
+# of the pairs after `x` and after the right half, `a` and `b` the values
+# of the halves' trees, `t` and `j` those of the tree and the halves'
+# join.
+lemma build_three w x d g p m q a b t j : Ord k, w~k, x~k, d~v, g~Option v, p~Option v, m~Option v, q~Option v, a~Option v, b~Option v,
+                                          t~Option v, j~Option v, g == either p a, p == either m (if x == w then Some d else None),
+                                          m == either q b, t == (if w == x then Some d else j), j == either a b,
+                                          not (lt w x) implies a == None, not (lt x w) implies m == None and q == None and b == None
+    ensures g == either q t
+    proof
+        have cmp w x
+        have lt_asym w x
 
 # Built from a list in increasing order, a treap of as many keys as pairs
 # taken.
@@ -2718,8 +3217,15 @@ lemma build_count n ps lo : Ord k, Hash k, n~Nat, ps~List (k, v), lo~Option k, n
                     have ok_bare r.tree (Some x) (head_key r.rest) None
                     have join_has x l.tree r.tree
                     have ins_count x d (join l.tree r.tree) lo (head_key r.rest) None
-                    have count (build n ps).tree <= count (join l.tree r.tree) + 1
+                    have one_more (count (ins x d (hash x) (join l.tree r.tree))) (count (join l.tree r.tree)) (has_key x (join l.tree r.tree))
+                    have count (join l.tree r.tree) == count l.tree + count r.tree
                 []             -> auto
+
+# A count that grows by one where a key wasn't there grows by at most one.
+lemma one_more n c h : n~Nat, c~Nat, h~Bool, n == (if h then c else c + 1)
+    ensures n <= c + 1
+    proof
+        auto
 
 # Built from a whole list in increasing order, a treap, and nothing left.
 lemma build_all ps : Ord k, Hash k, ps~List (k, v), chain None ps
@@ -2771,9 +3277,20 @@ lemma len_insert_all ps t : Ord k, Hash k, ps~List (k, v), t~Tree k v
     proof
         match ps
             (x, d) :: rest ->
-                have len_insert_all rest (insert x d t)
+                let u = insert x d t
+                have insert_all ps t == insert_all rest u
+                have Seq.len ps == Seq.len rest + 1
+                have len_insert_all rest u
                 have len_insert x d t
+                have len_more (len (insert_all ps t)) (len u) (len t) (Seq.len rest) (Seq.len ps) (has x t)
             []             -> auto
+
+# Putting in a pair and then `r` more, `p` keys from `t`, `l` after the
+# first: at most `t` and the `s` pairs.
+lemma len_more p l t r s h : p~Nat, l~Nat, t~Nat, r~Nat, s~Nat, h~Bool, p <= l + r, l == (if h then t else t + 1), s == r + 1
+    ensures p <= t + s
+    proof
+        auto
 
 # `insert_all ps t` has the last value `ps` gives each key, and `t`'s at
 # the others.
@@ -2782,6 +3299,19 @@ lemma insert_all_get w ps t : Ord k, Hash k, w~k, ps~List (k, v), t~Tree k v
     proof
         match ps
             (x, d) :: rest ->
+                have insert_all ps t == insert_all rest (insert x d t)
                 have insert_all_get w rest (insert x d t)
                 have get_insert w x d t
+                have last_cons w x d rest
+                have insert_last w x d (get w (insert_all ps t)) (last_value w rest) (get w (insert x d t)) (get w t) (last_value w ps)
             []             -> auto
+
+# Putting in `(x, d)` and then pairs whose last value at `w` is `l`, at `w`:
+# `p` after, `g` and `h` before and after putting in `(x, d)`, `q` the last
+# value of the pairs from `(x, d)` on.
+lemma insert_last w x d p l h g q : Eq k, w~k, x~k, d~v, p~Option v, l~Option v, h~Option v, g~Option v, q~Option v,
+                                    p == either l h, h == (if w == x then Some d else g),
+                                    q == either l (if x == w then Some d else None)
+    ensures p == either q g
+    proof
+        auto

@@ -4,7 +4,7 @@ module instance_pinned_context
 # function that takes the class's parameter explicitly: the type is
 # erased there, so the instance builds on its context's instance.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

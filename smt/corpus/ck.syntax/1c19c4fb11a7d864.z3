@@ -1,0 +1,17 @@
+;; work 2765
+sat
+((|#placed#0| (let ((a!1 (|#ck.syntax.Line|
+             0
+             (|#std.collection.list.Cons|
+               (|#ck.syntax.Tok| |#ck.syntax.Punct|
+                                 (seq.unit 2)
+                                 7719
+                                 21238
+                                 false)
+               (as |#std.collection.list.Nil|
+                   (|#std.collection.list.List| |#ck.syntax.Tok|)))
+             (as |#std.core.None| (|#std.core.Option| |#ck.syntax.Tok|)))))
+  (|#std.collection.list.Cons|
+    (|#ck.syntax.Placed| |#ck.syntax.Blank| a!1)
+    (as |#std.collection.list.Nil|
+        (|#std.collection.list.List| |#ck.syntax.Placed|))))))

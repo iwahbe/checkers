@@ -1,0 +1,1 @@
+test --seed 1 --timeout 10s tests/tool/shrinking_timeout.ck

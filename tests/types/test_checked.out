@@ -1,0 +1,34 @@
+error[E0450]: cannot prove that the index is in bounds (`i < len xs`)
+  --> test_checked.ck:16:5
+   |
+16 |     xs[i] == xs[i]
+   |     ^^^^^ indexing needs `i < len xs`
+   = note: counterexample: xs = std.collection.array.from [], i = 0
+   = help: check the index first, e.g. `if i < len xs then xs[i] else …`
+
+error[E0450]: cannot prove that the index is in bounds (`i < len xs`)
+  --> test_checked.ck:16:14
+   |
+16 |     xs[i] == xs[i]
+   |              ^^^^^ indexing needs `i < len xs`
+   = note: counterexample: xs = std.collection.array.from [], i = 0
+   = help: check the index first, e.g. `if i < len xs then xs[i] else …`
+
+error[E0350]: test `uses` is defined twice in this module
+  --> test_checked.ck:24:6
+   |
+21 | test uses x -> ok : x~Int, ok~Bool, ok
+   |      ---- first defined here
+...
+24 | test uses x -> ok : x~Int, ok~Bool, ok
+   |      ^^^^
+   = help: give each test of a module a name of its own
+
+error[E0379]: test `forall_pre`'s precondition can't run
+  --> test_checked.ck:30:56
+   |
+30 | test forall_pre xs -> ok : xs~Array Int, all_positive: forall i : i~Nat, i < len xs implies xs[i] > 0, ok~Bool, ok
+   |                                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `forall` ranges over every value, which no run can check
+   = help: check it with a function of the input, which runs, or prove the property as a lemma
+
+test_checked.ck: 4 errors, 0 warnings

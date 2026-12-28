@@ -1,0 +1,13 @@
+error[E0450]: cannot prove lemma `below_low`
+  --> matched_type_scope.ck:13:13
+   |
+13 |     ensures match p
+   |             ^^^^^^^ `match p …`
+   = note: `match p …` in full:
+               match p
+               Some o -> callee -9 o 5 > 5 or o != Some 0
+               None   -> True
+   = note: counterexample: high = 1, p = Some (Some 0)
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+matched_type_scope.ck: 1 error, 0 warnings

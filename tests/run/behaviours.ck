@@ -3,10 +3,13 @@ module behaviours
 # Behaviours run after `main`'s action has scheduled them, in the order they
 # were scheduled (#534).
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
+import std.cown
 import std.cown (Cown, Sched)
+import std.future
 import std.future (Future)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 

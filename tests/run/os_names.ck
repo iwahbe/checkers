@@ -3,10 +3,12 @@ module os_names
 # Each entry of a directory, read by the name `files.list` gives: names are
 # the operating system's bytes, so each names its file.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
+import std.files
 import std.files (Fs, Entry)
 import std.string (debug)
+import std.terminal
 import std.terminal (Term)
 
 fn read_each dir es fs term -> r : dir~Bytes, es~List Entry, fs~Fs, term~Term, r~Io Unit

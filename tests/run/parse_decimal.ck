@@ -3,10 +3,12 @@ module parse_decimal
 # Numbers read from the front of bytes, lists of bytes and strings, and how
 # many tokens are left after each.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.collection.list
+import std.decimal
 import std.decimal (Decimal, DecimalError)
 import std.parse (Parsable)
 import std.string (debug)

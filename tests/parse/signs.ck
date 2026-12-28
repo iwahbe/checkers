@@ -2,17 +2,30 @@
 # glued to what follows. Every other `-` subtracts.
 module signs
 
-check 5-1
-check 5 - 1
-check f -1
-check f - 1
-check 2*-1
-check x - -1
-check [1,-2]
-check (-x)
-check (- x)
-check (-)
-check -f x
-check f -x.y
-check a
-    -1
+lemma minus_unspaced
+    ensures 5-1
+lemma minus_spaced
+    ensures 5 - 1
+lemma negative_argument
+    ensures f -1
+lemma minus_after_name
+    ensures f - 1
+lemma times_negative
+    ensures 2*-1
+lemma minus_negative
+    ensures x - -1
+lemma negative_in_list
+    ensures [1,-2]
+lemma negated_in_parens
+    ensures (-x)
+lemma negated_spaced_in_parens
+    ensures (- x)
+lemma minus_operator_section
+    ensures (-)
+lemma negated_application
+    ensures -f x
+lemma negated_field_argument
+    ensures f -x.y
+lemma minus_on_next_line
+    ensures a
+        -1

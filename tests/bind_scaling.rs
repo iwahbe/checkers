@@ -104,7 +104,7 @@ fn run n -> r : n~Nat, r~Int
     format!(
         "module walk
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io, IoResult)
 import std.io
 import std.terminal

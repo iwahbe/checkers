@@ -1,7 +1,7 @@
 # A program relying on an `admit`: `checkers build --release` refuses it (§7.4).
 module admitted
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 
 fn double n -> m : n~Nat, m~Nat, m == n + n

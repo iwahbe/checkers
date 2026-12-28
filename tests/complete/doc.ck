@@ -2,7 +2,8 @@
 #
 # ```
 # #! import std.collection.list
-# check list.‸
+# lemma list_member_completion
+#     ensures list.‸
 # ```
 module doc
 

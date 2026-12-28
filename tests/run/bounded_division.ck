@@ -3,7 +3,7 @@ module bounded_division
 # Division and comparison where the bounds show the signs: `Nat`s divided
 # by positive constants, past a word too, and an `Int` for contrast.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug, from_char)

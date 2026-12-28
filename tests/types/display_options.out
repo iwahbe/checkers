@@ -1,16 +1,16 @@
-error[E0201]: type mismatch: expected `MoneyOption`, found `string.IntOption`
+error[E0201]: type mismatch: expected `MoneyOption`, found `std.string.IntOption`
   --> display_options.ck:26:16
    |
 26 |     display m [Hex]
-   |                ^^^ this expression has type `string.IntOption`
+   |                ^^^ this expression has type `std.string.IntOption`
 
-error[E0201]: type mismatch: expected `MoneyOption`, found `string.IntOption`
+error[E0201]: type mismatch: expected `MoneyOption`, found `std.string.IntOption`
   --> display_options.ck:29:24
    |
 29 |     format"{m | Cents, Hex}"
-   |                        ^^^ this expression has type `string.IntOption`
+   |                        ^^^ this expression has type `std.string.IntOption`
 
-error[E0201]: type mismatch: expected `string.IntOption`, found `MoneyOption`
+error[E0201]: type mismatch: expected `std.string.IntOption`, found `MoneyOption`
   --> display_options.ck:32:17
    |
 32 |     format"{n | Cents}"

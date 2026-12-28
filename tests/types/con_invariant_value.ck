@@ -41,7 +41,8 @@ lemma ordered o : o~Ordered
     proof
         auto
 
-lemma absurd
+# (Its parameter makes the prover decide it: a lemma without one is run.)
+lemma absurd n : n~Nat
     ensures False
     proof
         have ordered by_let

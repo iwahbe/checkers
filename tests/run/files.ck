@@ -2,9 +2,11 @@ module files_test
 
 # File operations (§8.3, §8.4, §13.4).
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
+import std.files
 import std.files (Fs, File, IoError)
 import std.string (debug)
 

@@ -3,8 +3,9 @@ module par_stress
 # `par` inside a deep recursion: more parallel components than threads.
 # The result is the sequential one.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 

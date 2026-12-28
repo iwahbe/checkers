@@ -1,0 +1,5 @@
+;; work 495
+sat
+(error "line 21 column 15: unsat core is not available")
+((|#count#1| 0)
+ (|#items#2| |#std.collection.list.Nil|))

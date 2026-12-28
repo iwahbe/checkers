@@ -4,6 +4,7 @@ module call_span
 # at the enclosing function's name.
 
 import std.files (File)
+import std.cown
 import std.cown (Cown, Sched)
 import std.io (Io)
 

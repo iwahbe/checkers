@@ -4,8 +4,9 @@ module class_param_clause
 # `Chain m` uses `Point m`'s function, held in `Chain m`'s dictionary,
 # at two types.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 

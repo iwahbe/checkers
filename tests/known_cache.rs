@@ -37,7 +37,7 @@ fn program(element: &str, other: &str) -> String {
     format!(
         "module p
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)
@@ -95,7 +95,7 @@ fn folding(element: &str, other: &str) -> String {
     format!(
         "module p
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)
@@ -154,7 +154,7 @@ fn computed_type(base: &str, other: &str) -> String {
     format!(
         "module p
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string
@@ -237,7 +237,7 @@ fn closure(body: &str, other: &str) -> String {
     format!(
         "module p
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)
@@ -295,7 +295,7 @@ fn folded_functions(body: &str, other: &str) -> String {
     format!(
         "module p
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)
@@ -430,7 +430,7 @@ fn shown(name: &str, decls: &str) -> String {
     format!(
         "module p
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string ({names})

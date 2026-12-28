@@ -22,7 +22,7 @@ fn program(name: &str, body: &str, call: &str) -> String {
     format!(
         "module {name}
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug, from_char)

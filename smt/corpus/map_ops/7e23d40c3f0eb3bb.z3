@@ -1,4 +1,0 @@
-;; work 1952
-sat
-((|#m#0| (|#std.collection.map.Map|
-  (|#std.collection.treap.Tree| 0 |#std.collection.treap.Leaf|))))

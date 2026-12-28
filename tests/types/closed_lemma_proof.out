@@ -1,0 +1,8 @@
+error[E0377]: lemma `doubles_two` is decided by running it, so it takes no proof
+  --> closed_lemma_proof.ck:12:9
+   |
+12 |         auto
+   |         ^^^^ this proof would never be used
+   = help: remove the proof: a lemma with no parameters whose statement can run is run, never proved
+
+closed_lemma_proof.ck: 1 error, 0 warnings

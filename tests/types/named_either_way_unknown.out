@@ -1,0 +1,13 @@
+error[E0206]: module `named_either_way.shapes` has no export named `Missing`
+ --> named_either_way_unknown.ck:6:30
+  |
+6 | instance shapes.Named shapes.Missing
+  |                              ^^^^^^^
+
+error[E0204]: unknown name `missing`
+  --> named_either_way_unknown.ck:10:23
+   |
+10 | instance shapes.Named missing.Point
+   |                       ^^^^^^^ not found
+
+named_either_way_unknown.ck: 2 errors, 0 warnings

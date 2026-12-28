@@ -7,7 +7,7 @@ module array_set
 # A constant array is the program's, shared: `ends` copies it at its first
 # `set`, and sets the copy in place at its second.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal

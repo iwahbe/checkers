@@ -3,7 +3,7 @@
 
 module tree
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.markdown (Block, Inline, Span, Item, Paragraph, Heading, ThematicBreak, Quote, Bullets, Numbered, Code, Html,

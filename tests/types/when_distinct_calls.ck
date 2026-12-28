@@ -5,6 +5,7 @@ module when_distinct_calls
 # built before the action runs.
 
 import std.io (Io)
+import std.cown
 import std.cown (Cown, Sched)
 import std.collection.list (unique)
 

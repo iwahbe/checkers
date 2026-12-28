@@ -4,7 +4,7 @@ module class_member_clause
 # dictionary takes that dictionary too, passed at each call, so an instance's
 # function has the clause like any function with one.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

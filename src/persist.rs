@@ -30,10 +30,24 @@ pub struct W {
     next: u32,
     /// Why the value can't be written, if it can't.
     pub refused: Option<String>,
+    /// Walking a value to find the unknowns it refers to, not writing it
+    /// (`W::marking`): each unknown met, and no bytes.
+    pub metas: Option<Vec<u32>>,
 }
 
 impl W {
+    /// A writer that writes nothing and records each unknown (`MetaId`)
+    /// the values walked refer to: what still needs its solution
+    /// (`Elab::release_metas`). Shared allocations are walked once, as
+    /// they are written once.
+    pub fn marking() -> W {
+        W { metas: Some(Vec::new()), ..W::default() }
+    }
+
     pub fn u64(&mut self, mut x: u64) {
+        if self.metas.is_some() {
+            return;
+        }
         while x >= 0x80 {
             self.buf.push((x as u8) | 0x80);
             x >>= 7;
@@ -42,6 +56,9 @@ impl W {
     }
 
     pub fn bytes(&mut self, b: &[u8]) {
+        if self.metas.is_some() {
+            return;
+        }
         self.u64(b.len() as u64);
         self.buf.extend_from_slice(b);
     }

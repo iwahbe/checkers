@@ -8,16 +8,16 @@ warning[W030]: no symbol `nothing.here` to link to
   --> tests/doc/literate/index.md:5:48
 
 warning[W033]: this block compiles, but is marked `compile_fail`
-  --> tests/doc/literate/index.md:49:1
+  --> tests/doc/literate/index.md:50:1
 
 warning[W033]: this block fails, but not with E0201
-  --> tests/doc/literate/index.md:55:1
+  --> tests/doc/literate/index.md:57:1
 
 warning[W032]: this code has E0201: type mismatch: expected `Nat`, found `String`
-  --> tests/doc/literate/index.md:65:5
+  --> tests/doc/literate/index.md:67:5
 
 warning[W034]: this block's `main` exits with code 3
-  --> tests/doc/literate/index.md:69:1
+  --> tests/doc/literate/index.md:71:1
 
 -- exit 0
 == OUT/index.html
@@ -43,7 +43,7 @@ below, <a href="docs/latest/std/prelude.html#enum-option">Option</a> and <a href
 <p>A block with <code>main</code> runs, and its output follows it:</p>
 <pre><code class="language-checkers"><span class="kw">module</span> hello
 
-<span class="kw">import</span> std.system (<span class="ty">System</span>, <span class="ty">ExitCode</span>)
+<span class="kw">import</span> std.system (<span class="ty">System</span>, <span class="ty">ExitCode</span>, <span class="ty">Success</span>)
 <span class="kw">import</span> std.io (<span class="ty">Io</span>)
 <span class="kw">import</span> std.terminal
 
@@ -56,7 +56,8 @@ below, <a href="docs/latest/std/prelude.html#enum-option">Option</a> and <a href
 </code></pre>
 <p>A block without a <code>module</code> line gets a hidden one; <code>#!</code> lines are compiled but
 not shown:</p>
-<pre><code class="language-checkers"><span class="kw">check</span> len [<span class="nu">1</span>, <span class="nu">2</span>, <span class="nu">3</span>] == <span class="nu">3</span>
+<pre><code class="language-checkers"><span class="kw">lemma</span> list_length
+    <span class="kw">ensures</span> len [<span class="nu">1</span>, <span class="nu">2</span>, <span class="nu">3</span>] == <span class="nu">3</span>
 </code></pre>
 <pre class="fails" title="This code doesn't compile."><code class="language-checkers"><span class="kw">module</span> wrong
 
@@ -77,7 +78,8 @@ wrong.ck: 1 error, 0 warnings
 another error than it says, one with an error, and one whose <code>main</code> fails.</p>
 <pre class="fails" title="This code doesn't compile."><code class="language-checkers"><span class="kw">module</span> fine
 
-<span class="kw">check</span> <span class="nu">1</span> + <span class="nu">1</span> == <span class="nu">2</span>
+<span class="kw">lemma</span> one_plus_one
+    <span class="kw">ensures</span> <span class="nu">1</span> + <span class="nu">1</span> == <span class="nu">2</span>
 </code></pre>
 <pre class="fails" title="This code doesn't compile."><code class="language-checkers"><span class="kw">module</span> other
 
@@ -101,7 +103,7 @@ other.ck: 1 error, 0 warnings
 </code></pre>
 <pre><code class="language-checkers"><span class="kw">module</span> failing
 
-<span class="kw">import</span> std.system (<span class="ty">System</span>, <span class="ty">ExitCode</span>)
+<span class="kw">import</span> std.system (<span class="ty">System</span>, <span class="ty">ExitCode</span>, <span class="ty">Failure</span>)
 <span class="kw">import</span> std.io (<span class="ty">Io</span>)
 
 <span class="kw">export</span> <span class="kw">fn</span> main args sys -&gt; code : args~<span class="ty">List</span> <span class="ty">Bytes</span>, sys~<span class="ty">System</span>, code~<span class="ty">Io</span> <span class="ty">ExitCode</span>
@@ -109,7 +111,7 @@ other.ck: 1 error, 0 warnings
 </code></pre>
 <pre><code class="language-checkers"><span class="kw">module</span> waits
 
-<span class="kw">import</span> std.system (<span class="ty">System</span>, <span class="ty">ExitCode</span>)
+<span class="kw">import</span> std.system (<span class="ty">System</span>, <span class="ty">ExitCode</span>, <span class="ty">Success</span>, <span class="ty">Failure</span>)
 <span class="kw">import</span> std.io (<span class="ty">Io</span>)
 <span class="kw">import</span> std.terminal
 
@@ -156,7 +158,7 @@ A block with `main` runs, and its output follows it:
 ```checkers
 module hello
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 
@@ -170,7 +172,8 @@ A block without a `module` line gets a hidden one; `#!` lines are compiled but
 not shown:
 
 ```
-check len [1, 2, 3] == 3
+lemma list_length
+    ensures len [1, 2, 3] == 3
 ```
 
 ```checkers,compile_fail,E0450
@@ -186,7 +189,8 @@ another error than it says, one with an error, and one whose `main` fails.
 ```checkers,compile_fail
 module fine
 
-check 1 + 1 == 2
+lemma one_plus_one
+    ensures 1 + 1 == 2
 ```
 
 ```checkers,compile_fail,E0201
@@ -206,7 +210,7 @@ fn f x -> y : x~Nat, y~Nat
 ```checkers
 module failing
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Failure)
 import std.io (Io)
 
 export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
@@ -216,7 +220,7 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
 ```checkers,no_run
 module waits
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
 import std.terminal
 

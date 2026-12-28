@@ -1,0 +1,9 @@
+$ checkers test --seed 1 --timeout 1s tests/tool/making_input.ck
+-- stdout
+FAIL  tests/tool/making_input.ck: slow_refinement: ran past its timeout while making an input of size 0
+      seed:  1
+      again: checkers test --seed 1 --run '^slow_refinement$' tests/tool/making_input.ck
+      | checkers runtime: the test ran past its timeout
+0 passed, 1 failed
+-- stderr
+-- exit 1

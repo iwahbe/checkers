@@ -23,7 +23,7 @@ pub enum Kw {
     Have,
     Auto,
     Admit,
-    Check,
+    Test,
     Match,
     If,
     Then,
@@ -62,7 +62,7 @@ impl Kw {
             "have" => Kw::Have,
             "auto" => Kw::Auto,
             "admit" => Kw::Admit,
-            "check" => Kw::Check,
+            "test" => Kw::Test,
             "match" => Kw::Match,
             "if" => Kw::If,
             "then" => Kw::Then,
@@ -102,7 +102,7 @@ impl Kw {
             Kw::Have => "have",
             Kw::Auto => "auto",
             Kw::Admit => "admit",
-            Kw::Check => "check",
+            Kw::Test => "test",
             Kw::Match => "match",
             Kw::If => "if",
             Kw::Then => "then",
@@ -119,6 +119,12 @@ impl Kw {
             Kw::Instance => "instance",
             Kw::Forall => "forall",
         }
+    }
+}
+
+impl fmt::Display for Kw {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
@@ -280,6 +286,12 @@ impl fmt::Display for Tok {
             Tok::Dedent => write!(f, "end of block"),
             Tok::Eof => write!(f, "end of file"),
         }
+    }
+}
+
+impl fmt::Display for Op {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 

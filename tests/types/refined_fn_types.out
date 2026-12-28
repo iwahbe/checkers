@@ -1,34 +1,35 @@
 error[E0450]: cannot prove that `at_least 7` can be called here
-  --> refined_fn_types.ck:52:14
+  --> refined_fn_types.ck:51:14
    |
-52 |     list.map (at_least 7) xs                    # error E0450: needs `x >= 7`, counterexample x = 5
+51 |     list.map (at_least 7) xs                    # error E0450: needs `x >= 7`, counterexample x = 5
    |              ^^^^^^^^^^^^ `list.map` may call this with any `(x~Big, contains xs x)`
    = note: it needs `x >= 7`
    = note: counterexample: xs = [5], x = 5
    = help: pass a function that accepts every `(x~Big, contains xs x)`
 
 error[E0450]: cannot prove `x >= 5`, required to call `f`
-  --> refined_fn_types.ck:56:7
+  --> refined_fn_types.ck:55:7
    |
-56 |     f 3                                         # error E0450: `x >= 5`, required to call `f`
+55 |     f 3                                         # error E0450: `x >= 5`, required to call `f`
    |       ^ `f` requires `x >= 5`
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
 error[E0450]: cannot prove that `x - 9` is a `(y~Int, y >= 0)` (`(x - 9) >= 0`)
-  --> refined_fn_types.ck:60:18
+  --> refined_fn_types.ck:59:18
    |
-60 |     apply (\x -> x - 9) 9                       # error E0450: `y >= 0` of `x - 9`, counterexample x = 5
+59 |     apply (\x -> x - 9) 9                       # error E0450: `y >= 0` of `x - 9`, counterexample x = 5
    |                  ^^^^^ this must be a `(y~Int, y >= 0)`
    = note: facts in scope: `x >= 5`
    = note: counterexample: x = 5
    = help: make it true first, e.g. with an `if`, or start from a value that is already a `(y~Int, y >= 0)`
 
 error[E0450]: cannot prove that every `Big` is a `(n~Int, n >= 6)`
-  --> refined_fn_types.ck:64:5
+  --> refined_fn_types.ck:63:5
    |
-64 |     xs                                          # error E0450: every `Big` is `n >= 6`, counterexample n = 5
+63 |     xs                                          # error E0450: every `Big` is `n >= 6`, counterexample n = 5
    |     ^^ `xs` holds `Big` values where `(n~Int, n >= 6)` values are expected
    = note: it needs `n >= 6`
+   = note: a refinement inside a type is gained only where every `Big` meets it: what is known of the values `xs` holds doesn't count
    = note: counterexample: n = 5
    = help: give the values the type `(n~Int, n >= 6)` where they are built, so that each is checked there
 

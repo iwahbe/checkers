@@ -5,12 +5,13 @@
 module main_waits
 
 import std.future
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
 import std.terminal
 import std.files
 import std.files (File)
 import std.string (debug)
+import std.proc
 import std.proc (Streams, Spawned, Pipe, Discard)
 
 # Write a line to the file and close it.

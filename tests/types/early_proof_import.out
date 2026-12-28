@@ -1,0 +1,7 @@
+error[E0100]: expected an imported name, found `,`
+ --> early_proof_import.ck:5:20
+  |
+5 | import std.string (,)
+  |                    ^ expected an imported name
+
+early_proof_import.ck: 1 error, 0 warnings

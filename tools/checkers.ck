@@ -3,9 +3,10 @@
 
 module checkers
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.cown (Sched)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.files (Fs)
 import std.system (Env, Proc)
@@ -19,8 +20,10 @@ import std.collection.list
 import fmt
 import lsp
 import doc
+import tests
+import ck.packages
 import ck.packages (Caps)
-import ck.text (bytes_end_with, eprint_bytes, natural)
+import ck.text (bytes_end_with, natural)
 
 let VERSION = "0.1.0"
 
@@ -31,6 +34,8 @@ let USAGE = string.concat [
     "    checkers run [--threads N] [--release] FILE.ck [ARG]...\n",
     "                                                     build the program (kept in .checkers/),\n",
     "                                                     then run it with ARGs on N threads\n",
+    "    checkers test [--run REGEX] [--seed N] [--iterations N] [--timeout D] [--verbose] [FILE.ck]...\n",
+    "                                                     run the package's tests (see `checkers test --help`)\n",
     "    checkers fmt [--check] [PATH]...                 format .ck files (see `checkers fmt --help`)\n",
     "    checkers fmt -                                   format standard input\n",
     "    checkers lsp                                     the language server, on standard input and output\n",
@@ -63,7 +68,7 @@ fn beside exe -> r : exe~Option Bytes, r~Option Bytes
 
 fn report program e term -> code : program~Bytes, e~files.IoError, term~Term, code~Io ExitCode
     do
-        eprint_bytes (b"checkers: could not run `" ++ program ++ b"`: " ++ string.bytes (files.describe e)) term
+        terminal.ewrite_bytes (b"checkers: could not run `" ++ program ++ b"`: " ++ string.bytes (files.describe e) ++ b"\n") term
         pure (Failure 2)
 
 # Run `ckc` with `args`, each passed on as its bytes are.
@@ -156,7 +161,7 @@ partial fn run_program args threads release flags package c -> code : args~List 
 
 fn usage_error msg term -> code : msg~Bytes, term~Term, code~Io ExitCode
     do
-        eprint_bytes (b"checkers: " ++ msg ++ b"\n\n" ++ string.bytes USAGE) term
+        terminal.ewrite_bytes (b"checkers: " ++ msg ++ b"\n\n" ++ string.bytes USAGE ++ b"\n") term
         pure (Failure 2)
 
 # Where `checkers run` keeps the program of `file`: `.checkers/run/dev/NAME`
@@ -180,7 +185,7 @@ partial fn build_and_run file args threads release flags c -> code : file~Bytes,
         match made
             Err x ->
                 do
-                    eprint_bytes (b"checkers: could not create `" ++ dir ++ b"`: " ++ string.bytes (files.describe x)) c.term
+                    terminal.ewrite_bytes (b"checkers: could not create `" ++ dir ++ b"`: " ++ string.bytes (files.describe x) ++ b"\n") c.term
                     pure (Failure 2)
             Ok _  ->
                 do
@@ -243,34 +248,53 @@ export partial fn main args sys -> code : args~List Bytes, sys~System, code~Io E
 # paths into pages, so theirs must be text.
 partial fn command args term fs e p -> code : args~List Bytes, term~Term, fs~Fs, e~Env, p~Proc, code~Io ExitCode
     match args
-        b"fmt" :: rest  -> fmt.run rest term fs
-        b"doc" :: rest  ->
+        b"fmt" :: rest       -> fmt.run rest term fs
+        b"doc" :: rest       ->
             match traverse text rest
                 Ok text ->
                     do
                         ckc <- ckc_path e
                         doc.run text ckc term fs e p
                 Err b   -> not_text b term
-        b"site" :: rest ->
+        b"site" :: rest      ->
             match traverse text rest
                 Ok text ->
                     do
                         ckc <- ckc_path e
                         doc.site text ckc term fs p
                 Err b   -> not_text b term
-        [b"--version"]  ->
+        [b"--version"]       ->
             do
                 terminal.print_line ("checkers " ++ VERSION) term
                 pure Success
-        [b"--help"]     ->
+        [b"--help"]          ->
             do
                 terminal.print_line USAGE term
                 pure Success
-        []              ->
+        []                   ->
             do
                 terminal.print_line USAGE term
                 pure Success
-        b"run" :: rest  ->
+        [b"test", b"--help"] ->
+            do
+                terminal.print_line tests.USAGE term
+                pure Success
+        b"test" :: rest      ->
+            do
+                ckc <- ckc_path e
+                manifest <- files.read b"checkers.json" fs
+                match manifest
+                    Err _ -> tests.run rest [] ckc (Caps fs e p term)
+                    Ok _  ->
+                        do
+                            resolved <- packages.resolve (Caps fs e p term)
+                            match resolved
+                                Err msg ->
+                                    do
+                                        terminal.eprint_line ("checkers: " ++ msg) term
+                                        pure (Failure 1)
+                                Ok b    -> tests.run rest (list.map string.bytes (packages.flags b)) ckc (Caps fs e p term)
+        b"run" :: rest       ->
             do
                 manifest <- files.read b"checkers.json" fs
                 match manifest
@@ -286,7 +310,7 @@ partial fn command args term fs e p -> code : args~List Bytes, term~Term, fs~Fs,
                                 Ok b    ->
                                     let flags = list.map string.bytes (packages.flags b)
                                     run_program rest None False flags True (Caps fs e p term)
-        c :: rest       ->
+        c :: rest            ->
             if compiler_command c
                 do
                     manifest <- files.read b"checkers.json" fs
@@ -295,7 +319,7 @@ partial fn command args term fs e p -> code : args~List Bytes, term~Term, fs~Fs,
                         Ok _  -> in_package c rest (Caps fs e p term)
             else
                 do
-                    eprint_bytes (b"checkers: unknown command `" ++ c ++ b"`\n\n" ++ string.bytes USAGE) term
+                    terminal.ewrite_bytes (b"checkers: unknown command `" ++ c ++ b"`\n\n" ++ string.bytes USAGE ++ b"\n") term
                     pure (Failure 2)
 
 # An argument of `doc` or `site` that isn't UTF-8.

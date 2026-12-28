@@ -2,7 +2,7 @@ module uncovered
 
 # A `match` without the cases that can't occur (#633) runs as any other.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

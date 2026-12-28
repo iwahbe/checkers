@@ -1,0 +1,51 @@
+error[E0450]: `auto` cannot prove `len rs == len vs + 1`
+  --> free_type_differs.ck:12:9
+   |
+12 |         have list.len_map (\v -> Ok v) vs
+   |         ^^^^ the goal here
+   = note: facts in scope: `rs == (list.map (\v -> Ok v) vs)`, `(len (list.map (\v -> Ok v) vs)) == (len vs)`
+   = note: nothing fixes a type in `(len (list.map (\v -> Ok v) vs)) == (len vs)`, so it may be any type; here it is known at `Bool`
+   = note: counterexample: vs = [], rs = []
+   = help: split into cases with `match`, or add facts with `have`
+
+error[E0450]: `auto` cannot prove `len rs == len vs + 1`
+  --> free_type_differs.ck:18:9
+   |
+18 |         have len (Some (Ok vs) :: []) == 1
+   |         ^^^^ the goal here
+   = note: facts in scope: `rs == (list.reverse (list.map (\v -> Ok v) vs))`, `(len [Some (Ok vs)]) == 1`
+   = note: nothing fixes a type in `(len [Some (Ok vs)]) == 1`, so it may be any type; no other call here is made at a type it could be
+   = note: counterexample: vs = [], rs = []
+   = help: split into cases with `match`, or add facts with `have`
+
+error[E0450]: `auto` cannot prove `len rs == n`
+  --> free_type_differs.ck:24:9
+   |
+24 |         auto
+   |         ^^^^ the goal here
+   = note: facts in scope: `n == (len (list.map (\v -> Ok v) vs))`, `rs == (list.map (\v -> Ok v) vs)`
+   = note: nothing fixes a type in `n == (len (list.map (\v -> Ok v) vs))`, so it is known at one type, which may be no other type here; write the type to fix it
+   = note: Z3 gave up (unknown)
+   = help: split into cases with `match`, or add facts with `have`
+
+error[E0450]: cannot prove `have n == len (list.map (\v -> Ok v) vs) + 1`
+  --> free_type_differs.ck:30:14
+   |
+30 |         have n == len (list.map (\v -> Ok v) vs) + 1
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ asserted here
+   = note: facts in scope: `n == ((len (list.map (\v -> Ok v) vs)) + 1)`, `rs == (list.map (\v -> Ok v) vs)`
+   = note: nothing fixes a type in `n == ((len (list.map (\v -> Ok v) vs)) + 1)`, so it is known at one type, which may be no other type here; write the type to fix it
+   = note: Z3 gave up (unknown)
+   = help: prove it with a lemma, or add the facts it needs first
+
+error[E0450]: `auto` cannot prove `len rs == len ss`
+  --> free_type_differs.ck:48:9
+   |
+48 |         have nest vs
+   |         ^^^^ the goal here
+   = note: facts in scope: `rs == (list.map (\v -> Ok v) vs)`, `ss == (list.map (\v -> Ok v) vs)`, `(len (list.map (\v -> Ok v) vs)) == (len (list.map (\v -> Ok v) vs)) and tie (list.map (\v -> Ok v) vs) (list.map (\v -> Ok v) vs)`
+   = note: nothing fixes a type in `(len (list.map (\v -> Ok v) vs)) == (len (list.map (\v -> Ok v) vs)) and tie (list.map (\v -> Ok v) vs) (list.map (\v -> Ok v) vs)`, so it may be any type; here it is known at `List (List Bool)`, `List (List (List Bool))` and `Bool`
+   = note: Z3 gave up (unknown)
+   = help: split into cases with `match`, or add facts with `have`
+
+free_type_differs.ck: 5 errors, 0 warnings

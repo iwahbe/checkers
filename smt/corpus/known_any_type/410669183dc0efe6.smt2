@@ -1,0 +1,12 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-const |#x#1| Int)
+(declare-const |#n#0| Int)
+(assert (<= |#x#1| |#n#0|))
+(assert (= (= |#x#1| 7) false))
+(assert (not false))
+(check-sat)
+(get-value (|#x#1| |#n#0|))
+;; reachable?

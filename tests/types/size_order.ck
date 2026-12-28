@@ -1,8 +1,8 @@
 module size_order
 
-# What the prover knows of `size`: a list or an array has more than a
-# shorter one, a value of a recursive type more than its parts of that
-# type, a record the sum of its fields', a number its distance from zero.
+# What the prover knows of `size`: the parts a value holds, however deep
+# (elements, characters, constructors with fields), and of two with as
+# many, their numbers' distances from zero.
 
 import std.collection.array
 
@@ -20,12 +20,30 @@ lemma cell x xs : x~Int, xs~List Int
 lemma node l v r : l~Tree, v~Int, r~Tree
     ensures size l < size (Node l v r) and size r < size (Node l v r)
 
-# Elements aren't looked into.
-lemma element l v w r : l~Tree, v~Int, w~Int, r~Tree
-    ensures size (Node l v r) == size (Node l w r)
+# Numbers decide only between values with as many parts.
+lemma tie l r : l~Tree, r~Tree
+    ensures size (Node l 1 r) < size (Node l (-2) r)
+
+lemma parts_first n r : n~Int, r~Tree
+    ensures size (Node Leaf n Leaf) < size (Node Leaf 0 (Node Leaf 0 r))
 
 lemma wrapped xs n : xs~List Int, n~Nat
-    ensures size (Wrap xs n) == size (Wrap xs 0) or n > 0
+    ensures size (Wrap xs 0) <= size (Wrap xs n)
+
+# Elements are looked into, in a list and in an array.
+lemma nested xs ys : xs~List Int, ys~List Int
+    ensures size [xs, ys] < size [1 :: xs, ys] and size [[], []] < size [[1, 2, 3]]
+
+lemma nested_array xs ys : xs~Array (List a), ys~Array (List a), size xs < size ys
+    ensures size (xs ++ xs) < size (xs ++ ys)
+
+# What `++` makes holds what both hold.
+lemma appended xs ys : xs~List a, ys~List a, ys != []
+    ensures size xs < size (xs ++ ys)
+
+# A constructor without fields is no part, whatever the type.
+lemma no_fields x y : x~Bool, y~Bool
+    ensures size x == size y and size Leaf < size (Node Leaf 0 Leaf)
 
 lemma numbers n : n~Int
     ensures size n == size (-n)
@@ -54,7 +72,9 @@ export fn halves xs -> n : xs~List Int, n~Nat
         _ :: _ :: rest -> 1 + halves rest
         _ :: rest      -> halves rest
 
-# A false claim: a record's size is its fields' sum, so one with more in
-# one field and less in another may be either.
+# False: a part more outweighs any number, and a shorter list can hold more.
 lemma not_more xs n : xs~List Int, n~Nat
-    ensures size (Wrap xs n) < size (Wrap (0 :: xs) 0)    # error E0450
+    ensures size (Wrap (0 :: xs) 0) <= size (Wrap xs n)    # error E0450
+
+lemma shorter xs ys : xs~List (List Int), ys~List (List Int), len xs < len ys
+    ensures size xs < size ys    # error E0450

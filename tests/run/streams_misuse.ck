@@ -1,7 +1,7 @@
 # Writing to standard input is a runtime error with a plain message.
 module streams_misuse
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.files

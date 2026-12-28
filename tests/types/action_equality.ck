@@ -5,6 +5,7 @@ module action_equality
 # parameter too. Inside a specification, it is the prover's `==`.
 
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 
 fn same term -> r : term~Term, r~Bool

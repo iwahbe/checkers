@@ -16,12 +16,14 @@ error[E0450]: cannot prove that this `Nat` subtraction stays at or above zero
    = note: counterexample: a = 0, b = 1
    = help: check it first (`if a >= b then a - b else …`), or write `a + (-b)` for a signed result
 
-error[E0262]: type mismatch: expected `List Nat`, found `List Int`
+error[E0450]: cannot prove that every `Int` is a `Nat`
   --> nat_int.ck:32:5
    |
 32 |     is
-   |     ^^ this expression has type `List Int`, so its `Int` values aren't known to be `Nat`
-   = note: a refinement inside a type is never gained from an existing value: that would need a proof about every element
-   = help: give the value the type `List Nat` where it is built, so that each part is checked there
+   |     ^^ `is` holds `Int` values where `Nat` values are expected
+   = note: it needs `n >= 0`
+   = note: a refinement inside a type is gained only where every `Int` meets it: what is known of the values `is` holds doesn't count
+   = note: counterexample: n = -1
+   = help: give the values the type `Nat` where they are built, so that each is checked there
 
 nat_int.ck: 3 errors, 0 warnings

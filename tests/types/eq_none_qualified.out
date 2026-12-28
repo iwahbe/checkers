@@ -1,0 +1,15 @@
+error[E0263]: `!=` can't compare `Option Handler`: it contains a function, `Int -> Int`
+  --> eq_none_qualified.ck:11:5
+   |
+11 |     h != None
+   |     ^^^^^^^^^ has type `Option Handler`
+   = help: `core.is_some h` says whether `h` holds a value, without comparing it
+
+error[E0263]: `==` can't compare `Option Handler`: it contains a function, `Int -> Int`
+  --> eq_none_qualified.ck:14:5
+   |
+14 |     h == None
+   |     ^^^^^^^^^ has type `Option Handler`
+   = help: `core.is_none h` says whether `h` holds no value, without comparing it
+
+eq_none_qualified.ck: 2 errors, 0 warnings

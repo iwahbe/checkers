@@ -5,5 +5,6 @@ A package documented from its own directory: `checkers doc .` names it from
 
 ```
 #! import circle (diameter)
-check diameter 2 == 4
+lemma diameter_doubles
+    ensures diameter 2 == 4
 ```

@@ -10,9 +10,12 @@ fn first_byte xs -> r : Seq s, Seq.Elem s == U8, xs~s, r~Option U8
         []     -> None
         x :: _ -> Some x
 
-check first_byte b"\x07" == Some 7
-check first_byte (list.from b"\x07") == Some 7
-check first_byte [] == None
+lemma first_byte_of_bytes
+    ensures first_byte b"\x07" == Some 7
+lemma first_byte_of_list
+    ensures first_byte (list.from b"\x07") == Some 7
+lemma first_byte_empty_solved
+    ensures first_byte [] == None
 
 fn from_text s -> r : s~String, r~Option U8
     first_byte s

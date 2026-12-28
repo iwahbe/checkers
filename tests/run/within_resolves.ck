@@ -5,9 +5,11 @@ module within_resolves
 # was made is the one read, and a directory that isn't there is an error of
 # the operation, not of `within`.
 
-import std.system (System, ExitCode, Proc)
+import std.system (System, ExitCode, Success, Proc)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
+import std.files
 import std.files (Fs)
 import std.string (debug)
 import std.proc

@@ -1204,46 +1204,46 @@ fn known_add known pl -> r : known~Known, pl~Place, r~Known
     let (e, k) = pl
     if e < len known then array.set known e (k :: known[e]) else known
 
-# One pass over `todo`, in order: each place that `test` accepts, given the
+# One pass over `todo`, in order: each place that `wanted` accepts, given the
 # places found so far (this pass's included), is found.
-fn sweep_places test known todo -> r : test~(Known -> Place -> Bool), known~Known, todo~List Place, r~Picked Place Unit
+fn sweep_places wanted known todo -> r : wanted~(Known -> Place -> Bool), known~Known, todo~List Place, r~Picked Place Unit
     match todo
         []        -> Picked [] []
         x :: rest ->
-            if test known x
-                let p = sweep_places test (known_add known x) rest
+            if wanted known x
+                let p = sweep_places wanted (known_add known x) rest
                 Picked ((x, ()) :: p.got) p.left
             else
-                let p = sweep_places test known rest
+                let p = sweep_places wanted known rest
                 Picked p.got (x :: p.left)
 
-lemma sweep_places_length test known todo : test~(Known -> Place -> Bool), known~Known, todo~List Place
-    ensures len (sweep_places test known todo).got + len (sweep_places test known todo).left
+lemma sweep_places_length wanted known todo : wanted~(Known -> Place -> Bool), known~Known, todo~List Place
+    ensures len (sweep_places wanted known todo).got + len (sweep_places wanted known todo).left
         == len todo
     proof
         match todo
             []        -> auto
             x :: rest ->
-                if test known x
-                    have sweep_places_length test (known_add known x) rest
+                if wanted known x
+                    have sweep_places_length wanted (known_add known x) rest
                 else
-                    have sweep_places_length test known rest
+                    have sweep_places_length wanted known rest
 
 fn add_places known ps -> r : known~Known, ps~List Place, r~Known
     match ps
         []        -> known
         p :: rest -> add_places (known_add known p) rest
 
-# The least fixed point of `test` over `rest`: passes until one finds none.
-fn places_fixed test known rest -> r : test~(Known -> Place -> Bool), known~Known, rest~List Place, r~Known
+# The least fixed point of `wanted` over `rest`: passes until one finds none.
+fn places_fixed wanted known rest -> r : wanted~(Known -> Place -> Bool), known~Known, rest~List Place, r~Known
     decreasing len rest
-    let next = sweep_places test known rest
-    have sweep_places_length test known rest
+    let next = sweep_places wanted known rest
+    have sweep_places_length wanted known rest
     match next.got
         []        -> known
         x :: more ->
             have len next.got == 1 + len more
-            places_fixed test (add_places known (list.keys next.got)) next.left
+            places_fixed wanted (add_places known (list.keys next.got)) next.left
 
 fn no_places sig -> r : sig~Sig, r~Known
     array.repeat (len sig.datatypes) []
@@ -3586,11 +3586,11 @@ lemma param_sorts ps : ps~List (Name, Sort)
             []        -> auto
             _ :: rest -> have param_sorts rest
 
-# The functions `starts_at` places from `n` are those of definitions whose
-# sorts are sorts of `sig`.
+# The functions `starts_at` places from `n` are in `fs`, and are those of
+# definitions whose sorts are sorts of `sig`.
 lemma defined_ok sig fs n ds f : sig~Sig, fs~Array FunDecl, n~Nat, ds~List Def, f~Nat, defs_ok sig ds,
                                  starts_at fs n (def_funs ds), n <= f, f < n + len ds
-    ensures sorts_ok sig 0 fs[f].params and sort_ok sig 0 fs[f].result
+    ensures f < len fs and sorts_ok sig 0 fs[f].params and sort_ok sig 0 fs[f].result
     proof
         match ds
             []        -> auto

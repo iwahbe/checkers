@@ -1,7 +1,7 @@
 # html.ck — HTML's escaping and its named character references.
 module std.html
 
-import std.core (Bool, Char, Nat, Option, le)
+import std.core (Bool, Char, Nat, Option, Some, None, le)
 import std.seq (all, len)
 import std.string (String)
 import std.collection.array
@@ -44,13 +44,17 @@ fn find name lo hi -> r : name~String, lo~Nat, hi~Nat, lo <= hi, hi <= len ENTIT
     else
         None
 
-check escape "<a href=\"x\">&</a>" == "&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;"
-check entity "amp" == Some "&" and entity "ngE" == Some "≧\u{338}" and entity "AMP" == Some "&"
-check entity "bogus" == None and entity "amp;" == None and entity "" == None
+lemma escape_markup
+    ensures escape "<a href=\"x\">&</a>" == "&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;"
+lemma entity_known_names
+    ensures entity "amp" == Some "&" and entity "ngE" == Some "≧\u{338}" and entity "AMP" == Some "&"
+lemma entity_unknown_names
+    ensures entity "bogus" == None and entity "amp;" == None and entity "" == None
 
 # Every name in the table is found, with its characters: the table is in
 # the order `find` searches it by.
-check all found ENTITIES
+lemma entity_table_searchable
+    ensures all found ENTITIES
 
 fn found e -> r : e~(String, String), r~Bool
     match e

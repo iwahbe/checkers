@@ -1,9 +1,18 @@
 error[E0450]: cannot prove lemma `not_more`
-  --> size_order.ck:60:13
+  --> size_order.ck:77:13
    |
-60 |     ensures size (Wrap xs n) < size (Wrap (0 :: xs) 0)    # error E0450
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `size (Wrap xs n) < size (Wrap (0 :: xs) 0)`
-   = note: counterexample: xs = [], n = 1
+77 |     ensures size (Wrap (0 :: xs) 0) <= size (Wrap xs n)    # error E0450
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `size (Wrap (0 :: xs) 0) <= size (Wrap xs n)`
+   = note: counterexample: xs = [], n = 0
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
-size_order.ck: 1 error, 0 warnings
+error[E0450]: cannot prove lemma `shorter`
+  --> size_order.ck:80:13
+   |
+80 |     ensures size xs < size ys    # error E0450
+   |             ^^^^^^^^^^^^^^^^^ `size xs < size ys`
+   = note: facts in scope: `(len xs) < (len ys)`
+   = note: counterexample: xs = [[-1]], ys = [[], []]
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+size_order.ck: 2 errors, 0 warnings

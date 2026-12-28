@@ -1,0 +1,15 @@
+(module check_declaration)
+(fn double (x) -> r
+  (: (x~Int) (r~Int))
+  (+ x x))
+(lemma doubles_two ()
+  (ensures (== (double 2) 4)))
+
+error[E0100]: `check` is not a declaration
+ --> check_declaration.ck:6:1
+  |
+6 | check double 2 == 4
+  | ^^^^^ not a declaration
+  = help: a fact checked by running it is a lemma with no parameters: `lemma` and a name, then `ensures double 2 == 4` on the next line, indented
+
+check_declaration.ck: 1 error, 0 warnings

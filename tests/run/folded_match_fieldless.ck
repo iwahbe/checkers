@@ -7,7 +7,7 @@ module folded_match_fieldless
 # arguments, so only the arms are left to run, and the check that nothing
 # known is left (`CHECKERS_RESIDUAL_CHECK=1`) finds no `match`.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

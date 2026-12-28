@@ -41,7 +41,9 @@ const SHOW_WORK: &[&str] = &[
     "CHECKERS_KNOWN_DUMP",
     "CHECKERS_ELAB_TIME",
     "CHECKERS_RC_STEPS",
+    "CHECKERS_SPEC_STEPS",
     "CHECKERS_CODE_SIZE",
+    "CHECKERS_UNKNOWNS",
 ];
 
 /// Where one build of one program is kept.
@@ -69,7 +71,7 @@ impl Cache {
     /// `.checkers` directory `dir`; None when a build can't be kept: no
     /// runtime library to link with, or the environment asks to see the
     /// compiler's work.
-    pub fn new(dir: PathBuf, name: &str, release: bool) -> Option<Cache> {
+    pub fn new(dir: PathBuf, name: &str, release: bool, tests: bool) -> Option<Cache> {
         let mut env: Vec<(String, String)> = std::env::vars_os()
             .filter_map(|(k, v)| Some((k.into_string().ok()?, v.to_string_lossy().into_owned())))
             .filter(|(k, _)| (k.starts_with("CHECKERS_") && !IGNORED.contains(&k.as_str())) || k == "CC")
@@ -78,7 +80,7 @@ impl Cache {
             return None;
         }
         env.sort();
-        let rt = crate::native::runtime_library()?;
+        let rt = crate::native::runtime_library().ok()?;
         let pkgs = crate::elab::stdlib::packages();
         let mut dirs: Vec<String> = pkgs.dirs.iter().map(|(k, d)| format!("{k}={}", overlay::absolute(d).display())).collect();
         dirs.sort();
@@ -89,12 +91,13 @@ impl Cache {
         key += &format!("runtime {} {}\n", rt.display(), stamp(&rt).unwrap_or_default());
         key += &format!("file {name:?} {:?}\n", overlay::absolute(Path::new(name)));
         key += &format!("release {release}\n");
+        key += &format!("tests {tests}\n");
         key += &format!("packages {dirs:?}\nuses {uses:?}\n");
         for (k, v) in env {
             key += &format!("env {k}={v:?}\n");
         }
         let record = dir.join("builds").join(crate::verify::digest(&key));
-        let code = dir.join("code").join(crate::verify::digest(&format!("{:?} {release}", overlay::absolute(Path::new(name)))));
+        let code = dir.join("code").join(crate::verify::digest(&format!("{:?} {release}{}", overlay::absolute(Path::new(name)), if tests { " tests" } else { "" })));
         Some(Cache { dir, key, record, code })
     }
 
@@ -147,8 +150,8 @@ impl Cache {
                 Seen::Text(None) => field(&mut out, b"unread"),
                 Seen::File(true) => field(&mut out, b"file"),
                 Seen::File(false) => field(&mut out, b"nofile"),
-                Seen::Dir(es) => {
-                    field(&mut out, b"dir");
+                Seen::Dir(es) | Seen::Sources(es) => {
+                    field(&mut out, if matches!(seen, Seen::Dir(_)) { b"dir" } else { b"sources" });
                     field(&mut out, es.len().to_string().as_bytes());
                     for (n, d) in es {
                         field(&mut out, n.as_bytes());
@@ -257,13 +260,13 @@ impl<'a> Record<'a> {
                 b"unread" => Seen::Text(None),
                 b"file" => Seen::File(true),
                 b"nofile" => Seen::File(false),
-                b"dir" => {
+                kind @ (b"dir" | b"sources") => {
                     let n: usize = std::str::from_utf8(next()?).ok()?.parse().ok()?;
                     let mut es = Vec::new();
                     for _ in 0..n {
                         es.push((text(next()?)?, next()? == b"d"));
                     }
-                    Seen::Dir(es)
+                    if kind == b"dir" { Seen::Dir(es) } else { Seen::Sources(es) }
                 }
                 _ => return None,
             };

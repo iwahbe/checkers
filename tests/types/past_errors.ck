@@ -1,7 +1,7 @@
 module past_errors
 
 # Checking goes on past errors (#599): a syntax error and a type error, and
-# still the other declarations' type errors, proofs and `check`s.
+# still the other declarations' type errors, proofs and closed lemmas.
 
 fn good x -> r : x~Nat, r~Nat
     x + 1
@@ -25,9 +25,13 @@ fn unproven x -> r : x~Nat, r~Nat, r > 5
 fn uses_broken x -> r : x~Nat, r~Nat, r > 100
     broken x + mistyped x
 
-check broken 1 == 1
-check mistyped 1 == 1
+lemma uses_syntax_error
+    ensures broken 1 == 1
+lemma uses_type_error
+    ensures mistyped 1 == 1
 
 # Run as usual.
-check good 1 == 3
-check unproven 7 == 7
+lemma good_adds_two
+    ensures good 1 == 3
+lemma unproven_identity
+    ensures unproven 7 == 7

@@ -3,7 +3,7 @@
 # `io.catch` handles.
 module io_result
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io, IoResult)
 import std.io
 import std.char

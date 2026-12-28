@@ -1,0 +1,85 @@
+error[E0350]: `a` is defined twice in class `Param`
+ --> names_twice_classes.ck:5:15
+  |
+5 | class Param a a
+  |             - first defined here
+  |               ^
+
+error[E0350]: `T` is defined twice in class `Member`
+  --> names_twice_classes.ck:17:10
+   |
+16 |     type T
+   |          - first defined here
+17 |     type T
+   |          ^
+
+error[E0350]: `give` is defined twice in class `Member`
+  --> names_twice_classes.ck:19:11
+   |
+18 |     fn give x -> r : x~a, r~T
+   |        ---- first defined here
+19 |     lemma give x : x~a
+   |           ^^^^
+
+error[E0350]: `x` is defined twice in the header of `params`
+  --> names_twice_classes.ck:28:17
+   |
+28 |     fn params x x -> r : x~a, x~Int, r~Int
+   |               - first defined here
+   |                 ^
+
+error[E0350]: `x` is defined twice in the header of `result`
+  --> names_twice_classes.ck:29:20
+   |
+29 |     fn result x -> x : x~a
+   |               - first defined here
+   |                    ^
+
+error[E0350]: `x` is defined twice in the header of `stated`
+  --> names_twice_classes.ck:30:20
+   |
+30 |     lemma stated x x : x~a
+   |                  - first defined here
+   |                    ^
+
+error[E0350]: `Out` is defined twice in `instance Whole Int`
+  --> names_twice_classes.ck:44:10
+   |
+43 |     type Out = Int
+   |          --- first defined here
+44 |     type Out = String
+   |          ^^^
+
+error[E0350]: `whole` is defined twice in `instance Whole Int`
+  --> names_twice_classes.ck:47:8
+   |
+45 |     fn whole x y
+   |        ----- first defined here
+46 |         "a"
+47 |     fn whole x y
+   |        ^^^^^
+
+error[E0350]: `same` is defined twice in `instance Whole Int`
+  --> names_twice_classes.ck:52:11
+   |
+49 |     lemma same x y
+   |           ---- first defined here
+...
+52 |     lemma same x y
+   |           ^^^^
+
+error[E0350]: `x` is defined twice in the header of `whole`
+  --> names_twice_classes.ck:59:16
+   |
+59 |     fn whole x x
+   |              - first defined here
+   |                ^
+
+error[E0350]: `x` is defined twice in the header of `same`
+  --> names_twice_classes.ck:61:18
+   |
+61 |     lemma same x x
+   |                - first defined here
+   |                  ^
+
+names_twice_classes.ck: 11 errors, 0 warnings

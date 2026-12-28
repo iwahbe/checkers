@@ -1,0 +1,41 @@
+error[E0201]: type mismatch: expected `Figure`, found a number
+ --> import_lists_renamed.ck:8:5
+  |
+8 |     1
+  |     ^ this is a number, not a `Figure`
+
+error[E0201]: type mismatch: expected `Figure`, found `Spot`
+  --> import_lists_renamed.ck:11:5
+   |
+11 |     Spot 1
+   |     ^^^^^^ this expression has type `Spot`
+
+error[E0201]: type mismatch: expected `Spot`, found `Figure`
+  --> import_lists_renamed.ck:14:5
+   |
+14 |     Figure.Circle 1
+   |     ^^^^^^^^^^^^^^^ this expression has type `Figure`
+
+error[E0240]: this `match` does not cover `Some _`
+  --> import_lists_renamed.ck:17:5
+   |
+17 |     match x
+   |     ^^^^^^^ not exhaustive
+   = note: counterexample: x = Some (Figure.Circle 0)
+   = help: add an arm `Some _ -> …`, or a catch-all `_ -> …`
+
+error[E0284]: no instance of `Labelled` for `Figure`
+  --> import_lists_renamed.ck:21:5
+   |
+21 |     Labelled.name x
+   |     ^^^^^^^^^^^^^ needs `Labelled Figure`
+   = help: declare `instance Labelled …` for this type, beside the class or the type
+
+error[E0450]: cannot prove `n > 0`, required to call `area_of`
+  --> import_lists_renamed.ck:24:5
+   |
+24 |     area_of s 0
+   |     ^^^^^^^^^^^ `area_of` requires `n > 0`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+import_lists_renamed.ck: 6 errors, 0 warnings

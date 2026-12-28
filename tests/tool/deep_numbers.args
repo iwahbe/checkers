@@ -1,0 +1,1 @@
+test --seed 1 --timeout 60s tests/tool/deep_numbers.ck

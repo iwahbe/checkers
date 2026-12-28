@@ -3,7 +3,7 @@ module late_specialized
 # A call is specialized on an argument known only once other code is
 # folded, as on a literal: both calls of `scale` call the copy for `k == 3`.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

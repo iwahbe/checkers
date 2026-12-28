@@ -43,8 +43,11 @@ const RUNTIME: &[(&str, usize, bool)] = &[
     ("ck_ne", 3, true),
     ("ck_concat", 2, true),
     ("ck_concat_own", 2, true),
+    ("ck_concat_into_right", 2, true),
     ("ck_concat_all", 2, true),
     ("ck_concat_push", 2, true),
+    ("ck_concat_push_own", 2, true),
+    ("ck_concat_all_own", 2, true),
     ("ck_concat_after", 2, true),
     ("ck_concat_after_all", 2, true),
     ("ck_len", 1, true),
@@ -142,6 +145,18 @@ pub enum Placed {
     Word(u64),
     /// An object, at an offset in a data object.
     Data(DataId, u32),
+}
+
+/// Append a word of static data to an object being laid out in `out`: a
+/// pointer to an object is added to `relocs`.
+fn put_word(p: Placed, out: &mut Vec<u8>, relocs: &mut Vec<(usize, DataId, u32)>) {
+    match p {
+        Placed::Word(word) => out.extend_from_slice(&word.to_le_bytes()),
+        Placed::Data(d, o) => {
+            relocs.push((out.len(), d, o));
+            out.extend_from_slice(&0u64.to_le_bytes());
+        }
+    }
 }
 
 struct St {
@@ -284,7 +299,7 @@ struct Quot {
 /// integers' operations, which is most code, keeps the registers it would
 /// have without it (measured: inline, the 128-bit paths cost loops on small
 /// integers up to 2% more instructions in spills).
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 enum Wide {
     Add,
     Sub,
@@ -295,20 +310,37 @@ enum Wide {
     Eq,
     Div,
     Rem,
+    /// `Div` and `Rem` by a constant divisor, positive and a small integer:
+    /// a function of its own for each, whose divisions by the constant
+    /// Cranelift makes multiplications. It takes the divisor too, as
+    /// `Div`'s does, and goes to the runtime with it.
+    DivBy(i64),
+    RemBy(i64),
 }
 
 impl Wide {
-    fn name(self) -> &'static str {
+    fn name(self) -> String {
         match self {
-            Wide::Add => "ckw_add",
-            Wide::Sub => "ckw_sub",
-            Wide::Mul => "ckw_mul",
-            Wide::Neg => "ckw_neg",
-            Wide::NatSub => "ckw_natsub",
-            Wide::Cmp => "ckw_cmp",
-            Wide::Eq => "ckw_eq",
-            Wide::Div => "ckw_div",
-            Wide::Rem => "ckw_rem",
+            Wide::Add => "ckw_add".into(),
+            Wide::Sub => "ckw_sub".into(),
+            Wide::Mul => "ckw_mul".into(),
+            Wide::Neg => "ckw_neg".into(),
+            Wide::NatSub => "ckw_natsub".into(),
+            Wide::Cmp => "ckw_cmp".into(),
+            Wide::Eq => "ckw_eq".into(),
+            Wide::Div => "ckw_div".into(),
+            Wide::Rem => "ckw_rem".into(),
+            Wide::DivBy(d) => format!("ckw_div_by_{d}"),
+            Wide::RemBy(d) => format!("ckw_rem_by_{d}"),
+        }
+    }
+
+    /// The operation, without a constant divisor.
+    fn op(self) -> Wide {
+        match self {
+            Wide::DivBy(_) => Wide::Div,
+            Wide::RemBy(_) => Wide::Rem,
+            w => w,
         }
     }
 
@@ -318,7 +350,7 @@ impl Wide {
             Wide::Neg => (1, 1),
             Wide::Add | Wide::Sub | Wide::Mul | Wide::Cmp => (2, 1),
             Wide::NatSub | Wide::Eq => (3, 1),
-            Wide::Div | Wide::Rem => (3, 2),
+            Wide::Div | Wide::Rem | Wide::DivBy(_) | Wide::RemBy(_) => (3, 2),
         };
         s.params.extend((0..params).map(|_| AbiParam::new(I64)));
         s.returns.extend((0..rets).map(|_| AbiParam::new(I64)));
@@ -752,6 +784,8 @@ impl<'p, M: Module> Gen<'p, M> {
         let mut out: Vec<u8> = Vec::new();
         // Each word that points to an object: where, to which.
         let mut relocs: Vec<(usize, DataId, u32)> = Vec::new();
+        // Each word that is a closure's code's address: where, whose.
+        let mut code: Vec<(usize, FuncId)> = Vec::new();
         let mut at: HashMap<u32, Placed> = HashMap::new();
         for x in v.reachable(id) {
             let h = Static::name(v, x);
@@ -770,8 +804,24 @@ impl<'p, M: Module> Gen<'p, M> {
                     let f = self.p.con_wraps[c];
                     Placed::Data(self.closure(f), 0)
                 }
+                // Its code's address, which only a closure capturing values
+                // holds (below); alone, its global closure.
+                SNode::Code(f) if matches!(&self.p.funcs[*f as usize].kind, FnKind::Lambda { captured } if !captured.is_empty()) => continue,
                 SNode::Code(f) => Placed::Data(self.closure(*f), 0),
                 SNode::Lam(_) => unreachable!("a lambda's code made a function when lowered"),
+                // A closure capturing values, as `MkClo` builds one.
+                SNode::Obj { kind, fields, .. } if *kind == w::K_CLO => {
+                    let SNode::Code(f) = v.node(fields[0]) else { unreachable!("a closure's code") };
+                    let f = self.p.entries.get(f).copied().unwrap_or(*f) as usize;
+                    let off = out.len();
+                    out.extend_from_slice(&w::STATIC_RC.to_le_bytes());
+                    let captured = &fields[1..];
+                    out.extend_from_slice(&w::info(w::K_CLO, captured.len() as u64, arity_of(&self.p.funcs[f]) as u64).to_le_bytes());
+                    code.push((out.len(), self.funcs[f]));
+                    out.extend_from_slice(&0u64.to_le_bytes());
+                    captured.iter().for_each(|c| put_word(at[c], &mut out, &mut relocs));
+                    Placed::Data(data, off as u32)
+                }
                 SNode::Obj { kind, tag, fields } => {
                     let off = out.len();
                     out.extend_from_slice(&w::STATIC_RC.to_le_bytes());
@@ -779,15 +829,7 @@ impl<'p, M: Module> Gen<'p, M> {
                     // its function.
                     let n = if *kind == w::K_PAP { fields.len() - 1 } else { fields.len() };
                     out.extend_from_slice(&w::info(*kind, n as u64, *tag).to_le_bytes());
-                    for (k, f) in fields.iter().enumerate() {
-                        match at[f] {
-                            Placed::Word(word) => out.extend_from_slice(&word.to_le_bytes()),
-                            Placed::Data(d, o) => {
-                                relocs.push((off + w::HDR + 8 * k, d, o));
-                                out.extend_from_slice(&0u64.to_le_bytes());
-                            }
-                        }
-                    }
+                    fields.iter().for_each(|f| put_word(at[f], &mut out, &mut relocs));
                     Placed::Data(data, off as u32)
                 }
                 SNode::Array { layout, elems } => Placed::Data(data, self.lay_out_array(v, *layout, elems, &at, &mut out, &mut relocs) as u32),
@@ -804,6 +846,10 @@ impl<'p, M: Module> Gen<'p, M> {
         for (slot, d, o) in relocs {
             let gv = *gvs.entry(d).or_insert_with(|| self.m.declare_data_in_data(d, &mut dd));
             dd.write_data_addr(slot as u32, gv, o as i64);
+        }
+        for (slot, f) in code {
+            let f = self.m.declare_func_in_data(f, &mut dd);
+            dd.write_function_addr(slot as u32, f);
         }
         self.m.define_data(data, &dd).expect("define static data");
         at[&id]
@@ -830,13 +876,7 @@ impl<'p, M: Module> Gen<'p, M> {
                 }
             };
             match l {
-                Layout::Words => match at[e] {
-                    Placed::Word(word) => out.extend_from_slice(&word.to_le_bytes()),
-                    Placed::Data(d, o) => {
-                        relocs.push((out.len(), d, o));
-                        out.extend_from_slice(&0u64.to_le_bytes());
-                    }
-                },
+                Layout::Words => put_word(at[e], out, relocs),
                 _ => out.extend_from_slice(&n().to_le_bytes()[..l.width()]),
             }
         }
@@ -938,7 +978,7 @@ impl<'p, M: Module> Gen<'p, M> {
         }
         self.defined = self.p.funcs.len();
         let mut wides: Vec<Wide> = self.wides.keys().filter(|w| !self.wides_defined.contains(w)).copied().collect();
-        wides.sort_by_key(|w| *w as u8);
+        wides.sort();
         for w in wides {
             self.define_wide(&mut fctx, &mut ctx, w);
             self.wides_defined.insert(w);
@@ -1443,7 +1483,7 @@ impl<'p, M: Module> Gen<'p, M> {
             }
         };
         let p = self.addr(b, st, d);
-        b.ins().load(I64, MemFlagsData::trusted().with_readonly().with_can_move(), p, 0)
+        b.ins().load(I64, MemFlagsData::trusted().with_readonly(true).with_can_move(true), p, 0)
     }
 
     fn message(&mut self, b: &mut FunctionBuilder, st: &mut St, m: &str) -> (Value, Value) {
@@ -2040,17 +2080,34 @@ impl<'p, M: Module> Gen<'p, M> {
     /// `op args`, then `drops` dropped.
     fn borrow_e(&mut self, b: &mut FunctionBuilder, st: &mut St, op: BOp, args: &[E], drops: &[V]) -> Value {
         let vs: Vec<Value> = args.iter().map(|a| self.val(b, st, a)).collect();
+        if let BOp::ConcatPush | BOp::ConcatAll = op {
+            return self.concat_acc(b, st, op, args, &vs, drops);
+        }
+        // The runtime's function taking the left side, and whether it always
+        // does (an accumulator) or only where this is its last use.
         let takes = match op {
-            BOp::Prim(Op::Concat, _) => Some("ck_concat_own"),
-            BOp::ConcatAfter => Some("ck_concat_after"),
-            BOp::ConcatAfterAll => Some("ck_concat_after_all"),
+            BOp::Prim(Op::Concat, _) => Some(("ck_concat_own", false)),
+            BOp::ConcatAfter => Some(("ck_concat_after", true)),
+            BOp::ConcatAfterAll => Some(("ck_concat_after_all", true)),
             _ => None,
         };
-        if let Some(sym) = takes {
+        // `x ++ y` where this is the last use of `y` but not of `x`: `++`
+        // takes `y`, so bytes, a string or an array no one else holds, with
+        // room, gets `x`'s elements written in front of its own in place.
+        if let (BOp::Prim(Op::Concat, _), None, Some(right)) = (op, Self::gives_left(args, drops), Self::gives_right(args, drops)) {
+            let x = self.call1(b, st, "ck_concat_into_right", &[vs[0], vs[1]]);
+            for d in drops.iter().filter(|d| **d != right) {
+                let dv = self.var(b, st, *d);
+                self.drop_v(b, st, dv);
+            }
+            return x;
+        }
+        if let Some((sym, always)) = takes {
             let given = Self::gives_left(args, drops);
-            if given.is_some() || sym != "ck_concat_own" {
+            if given.is_some() || always {
                 // The last use of the left side: `++` takes it, so a string
-                // or array no one else holds is appended to in place. The
+                // or array no one else holds is appended to in place, and a
+                // list's cells no one else refers to are the result's. The
                 // accumulators always take theirs: given one more reference
                 // if this isn't its last use.
                 if given.is_none() {
@@ -2058,7 +2115,7 @@ impl<'p, M: Module> Gen<'p, M> {
                 }
                 // `ConcatAfter`'s accumulator is, but for its first piece, a
                 // string being built: appended to as `++` appends.
-                let x = if sym == "ck_concat_after_all" { self.call1(b, st, sym, &[vs[0], vs[1]]) } else { self.concat_own(b, st, sym, vs[0], vs[1]) };
+                let x = if matches!(sym, "ck_concat_own" | "ck_concat_after") { self.concat_own(b, st, sym, vs[0], vs[1]) } else { self.call1(b, st, sym, &[vs[0], vs[1]]) };
                 for d in drops.iter().filter(|d| Some(**d) != given) {
                     let dv = self.var(b, st, *d);
                     self.drop_v(b, st, dv);
@@ -2086,6 +2143,40 @@ impl<'p, M: Module> Gen<'p, M> {
         x
     }
 
+    /// `ConcatPush` or `ConcatAll` (`[s, acc]`): the accumulator `acc` is
+    /// always taken (given one more reference if this isn't its last use),
+    /// and the piece `s` where this is its last use.
+    fn concat_acc(&mut self, b: &mut FunctionBuilder, st: &mut St, op: BOp, args: &[E], vs: &[Value], drops: &[V]) -> Value {
+        let last = |e: &E| match e {
+            E::Var(v) if drops.iter().filter(|d| *d == v).count() == 1 => Some(*v),
+            _ => None,
+        };
+        let acc = last(&args[1]);
+        let piece = last(&args[0]).filter(|v| Some(*v) != acc);
+        if acc.is_none() {
+            self.dup(b, st, vs[1]);
+        }
+        let sym = match (op, piece.is_some()) {
+            (BOp::ConcatPush, true) => "ck_concat_push_own",
+            (BOp::ConcatPush, false) => "ck_concat_push",
+            (_, true) => "ck_concat_all_own",
+            (_, false) => "ck_concat_all",
+        };
+        let x = if matches!(op, BOp::ConcatPush) {
+            // A string's accumulator no one else holds, with room: the
+            // piece's bytes written after its own, last first, inline.
+            let owned = piece.is_some().then_some(vs[0]);
+            self.append_inline(b, st, vs[1], vs[0], true, owned, &|this, b, st| this.call1(b, st, sym, &[vs[0], vs[1]]))
+        } else {
+            self.call1(b, st, sym, &[vs[0], vs[1]])
+        };
+        for d in drops.iter().filter(|d| Some(**d) != acc && Some(**d) != piece) {
+            let dv = self.var(b, st, *d);
+            self.drop_v(b, st, dv);
+        }
+        x
+    }
+
     /// `a ++ b`, `a` owned and `b` borrowed: the runtime's `slow`
     /// (`ck_concat_own`, or `ck_concat_after`), except in its common case,
     /// inline. That is bytes or a string `a` that no one else
@@ -2094,6 +2185,16 @@ impl<'p, M: Module> Gen<'p, M> {
     /// and `a` is the result, longer. A string built a piece at a time (a
     /// digit, a character) is then appended to without a call.
     fn concat_own(&mut self, b: &mut FunctionBuilder, st: &mut St, sym: &str, x: Value, y: Value) -> Value {
+        self.append_inline(b, st, x, y, false, None, &|this, b, st| this.call1(b, st, sym, &[x, y]))
+    }
+
+    /// `y`'s bytes written after `x`'s, in place, inline (`reversed`: the
+    /// last first) where `x` and `y` are bytes or strings, `x` no one
+    /// else's, not a slice, with room for a few bytes of `y`; `x` is then
+    /// the result, and `owned` (`y`, where it is taken) dropped. Otherwise
+    /// `slow`.
+    #[allow(clippy::too_many_arguments)]
+    fn append_inline(&mut self, b: &mut FunctionBuilder, st: &mut St, x: Value, y: Value, reversed: bool, owned: Option<Value>, slow_call: &dyn Fn(&mut Self, &mut FunctionBuilder, &mut St) -> Value) -> Value {
         /// The most bytes of `y` copied inline; longer ones go to the runtime,
         /// which copies them with `memcpy`.
         const INLINE: i64 = 16;
@@ -2152,13 +2253,30 @@ impl<'p, M: Module> Gen<'p, M> {
         let src = self.elements(b, y);
         let dst = b.ins().iadd(x, n);
         let zero = b.ins().iconst(I64, 0);
-        b.ins().brif(ok, head, &[BlockArg::Value(zero)], slow, &[]);
+        // One byte, the most common piece (a character, a digit): stored
+        // without the loop.
+        let single = b.create_block();
+        let some = b.create_block();
+        b.ins().brif(ok, some, &[], slow, &[]);
+        b.switch_to_block(some);
+        let is_one = b.ins().icmp_imm_s(IntCC::Equal, m, 1);
+        b.ins().brif(is_one, single, &[], head, &[BlockArg::Value(zero)]);
+        b.switch_to_block(single);
+        let byte = b.ins().uload8(I64, flags(), src, 0);
+        b.ins().istore8(flags(), byte, dst, (w::HDR + 16) as i32);
+        b.ins().jump(end, &[]);
         // Byte `i` of `y` after `x`'s `n`.
         b.switch_to_block(head);
         let more = b.ins().icmp(IntCC::UnsignedLessThan, i, m);
         b.ins().brif(more, step, &[], end, &[]);
         b.switch_to_block(step);
-        let from = b.ins().iadd(src, i);
+        let from = if reversed {
+            let last = b.ins().iadd_imm_s(src, -1);
+            let at = b.ins().iadd(last, m);
+            b.ins().isub(at, i)
+        } else {
+            b.ins().iadd(src, i)
+        };
         let byte = b.ins().uload8(I64, flags(), from, 0);
         let to = b.ins().iadd(dst, i);
         b.ins().istore8(flags(), byte, to, (w::HDR + 16) as i32);
@@ -2166,9 +2284,12 @@ impl<'p, M: Module> Gen<'p, M> {
         b.ins().jump(head, &[BlockArg::Value(next)]);
         b.switch_to_block(end);
         b.ins().store(flags(), total, x, w::HDR as i32);
+        if let Some(o) = owned {
+            self.drop_v(b, st, o);
+        }
         b.ins().jump(done, &[BlockArg::Value(x)]);
         b.switch_to_block(slow);
-        let s = self.call1(b, st, sym, &[x, y]);
+        let s = slow_call(self, b, st);
         b.ins().jump(done, &[BlockArg::Value(s)]);
         b.switch_to_block(done);
         r
@@ -2482,6 +2603,15 @@ impl<'p, M: Module> Gen<'p, M> {
         }
     }
 
+    /// `a ++ b` whose right side is a variable this is the last use of, and
+    /// not also the left side: that variable.
+    fn gives_right(args: &[E], drops: &[V]) -> Option<V> {
+        match args {
+            [x, E::Var(v)] if drops.iter().filter(|d| *d == v).count() == 1 && !matches!(x, E::Var(u) if u == v) => Some(*v),
+            _ => None,
+        }
+    }
+
     /// Is `e`'s value never a pointer? A comparison gives `True` or `False`,
     /// constructors without fields; so does a `match` whose arms each give
     /// one (`a and b`).
@@ -2617,7 +2747,7 @@ impl<'p, M: Module> Gen<'p, M> {
         let id = match self.wides.get(&w) {
             Some(id) => *id,
             None => {
-                let id = self.m.declare_function(w.name(), Linkage::Local, &w.sig()).expect("declare a 128-bit function");
+                let id = self.m.declare_function(&w.name(), Linkage::Local, &w.sig()).expect("declare a 128-bit function");
                 self.wides.insert(w, id);
                 id
             }
@@ -2633,7 +2763,14 @@ impl<'p, M: Module> Gen<'p, M> {
     /// them. `Cmp` gives -1, 0 or 1, and `Eq` 1 for equal, else 0.
     fn define_wide(&mut self, fctx: &mut FunctionBuilderContext, ctx: &mut cranelift_codegen::Context, w: Wide) {
         ctx.func.signature = w.sig();
-        ctx.func.name = ir::UserFuncName::user(1, w as u32);
+        ctx.func.name = ir::UserFuncName::user(1, self.wides[&w].as_u32());
+        // A constant divisor, in place of the one passed.
+        let by = match w {
+            Wide::DivBy(d) | Wide::RemBy(d) => Some(d),
+            _ => None,
+        };
+        let w_full = w;
+        let w = w.op();
         {
             let mut builder = FunctionBuilder::new(&mut ctx.func, fctx);
             let b = &mut builder;
@@ -2646,7 +2783,11 @@ impl<'p, M: Module> Gen<'p, M> {
             let no = b.create_block();
             b.set_cold_block(no);
             let operands = if w == Wide::Neg { 1 } else { 2 };
-            let ns: Vec<Value> = xs[..operands].iter().map(|x| Self::wide_of(b, st, *x, w == Wide::Eq, no)).collect();
+            let mut ns: Vec<Value> = xs[..operands].iter().map(|x| Self::wide_of(b, st, *x, w == Wide::Eq, no)).collect();
+            if let Some(d) = by {
+                let c = b.ins().iconst(I64, d);
+                ns[1] = wide::of_i64(b, c);
+            }
             // The value, unless `over`.
             let mut finish = |me: &mut Self, b: &mut FunctionBuilder, v: Value, over: Value| {
                 let fine = b.create_block();
@@ -2701,7 +2842,7 @@ impl<'p, M: Module> Gen<'p, M> {
                     let divide = b.create_block();
                     b.ins().brif(by_zero, no, &[], divide, &[]);
                     b.switch_to_block(divide);
-                    let (q, m, over) = wide::div_rem(b, ns[0], ns[1]);
+                    let (q, m, over) = wide::div_rem(b, ns[0], ns[1], by.map(|d| d as u64));
                     let (v, o, fits) = if w == Wide::Rem {
                         let (fits, word) = wide::small_word(b, q);
                         let over = b.ins().bxor_imm_s(over, 1);
@@ -2718,6 +2859,7 @@ impl<'p, M: Module> Gen<'p, M> {
                     let v = self.box_wide(b, st, v);
                     b.ins().return_(&[v, o]);
                 }
+                Wide::DivBy(_) | Wide::RemBy(_) => unreachable!("an operation without its constant"),
             }
             b.switch_to_block(no);
             let rt = match w {
@@ -2730,6 +2872,7 @@ impl<'p, M: Module> Gen<'p, M> {
                 Wide::Eq => "ck_eq",
                 Wide::Div => "ck_div",
                 Wide::Rem => "ck_rem",
+                Wide::DivBy(_) | Wide::RemBy(_) => unreachable!("an operation without its constant"),
             };
             let r = self.call1(b, st, rt, &xs);
             let r = if w == Wide::Eq {
@@ -2748,11 +2891,11 @@ impl<'p, M: Module> Gen<'p, M> {
             builder.finalize(self.m.isa().frontend_config());
         }
         ctx.set_disasm(self.disasm.is_some());
-        if let Err(e) = self.m.define_function(self.wides[&w], ctx) {
-            panic!("native code for `{}`: {e:?}", w.name());
+        if let Err(e) = self.m.define_function(self.wides[&w_full], ctx) {
+            panic!("native code for `{}`: {e:?}", w_full.name());
         }
         if let Some(d) = &mut self.disasm {
-            d.push((w.name().to_string(), named_code(&self.m, ctx)));
+            d.push((w_full.name(), named_code(&self.m, ctx)));
         }
         self.m.clear_context(ctx);
     }
@@ -2884,6 +3027,8 @@ impl<'p, M: Module> Gen<'p, M> {
         let ry = Self::range(b, st, y);
         // A proved program's divisor isn't zero (§13.3).
         let nonzero = self.g.proved || ry.lo.is_some_and(|l| l > 0) || ry.hi.is_some_and(|h| h < 0);
+        // A constant divisor, positive and a small integer.
+        let by = ry.lo.filter(|l| Some(*l) == ry.hi && *l > 0 && *l < 1 << 62).map(|l| l as i64);
         // Neither negative, the divisor not zero: the quotient and remainder
         // are unsigned division's, and the quotient is at most `x`.
         let unsigned = Self::range(b, st, x).lo.is_some_and(|l| l >= 0) && ry.lo.is_some_and(|l| l > 0);
@@ -2918,7 +3063,13 @@ impl<'p, M: Module> Gen<'p, M> {
         jump_done(b, v, o);
         // Within 128 bits, one division gives both results.
         b.switch_to_block(slow);
-        let rs = self.call_wide(b, st, if rem { Wide::Rem } else { Wide::Div }, &[x, y, owner]);
+        let w = match (rem, by) {
+            (true, Some(d)) => Wide::RemBy(d),
+            (false, Some(d)) => Wide::DivBy(d),
+            (true, None) => Wide::Rem,
+            (false, None) => Wide::Div,
+        };
+        let rs = self.call_wide(b, st, w, &[x, y, owner]);
         for d in drops {
             self.drop_v(b, st, *d);
         }
@@ -3175,9 +3326,7 @@ impl<'p, M: Module> Gen<'p, M> {
                 r
             }
             BOp::Builtin(sym) => self.call_array(b, st, sym, a),
-            BOp::ConcatPush => self.call1(b, st, "ck_concat_push", &[a[0], a[1]]),
-            BOp::ConcatAll => self.call1(b, st, "ck_concat_all", &[a[0], a[1]]),
-            BOp::ConcatAfter | BOp::ConcatAfterAll => unreachable!("an accumulator taken in `borrow_e`"),
+            BOp::ConcatPush | BOp::ConcatAll | BOp::ConcatAfter | BOp::ConcatAfterAll => unreachable!("an accumulator taken in `borrow_e`"),
             BOp::Prim(p, nat) => self.prim(b, st, p, nat, a, &[], None),
         }
     }
@@ -3281,7 +3430,11 @@ impl<'p, M: Module> Gen<'p, M> {
             Op::Mul => b.ins().imul(ns[0], ns[1]),
             Op::Neg => b.ins().ineg(ns[0]),
             Op::Div | Op::Rem => {
-                let (q, m, _) = wide::div_rem(b, ns[0], ns[1]);
+                // A constant divisor, positive and below 2^63: its
+                // divisions are multiplications.
+                let ry = Self::range(b, st, a[1]);
+                let by = ry.lo.filter(|l| Some(*l) == ry.hi && *l > 0 && *l < 1 << 63).map(|l| l as u64);
+                let (q, m, _) = wide::div_rem(b, ns[0], ns[1], by);
                 if p == Op::Div { q } else { m }
             }
             _ => unreachable!("not an arithmetic operation"),

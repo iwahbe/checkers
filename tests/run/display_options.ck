@@ -3,7 +3,7 @@ module display_options
 # The standard library's `Display` options, alone and combined; where two
 # conflict, the later one wins.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (display, Hex, Binary, Octal, Plus, Digits, Quoted, Take)

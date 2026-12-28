@@ -3,7 +3,7 @@ module list_concat
 # `xs ++ ys` on lists shares `ys`: 100000 prepends finish at once. A copy of
 # the right operand makes this program run for minutes.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

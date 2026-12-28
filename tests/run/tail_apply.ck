@@ -5,7 +5,7 @@
 # in constant stack. `blackbox` hides which function is applied.
 module tail_apply
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

@@ -4,6 +4,7 @@
 //! narrowest layout that holds it (#624 e).
 
 use super::*;
+use crate::native::called::{Called, Reach, Reached};
 pub use crate::range::{combine, Range};
 use checkers_rt::array::Layout;
 
@@ -66,19 +67,19 @@ pub(super) fn subject_range(t: &Tm, subject: usize, constant: &dyn Fn(&Tm) -> Op
 /// The predicates saying a number `n` (variable 0) is in `r`, with their
 /// text: `n == c` for one value, else `lo <= n` and `n <= hi` for the
 /// bounds there are (no `0 <= n` of a `Nat`, `nat`).
-pub(super) fn range_preds(r: Range, nat: bool) -> Vec<(Tm, String)> {
+pub(super) fn range_preds(r: Range, nat: bool) -> Vec<(Tm, Text)> {
     // `n < 0` is `-(-n)`, and `-i128::MIN` is a `Big` literal.
     let lit = |n: i128| if n < 0 { Tm::PrimApp(Prim::Neg, vec![Tm::Lit(Lit::int(-num_bigint::BigInt::from(n)))], crate::core::Pos::NONE) } else { Tm::Lit(Lit::Num(n)) };
     let mut preds = Vec::new();
     match (r.lo, r.hi) {
         // One value: `n == c`.
-        (Some(lo), Some(hi)) if lo == hi => preds.push((Tm::PrimApp(Prim::Eq, vec![Tm::Var(0), lit(lo)], crate::core::Pos::NONE), format!("n == {lo}"))),
+        (Some(lo), Some(hi)) if lo == hi => preds.push((Tm::PrimApp(Prim::Eq, vec![Tm::Var(0), lit(lo)], crate::core::Pos::NONE), text!("n == {lo}"))),
         _ => {
             if let Some(lo) = r.lo.filter(|l| !nat || *l > 0) {
-                preds.push((Tm::PrimApp(Prim::Le, vec![lit(lo), Tm::Var(0)], crate::core::Pos::NONE), format!("{lo} <= n")));
+                preds.push((Tm::PrimApp(Prim::Le, vec![lit(lo), Tm::Var(0)], crate::core::Pos::NONE), text!("{lo} <= n")));
             }
             if let Some(hi) = r.hi {
-                preds.push((Tm::PrimApp(Prim::Le, vec![Tm::Var(0), lit(hi)], crate::core::Pos::NONE), format!("n <= {hi}")));
+                preds.push((Tm::PrimApp(Prim::Le, vec![Tm::Var(0), lit(hi)], crate::core::Pos::NONE), text!("n <= {hi}")));
             }
         }
     }
@@ -243,7 +244,7 @@ impl Elab {
         }
         // Open, but a structure: a part of it may be known.
         match t.head() {
-            Tm::Tuple(_) | Tm::ConApp(..) | Tm::Con(_) | Tm::Lam(..) => {
+            Tm::ConApp(..) | Tm::Con(_) | Tm::Lam(..) => {
                 Some(Rc::new(crate::core::rename_free(&t, 0, &|j| depth - 1 - levels[k - 1 - j])))
             }
             _ => None,
@@ -323,10 +324,8 @@ impl Elab {
             self.known_cache.borrow_mut().insert(key, Some(Tm::Lit(l.clone())));
             return Some(Tm::Lit(l));
         }
-        if !self.runnable(t) {
-            // Not known yet: a function it needs may be checked later.
-            return None;
-        }
+        // Not known yet otherwise: a function it needs may be checked later.
+        let called = self.runnable(t)?;
         if !self.preconditions_hold(t, 0, work) {
             // A total function ends where its preconditions hold: outside
             // them its value isn't known, and the call's precondition is
@@ -344,6 +343,7 @@ impl Elab {
             eprintln!("known value computed: {}", crate::core::show(&self.g, &[], t));
         }
         let ev = ev.get_or_insert_with(|| crate::native::eval::Evaluator::new(&self.g));
+        ev.may_call(called);
         let k = match ev.eval_limited(t, work) {
             Ok(v) => {
                 let r = match ty {
@@ -415,24 +415,47 @@ impl Elab {
     /// The truth of closed `t` at compile time, computed as `known_value`
     /// computes a number.
     fn known_bool(&self, t: &Tm, depth: usize, work: u64) -> Option<bool> {
+        match self.truth(t, depth, work) {
+            Truth::Known(b) => Some(b),
+            Truth::Open | Truth::Unknown => None,
+        }
+    }
+
+    /// `known_bool`, telling where `t` has none because running it looks at
+    /// what isn't known.
+    fn truth(&self, t: &Tm, depth: usize, work: u64) -> Truth {
+        // Two `ghost` values not known aren't known to be equal.
+        if reads_open(&self.g, t) {
+            return Truth::Open;
+        }
         let wk = &self.g.well_known;
         let saved = self.g.fuel.replace(crate::core::DEFAULT_FUEL);
         let forced = crate::core::force(&self.g, eval(&self.g, &crate::core::Env::new(), t));
         self.g.fuel.set(saved);
         match forced {
-            Val::Con(c, _) if Some(c) == wk.true_con => return Some(true),
-            Val::Con(c, _) if Some(c) == wk.false_con => return Some(false),
+            Val::Con(c, _) if Some(c) == wk.true_con => return Truth::Known(true),
+            Val::Con(c, _) if Some(c) == wk.false_con => return Truth::Known(false),
             _ => {}
         }
-        let t = &runtime_closed(&self.g, t)?;
-        if depth > 8 || !self.runnable(t) || !self.preconditions_hold(t, depth + 1, work) {
-            return None;
+        let Some(t) = &runtime_closed(&self.g, t) else { return Truth::Unknown };
+        if depth > 8 {
+            return Truth::Unknown;
+        }
+        let Some(called) = self.runnable(t) else { return Truth::Unknown };
+        if !self.preconditions_hold(t, depth + 1, work) {
+            return Truth::Unknown;
         }
         let mut ev = crate::native::eval::Evaluator::new(&self.g);
-        let v = ev.eval_limited(t, work).ok()?;
-        let b = !ev.is_false(v);
-        ev.release(v);
-        Some(b)
+        ev.may_call(called);
+        match ev.eval_limited(t, work) {
+            Ok(v) => {
+                let b = !ev.is_false(v);
+                ev.release(v);
+                Truth::Known(b)
+            }
+            Err(e) if looked_at_open(&e) => Truth::Open,
+            Err(_) => Truth::Unknown,
+        }
     }
 
     /// Is module `m` proved, with no errors (§8.9)? An imported module is
@@ -453,15 +476,22 @@ impl Elab {
     /// that module is proved with no errors (`module_proved`).
     pub fn def_proved(&self, d: DefId) -> bool {
         let m = &self.g.defs[d.0 as usize].module;
-        if (**m == *self.cur && self.loading.iter().any(|l| *l == **m)) || self.proving.borrow().contains(&**m) {
+        if self.on_demand(m) {
             return self.settle(d);
         }
         self.module_proved(m)
     }
 
+    /// Is module `m` being checked or proved, so that what is proved of it
+    /// is proved on demand (`settle`)?
+    pub(super) fn on_demand(&self, m: &str) -> bool {
+        (*m == *self.cur && self.loading.iter().any(|l| l == m)) || self.proving.borrow().contains(m)
+    }
+
     /// Is every function `t` reaches, through constants and functions'
     /// bodies, proved (`def_proved`, §8.9)? Constants, and
-    /// builtins, which have no body, needn't be.
+    /// builtins, which have no body, needn't be. Nor what the runtime calls
+    /// (`runnable`): the type checker's own evaluation runs no builtin.
     fn functions_proved(&self, t: &Tm) -> bool {
         let mut todo = Vec::new();
         crate::core::defs_in(t, &mut todo);
@@ -471,7 +501,6 @@ impl Elab {
                 continue;
             }
             let Some(info) = self.g.defs.get(d.0 as usize) else { return false };
-            todo.extend(self.g.runtime_callees(d));
             let Some(b) = &info.body else { continue };
             if matches!(info.ty, Tm::Pi(..)) && !self.def_proved(d) {
                 return false;
@@ -484,50 +513,58 @@ impl Elab {
     /// Can `t` run at compile time now? Every definition it reaches has
     /// code (a body, or a builtin of the runtime), is total (not
     /// `partial`), and is proved (`def_proved`), so it ends and calls only
-    /// what its callees accept; and nothing in it waits on a cown.
-    /// Nor does it hold code with a type error, whether or not one is
-    /// reported (§13).
-    fn runnable(&self, t: &Tm) -> bool {
-        let mut todo = Vec::new();
-        crate::core::defs_in(t, &mut todo);
-        if has_when(t) || super::has_type_error(&self.g, t) {
-            return false;
+    /// what its callees accept; and nothing in it waits on a cown. So for
+    /// what the runtime calls to show and measure the values it does
+    /// (`Reach`), which is returned for the evaluator to give it.
+    /// Nor does it reach code with a type error, whether or not one is
+    /// reported (§12).
+    fn runnable(&self, t: &Tm) -> Option<Called> {
+        if has_when(t) {
+            return None;
         }
-        let mut seen = HashSet::new();
-        while let Some(d) = todo.pop() {
-            if self.runnable_defs.borrow().contains(&d) || !seen.insert(d) {
+        let mut reach = Reach::new(&self.g, Default::default());
+        reach.run(t);
+        while let Some(x) = reach.next_reached() {
+            let d = match x {
+                Reached::Def(d) => d,
+                Reached::Field(c, k) if self.field_proved(c, k) => continue,
+                Reached::Field(..) => return None,
+            };
+            if self.runnable_defs.borrow().contains(&d) {
+                reach.pass(d);
                 continue;
             }
-            let Some(info) = self.g.defs.get(d.0 as usize) else { return false };
+            let info = self.g.defs.get(d.0 as usize)?;
             // A `partial` function has a body and is opaque; a builtin has
             // none (its code is the runtime's).
             if info.opaque && info.body.is_some() || self.g.run_time_only.borrow().contains(&d) || !self.def_proved(d) {
-                return false;
+                return None;
             }
-            todo.extend(self.g.runtime_callees(d));
             match &info.body {
                 Some(b) => {
-                    if has_when(b) || super::has_type_error(&self.g, b) {
-                        return false;
+                    if has_when(b) {
+                        return None;
                     }
-                    crate::core::defs_in(b, &mut todo);
                 }
                 None => {
                     let full = format!("{}.{}", info.module, info.name);
                     if checkers_rt::builtins::symbol(&full).is_none() && !is_type_former(&info.ty) {
-                        return false;
+                        return None;
                     }
                 }
             }
+            reach.enter(d);
         }
         // Each definition reached is in a proved module: it stays runnable.
-        // Unless one reached is called from the runtime's code, as a module
-        // loaded later may add to those (its own `Debug` instances), and
-        // then each that reaches it is asked about again.
-        if seen.iter().all(|d| self.g.runtime_callees(*d).is_empty()) {
-            self.runnable_defs.borrow_mut().extend(seen);
+        // Unless one reached is the printer or `size`: what those call
+        // depends on what else runs.
+        let stays = (!reach.calls()).then(|| reach.defs().clone());
+        let called = reach.called();
+        if self.reaches_errors(t, &called) {
+            return None;
         }
-        true
+        self.runnable_defs.borrow_mut().extend(stays.into_iter().flatten());
+        Some(called)
     }
 
     /// An operand's bounds: a constant's own, else its type's.
@@ -548,14 +585,18 @@ impl Elab {
         if let Some(d) = self.ranges.get(&(r.lo, r.hi)) {
             return eval(&self.g, &crate::core::Env::new(), &Tm::Def(*d));
         }
-        let preds: Vec<Pred> = range_preds(r, nat).into_iter().map(|(tm, text)| Pred { tm, text, span: Span::default(), is_post: false, alias: None, via: Default::default() }).collect();
         let (base, base_text) = match (nat, self.g.well_known.nat, self.g.well_known.int) {
-            (true, Some(n), _) => (Tm::Def(n), "Nat"),
-            (_, _, Some(i)) => (Tm::TyCon(i), "Int"),
+            (true, Some(n), _) => (Tm::Def(n), self.named_def(n)),
+            (_, _, Some(i)) => (Tm::TyCon(i), self.named_ty(i)),
             _ => return self.int(),
         };
-        let text = format!("(n~{base_text}, {})", preds.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(", "));
-        let did = self.new_def(&text);
+        // Its subject a local, as a diagnostic shows it.
+        let n = crate::core::mark(crate::core::Marked::Local, "n");
+        let local = |t: &Text| crate::core::rename_words(t, &[("n".to_string(), n.clone())]);
+        let preds: Vec<Pred> = range_preds(r, nat).into_iter().map(|(tm, text)| Pred { tm, text: local(&text), span: Span::default(), is_post: false, alias: None, via: Default::default() }).collect();
+        let marked = text!("({n}~{base_text}, {})", preds.iter().map(|p| p.text.clone()).collect::<Vec<_>>().joined(", "));
+        let did = self.new_def(&crate::core::plain(&marked));
+        self.g.alias_text.insert(did, marked);
         let info = &mut self.g.defs[did.0 as usize];
         info.body = Some(base);
         info.ty = Tm::Univ(0);
@@ -625,50 +666,155 @@ fn has_when(t: &Tm) -> bool {
 }
 
 /// `t` as a closed term, if what it computes depends on no variable: its
-/// solved unknowns filled in, and each erased argument (a type, a proof)
-/// that mentions a variable or an unknown replaced by a type, since none
-/// is there at run time (`Univ(0)`; a call's type arguments may still be
-/// unknowns while a signature is checked).
+/// solved unknowns filled in, and in each erased argument (a type, a
+/// `ghost` value) that mentions a variable or an unknown, `OPEN_TYPE` for
+/// what isn't known (a call's type arguments may still be unknowns while a
+/// signature is checked). The value it computes is so whatever that is, or
+/// it has none: a run that looks at it ends (`checkers_rt::desc::OPEN`),
+/// and a term that would read it isn't closed (`reads_open`), as a
+/// precondition does that compares a `ghost` parameter.
 fn runtime_closed(g: &Globals, t: &Tm) -> Option<Tm> {
-    fn erase(g: &Globals, t: &Tm, depth: usize) -> Tm {
-        let Tm::App(..) = t else { return t.map_sub(|x, n| erase(g, x, depth + n)) };
-        let mut args = Vec::new();
-        let mut h = t;
-        while let Tm::App(f, a, i, m, at) = h {
-            args.push((a, *i, *m, *at));
-            h = f;
+    fn erase(g: &Globals, l: usize, t: &Tm, depth: usize) -> Tm {
+        if let Tm::ConApp(c, args) = t {
+            // Its type's arguments, which a value doesn't hold.
+            let n = g.arity_ty(g.cons[c.0 as usize].ty);
+            return Tm::ConApp(*c, args.iter().enumerate().map(|(k, a)| if k < n { open_type(g, l, a, depth) } else { erase(g, l, a, depth) }).collect());
         }
-        args.reverse();
-        // A definition's parameters say which arguments are erased (quoting
-        // doesn't keep multiplicities).
-        let mut ty = match h {
-            Tm::Def(d) => g.defs.get(d.0 as usize).map(|i| i.ty.clone()),
-            _ => None,
-        };
-        let mut out = erase(g, h, depth);
+        let Tm::App(..) = t else { return t.map_sub(|x, n| erase(g, l, x, depth + n)) };
+        let (h, args) = runtime_spine(g, t);
+        let mut out = erase(g, l, h, depth);
         for (a, i, m, at) in args {
-            let m = match &ty {
-                Some(Tm::Pi(_, pm, _, _, b, _)) => {
-                    let pm = *pm;
-                    ty = Some((**b).clone());
-                    pm
-                }
-                _ => {
-                    ty = None;
-                    m
-                }
-            };
-            let mut free = std::collections::BTreeSet::new();
-            crate::core::free_vars(a, depth, &mut free);
-            let a = if m == Mult::Zero && (!free.is_empty() || has_meta(a)) { Tm::Univ(0) } else { erase(g, a, depth) };
+            let a = if m == Mult::Zero && !is_closed(a, depth) { open_type(g, l, a, depth) } else { erase(g, l, a, depth) };
             out = Tm::App(Rc::new(out), Rc::new(a), i, m, at);
         }
         out
     }
-    fn has_meta(t: &Tm) -> bool {
-        matches!(t, Tm::Meta(_)) || t.any_sub(|x, _| has_meta(x))
-    }
     let l = crate::core::max_var(t).map_or(0, |m| m + 1);
-    let t = erase(g, &crate::core::zonk_metas(g, l, t), 0);
-    (crate::core::max_var(&t).is_none() && !has_meta(&t)).then_some(t)
+    let t = crate::core::zonk_metas(g, l, t);
+    if reads_open(g, &t) {
+        return None;
+    }
+    let t = erase(g, l, &t, 0);
+    is_closed(&t, 0).then_some(t)
+}
+
+/// An application's head and arguments, each with the multiplicity its
+/// definition's parameter says (quoting doesn't keep them).
+#[allow(clippy::type_complexity)]
+fn runtime_spine<'a>(g: &Globals, t: &'a Tm) -> (&'a Tm, Vec<(&'a Rc<Tm>, crate::core::Icit, Mult, crate::core::Pos)>) {
+    let mut args = Vec::new();
+    let mut h = t;
+    while let Tm::App(f, a, i, m, at) = h {
+        args.push((a, *i, *m, *at));
+        h = f;
+    }
+    args.reverse();
+    let mut ty = match h {
+        Tm::Def(d) => g.defs.get(d.0 as usize).map(|i| &i.ty),
+        _ => None,
+    };
+    for (_, _, m, _) in &mut args {
+        let Some(Tm::Pi(_, pm, _, _, b, _)) = ty else { break };
+        *m = *pm;
+        ty = Some(b);
+    }
+    (h, args)
+}
+
+/// Whether `t` mentions no variable from `depth` on, and no unknown.
+fn is_closed(t: &Tm, depth: usize) -> bool {
+    let mut free = std::collections::BTreeSet::new();
+    crate::core::free_vars(t, depth, &mut free);
+    free.is_empty() && !has_unknown(t)
+}
+
+/// An erased argument that isn't closed, under `depth` binders over `l`
+/// locals: a type with `OPEN_TYPE` for each part not known, so that code
+/// given its descriptor (§9.11) can still look at the rest; anything else,
+/// that whole.
+fn open_type(g: &Globals, l: usize, a: &Tm, depth: usize) -> Tm {
+    if is_closed(a, depth) {
+        return a.clone();
+    }
+    let open = Tm::Univ(crate::core::OPEN_TYPE);
+    // A type a function gives, or a class's type, is the type it is.
+    let n = l + depth;
+    let Tm::TyConApp(id, args) = crate::core::quote(g, n, &crate::core::force(g, eval(g, &g.id_env(n), a))) else { return open };
+    let params = &g.tys[id.0 as usize].params;
+    let mut out = Vec::with_capacity(args.len());
+    for (k, x) in args.iter().enumerate() {
+        if params.get(k).is_some_and(|(_, t)| crate::core::is_type_former(t)) {
+            out.push(open_type(g, l, x, depth));
+        } else if is_closed(x, depth) {
+            out.push(x.clone());
+        } else {
+            return open;
+        }
+    }
+    Tm::TyConApp(id, out)
+}
+
+/// Whether running `t` would read `OPEN_TYPE`, there in place of something
+/// not known: it is where a value is, not in an erased argument or the type
+/// a value is of.
+pub(super) fn reads_open(g: &Globals, t: &Tm) -> bool {
+    match t {
+        Tm::Univ(crate::core::OPEN_TYPE) => true,
+        Tm::App(..) => {
+            let (h, args) = runtime_spine(g, t);
+            reads_open(g, h) || args.iter().any(|(a, _, m, _)| *m != Mult::Zero && reads_open(g, a))
+        }
+        Tm::ConApp(c, args) => args.iter().skip(g.arity_ty(g.cons[c.0 as usize].ty)).any(|a| reads_open(g, a)),
+        Tm::PrimApp(Prim::Eq | Prim::Ne, args, _) => args.iter().take(2).any(|a| reads_open(g, a)),
+        Tm::Let(_, _, _, d, b) => reads_open(g, d) || reads_open(g, b),
+        _ => t.any_sub(|x, _| reads_open(g, x)),
+    }
+}
+
+fn has_unknown(t: &Tm) -> bool {
+    matches!(t, Tm::Meta(_)) || t.any_sub(|x, _| has_unknown(x))
+}
+
+/// `t`, solved unknowns put in, with `OPEN_TYPE` for those nothing fixes.
+fn unknowns_open(t: &Tm) -> Tm {
+    match t.head() {
+        Tm::Meta(_) => Tm::Univ(crate::core::OPEN_TYPE),
+        _ => t.map_sub(|x, _| unknowns_open(x)),
+    }
+}
+
+/// The truth of a closed term (`Elab::truth`).
+enum Truth {
+    Known(bool),
+    /// Running it looks at a type or a `ghost` value not known.
+    Open,
+    Unknown,
+}
+
+/// Whether runtime error `e` is that of a run that looked at `OPEN_TYPE`.
+pub(super) fn looked_at_open(e: &str) -> bool {
+    e.contains(checkers_rt::desc::OPEN_READ)
+}
+
+impl Elab {
+    /// Does nothing fix a type (or a `ghost` value) in `t`, over any locals?
+    pub fn unfixed(&self, t: &Tm) -> bool {
+        let l = crate::core::max_var(t).map_or(0, |m| m + 1);
+        has_unknown(&crate::core::zonk_metas(&self.g, l, t))
+    }
+
+    /// `t`, over any locals, as it runs, the types nothing fixes in it left
+    /// open (`OPEN_TYPE`).
+    pub fn left_open(&self, t: &Tm) -> Tm {
+        let l = crate::core::max_var(t).map_or(0, |m| m + 1);
+        unknowns_open(&crate::core::zonk_metas(&self.g, l, t))
+    }
+
+    /// Does `t` mention no local (but in what stands for a type nothing
+    /// fixes), and can running it not tell its truth, since that looks at
+    /// such a type?
+    pub fn truth_by_type(&self, t: &Tm) -> bool {
+        let open = self.left_open(t);
+        self.unfixed(t) && crate::core::max_var(&open).is_none() && matches!(self.truth(&open, 0, CODEGEN_WORK), Truth::Open)
+    }
 }

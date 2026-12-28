@@ -1,10 +1,11 @@
 # Addresses: read from text, written as RFC 5952 writes them, compared.
 module net_addresses
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.collection.list
 import std.net (Ip, SocketAddr, parse_ip, parse_socket_addr, v4, v6, LOOPBACK_V4, LOOPBACK_V6, ANY_V6)
+import std.string
 import std.string (display, debug)
 import std.terminal
 

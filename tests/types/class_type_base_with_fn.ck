@@ -20,4 +20,5 @@ instance Encoding Ascii
 fn narrow x -> r : Encoding s, x~s, r~Bool, r
     one x >= 0 and width s (one x) < 3
 
-check narrow (Ascii 200)
+lemma narrow_high_byte
+    ensures narrow (Ascii 200)

@@ -1,0 +1,41 @@
+error[E0450]: cannot prove lemma `depths`
+  --> nested_false.ck:17:13
+   |
+17 |     ensures depth c <= 3
+   |             ^^^^^^^^^^^^ `depth c <= 3`
+   = note: counterexample: c = More 2 End
+   = note: some facts could not be given to the prover, so the counterexample may be impossible: they involve `depth` at ever larger types
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `second`
+  --> nested_false.ck:20:13
+   |
+20 |     ensures match c
+   |             ^^^^^^^ `match c …`
+   = note: `match c …` in full:
+               match c
+               More _ (More (Cons y _) _) -> y >= 1
+               _                          -> True
+   = note: counterexample: c = More 7719 (More [0] End)
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove lemma `bound`
+  --> nested_false.ck:25:13
+   |
+25 |     ensures match c
+   |             ^^^^^^^ `match c …`
+   = note: `match c …` in full:
+               match c
+               Next _ (Next y _) -> y <= 0
+               _                 -> True
+   = note: counterexample: c = Next 0 (Next 1 Stop)
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove `x <= n`, required to build `Next`
+  --> nested_false.ck:30:12
+   |
+30 |     Next 0 (Next 2 Stop)
+   |            ^^^^^^^^^^^^^ `Next` requires `x <= n`
+   = help: check the value before building it, e.g. with an `if`
+
+nested_false.ck: 4 errors, 0 warnings

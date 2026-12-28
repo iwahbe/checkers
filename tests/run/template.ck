@@ -5,10 +5,11 @@ module template
 # string; one configured by partial application; and the sizes a tag is
 # given, with positional holes of different types.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.collection.list
+import std.string
 import std.string (Template, Hole, debug)
 import std.html
 

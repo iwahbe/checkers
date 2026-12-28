@@ -6,14 +6,16 @@
 # is a `NetError`, and the socket comes back, still usable.
 module std.net
 
-import std.core (Bool, Nat, Option, Ord, Result, U16, U32, U8, Unit, not, the)
+import std.core (Bool, True, False, Nat, Option, Some, None, Ord, Result, Ok, Err, U16, U32, U8, Unit, not, the)
 import std.seq (drop, len, take)
 import std.collection.list (List)
 import std.collection.array (Bytes)
+import std.string
 import std.string (String)
 import std.monad (pure)
 import std.io (Io)
 import std.system (Net)
+import std.time
 import std.time (Instant, Duration)
 import std.collection.array
 import std.collection.list
@@ -208,7 +210,9 @@ fn v6_onto bs rest -> t : bs~List U8, len bs == 16, rest~List U8, t~List U8
     else
         match gap bs 0 None
             None        -> groups_onto bs rest
-            Some (s, l) -> gapped_onto bs s l rest
+            Some (s, l) ->
+                have gap_within bs
+                gapped_onto bs s l rest
 
 # The groups of `bs` before group `s` and from group `s + l` on, with `::`
 # between them, before `rest`.
@@ -239,7 +243,17 @@ fn gap bs i best -> r : bs~List U8, len bs == 16, i~Nat, i <= 8, best~Option (Na
         let longer = match best
             None        -> k >= 2
             Some (_, l) -> k > l
-        gap bs (i + 1) (if longer and i + k <= 8 then Some (i, k) else best)
+        let next = if longer and i + k <= 8 then Some (i, k) else best
+        have zero_run bs next
+        gap bs (i + 1) next
+
+# The run `gap` finds is within the address's 8 groups.
+lemma gap_within bs : bs~List U8, len bs == 16
+    ensures match gap bs 0 None
+        Some (s, l) -> s + l <= 8
+        None        -> True
+    proof
+        auto
 
 # Whether `r`, if it is a run, is two or more zero groups of `bs`.
 fn zero_run bs r -> ok : bs~List U8, len bs == 16, r~Option (Nat, Nat), ok~Bool
@@ -419,12 +433,17 @@ fn quad xs -> r : xs~List U8, r~Option (List U8, List U8),
                       None           -> True
     match octet xs
         Some (a, '.' :: r1) ->
+            have len r1 < len xs
             match octet r1
                 Some (b, '.' :: r2) ->
+                    have len r2 < len r1
                     match octet r2
                         Some (c, '.' :: r3) ->
+                            have len r3 < len r2
                             match octet r3
-                                Some (d, r4) -> Some ([a, b, c, d], r4)
+                                Some (d, r4) ->
+                                    have len r4 < len r3
+                                    Some ([a, b, c, d], r4)
                                 None         -> None
                         _                   -> None
                 _                   -> None
@@ -587,11 +606,18 @@ lemma v6_ascii bs rest : bs~List U8, len bs == 16, rest~List U8, ascii rest
             match gap bs 0 None
                 None        -> have groups_ascii bs rest
                 Some (s, l) ->
-                    let t = groups_onto (drop (2 * (s + l)) bs) rest
-                    have groups_ascii (drop (2 * (s + l)) bs) rest
-                    have groups_ascii (take (2 * s) bs) (':' :: ':' :: t)
+                    have gap_within bs
+                    have gapped_ascii bs s l rest
                     have v6_onto bs rest == gapped_onto bs s l rest
-                    have gapped_onto bs s l rest == groups_onto (take (2 * s) bs) (':' :: ':' :: t)
+
+# The text of groups with `::` between them is ASCII.
+lemma gapped_ascii bs s l rest : bs~List U8, len bs == 16, s~Nat, l~Nat, s + l <= 8, rest~List U8, ascii rest
+    ensures ascii (gapped_onto bs s l rest)
+    proof
+        let t = groups_onto (drop (2 * (s + l)) bs) rest
+        have groups_ascii (drop (2 * (s + l)) bs) rest
+        have groups_ascii (take (2 * s) bs) (':' :: ':' :: t)
+        have gapped_onto bs s l rest == groups_onto (take (2 * s) bs) (':' :: ':' :: t)
 
 # Whether every byte of `t` is ASCII.
 fn ascii t -> r : t~List U8, r~Bool
@@ -620,7 +646,6 @@ lemma listed_chars t : t~List U8, ascii t
                 have string.from_chars_nil
             c :: rest ->
                 have string.from_chars_cons c rest
-                have string.from_char_bytes c
                 have listed_shift (string.from_char c).bytes (from_chars rest).bytes 0
                 have listed_chars rest
 
@@ -642,20 +667,84 @@ lemma run_stops hex rest : hex~Bool, rest~List U8, stops hex rest
 lemma octet_onto n rest : n~Nat, n < 256, rest~List U8, stops False rest
     ensures octet (dec_onto n rest) == Some (n, rest)
     proof
-        have run_stops False rest
+        have run_dec False n rest
+        have dec_value n
 
-# A run of hexadecimal digits takes an octet's decimal digits.
-lemma run_dec n rest : n~Nat, n < 256, rest~List U8, stops True rest
-    ensures match run True (dec_onto n rest)
-        (_, after) -> after == rest
+# The number an octet's decimal digits write, and the first isn't a
+# leading zero.
+lemma dec_value n : n~Nat, n < 256
+    ensures dec_from 0 (dec_onto n []) == n and match dec_onto n []
+        d :: more -> d != '0' or more == []
+        []        -> False
     proof
-        have run_stops True rest
         if n < 10
             auto
         else if n < 100
-            have n / 10 < 10
+            have dec_onto n [] == ['0' + n / 10, '0' + n % 10]
+            have digit_value ('0' + n / 10) == n / 10
+            have digit_value ('0' + n % 10) == n % 10
         else
-            have n / 100 < 10 and n / 10 % 10 < 10
+            have dec_onto n [] == ['0' + n / 100, '0' + n / 10 % 10, '0' + n % 10]
+            have digit_value ('0' + n / 100) == n / 100
+            have digit_value ('0' + n / 10 % 10) == n / 10 % 10
+            have digit_value ('0' + n % 10) == n % 10
+            have n / 10 == n / 100 * 10 + n / 10 % 10
+
+# Whether a run of hexadecimal (`hex`) or decimal digits takes every byte
+# of `ds`.
+fn accepted hex ds -> r : hex~Bool, ds~List U8, r~Bool
+    match ds
+        []        -> True
+        c :: more -> accepts hex c and accepted hex more
+
+# A run of digits takes the digits `ds` before bytes it stops at.
+lemma run_digits hex ds rest : hex~Bool, ds~List U8, accepted hex ds, rest~List U8, stops hex rest
+    ensures run hex (ds ++ rest) == (ds, rest)
+    proof
+        match ds
+            []        -> have run_stops hex rest
+            c :: more ->
+                have run_digits hex more rest
+                have c :: more ++ rest == ds ++ rest
+
+# A decimal digit is a digit, decimal or hexadecimal.
+lemma accepts_digit hex d : hex~Bool, d~Nat, d < 10
+    ensures accepts hex ('0' + d)
+    proof
+        auto
+
+# An octet's digits come before `rest`.
+lemma dec_split n rest : n~Nat, n < 256, rest~List U8
+    ensures dec_onto n rest == dec_onto n [] ++ rest
+    proof
+        auto
+
+# A run of digits, decimal or hexadecimal, takes an octet's decimal digits.
+lemma run_dec hex n rest : hex~Bool, n~Nat, n < 256, rest~List U8, stops hex rest
+    ensures run hex (dec_onto n rest) == (dec_onto n [], rest)
+    proof
+        have accepts_digit hex (n % 10)
+        have accepts_digit hex (n / 10 % 10)
+        have accepts_digit hex (n / 100)
+        have accepted hex (dec_onto n [])
+        have dec_split n rest
+        have run_digits hex (dec_onto n []) rest
+
+# A list of length 4 is four elements.
+lemma four q : q~List U8, len q == 4
+    ensures match q
+        [_, _, _, _] -> True
+        _            -> False
+    proof
+        auto
+
+# `quad` reads four octets that `octet` reads, with `.` between them.
+lemma quad_of xs a b c d r1 r2 r3 r4 : xs~List U8, a~U8, b~U8, c~U8, d~U8, r1~List U8, r2~List U8, r3~List U8, r4~List U8,
+                                       octet xs == Some (a, '.' :: r1), octet r1 == Some (b, '.' :: r2),
+                                       octet r2 == Some (c, '.' :: r3), octet r3 == Some (d, r4)
+    ensures quad xs == Some ([a, b, c, d], r4)
+    proof
+        auto
 
 # `quad` reads back the four octets `dotted_onto` writes.
 lemma quad_onto q rest : q~List U8, len q == 4, rest~List U8, stops False rest
@@ -663,11 +752,16 @@ lemma quad_onto q rest : q~List U8, len q == 4, rest~List U8, stops False rest
     proof
         match q
             [a, b, c, d] ->
+                let r3 = dec_onto d rest
+                let r2 = dec_onto c ('.' :: r3)
+                let r1 = dec_onto b ('.' :: r2)
                 have octet_onto d rest
-                have octet_onto c ('.' :: dec_onto d rest)
-                have octet_onto b ('.' :: dec_onto c ('.' :: dec_onto d rest))
-                have octet_onto a ('.' :: dec_onto b ('.' :: dec_onto c ('.' :: dec_onto d rest)))
-            _            -> auto
+                have octet_onto c ('.' :: r3)
+                have octet_onto b ('.' :: r2)
+                have octet_onto a ('.' :: r1)
+                have dotted_onto q rest == dec_onto a ('.' :: r1)
+                have quad_of (dotted_onto q rest) a b c d r1 r2 r3 rest
+            _            -> have four q
 
 # Whether `rest` may follow a group: nothing, `:` or `%`.
 fn after_group rest -> r : rest~List U8, r~Bool
@@ -687,31 +781,69 @@ lemma run_hex g rest : g~Nat, g < 65536, rest~List U8, stops True rest
         and hex_from 0 (hex_onto g []) == g
         and len (hex_onto g []) >= 1 and len (hex_onto g []) <= 4
     proof
-        have run_stops True rest
+        have hex_run g rest
+        have hex_value g
+
+# A run of hexadecimal digits takes a group's digits.
+lemma hex_run g rest : g~Nat, g < 65536, rest~List U8, stops True rest
+    ensures run True (hex_onto g rest) == (hex_onto g [], rest)
+    proof
         have hex_digit_value (g % 16)
+        have hex_digit_value (g / 16 % 16)
+        have hex_digit_value (g / 256 % 16)
+        have hex_digit_value (g / 4096)
+        have accepted True (hex_onto g [])
+        have hex_split g rest
+        have run_digits True (hex_onto g []) rest
+
+# The number a group's digits write, and how many there are.
+lemma hex_value g : g~Nat, g < 65536
+    ensures hex_from 0 (hex_onto g []) == g and len (hex_onto g []) >= 1 and len (hex_onto g []) <= 4
+    proof
         if g < 16
             have hex_digit_value g
         else if g < 256
-            have hex_digit_value (g / 16)
+            have hex_two g
         else if g < 4096
-            have hex_digit_value (g / 16 % 16)
-            have hex_digit_value (g / 256)
+            have hex_three g
         else
-            have hex_digit_value (g / 16 % 16)
-            have hex_digit_value (g / 256 % 16)
-            have hex_digit_value (g / 4096)
-            let h0 = hex_digit (g % 16)
-            let h1 = hex_digit (g / 16 % 16)
-            let h2 = hex_digit (g / 256 % 16)
-            let h3 = hex_digit (g / 4096)
-            have run True (h0 :: rest) == ([h0], rest)
-            have run True (h1 :: h0 :: rest) == ([h1, h0], rest)
-            have run True (h2 :: h1 :: h0 :: rest) == ([h2, h1, h0], rest)
-            have run True (h3 :: h2 :: h1 :: h0 :: rest) == ([h3, h2, h1, h0], rest)
-            have g / 256 == g / 4096 * 16 + g / 256 % 16
-            have g / 16 == g / 256 * 16 + g / 16 % 16
-            have g == g / 16 * 16 + g % 16
-            have hex_from 0 [h3, h2, h1, h0] == ((g / 4096 * 16 + g / 256 % 16) * 16 + g / 16 % 16) * 16 + g % 16
+            have hex_four g
+
+# A group's digits come before `rest`.
+lemma hex_split g rest : g~Nat, g < 65536, rest~List U8
+    ensures hex_onto g rest == hex_onto g [] ++ rest
+    proof
+        auto
+
+# The number a group's two hexadecimal digits write.
+lemma hex_two g : g~Nat, g >= 16, g < 256
+    ensures hex_from 0 (hex_onto g []) == g and len (hex_onto g []) == 2
+    proof
+        have hex_onto g [] == [hex_digit (g / 16 % 16), hex_digit (g % 16)]
+        have hex_digit_value (g / 16 % 16)
+        have hex_digit_value (g % 16)
+
+# The number a group's three hexadecimal digits write.
+lemma hex_three g : g~Nat, g >= 256, g < 4096
+    ensures hex_from 0 (hex_onto g []) == g and len (hex_onto g []) == 3
+    proof
+        have hex_onto g [] == [hex_digit (g / 256 % 16), hex_digit (g / 16 % 16), hex_digit (g % 16)]
+        have hex_digit_value (g / 256 % 16)
+        have hex_digit_value (g / 16 % 16)
+        have hex_digit_value (g % 16)
+        have g / 16 == g / 256 * 16 + g / 16 % 16
+
+# The number a group's four hexadecimal digits write.
+lemma hex_four g : g~Nat, g >= 4096, g < 65536
+    ensures hex_from 0 (hex_onto g []) == g and len (hex_onto g []) == 4
+    proof
+        have hex_onto g [] == [hex_digit (g / 4096), hex_digit (g / 256 % 16), hex_digit (g / 16 % 16), hex_digit (g % 16)]
+        have hex_digit_value (g / 4096)
+        have hex_digit_value (g / 256 % 16)
+        have hex_digit_value (g / 16 % 16)
+        have hex_digit_value (g % 16)
+        have g / 256 == g / 4096 * 16 + g / 256 % 16
+        have g / 16 == g / 256 * 16 + g / 16 % 16
 
 # `element` reads back a group `hex_onto` writes.
 lemma element_hex g rest : g~Nat, g < 65536, rest~List U8, after_group rest
@@ -726,8 +858,8 @@ lemma element_dotted q rest : q~List U8, len q == 4, rest~List U8, after_group r
         have quad_onto q rest
         match q
             [a, b, c, d] ->
-                have run_dec a ('.' :: dec_onto b ('.' :: dec_onto c ('.' :: dec_onto d rest)))
-            _            -> auto
+                have run_dec True a ('.' :: dec_onto b ('.' :: dec_onto c ('.' :: dec_onto d rest)))
+            _            -> have four q
 
 # Whether `rest` may end an address: nothing, or a zone after `%`.
 fn ends rest -> r : rest~List U8, r~Bool
@@ -777,8 +909,32 @@ lemma pieces_group xs bs rest : xs~List U8, bs~List U8, rest~List U8, element xs
         None                 -> None
     proof
         match rest
-            x :: more -> auto
+            x :: more ->
+                have x != ':'
             []        -> auto
+
+# A list of even length that isn't empty has two elements or more.
+lemma even_len xs : xs~List U8, xs != [], len xs % 2 == 0
+    ensures len xs >= 2
+    proof
+        match xs
+            _ :: rest -> have len xs == len rest + 1
+            []        -> auto
+
+# `pieces` reads the last group of an address.
+lemma pieces_last xs bs rest : xs~List U8, bs~List U8, rest~List U8, element xs == Some (bs, rest), ends rest
+    ensures pieces xs == Some (End bs (zone_of rest))
+    proof
+        match rest
+            _ :: _ -> auto
+            []     -> auto
+
+# `pieces` reads a group before `::`.
+lemma pieces_before_gap xs bs after : xs~List U8, bs~List U8, after~List U8, element xs == Some (bs, ':' :: ':' :: after),
+                                      len bs == 2
+    ensures pieces xs == Some (Gap bs after)
+    proof
+        auto
 
 # `pieces` reads back the groups `groups_onto` writes at the end of an address.
 lemma pieces_end bs rest : bs~List U8, len bs >= 2, len bs % 2 == 0, rest~List U8, ends rest
@@ -791,12 +947,20 @@ lemma pieces_end bs rest : bs~List U8, len bs >= 2, len bs % 2 == 0, rest~List U
                 if more == []
                     have element_hex g rest
                     have bs == [a, b]
+                    have groups_onto bs rest == hex_onto g rest
+                    have pieces_last (hex_onto g rest) bs rest
                 else
                     # Before `element_hex`, whose facts about `element`
                     # and `hex_onto` would cost proving `more`'s length.
+                    have len bs == len more + 2
+                    have even_len more
                     have groups_head more rest
-                    have element_hex g (':' :: groups_onto more rest)
+                    let tail = groups_onto more rest
+                    have element_hex g (':' :: tail)
+                    have pieces_group (hex_onto g (':' :: tail)) [a, b] tail
                     have pieces_end more rest
+                    have groups_onto bs rest == hex_onto g (':' :: tail)
+                    have [a, b] ++ more == bs
             _              -> auto
 
 # `pieces` reads back the groups `groups_onto` writes before `::`.
@@ -810,12 +974,18 @@ lemma pieces_gap bs after : bs~List U8, len bs >= 2, len bs % 2 == 0, after~List
                 if more == []
                     have element_hex g (':' :: ':' :: after)
                     have bs == [a, b]
+                    have groups_onto bs (':' :: ':' :: after) == hex_onto g (':' :: ':' :: after)
+                    have pieces_before_gap (hex_onto g (':' :: ':' :: after)) bs after
                 else
+                    have len bs == len more + 2
+                    have even_len more
                     have groups_head more (':' :: ':' :: after)
                     let tail = groups_onto more (':' :: ':' :: after)
                     have element_hex g (':' :: tail)
                     have pieces_group (hex_onto g (':' :: tail)) [a, b] tail
                     have pieces_gap more after
+                    have groups_onto bs (':' :: ':' :: after) == hex_onto g (':' :: tail)
+                    have [a, b] ++ more == bs
             _              -> auto
 
 # Whether every byte of `ds` is a digit (a hexadecimal one if `hex`).
@@ -952,7 +1122,7 @@ lemma dotted_head q rest : q~List U8, len q == 4, rest~List U8
         match q
             [a, b, c, d] ->
                 have a < 10 or (a < 100 and a / 10 < 10) or a / 100 < 10
-            _            -> auto
+            _            -> have four q
 
 # An IPv4-mapped address's text reads back.
 lemma mapped_back bs zone : bs~List U8, len bs == 16, take 12 bs == MAPPED, zone~U32
@@ -987,6 +1157,13 @@ lemma filled_gap h tl z bs l : h~List U8, tl~List U8, z~Option (List U8), bs~Lis
     proof
         auto
 
+# A text `v6_of` reads back, starting with a group, reads as an IPv6 address.
+lemma v6_reads_group xs bs zone ds rest : xs~List U8, bs~List U8, zone~U32, ds~List U8, rest~List U8,
+                                          v6_of xs == Some (bs, zone), element xs == Some (ds, rest), len ds == 2
+    ensures v6_reads xs bs zone
+    proof
+        auto
+
 # An IPv6 address's text reads back.
 lemma v6_back bs zone : bs~List U8, len bs == 16, zone~U32
     ensures v6_reads (v6_onto bs (zone_onto zone [])) bs zone
@@ -1004,11 +1181,15 @@ lemma v6_back bs zone : bs~List U8, len bs == 16, zone~U32
                     have v6_of (groups_onto bs z) == with_zone bs (zone_of z)
                     match bs
                         a :: b :: more ->
+                            let g = a * 256 + b
+                            let after = ':' :: groups_onto more z
                             have more != []
-                            have groups_onto bs z == hex_onto (a * 256 + b) (':' :: groups_onto more z)
-                            have element_hex (a * 256 + b) (':' :: groups_onto more z)
+                            have groups_onto bs z == hex_onto g after
+                            have element_hex g after
+                            have v6_reads_group (v6_onto bs z) bs zone [g / 256, g % 256] after
                         _              -> auto
                 Some (s, l) ->
+                    have gap_within bs
                     let h = take (2 * s) bs
                     let tl = drop (2 * (s + l)) bs
                     let t = groups_onto tl z
@@ -1032,10 +1213,11 @@ lemma v6_back bs zone : bs~List U8, len bs == 16, zone~U32
                         have v6_of (v6_onto bs z) == Some (bs, zone)
                         match h
                             a :: b :: more ->
-                                if more == []
-                                    have element_hex (a * 256 + b) (':' :: ':' :: t)
-                                else
-                                    have element_hex (a * 256 + b) (':' :: groups_onto more (':' :: ':' :: t))
+                                let g = a * 256 + b
+                                let after = if more == [] then ':' :: ':' :: t else ':' :: groups_onto more (':' :: ':' :: t)
+                                have groups_onto h (':' :: ':' :: t) == hex_onto g after
+                                have element_hex g after
+                                have v6_reads_group (v6_onto bs z) bs zone [g / 256, g % 256] after
                             _              -> auto
 
 # ── Connections ──────────────────────────────────────────────────────────────

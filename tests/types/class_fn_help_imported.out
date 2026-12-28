@@ -1,14 +1,14 @@
 error[E0213]: `make` is a module, not a value
- --> class_fn_help_imported.ck:8:5
+ --> class_fn_help_imported.ck:9:5
   |
-8 |     make n
+9 |     make n
   |     ^^^^
   = help: `make` is a function of the class `Make`: write `Make.make`
 
 error[E0204]: unknown name `pick`
-  --> class_fn_help_imported.ck:11:5
+  --> class_fn_help_imported.ck:12:5
    |
-11 |     pick n
+12 |     pick n
    |     ^^^^ not found
    = help: `pick` is a function of the class `Make`: write `Make.pick`
 

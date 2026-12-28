@@ -3,6 +3,7 @@ module when_deep_arg
 # A call given no cown, only a value of a type 40 `Option`s deep that
 # holds none, returns a cown different from every cown in scope.
 
+import std.cown
 import std.cown (Cown, Sched)
 import std.io (Io)
 

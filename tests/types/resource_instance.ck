@@ -2,6 +2,7 @@
 # resource exactly once, as any function does.
 module resource_instance
 
+import std.files
 import std.files (File)
 import std.io (Io)
 

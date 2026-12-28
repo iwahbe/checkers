@@ -6,7 +6,9 @@ module action_values
 
 import std.io (Io)
 import std.files (IoError)
+import std.terminal
 import std.terminal (Term)
+import std.cown
 import std.cown (Cown, Sched)
 
 fn need x y -> r : x~a, y~a, x == y, r~Unit

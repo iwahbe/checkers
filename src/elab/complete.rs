@@ -37,6 +37,8 @@ pub enum Member {
     Module(String),
     /// A class.
     Class(TyId),
+    /// A type, whose constructors it reaches, if an enum (§6 rule 15).
+    Type(TyId),
     /// Something with no members.
     None,
 }
@@ -85,9 +87,9 @@ impl Elab {
 
     /// At the cursor after `x.`: what `x` is.
     pub fn note_member(&mut self, cx: &mut Cx, x: &Expr) -> (Tm, Val) {
-        let member = match (&x.kind, self.class_named(x, Some(cx))) {
-            (_, Some(t)) => Some(Member::Class(t)),
-            (ExprKind::Var(q), None) if cx.lookup(q).is_none() => self.qualifier(q).map(Member::Module),
+        let member = match (&x.kind, self.type_named(x, Some(cx))) {
+            (_, Some(Sym::Ty(t))) => Some(if self.class_defs.contains_key(&t) { Member::Class(t) } else { Member::Type(t) }),
+            (ExprKind::Var(q), _) if cx.lookup(q).is_none() => self.qualifier(q).map(Member::Module),
             _ => None,
         };
         let member = match member {
@@ -138,7 +140,7 @@ pub struct Candidate {
 
 /// The keywords that can stand at a place (#626 c), from the grammar (§9.2).
 pub fn keywords(p: &Place) -> Vec<&'static str> {
-    const DECLS: [&str; 10] = ["fn", "partial", "enum", "record", "type", "lemma", "let", "class", "instance", "check"];
+    const DECLS: [&str; 10] = ["fn", "partial", "enum", "record", "type", "lemma", "let", "class", "instance", "test"];
     let mut k: Vec<&'static str> = Vec::new();
     match &p.kind {
         PlaceKind::Top { first } => {
@@ -232,6 +234,11 @@ impl Elab {
                 Some(Member::Module(m)) => {
                     self.exports(module, m, &info, &mut out);
                 }
+                Some(Member::Type(t)) if self.sealed_from(*t).is_none() => {
+                    for c in self.constructors_through(*t) {
+                        out.extend(self.global(&self.g.cons[c.0 as usize].name, Sym::Con(*c), 2, true, &info));
+                    }
+                }
                 Some(Member::Class(t)) => {
                     if let Some(cd) = self.class_defs.get(t) {
                         for m in &cd.members {
@@ -249,7 +256,7 @@ impl Elab {
                         }
                     }
                 }
-                Some(Member::None) | None => {}
+                Some(Member::Type(_) | Member::None) | None => {}
             },
             PlaceKind::Pattern => {
                 let ctors: Vec<ConId> = match info.scrutinee {

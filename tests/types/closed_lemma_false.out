@@ -1,0 +1,23 @@
+error[E0260]: lemma `walks_wrong` is false
+  --> closed_lemma_false.ck:11:13
+   |
+11 |     ensures walk 1000 0 == 999
+   |             ^^^^^^^^^^^^^^^^^^ evaluates to `False`
+   = note: left side:  `1000`
+   = note: right side: `999`
+
+error[E0260]: lemma `by_let` is false
+  --> closed_lemma_false.ck:15:13
+   |
+15 |     ensures n + 1 == 5
+   |             ^^^^^^^^^^ evaluates to `False`
+   = note: left side:  `4`
+   = note: right side: `5`
+
+error[E0260]: lemma `not_a_comparison` is false
+  --> closed_lemma_false.ck:18:13
+   |
+18 |     ensures walk 2 0 < 2
+   |             ^^^^^^^^^^^^ evaluates to `False`
+
+closed_lemma_false.ck: 3 errors, 0 warnings

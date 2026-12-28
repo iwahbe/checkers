@@ -18,10 +18,11 @@ Syntax is given in a form of EBNF:
 For example, an import is
 
 ```text
-import ::= 'import' qname [ '(' name { ',' name } ')' ] [ 'as' lname ]
+import ::= 'import' qname [ 'as' lname | '(' [ item { ',' item } ] ')' ]
+item   ::= name [ 'as' name ]
 ```
 
-that is, `import`, a dotted module name, optionally a parenthesized list of names, and optionally `as` and a name.
+that is, `import`, a dotted module name, and optionally either `as` and a name or a parenthesized list of names, each of which may be followed by `as` and a name.
 
 ## Examples
 
@@ -37,5 +38,5 @@ fn twice x -> y : x~Int, y~Int
 - A **constraint** is one item of a comma-separated list after `:` in a signature: a typing such as `x~Int`, or a predicate such as `x > 0` ([Types and constraints](types.md)).
 - An **obligation** is a fact the compiler must prove for a program to be accepted, such as an index being in bounds ([Proofs](proofs.md)).
 - The **facts in scope** at a point are what the prover may assume there: preconditions, the conditions of enclosing `if`s, and so on ([Proofs](proofs.md#facts-in-scope)).
-- **Run time** is when the compiled program runs; **compile time** is when `ckc` checks it, which includes running `check` declarations and [staging](staging.md).
+- **Run time** is when the compiled program runs; **compile time** is when `ckc` checks it, which includes running lemmas with no parameters and [staging](staging.md).
 - A **specification** is code the program never runs: a refinement, a precondition or postcondition, an invariant, a lemma's statement or proof. It is checked and proved, then erased ([Running programs](execution.md#erasure)).

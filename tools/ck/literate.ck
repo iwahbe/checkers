@@ -14,6 +14,7 @@ import std.io (Io)
 import std.files (Fs)
 import std.files
 import std.proc
+import std.json
 import std.json (Json, Arr, Str)
 import std.markdown (Document, Block, Inline, Item, Span, Target, Definition, Reference, Paragraph, Heading,
                      ThematicBreak, Quote, Bullets, Numbered, Code, Html, Text, CodeSpan, Emph, Strong, Link, Image,
@@ -171,7 +172,7 @@ fn span t -> r : t~Tok, r~Bytes
 # Where a highlighter is in a signature (§15.6): in a type (after `~`, until
 # a `,` or `:` outside brackets), how deep in brackets, the name just before
 # (for a qualifier), and the qualifier of the next name (`files` in
-# `files.File`).
+# `files.File`, `files.File` in `files.File.Open`).
 record Place
     ty~Bool
     depth~Nat
@@ -184,6 +185,7 @@ fn step t h -> r : t~Tok, h~Place, r~Place
     match t.kind
         Comment -> h
         Name    -> Place (h.ty and not (syntax.is_keyword t)) h.depth t.text b""
+        Upper   -> Place h.ty h.depth (if h.qual == b"" then t.text else bytes.concat [h.qual, b".", t.text]) b""
         Punct   ->
             if t.text == b"~"
                 Place True 0 b"" b""
@@ -328,7 +330,8 @@ partial fn flatten xss -> r : xss~List (List a), r~List a
         []         -> []
         xs :: rest -> xs ++ flatten rest
 
-# `import a.b`, `import a.b as c`, `import a.b (X, Y)`.
+# `import a.b`, `import a.b as c`, `import a.b (X, y as z)`: the module's
+# name, or the names in the list (§6 rule 15).
 partial fn import_names line -> r : line~Bytes, r~List (String, String)
     let l = trim (if starts line b"#!" then from line 2 else line)
     if not (starts l b"import ")
@@ -339,12 +342,19 @@ partial fn import_names line -> r : line~Bytes, r~List (String, String)
         let full = as_string (part rest 0 e)
         let after = trim (from rest e)
         let named = trim (from after 3)
-        let alias = if starts after b"as " then as_string (part named 0 (name_end named 0)) else last_segment full
-        let names = if starts after b"("
-            list.map (\n -> (n, full ++ "." ++ n)) (names_in (part after 1 (len after)) 0 0 [])
+        if starts after b"("
+            list.map (listed full) (names_in (part after 1 (len after)) 0 0 [])
         else
-            []
-        (alias, full) :: names
+            [(if starts after b"as " then as_string (part named 0 (name_end named 0)) else last_segment full, full)]
+
+# A name in an import's list, `x` or `x as y`: the name here, and its full
+# name.
+partial fn listed full item -> r : full~String, item~String, r~(String, String)
+    let b = string.bytes item
+    let e = name_end b 0
+    let after = trim (from b e)
+    let name = as_string (part b 0 e)
+    (if starts after b"as " then as_string (trim (from after 3)) else name, full ++ "." ++ name)
 
 partial fn name_end b i -> r : b~Bytes, i~Nat, r~Nat
     if i < len b and (is_name_char b[i] or b[i] == '.') then name_end b (i + 1) else i
@@ -479,8 +489,8 @@ record Sample
     shown~Bytes
 
 # A block's lines and their spans: `#!` lines compiled but not shown, a
-# hidden `module` line if it has none, and a hidden import of the module
-# the page documents unless the block imports it (#650).
+# hidden `module` line if it has none, and hidden imports of the module the
+# page documents unless the block imports it (#650).
 partial fn sample documented k info source spans start -> r : documented~Option (String, List String), k~Nat, info~String,
                                                               source~String, spans~List Span, start~Nat, r~Sample
     let ls = zip (lines_of (string.bytes source)) spans
@@ -493,7 +503,7 @@ partial fn sample documented k info source spans start -> r : documented~Option 
             let header = (string.bytes ("module " ++ name), start)
             Sample info source name (header :: with_own documented name start compiled) shown
 
-# A block's lines with the documented module's import after its `module`
+# A block's lines with the documented module's imports after its `module`
 # line (or first, when that line is to be added): unless the block is that
 # module or imports it itself.
 partial fn with_own documented name start ls -> r : documented~Option (String, List String), name~String,
@@ -504,13 +514,14 @@ partial fn with_own documented name start ls -> r : documented~Option (String, L
             if m == name or contains (list.map (\x -> imports_module x m) ls) True
                 ls
             else
-                let line = (string.bytes (import_line m names), start)
-                if contains (list.map is_module_line ls) True then after_module line ls else line :: ls
+                let given = list.map (\l -> (string.bytes l, start)) (import_lines m names)
+                if contains (list.map is_module_line ls) True then after_module given ls else given ++ ls
 
-fn import_line m names -> r : m~String, names~List String, r~String
+# The imports that bring in the module's name, and its names (§6 rule 15).
+fn import_lines m names -> r : m~String, names~List String, r~List String
     match names
-        []        -> "import " ++ m
-        n :: rest -> "import " ++ m ++ " (" ++ string.concat (n :: list.map (\x -> ", " ++ x) rest) ++ ")"
+        []        -> ["import " ++ m]
+        n :: rest -> ["import " ++ m, string.concat ("import " :: m :: " (" :: n :: list.map (\x -> ", " ++ x) rest) ++ ")"]
 
 partial fn imports_module x m : x~(Bytes, Nat), m~String
     match x
@@ -525,10 +536,10 @@ partial fn is_module_line x : x~(Bytes, Nat)
     match x
         (l, _) -> starts (trim l) b"module "
 
-partial fn after_module line ls -> r : line~(Bytes, Nat), ls~List (Bytes, Nat), r~List (Bytes, Nat)
+partial fn after_module given ls -> r : given~List (Bytes, Nat), ls~List (Bytes, Nat), r~List (Bytes, Nat)
     match ls
-        x :: rest -> if is_module_line x then x :: line :: rest else x :: after_module line rest
-        []        -> [line]
+        x :: rest -> if is_module_line x then x :: given ++ rest else x :: after_module given rest
+        []        -> given
 
 partial fn zip ls spans -> r : ls~List Bytes, spans~List Span, r~List (Bytes, Nat)
     match (ls, spans)

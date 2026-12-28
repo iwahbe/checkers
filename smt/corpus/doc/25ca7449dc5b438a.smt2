@@ -1,0 +1,12 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(define-sort |#std.string.String| () (Seq Int))
+(declare-const |#what#3| |#std.string.String|)
+(assert true)
+(assert (= (= |#what#3| (seq.++ (seq.unit 101) (seq.unit 110) (seq.unit 117) (seq.unit 109))) true))
+(assert (not false))
+(check-sat)
+(get-value (|#what#3|))
+;; reachable?

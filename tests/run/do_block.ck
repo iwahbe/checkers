@@ -3,7 +3,7 @@
 # monad's dictionary at run time.
 module do_block
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

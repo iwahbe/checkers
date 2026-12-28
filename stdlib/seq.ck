@@ -4,7 +4,7 @@
 # `std.collection.list`), so this module needs none of them.
 module std.seq
 
-import std.core (Bool, Eq, Nat, Option, Size, not, size)
+import std.core (Bool, True, False, Eq, Nat, Option, Some, None, Size, not, size)
 
 # ── Sequences ────────────────────────────────────────────────────────────────
 # On a type with a `Seq` instance other than `List`, `[]` in a `match` means
@@ -31,9 +31,9 @@ export class Seq s
             _ :: rest -> 1 + Seq.len rest
     # `len` counts what `uncons` takes off.
     lemma len_uncons xs : xs~s
-        ensures Seq.len xs == match uncons xs
-            None           -> 0
-            Some (_, rest) -> 1 + Seq.len rest
+        ensures Seq.len xs == match xs
+            []        -> 0
+            _ :: rest -> 1 + Seq.len rest
     # Whether `xs` has at least `n` elements, walking at most `n` of them.
     fn at_least n xs -> r : n~Nat, xs~s, r~Bool, r == (Seq.len xs >= n)
         have len_uncons xs
@@ -67,9 +67,9 @@ export class Seq s
             y :: rest -> y == x or contains rest x
     # `contains` looks among what `uncons` takes off.
     lemma contains_uncons xs x : Eq Elem, xs~s, x~Elem
-        ensures contains xs x == match uncons xs
-            None           -> False
-            Some (y, rest) -> y == x or contains rest x
+        ensures contains xs x == match xs
+            []        -> False
+            y :: rest -> y == x or contains rest x
     # How many elements equal `x`: at most all of them. By default, counted
     # from the first, as `uncons` takes them off.
     transparent fn count xs x -> n : Eq Elem, xs~s, x~Elem, n~Nat, n <= Seq.len xs
@@ -79,9 +79,9 @@ export class Seq s
             y :: rest -> (if y == x then 1 else 0) + count rest x
     # `count` counts among what `uncons` takes off.
     lemma count_uncons xs x : Eq Elem, xs~s, x~Elem
-        ensures count xs x == match uncons xs
-            None           -> 0
-            Some (y, rest) -> (if y == x then 1 else 0) + count rest x
+        ensures count xs x == match xs
+            []        -> 0
+            y :: rest -> (if y == x then 1 else 0) + count rest x
 
 # The first `count` elements of `from`, sharing its storage: the pieces
 # `split` cuts from a sequence whose instance cuts none of its own type.
@@ -89,8 +89,8 @@ export record View s
     from~s
     count~Nat
 
-# Its size is its sequence's and its count's, as a record's: `uncons`
-# makes both smaller. Its pieces are views of the same sequence.
+# Its size is what its sequence holds, then its count: `uncons` makes both
+# smaller. Its pieces are views of the same sequence.
 instance Seq (View s) : Seq s
     type Elem = Seq.Elem s
     type Piece = View s
@@ -98,9 +98,9 @@ instance Seq (View s) : Seq s
         if v.count == 0
             None
         else
-            match Seq.uncons v.from
-                None           -> None
-                Some (x, rest) -> Some (x, View rest (v.count - 1))
+            match v.from
+                []        -> None
+                x :: rest -> Some (x, View rest (v.count - 1))
     # The smaller of its count and its sequence's length.
     transparent fn len v
         let n = Seq.len v.from
@@ -180,8 +180,8 @@ export abstract record Split s : Seq s
 
 # Each piece is cut as `uncons` takes it off: up to the next element
 # satisfying `sep`, which is dropped, or to the end, which is the last
-# piece. Its size is its sequence's and `left`, as a record's: `uncons`
-# makes the sequence smaller, or `left` 0.
+# piece. Its size is what its sequence holds, then `left`: `uncons` makes
+# the sequence smaller, or `left` 0.
 instance Seq (Split s) : Seq s
     type Elem = Seq.Piece s
     transparent fn uncons v

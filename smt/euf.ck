@@ -32,6 +32,7 @@ import std.collection.list
 import term (Term, Head, App)
 import term (Fun, Con, Is, Sel, Num, Boolean, ConstArr, EmptySeq)
 import cert (Step, Refl, Symm, Trans, Cong)
+import cert
 
 # ── Maps from numbers ────────────────────────────────────────────────────────
 # `std` has no map yet (#31). This one is a binary trie on the key: key 0

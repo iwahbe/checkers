@@ -3,9 +3,11 @@ module create_dirs_dot
 # `create_dirs` creates missing parents whatever `.` components the path has,
 # as `mkdir -p` does (issue #6).
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
+import std.files
 import std.files (Fs, IoError)
 import std.string
 import std.proc

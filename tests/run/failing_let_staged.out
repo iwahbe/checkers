@@ -1,12 +1,12 @@
 -- stdout
 -- stderr
 error[E0273]: compile-time evaluation failed: `/` by zero (7 / 0)
-  --> failing_let_staged.ck:18:5
+  --> failing_let_staged.ck:19:5
    |
-15 |         admit
+16 |         admit
    |         ----- assumed here, without a proof
 ...
-18 |     a / b
+19 |     a / b
    |     ^^^^^ this fails with the values it has when compiling
    = note: an operation that can fail is proved not to, so this happens only where the program relies on an `admit`
 

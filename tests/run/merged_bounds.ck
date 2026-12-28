@@ -6,9 +6,10 @@ module merged_bounds
 # give no bounds. `picked` is called from two places, so it stays a
 # function of its own.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.string (debug)
+import std.terminal
 import std.terminal (Term)
 import std.hint (blackbox)
 

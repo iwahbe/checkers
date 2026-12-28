@@ -11,9 +11,10 @@
 //!   it is an argument of already checks them (a parameter or field whose
 //!   declared type is the alias).
 //! - After unification, the expected and found types are compared by
-//!   variance (`refined_mismatch`): where both have a refinement, one must
-//!   imply the other, an obligation for any value (#575, #579); a refinement
-//!   may be forgotten (`List Small` as `List Nat`) but never gained (E0262).
+//!   variance (`refined_mismatch`): the one's refinement must imply the
+//!   other's, an obligation for any value (#575, #579), so one may be
+//!   forgotten (`List Small` as `List Nat`), and gained only where every
+//!   value of the type has it.
 //! - A function with a specification, used as a value or partially applied,
 //!   gets a refined function type (`refined_fn_type`, #579, #578).
 
@@ -43,9 +44,6 @@ pub struct Gained {
     pub expected: Val,
     pub found: Val,
     pub variance: Variance,
-    /// What made the position contravariant or invariant: a function's
-    /// argument, or a parameter of a type constructor.
-    pub via: Via,
     /// The context `expected` and `found` live in: inside a function
     /// type's result, its parameter is bound (`sr~Option s, shorter sr ys`
     /// mentions `ys`), so they are shown there, not at the comparison's.
@@ -55,12 +53,16 @@ pub struct Gained {
 /// Where a comparison of refinements was asked for, for its obligations.
 pub struct Walk {
     span: Span,
-    value: String,
-    callee: Option<String>,
+    value: Text,
+    callee: Option<Text>,
     /// What its obligations are for, if not a weakened refinement.
     kind: Option<ObKind>,
     /// The whole expected type, for a weakened refinement's help.
     expected: Option<Val>,
+    /// Whether to stop at a class's type whose instance isn't known yet.
+    wait: bool,
+    /// How many obligations there were before it.
+    from: usize,
 }
 
 /// A pair of types `gain` compares, and where: the variance and what made
@@ -170,10 +172,10 @@ impl Elab {
         let b = self.show_val(cx, &base);
         let f = found.map(|f| self.show_written(cx, f)).unwrap_or_else(|| b.clone());
         self.err(
-            Diagnostic::error("E0201", format!("type mismatch: expected `{e}`, found `{f}`"), span)
-                .with_label(format!("this has type `{f}`"))
-                .with_note(format!("`{e}` is a type of its own: its values are `{b}`s, but `{f}`s aren't known to be its values"))
-                .with_help(format!("use a value of `{e}`, such as one the class's functions give")),
+            Diagnostic::error("E0201", text!("type mismatch: expected `{e}`, found `{f}`"), span)
+                .with_label(text!("this has type `{f}`"))
+                .with_note(text!("`{e}` is a type of its own: its values are `{b}`s, but `{f}`s aren't known to be its values"))
+                .with_help(text!("use a value of `{e}`, such as one the class's functions give")),
         );
     }
 
@@ -245,10 +247,10 @@ impl Elab {
                 None => break,
             }
         }
-        let shown: Vec<String> = links.iter().map(|(d, args)| self.show_link(cx, *d, args)).collect();
+        let shown: Vec<Text> = links.iter().map(|(d, args)| self.show_link(cx, *d, args)).collect();
         let mut out = Vec::new();
         for (k, (d, args)) in links.into_iter().enumerate().rev() {
-            let names: Rc<[String]> = shown[..=k].iter().rev().cloned().collect();
+            let names: Rc<[Text]> = shown[..=k].iter().rev().cloned().collect();
             for p in self.alias_preds.get(&d).into_iter().flatten() {
                 let path = Chain { names: names.clone(), at: Some((d, p.span)) };
                 out.push(ChainPred { alias: d, pred: p.clone(), args: args.clone(), path });
@@ -259,15 +261,14 @@ impl Elab {
 
     /// A refinement alias applied to arguments, as written (`Bounded 0 10`,
     /// `(x~Nat, contains xs x)`).
-    fn show_link(&self, cx: Option<&Cx>, d: DefId, args: &[Val]) -> String {
-        let name = self.g.defs[d.0 as usize].name.to_string();
+    fn show_link(&self, cx: Option<&Cx>, d: DefId, args: &[Val]) -> Text {
         // An anonymous alias is shown by its text, the type as written.
         let anon = is_anon_alias(&self.g, d);
-        let Some(cx) = cx.filter(|_| !args.is_empty()) else { return if anon { name } else { self.named_def(d) } };
+        let Some(cx) = cx.filter(|_| !args.is_empty()) else { return if anon { self.anon_text(d) } else { self.named_def(d) } };
         if anon {
             return self.show_anon(cx, d, args);
         }
-        std::iter::once(self.named_def(d)).chain(args.iter().map(|a| self.shown_operand(cx, a))).collect::<Vec<_>>().join(" ")
+        std::iter::once(self.named_def(d)).chain(args.iter().map(|a| self.shown_operand(cx, a))).collect::<Vec<_>>().joined(" ")
     }
 
     /// Is `v` a refinement alias written directly (not reached through a meta)?
@@ -286,7 +287,6 @@ impl Elab {
             }
             match self.peel(&v) {
                 Val::TyCon(_, args) => work.extend(args.iter().rev().map(|a| (a.clone(), lvl))),
-                Val::TupleTy(ts) => work.extend(ts.iter().rev().map(|a| (a.clone(), lvl))),
                 Val::Pi(_, _, _, a, c, _) => {
                     work.push((apply_closure(&self.g, &c, Val::var(lvl)), lvl + 1));
                     work.push(((*a).clone(), lvl));
@@ -304,11 +304,29 @@ impl Elab {
     /// Solve metas and unfold plain (unrefined) aliases, keeping refinement
     /// aliases. However many aliases there are: one can't recurse (a cycle
     /// is an error) and a function unfolds only while fuel lasts, so this
-    /// ends, and stopping sooner would lose a refinement behind them.
+    /// ends, and stopping sooner would lose a refinement behind them. A type
+    /// equal to another by the equations in scope (§9.3) is seen as its
+    /// representative, whose refinement its values have.
     pub(super) fn peel(&self, v: &Val) -> Val {
+        self.peel_by(v, true)
+    }
+
+    /// `peel`, without the type equations in scope.
+    pub(super) fn peel_aliases(&self, v: &Val) -> Val {
+        self.peel_by(v, false)
+    }
+
+    fn peel_by(&self, v: &Val, givens: bool) -> Val {
         let mut v = force_meta(&self.g, v.clone());
         loop {
-            if self.refined_alias(&v).is_some() || self.based_class_type(&v) {
+            if self.refined_alias(&v).is_some() {
+                return v;
+            }
+            if let Some(r) = givens.then(|| self.rep_of(&v)).flatten() {
+                v = force_meta(&self.g, r);
+                continue;
+            }
+            if self.based_class_type(&v) {
                 return v;
             }
             match unfold(&self.g, &v) {
@@ -316,6 +334,13 @@ impl Elab {
                 None => return v,
             }
         }
+    }
+
+    /// The refinement alias a value of type `v` satisfies at its top, seen
+    /// through plain aliases, a class's type and the type equations in
+    /// scope (`peel`).
+    pub fn refined_seen(&self, v: &Val) -> Option<(DefId, Vec<Val>)> {
+        self.refined_alias(v).or_else(|| self.refined_alias(&self.peel(v)))
     }
 
     /// A refinement alias's base, with all aliases unfolded at the head.
@@ -339,7 +364,7 @@ impl Elab {
         let ti = &self.g.tys[t.0 as usize];
         (0..ti.params.len())
             .map(|j| {
-                if self.param_equation(t, j).is_some() {
+                if ti.fixed.get(j).copied().unwrap_or(false) {
                     Variance::Inv
                 } else if ti.positive.get(j).copied().unwrap_or(false) {
                     Variance::Co
@@ -372,7 +397,6 @@ impl Elab {
                         work.push((a.clone(), pol.then(vs.get(k).copied().unwrap_or(Variance::Inv))));
                     }
                 }
-                Val::TupleTy(parts) => work.extend(parts.iter().map(|p| (p.clone(), pol))),
                 v => {
                     if let Some((_, args)) = self.applied_args(&v) {
                         work.extend(args.into_iter().map(|a| (a, Variance::Inv)));
@@ -386,30 +410,16 @@ impl Elab {
     /// Compare an expected and a found type that unify (#554, #575, #579).
     /// Where both have a refinement in the same place, the found one must
     /// imply the expected one (flipped in a contravariant place): an
-    /// obligation for any value. Where only the one that must imply has
-    /// none, it is gained: the first such place is returned (E0262), except
-    /// for a function's parameter, where an unrefined expectation is the
-    /// weakest and gives an obligation too.
-    /// Is `sup` a refinement of `sub`'s alias, through the aliases it is
-    /// defined with (`Small = n~Nat, …` refines `Nat`)?
-    pub fn refines(&self, lvl: usize, sup: &Val, sub: &Val) -> bool {
-        if self.refined_alias(sub).is_none() {
-            return false;
-        }
-        // However many aliases: unfolding them ends (see `peel`).
-        let mut v = force_meta(&self.g, sup.clone());
-        loop {
-            match crate::core::unfold(&self.g, &v) {
-                Some(u) => v = force_meta(&self.g, u),
-                None => return false,
-            }
-            if self.same_refinement(lvl, &v, sub) {
-                return true;
-            }
-        }
+    /// obligation for any value, whether or not the one that must imply
+    /// has one: `List Int` is a `List (n~Int, n >= 0 or n < 0)`. The first
+    /// place that would have to be a class's type of its own is returned
+    /// (E0262). With `wait`, so is one whose class's instance isn't known
+    /// yet, to be looked at again once it is.
+    pub fn refined_mismatch(&mut self, cx: &Cx, expected: &Val, found: &Val, span: Span) -> Option<Gained> {
+        self.refined_mismatch_at(cx, expected, found, span, false)
     }
 
-    pub fn refined_mismatch(&mut self, cx: &Cx, expected: &Val, found: &Val, span: Span) -> Option<Gained> {
+    pub fn refined_mismatch_at(&mut self, cx: &Cx, expected: &Val, found: &Val, span: Span, wait: bool) -> Option<Gained> {
         // The same type on both sides gains nothing; most types have no
         // refinement inside them. Either way: nothing to walk, and no need
         // to copy the context (most of the time this took).
@@ -422,10 +432,10 @@ impl Elab {
         let mut cx2 = cx.clone();
         let text = self.src_marked(cx, span, false);
         let value = match text.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
-            Some(inner) if !inner.contains(['(', ')']) => inner.to_string(),
+            Some(inner) if !inner.contains(['(', ')']) => text.part(1..text.len() - 1),
             _ => text,
         };
-        let w = Walk { span, value, callee: self.arg_of.clone(), kind: None, expected: Some(expected.clone()) };
+        let w = Walk { span, value, callee: self.arg_of.clone(), kind: None, expected: Some(expected.clone()), wait, from: self.obligations.len() };
         self.gain(&mut cx2, expected, found, true, &w)
     }
 
@@ -441,9 +451,20 @@ impl Elab {
             return false;
         }
         let mut cx2 = cx.clone();
-        let w = Walk { span, value: String::new(), callee: None, kind: Some(kind), expected: None };
+        let w = Walk { span, value: Text::new(), callee: None, kind: Some(kind), expected: None, wait: false, from: self.obligations.len() };
         // Not as the top: a refinement at the top is compared too.
         self.gain(&mut cx2, expected, found, false, &w).is_none()
+    }
+
+    /// Whether `a` and `b`, two types that unify, are one type (SPEC §9.3):
+    /// true with an obligation of `kind` at `span` for each refinement of
+    /// either to imply the other's (no refinement: that every value of the
+    /// type under it satisfies the other's), as in an invariant position;
+    /// false where one is a class's type of its own.
+    pub fn refined_both_ways(&mut self, cx: &Cx, a: &Val, b: &Val, span: Span, kind: ObKind) -> bool {
+        let mut cx2 = cx.clone();
+        let w = Walk { span, value: Text::new(), callee: None, kind: Some(kind), expected: None, wait: false, from: self.obligations.len() };
+        self.gain_from(&mut cx2, a, b, Variance::Inv, false, &w).is_none()
     }
 
     /// Whether every `found` is an `expected` below their tops (a
@@ -456,7 +477,7 @@ impl Elab {
             return None;
         }
         let mut cx2 = cx.clone();
-        let w = Walk { span, value: String::new(), callee: None, kind: Some(kind), expected: None };
+        let w = Walk { span, value: Text::new(), callee: None, kind: Some(kind), expected: None, wait: false, from: self.obligations.len() };
         self.gain(&mut cx2, expected, found, true, &w)
     }
 
@@ -476,7 +497,6 @@ impl Elab {
         }
         match (a, b) {
             (Val::TyCon(t1, x1), Val::TyCon(t2, x2)) => t1 == t2 && x1.len() == x2.len() && x1.iter().zip(x2.iter()).all(|(x, y)| self.same_type(x, y)),
-            (Val::TupleTy(x1), Val::TupleTy(x2)) => x1.len() == x2.len() && x1.iter().zip(x2.iter()).all(|(x, y)| self.same_type(x, y)),
             (Val::Univ(u1), Val::Univ(u2)) => u1 == u2,
             (Val::Neutral(h1, s1), Val::Neutral(h2, s2)) => self.same_neutral(h1, s1, h2, s2),
             _ => false,
@@ -495,7 +515,6 @@ impl Elab {
             && s1.len() == s2.len()
             && s1.iter().zip(s2.iter()).all(|(e1, e2)| match (e1, e2) {
                 (Elim::App(x, i), Elim::App(y, j)) => i == j && self.same_type(x, y),
-                (Elim::Proj(i, a), Elim::Proj(j, b)) => i == j && a == b,
                 (Elim::Field(c, i), Elim::Field(d, j)) => c == d && i == j,
                 _ => false,
             })
@@ -512,7 +531,6 @@ impl Elab {
             }
             match self.base(&p) {
                 Val::TyCon(_, args) => work.extend(args.iter().rev().map(|a| (a.clone(), lvl, false))),
-                Val::TupleTy(xs) => work.extend(xs.iter().rev().map(|a| (a.clone(), lvl, false))),
                 Val::Pi(_, _, _, a, c, _) => {
                     work.push((apply_closure(&self.g, &c, Val::var(lvl)), lvl + 1, false));
                     work.push(((*a).clone(), lvl, false));
@@ -535,7 +553,12 @@ impl Elab {
     /// Every part is compared, however deep: an explicit stack, not
     /// recursion, so no depth is ever skipped.
     fn gain(&mut self, cx: &mut Cx, exp: &Val, found: &Val, top: bool, w: &Walk) -> Option<Gained> {
-        let first = Pair { exp: exp.clone(), found: found.clone(), pol: Variance::Co, via: Via::Nothing, in_result: false, top };
+        self.gain_from(cx, exp, found, Variance::Co, top, w)
+    }
+
+    /// `gain`, the whole types in a place of variance `pol`.
+    fn gain_from(&mut self, cx: &mut Cx, exp: &Val, found: &Val, pol: Variance, top: bool, w: &Walk) -> Option<Gained> {
+        let first = Pair { exp: exp.clone(), found: found.clone(), pol, via: Via::Nothing, in_result: false, top };
         let mut work = vec![Step::Compare(first)];
         while let Some(step) = work.pop() {
             match step {
@@ -558,6 +581,10 @@ impl Elab {
     fn gain_at(&mut self, cx: &mut Cx, p: Pair, w: &Walk, work: &mut Vec<Step>) -> Option<Gained> {
         let Pair { exp, found, pol, via, in_result, top } = p;
         let (exp, found) = (&exp, &found);
+        // One type by the equations in scope (§9.3), whatever each says.
+        if self.equal_here(exp, found) {
+            return None;
+        }
         let (e, f) = (self.peel(exp), self.peel(found));
         // A class's type with a base type (#360): no other type's values are
         // known to be its values, so it is never gained, not even from a
@@ -571,12 +598,14 @@ impl Elab {
             if pairs.iter().any(|(sub, sup)| self.based_class_type(sup) && !self.class_type_pending(sub)) {
                 let f = if self.g.reads_type_field(&f) { found.clone() } else { f.clone() };
                 let e = if self.g.reads_type_field(&e) { exp.clone() } else { e.clone() };
-                return Some(Gained { expected: e, found: f, variance: pol, via, cx: cx.clone() });
+                return Some(Gained { expected: e, found: f, variance: pol, cx: cx.clone() });
             }
         }
         if !top && (self.refined_alias(&e).is_some() || self.refined_alias(&f).is_some()) && !self.same_refinement(cx.lvl(), &e, &f) {
             let role = if pol == Variance::Contra && matches!(via, Via::Fn) {
                 WeakenRole::Param
+            } else if pol == Variance::Contra {
+                WeakenRole::Taken
             } else if in_result {
                 WeakenRole::Result
             } else {
@@ -599,23 +628,13 @@ impl Elab {
                 Variance::Inv => vec![(&f, &e), (&e, &f)],
             };
             for (sub, sup) in pairs {
-                // A `sub` whose alias `sup` refines further (`Nat` under
-                // `Small`) is its base, as an unrefined type is (#609).
-                // A class's type with a base type has its predicates
-                // (#360): a refinement too.
-                let sub_ref = (self.refined_alias(sub).is_some() || self.based_class_type(sub)) && !self.refines(cx.lvl(), sup, sub);
-                let sup_ref = self.refined_alias(sup).is_some();
-                if !sup_ref {
+                if self.refined_alias(sup).is_none() {
                     continue;
                 }
-                if sub_ref || role == WeakenRole::Param {
-                    self.weaken_obligation(cx, sub, sup, role, w, exact.clone());
-                } else {
-                    // A class's type is shown as written (`Seq.Elem s`),
-                    // not as its dictionary's field.
-                    let f = if self.g.reads_type_field(&f) { found.clone() } else { f.clone() };
-                    return Some(Gained { expected: e.clone(), found: f, variance: pol, via, cx: cx.clone() });
+                if w.wait && self.class_type_pending(sub) {
+                    return Some(Gained { expected: exp.clone(), found: found.clone(), variance: pol, cx: cx.clone() });
                 }
+                self.weaken_obligation(cx, sub, sup, role, w, exact.clone());
             }
         }
         let (e, f) = (self.base(&e), self.base(&f));
@@ -628,17 +647,6 @@ impl Elab {
                     let via = if v == Variance::Co { via.clone() } else { Via::Ty(*t1, k) };
                     work.push(pair(x, y, pol.then(v), via, in_result));
                 }
-            }
-            (Val::TupleTy(x), Val::TupleTy(y)) => {
-                // Paired as unification pairs them, `(a, (b, c))` being
-                // `(a, b, c)`: each part keeps its refinement. A last part
-                // that is a refinement of a tuple stays whole.
-                let parts = |v: &Val| match self.peel(v) {
-                    Val::TupleTy(ws) => Some(ws),
-                    _ => None,
-                };
-                let (x, y) = crate::core::pair_parts(crate::core::flat_parts_by(x, parts), crate::core::flat_parts_by(y, parts), true)?;
-                work.extend(x.iter().zip(y.iter()).rev().map(|(a, b)| pair(a, b, pol, via.clone(), in_result)));
             }
             (Val::Pi(x1, _, _, a1, c1, _), Val::Pi(x2, _, _, a2, c2, _)) => {
                 // The result is compared for arguments the caller may pass:
@@ -679,7 +687,7 @@ impl Elab {
     /// A type as shown in a message: an inline refinement with its
     /// arguments put in (`(x~Nat, contains xs x)` for `(x~a, contains xs
     /// x)` at `a` = `Nat`), any other type as it is.
-    fn show_refined(&self, cx: &Cx, v: &Val) -> String {
+    fn show_refined(&self, cx: &Cx, v: &Val) -> Text {
         match self.refined_alias(v) {
             Some((d, args)) if is_anon_alias(&self.g, d) && !args.is_empty() => {
                 self.show_anon(cx, d, &args)
@@ -691,9 +699,9 @@ impl Elab {
     /// An inline refinement's alias `d` at arguments `args`, as written,
     /// with its parameters shown as the arguments: what it binds is named
     /// apart from the locals of `cx`, as the term printer names a binder.
-    fn show_anon(&self, cx: &Cx, d: DefId, args: &[Val]) -> String {
+    fn show_anon(&self, cx: &Cx, d: DefId, args: &[Val]) -> Text {
         let avoid: Vec<&str> = cx.locals.iter().map(|l| &*l.name).collect();
-        crate::elab::subst_text(&self.g.defs[d.0 as usize].name, &self.alias_param_names(cx, d, args), &[], &avoid)
+        crate::core::rename_words_avoiding(&self.anon_text(d), &self.alias_param_names(cx, d, args), &avoid)
     }
 
     /// For any value of `sub`, the predicates of `sup` (#575, #579).
@@ -704,33 +712,55 @@ impl Elab {
         let l = cx.lvl();
         cx.bind(&name, sub.clone(), Mult::Zero);
         for c in self.alias_chain(Some(cx), alias, args.clone()) {
-            let text = rename_words(&c.pred.text, &self.alias_names(cx, c.alias, &c.args, &name));
+            let text = rename_words(&c.pred.text, &self.alias_names(cx, c.alias, &c.args, &local_named(&name)));
             let notes = c.notes(&text, &self.g);
             let mut env = c.args;
             env.push(Val::var(l));
             let goal = self.inst_pred(&c.pred, env);
-            let kind = w.kind.clone().unwrap_or_else(|| ObKind::Weaken { role, value: w.value.clone(), sub: sub_s.clone(), sup: sup_s.clone(), callee: w.callee.clone(), exact: exact.clone() });
+            let kind = match &w.kind {
+                Some(ObKind::TypeEq { why, .. }) => ObKind::TypeEq { why: why.clone(), sub: sub_s.clone(), sup: sup_s.clone() },
+                Some(kind) => kind.clone(),
+                None => ObKind::Weaken { role, value: w.value.clone(), sub: sub_s.clone(), sup: sup_s.clone(), callee: w.callee.clone(), exact: exact.clone() },
+            };
+            // A part checked as one (`AtAlias`) is told by its type.
+            let mut notes = notes;
+            let text = if matches!(kind, ObKind::AtAlias { whole: Some(_), .. }) {
+                notes.notes.insert(0, text!("it needs `{}`", crate::elab::first_line(&text)));
+                Text::new()
+            } else {
+                text
+            };
+            // Once, for a type with several such values (`(Int, Int)`).
+            let n = self.obligations.len();
             self.oblige_noted(cx, w.span, kind, text, goal, notes);
+            if self.obligations.len() > n {
+                let o = self.obligations.pop().unwrap();
+                if !self.asked_since(w.from, &o) {
+                    self.obligations.push(o);
+                }
+            }
         }
-        // Its type equations, from those of `sub` (SPEC §9.3): equal types
-        // are identical, so wanted as a call's are, never the prover's.
+        // Its type equations, from those of `sub` (SPEC §9.3): wanted as a
+        // call's are.
         if self.alias_teqs.contains_key(&alias) {
             let assumed = match self.refined_alias(sub) {
                 Some((d, a)) => self.alias_givens(d, &a, &Val::var(l)),
                 None => Vec::new(),
             };
-            let shown: Vec<String> = assumed.iter().map(|q| q.2.clone()).collect();
-            let before = self.assume_teqs(assumed);
-            let value = if w.value.is_empty() { "this function".to_string() } else { w.value.clone() };
+            let shown: Vec<Text> = assumed.iter().map(|q| q.2.clone()).collect();
+            let facts_before = cx.facts.len();
+            let before = self.assume_teqs_in(cx, assumed);
+            let value = if w.value.is_empty() { text!("this function") } else { text!("`{}`", w.value) };
             let taken_by = w.callee.clone();
             let mark = self.wanted.len();
-            self.want_alias_teqs(cx, alias, &args, &Val::var(l), w.span, "");
-            let texts: Vec<String> = self.alias_teqs[&alias].iter().map(|q| q.shown.clone()).collect();
+            self.want_alias_teqs(cx, alias, &args, &Val::var(l), w.span, &Text::new());
+            let texts: Vec<Text> = self.alias_teqs[&alias].iter().map(|q| q.shown.clone()).collect();
             for (q, text) in self.wanted[mark..].iter_mut().zip(texts) {
                 q.text = text;
-                q.kind = super::tyeq::WantedKind::Passed { value: value.clone(), taken_by: taken_by.clone(), param: name.to_string(), assumed: shown.clone() };
+                q.kind = super::tyeq::WantedKind::Passed { value: value.clone(), taken_by: taken_by.clone(), param: local_named(&name), assumed: shown.clone() };
             }
             self.givens.truncate(before);
+            cx.facts.truncate(facts_before);
         }
         cx.pop();
     }
@@ -739,8 +769,8 @@ impl Elab {
     /// `alias` applied to `args` (#554).
     pub fn refined_obligation(&mut self, cx: &Cx, alias: DefId, args: Vec<Val>, v: Val, span: Span) {
         let name = self.named_def(alias);
-        let value = self.src_text(span);
-        let shown = if value.contains(' ') { format!("({value})") } else { value.clone() };
+        let value = self.src_marked(cx, span, false);
+        let shown = if value.contains(' ') { text!("({value})") } else { value.clone() };
         for c in self.alias_chain(Some(cx), alias, args) {
             if Some(c.alias) == self.g.well_known.nat && self.nat_by_closure(cx, &v) {
                 continue; // #609 (c)
@@ -755,88 +785,68 @@ impl Elab {
         }
     }
 
-    /// E0262: a refinement gained through a type argument.
-    pub fn report_gained(&mut self, cx: &Cx, expected: &Val, found: &Val, g: &Gained, span: Span, what: &str) {
+    /// E0262: a value inside a type would have to be one of a class's type
+    /// of its own (#360).
+    pub fn report_gained(&mut self, cx: &Cx, expected: &Val, found: &Val, g: &Gained, span: Span, what: &'static str) {
+        let what = wording(what);
         let (e, f) = (self.show_val(cx, expected), self.show_val(cx, found));
-        let (ge, gf) = (self.show_val(&g.cx, &g.expected), self.show_val(&g.cx, &g.found));
-        let mut d = Diagnostic::error("E0262", format!("type mismatch: expected `{e}`, found `{f}`"), span);
-        let ty = |t: TyId| self.named_ty(t);
-        // A class's type with a base type (#360), where the value would
-        // have to be one of its values.
-        let (sub, sup) = if g.variance == Variance::Contra { (&g.expected, &g.found) } else { (&g.found, &g.expected) };
+        let (mut sub, mut sup) = (&g.found, &g.expected);
+        // In an invariant position either may be the class's.
+        if g.variance == Variance::Contra || crate::core::class_type_base(&self.g, sup).is_none() {
+            (sub, sup) = (sup, sub);
+        }
+        let mut d = Diagnostic::error("E0262", text!("type mismatch: expected `{e}`, found `{f}`"), span).with_label(text!("{what} has type `{f}`"));
         if let Some(base) = crate::core::class_type_base(&self.g, sup) {
             let (sub, sup, base) = (self.show_val(&g.cx, sub), self.show_val(&g.cx, sup), self.show_val(&g.cx, &base));
-            let d = d
-                .with_label(format!("{what} has type `{f}`"))
-                .with_note(format!("`{sup}` is a type of its own: its values are `{base}`s, but `{sub}`s aren't known to be its values"))
-                .with_help(format!("give the value the type `{e}` where it is built, from values of `{sup}`"));
-            self.err(d);
-            return;
+            d = d
+                .with_note(text!("`{sup}` is a type of its own: its values are `{base}`s, but `{sub}`s aren't known to be its values"))
+                .with_help(text!("give the value the type `{e}` where it is built, from values of `{sup}`"));
         }
-        d = match (g.variance, &g.via) {
-            (Variance::Inv, via) => {
-                let (note, help) = self.exact_reason(&g.cx, via, &gf, &ge, &e);
-                let d = d.with_label(format!("{what} has type `{f}`")).with_note(note);
-                match help {
-                    Some(h) => d.with_help(h),
-                    None => d,
-                }
-            }
-            (Variance::Contra, Via::Ty(t, _)) => d
-                .with_label(format!("{what} has type `{f}`"))
-                .with_note(format!("`{}` is marked `-`: a `{f}` accepts only `{gf}` values, but is used where any `{ge}` may be given to it", ty(*t)))
-                .with_help(format!("use a `{e}` here")),
-            (Variance::Contra, _) => d
-                .with_label(format!("{what} has type `{f}`"))
-                .with_note(format!("this function needs a `{gf}`, but is given where any `{ge}` may be passed to it"))
-                .with_help("check the argument inside the function instead, e.g. with an `if`"),
-            (Variance::Co, _) => d
-                .with_label(format!("{what} has type `{f}`, so its `{gf}` values aren't known to be `{ge}`"))
-                .with_note("a refinement inside a type is never gained from an existing value: that would need a proof about every element")
-                .with_help(format!("give the value the type `{e}` where it is built, so that each part is checked there")),
-        };
         self.err(d);
     }
 
     /// Why the found type `gf` and the expected `ge` must match exactly, at
     /// a place `via` made invariant, and the help to give, if any: `e` is
     /// the whole expected type.
-    fn exact_reason(&self, cx: &Cx, via: &Via, gf: &str, ge: &str, e: &str) -> (String, Option<String>) {
+    fn exact_reason(&self, cx: &Cx, via: &Via, gf: &Text, ge: &Text, e: &Text) -> (Text, Option<Text>) {
         let ty = |t: TyId| self.named_ty(t);
         if let Via::Applied(h) = via {
             return (
-                format!("nothing says how `{}` uses its argument, so `{gf}` and `{ge}` must match exactly", self.show_val(cx, h)),
-                Some(format!("give the value the type `{e}` where it is built")),
+                text!("nothing says how `{}` uses its argument, so `{gf}` and `{ge}` must match exactly", self.show_val(cx, h)),
+                Some(text!("give the value the type `{e}` where it is built")),
             );
         }
         let &Via::Ty(t, k) = via else {
             return (
-                format!("`{gf}` and `{ge}` must match exactly here: the type is used both as input and as output"),
-                Some(format!("give the value the type `{e}` where it is built")),
+                text!("`{gf}` and `{ge}` must match exactly here: the type is used both as input and as output"),
+                Some(text!("give the value the type `{e}` where it is built")),
             );
         };
         if Some(t) == self.g.well_known.cown {
             return (
-                format!("a cown's contents type must match exactly: `{gf}` and `{ge}` differ, and a behaviour on either side could write a value the other doesn't allow"),
-                Some(format!("create the cown with the type `{e}`")),
+                text!("a cown's contents type must match exactly: `{gf}` and `{ge}` differ, and a behaviour on either side could write a value the other doesn't allow"),
+                Some(text!("create the cown with the type `{e}`")),
             );
         }
         // A type equation mentions the parameter: the type's own, or a
         // constructor's, which the value fixes.
         if let Some((c, q)) = self.param_equation(t, k) {
             let note = match c {
-                Some(c) => format!("constructor `{}` of `{}` fixes its parameter with `{}`, so `{gf}` and `{ge}` must match exactly", self.named_con(c), ty(t), q.text),
-                None => format!("`{}` needs `{}`, which holds only of identical types, so `{gf}` and `{ge}` must match exactly", ty(t), q.text),
+                Some(c) => text!("constructor `{}` of `{}` fixes its parameter with `{}`, so `{gf}` and `{ge}` must match exactly", self.named_con(c), ty(t), q.text),
+                None => text!("`{}` needs `{}`, so `{gf}` and `{ge}` must match exactly", ty(t), q.text),
             };
             return (note, None);
         }
+        if let Some(why) = self.g.tys[t.0 as usize].fixed.get(k).copied().unwrap_or(false).then(|| self.fixed_by(t, k)).flatten() {
+            return (text!("{why}, so `{gf}` and `{ge}` must match exactly"), None);
+        }
         if self.g.tys[t.0 as usize].is_abstract {
-            let help = self.can_change(&self.g.tys[t.0 as usize].module).then(|| format!("if `{}` only holds values of its parameter, its module can mark it `+`", ty(t)));
-            return (format!("`{}`'s parameter has no polarity mark, so `{gf}` and `{ge}` must match exactly", ty(t)), help);
+            let help = self.can_change(&self.g.tys[t.0 as usize].module).then(|| text!("if `{}` only holds values of its parameter, its module can mark it `+`", ty(t)));
+            return (text!("`{}`'s parameter has no polarity mark, so `{gf}` and `{ge}` must match exactly", ty(t)), help);
         }
         (
-            format!("`{gf}` and `{ge}` must match exactly here: the type is used both as input and as output"),
-            Some(format!("give the value the type `{e}` where it is built")),
+            text!("`{gf}` and `{ge}` must match exactly here: the type is used both as input and as output"),
+            Some(text!("give the value the type `{e}` where it is built")),
         )
     }
 
@@ -846,7 +856,7 @@ impl Elab {
     pub fn elab_refine(&mut self, cx: &mut Cx, r: &ast::RefineTy) -> Tm {
         let name = |i: &Option<ast::Ident>| i.as_ref().map_or("_".to_string(), |i| i.name.clone());
         let a = self.elab_type(cx, &r.dom);
-        let a_text = self.src_text(r.dom.span);
+        let a_text = self.text_kept_as(cx, &self.src_text(r.dom.span), true);
         let av = self.eval(cx, &a);
         let x = name(&r.param);
         // A class function's own type variable (M25): an implicit, erased
@@ -862,7 +872,16 @@ impl Elab {
         }
         let Some((res, b_expr)) = &r.arrow else {
             cx.bind(&x, av, Mult::Zero);
-            let preds: Vec<Pred> = r.preds.iter().map(|e| self.elab_pred(cx, e, false)).collect();
+            // Each predicate may rely on those before it (§7.1).
+            let facts_before = cx.facts.len();
+            let mut preds: Vec<Pred> = Vec::new();
+            for e in &r.preds {
+                let p = self.elab_pred(cx, e, false);
+                let v = self.fact(cx, &p.tm);
+                cx.assume(v);
+                preds.push(p);
+            }
+            cx.facts.truncate(facts_before);
             cx.pop();
             return self.anon_alias(cx, &x, &a_text, a, preds);
         };
@@ -880,7 +899,7 @@ impl Elab {
         let outer = self.ty_cond_defer.replace(Vec::new());
         let b = self.elab_type(cx, b_expr);
         let written = std::mem::replace(&mut self.ty_cond_defer, outer).unwrap_or_default();
-        let b_text = self.src_text(b_expr.span);
+        let b_text = self.text_kept_as(cx, &self.src_text(b_expr.span), true);
         let bv = self.eval(cx, &b);
         let y = name(res);
         cx.bind(&y, bv, Mult::Zero);
@@ -893,6 +912,8 @@ impl Elab {
         // A type equation (SPEC §9.3): about the parameter, never the
         // result; the type checker's, never the prover's.
         let mut teqs: Vec<super::tyeq::AliasTeq> = Vec::new();
+        // Each predicate may rely on those before it (§7.1).
+        let facts_before = cx.facts.len();
         for e in &r.preds {
             if let Some((a, b)) = self.teq_sides_at(cx, e) {
                 if res.as_ref().is_some_and(|y| super::decls::mentions(e, &y.name)) {
@@ -901,12 +922,12 @@ impl Elab {
                 }
                 if let Some((lt, rt)) = self.elab_teq(cx, e, a, b) {
                     let z = |t: &Tm| rename_free(&crate::core::zonk_metas(&self.g, cx.lvl(), t), 0, &|i| i - 1);
-                    let text = self.src_text(e.span);
+                    let text = self.text_kept_as(cx, &self.src_text(e.span), true);
                     // The locals it names, the parameter's included: over
                     // the same locals as its sides.
                     let n = cx.lvl() - 1;
                     let params = (0..n)
-                        .filter(|k| rename_words(&text, &[(cx.locals[*k].name.to_string(), "\u{0}".into())]).contains('\u{0}'))
+                        .filter(|k| crate::core::mentions_name(&text, &cx.locals[*k].name))
                         .map(|k| (cx.locals[k].name.to_string(), Tm::Var(n - 1 - k)))
                         .collect();
                     teqs.push(super::tyeq::AliasTeq { lhs: z(&lt), rhs: z(&rt), shown: text.clone(), text, ty: None, params });
@@ -915,8 +936,12 @@ impl Elab {
             }
             let p = self.elab_pred(cx, e, false);
             crate::core::forget_var(&self.g, cx.lvl(), &p.tm, cx.lvl() - 1);
-            preds.push(Pred { tm: crate::core::zonk_metas(&self.g, cx.lvl(), &p.tm), ..p });
+            let tm = crate::core::zonk_metas(&self.g, cx.lvl(), &p.tm);
+            let v = self.fact(cx, &tm);
+            cx.assume(v);
+            preds.push(Pred { tm, ..p });
         }
+        cx.facts.truncate(facts_before);
         cx.pop();
         // A predicate that mentions the result is a postcondition (#576).
         let (posts, pres): (Vec<Pred>, Vec<Pred>) = preds.into_iter().partition(|p| {
@@ -951,13 +976,19 @@ impl Elab {
     /// The alias `subject~base, preds` (preds over the locals of `cx` and the
     /// subject), as a definition over just the locals it mentions, applied to
     /// them. No predicates: the base itself.
-    pub(super) fn anon_alias(&mut self, cx: &Cx, subject: &str, base_text: &str, base: Tm, preds: Vec<Pred>) -> Tm {
+    /// An anonymous refinement alias's text, as a diagnostic shows it
+    /// (`Globals::alias_text`).
+    pub fn anon_text(&self, d: DefId) -> Text {
+        self.g.alias_text.get(&d).cloned().unwrap_or_else(|| self.named_def(d))
+    }
+
+    pub(super) fn anon_alias(&mut self, cx: &Cx, subject: &str, base_text: &Text, base: Tm, preds: Vec<Pred>) -> Tm {
         self.anon_alias_eq(cx, subject, base_text, base, preds, Vec::new())
     }
 
     /// `anon_alias`, with type equations `teqs` too (a function type's
     /// parameter's, SPEC §9.3), over the same locals.
-    pub(super) fn anon_alias_eq(&mut self, cx: &Cx, subject: &str, base_text: &str, base: Tm, preds: Vec<Pred>, teqs: Vec<super::tyeq::AliasTeq>) -> Tm {
+    pub(super) fn anon_alias_eq(&mut self, cx: &Cx, subject: &str, base_text: &Text, base: Tm, preds: Vec<Pred>, teqs: Vec<super::tyeq::AliasTeq>) -> Tm {
         if preds.is_empty() && teqs.is_empty() {
             return base;
         }
@@ -981,11 +1012,14 @@ impl Elab {
             let p = levels.iter().position(|x| *x == lv).expect("a captured local");
             k - 1 - p
         };
-        let text = format!(
-            "({subject}~{base_text}, {})",
-            preds.iter().map(|p| p.text.as_str()).chain(teqs.iter().map(|q| q.shown.as_str())).collect::<Vec<_>>().join(", ")
+        // Named by its text; shown by it with its names marked.
+        let marked = text!(
+            "({}~{base_text}, {})",
+            crate::core::mark(crate::core::Marked::Local, subject),
+            preds.iter().map(|p| p.text.clone()).chain(teqs.iter().map(|q| q.shown.clone())).collect::<Vec<_>>().joined(", ")
         );
-        let did = self.new_def(&text);
+        let did = self.new_def(&marked.plain());
+        self.g.alias_text.insert(did, marked);
         let mut body = rename_free(&base, 0, &pos);
         let mut ty = Tm::Univ(0);
         for lv in levels.iter().rev() {
@@ -1266,8 +1300,9 @@ impl Elab {
     fn subst_pred(&self, p: &Pred, env: Vec<Val>, l: usize, cx2: &Cx, x: &Name) -> Pred {
         let v = self.inst_pred(p, env);
         let tm = quote(&self.g, l, &v);
-        let shown = show(&self.g, &Under(cx2, std::slice::from_ref(x)), &tm);
-        let text = if shown.len() <= 2 * p.text.len() + 8 { shown } else { p.text.clone() };
+        let shown = crate::core::show_marked(&self.g, &Under(cx2, std::slice::from_ref(x)), &tm);
+        let len = |t: &str| crate::core::plain(t).len();
+        let text = if len(&shown) <= 2 * len(&p.text) + 8 { shown } else { p.text.clone() };
         Pred { tm, text, ..p.clone() }
     }
 }
@@ -1287,13 +1322,13 @@ pub struct ChainPred {
 /// where it is written: that alias, and the predicate's place in its module.
 #[derive(Clone, Default)]
 pub struct Chain {
-    pub names: Rc<[String]>,
+    pub names: Rc<[Text]>,
     pub at: Option<(DefId, Span)>,
 }
 
 impl ChainPred {
     /// Where the predicate, shown as `text`, comes from, if inherited.
-    pub fn notes(&self, text: &str, g: &Globals) -> Inherited {
+    pub fn notes(&self, text: &Text, g: &Globals) -> Inherited {
         inherited(text, &self.path, g)
     }
 }
@@ -1303,21 +1338,21 @@ impl ChainPred {
 /// each further alias.
 #[derive(Clone, Default)]
 pub struct Inherited {
-    pub notes: Vec<String>,
+    pub notes: Vec<Text>,
     /// The module, place and text.
-    pub label: Option<(String, Span, String)>,
+    pub label: Option<(String, Span, Text)>,
 }
 
-pub fn inherited(text: &str, path: &Chain, g: &Globals) -> Inherited {
+pub fn inherited(text: &Text, path: &Chain, g: &Globals) -> Inherited {
     let Some((first, rest)) = path.names.split_first() else { return Inherited::default() };
     let Some(next) = rest.first() else { return Inherited::default() };
     let text = crate::elab::first_line(text);
-    let said = format!("`{text}` comes from `{first}`, which `{next}` refines");
+    let said = text!("`{text}` comes from `{first}`, which `{next}` refines");
     let mut out = Inherited::default();
     match path.at {
         Some((d, span)) if span != Span::default() => out.label = Some((g.defs[d.0 as usize].module.to_string(), span, said)),
         _ => out.notes.push(said),
     }
-    out.notes.extend(rest.windows(2).map(|w| format!("`{}` refines `{}`", w[1], w[0])));
+    out.notes.extend(rest.windows(2).map(|w| text!("`{}` refines `{}`", w[1], w[0])));
     out
 }

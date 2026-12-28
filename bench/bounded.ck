@@ -5,7 +5,7 @@ module bounded
 # their type says, so adding them needs no small-integer test or overflow
 # check.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

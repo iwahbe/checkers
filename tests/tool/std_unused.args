@@ -1,0 +1,1 @@
+ckc check --no-cache --overlay tests/tool/std_unused.overlay stdlib/unused_probe.ck

@@ -1,4 +1,7 @@
 -- stdout
-4 20 119 copy.tmp
+Tyger Tyger, burning bright,
+In the forests of the night;
+What immortal hand or eye,
+Could frame thy fearful symmetry?
 -- stderr
 -- exit 0

@@ -2,8 +2,11 @@
 //!
 //! Pipeline: lex (with layout) → parse → naming lints → elaborate and
 //! type-check (with the embedded standard library) → termination and usage →
-//! run `check`s (#532). `build` then erases the program and compiles it to
+//! run closed lemmas (#532, §7.2). `build` then erases the program and compiles it to
 //! native code (§13, §14).
+
+#[macro_use]
+extern crate checkers_macros;
 
 pub mod build_cache;
 pub mod code_cache;
@@ -110,7 +113,7 @@ pub fn dir_of(name: &str) -> std::path::PathBuf {
     std::path::Path::new(name).parent().map(|p| p.to_path_buf()).unwrap_or_default()
 }
 
-/// Run every implemented phase over one source file, including its `check`s
+/// Run every implemented phase over one source file, including its closed lemmas
 /// and proofs, and those of every module it imports.
 pub fn check(name: &str, text: &str) -> Checked {
     check_in(name, text, &dir_of(name))
@@ -119,15 +122,15 @@ pub fn check(name: &str, text: &str) -> Checked {
 /// `check`, with imported modules looked up in `dir`.
 pub fn check_in(name: &str, text: &str, dir: &std::path::Path) -> Checked {
     let t = std::time::Instant::now();
-    let (mut c, e) = elaborate(name, text, dir);
+    let (mut c, mut e) = elaborate(name, text, dir);
     phase_time(name, "types", t);
-    if let Some((e, user)) = &e {
+    if let Some((e, user)) = &mut e {
         let t = std::time::Instant::now();
         doc_comments(&mut c, e, user, dir);
         phase_time(name, "doc comments", t);
         let t = std::time::Instant::now();
         run_checks(&mut c, e, user);
-        phase_time(name, "checks", t);
+        phase_time(name, "lemmas", t);
         let t = std::time::Instant::now();
         prove(&mut c, e, user);
         known_failures(&mut c, e, user);
@@ -159,6 +162,8 @@ fn module_functions(e: &elab::Elab, user: &str) -> Vec<core::DefId> {
             let info = &e.g.defs[d.0 as usize];
             *info.module == *user && info.body.is_some() && !core::is_type_former(&info.ty)
         })
+        // A test is never compiled into a program (§17).
+        .filter(|d| !e.tests.iter().any(|(_, t, _)| t == d))
         .collect()
 }
 
@@ -171,12 +176,12 @@ fn phase_time(name: &str, phase: &str, t: std::time::Instant) {
 }
 
 /// `ckc check --json` (§15.5, #601): check `name` like `check_in`, writing
-/// JSON lines to `out` as each phase ends: syntax, names and types; `check`s;
+/// JSON lines to `out` as each phase ends: syntax, names and types; closed lemmas;
 /// proofs. Every phase ends with a `done` line, also when an earlier phase's
 /// errors mean it does nothing. Returns whether there were errors.
 pub fn check_json(name: &str, text: &str, dir: &std::path::Path, out: &mut dyn FnMut(String)) -> bool {
     let main = overlay::absolute(std::path::Path::new(name));
-    let (mut c, e) = elaborate(name, text, dir);
+    let (mut c, mut e) = elaborate(name, text, dir);
     let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let user = e.as_ref().map(|(_, u)| u.clone()).unwrap_or_default();
     emit_new(&c, e.as_ref().map(|x| &x.0), &main, "types", &mut seen, out);
@@ -223,9 +228,9 @@ pub fn check_json(name: &str, text: &str, dir: &std::path::Path, out: &mut dyn F
         doc_comments(&mut c, e, user, dir);
         run_checks(&mut c, e, user);
     }
-    emit_new(&c, e.as_ref().map(|x| &x.0), &main, "checks", &mut seen, out);
-    out(r#"{"kind":"done","phase":"checks"}"#.to_string());
-    if let Some((e, user)) = &e {
+    emit_new(&c, e.as_ref().map(|x| &x.0), &main, "lemmas", &mut seen, out);
+    out(r#"{"kind":"done","phase":"lemmas"}"#.to_string());
+    if let Some((e, user)) = &mut e {
         prove(&mut c, e, user);
         known_failures(&mut c, e, user);
     }
@@ -248,30 +253,7 @@ pub fn index_json(name: &str, text: &str, out: &mut dyn FnMut(String)) {
     for _ in 1..depth {
         root = root.parent().map(|p| p.to_path_buf()).unwrap_or(root);
     }
-    fn walk(base: &std::path::Path, dir: &std::path::Path, out: &mut Vec<String>) {
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
-        let mut entries: Vec<_> = rd.flatten().map(|e| e.path()).collect();
-        entries.sort();
-        for p in entries {
-            let file = p.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-            if file.starts_with('.') || file == "target" {
-                continue;
-            }
-            if p.is_dir() {
-                walk(base, &p, out);
-            } else if p.extension().is_some_and(|x| x == "ck") {
-                if let Ok(rel) = p.strip_prefix(base) {
-                    let parts: Vec<String> = rel.with_extension("").iter().map(|c| c.to_string_lossy().to_string()).collect();
-                    // Only names a module can have (§9.1).
-                    if parts.iter().all(|s| s.chars().next().is_some_and(|c| c.is_ascii_lowercase()) && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
-                        out.push(parts.join("."));
-                    }
-                }
-            }
-        }
-    }
-    let mut names = Vec::new();
-    walk(&root, &root, &mut names);
+    let names = elab::stdlib::package_modules(&root);
     let mut e = elab::Elab::new();
     e.base_dir = Some(root.clone());
     for core in elab::CORE_MODULES {
@@ -310,7 +292,8 @@ pub fn complete_json(name: &str, text: &str, dir: &std::path::Path, line: usize,
         }
     }
     let parsed = at.and_then(|at| syntax::parse_at_cursor(text, at));
-    if let Some((module, Some(place), replaced)) = parsed {
+    if let Some((mut module, Some(place), replaced)) = parsed {
+        let _ = elab::stdlib::not_std(std::path::Path::new(name), &mut module);
         let stem = std::path::Path::new(name).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         let e = elab::check_module_at(&stem, &file, &module, Some(dir), Some(replaced.start));
         let user = module.name.as_ref().map(|q| q.dotted()).unwrap_or(stem);
@@ -426,11 +409,18 @@ fn emit_names(e: &elab::Elab, user: &str, main: &std::path::Path, out: &mut dyn 
             },
             None => "null".into(),
         };
+        // The name `as` gives it, where it is written by that one.
+        let alias = e.alias_of(u);
+        let alias_at = match &alias {
+            Some((m, span)) => pos(m, *span).map(|p| format!(r#","alias":{{"path":{},{p}}}"#, json::string(&path_of(m).to_string_lossy()))).unwrap_or_default(),
+            None => String::new(),
+        };
+        let own = |m: &str| m == user || e.index_all.as_ref().is_some_and(|a| a.contains(m));
         out(format!(
-            r#"{{"kind":"name","path":{},{at},"class":"{}","def":{def},"type_def":{type_def},"renamable":{},"hover":{},"doc":{}}}"#,
+            r#"{{"kind":"name","path":{},{at},"class":"{}","def":{def}{alias_at},"type_def":{type_def},"renamable":{},"hover":{},"doc":{}}}"#,
             json::string(&path_of(&u.module).to_string_lossy()),
             e.class_of(&u.what),
-            e.renamable(&u.what, &|m: &str| m == user || e.index_all.as_ref().is_some_and(|a| a.contains(m))),
+            alias.as_ref().map_or_else(|| e.renamable(&u.what, &own), |a| e.alias_renamable(a, &own)),
             json::string(&e.hover_of(&u.what)),
             doc.map(|d| json::string(&d)).unwrap_or_else(|| "null".into()),
         ));
@@ -489,7 +479,7 @@ fn emit_new(
     }
     let from = seen.get("\0internal").copied().unwrap_or(0);
     for m in c.internal.iter().skip(from) {
-        let d = Diagnostic::error("internal", m.trim_end().to_string(), source::Span::new(0, 0));
+        let d = Diagnostic::error("internal", core::verbatim(m.trim_end()), source::Span::new(0, 0));
         out(diagnostic_json(phase, main, &c.file, &d, &path_of));
     }
     seen.insert("\0internal".into(), c.internal.len());
@@ -506,7 +496,7 @@ fn diagnostic_json(
 ) -> String {
     let (sl, sc) = f.line_byte(d.span.start);
     let (el, ec) = f.line_byte(d.span.end);
-    let notes: Vec<String> = d.notes.iter().map(|n| json::string(n)).collect();
+    let notes: Vec<String> = d.notes.iter().map(|n| json::string(&n.plain())).collect();
     let others: Vec<String> = d
         .secondary
         .iter()
@@ -520,7 +510,7 @@ fn diagnostic_json(
             };
             let ((sl, sc), (el, ec)) = (lf.line_byte(l.span.start), lf.line_byte(l.span.end));
             let at = lpath.map_or(String::new(), |p| format!(r#""path":{},"#, json::string(&p.to_string_lossy())));
-            Some(format!(r#"{{{at}"start":[{sl},{sc}],"end":[{el},{ec}],"label":{}}}"#, json::string(&l.text)))
+            Some(format!(r#"{{{at}"start":[{sl},{sc}],"end":[{el},{ec}],"label":{}}}"#, json::string(&l.text.plain())))
         })
         .collect();
     format!(
@@ -528,22 +518,22 @@ fn diagnostic_json(
         json::string(&path.to_string_lossy()),
         if d.is_error() { "error" } else { "warning" },
         d.code,
-        json::string(&d.message),
-        json::opt(d.label.as_deref()),
+        json::string(&d.message.plain()),
+        json::opt(d.label.as_ref().map(core::Text::plain).as_deref()),
         others.join(","),
         notes.join(","),
-        json::opt(d.help.as_deref()),
+        json::opt(d.help.as_ref().map(core::Text::plain).as_deref()),
     )
 }
 
 /// A runtime error's text (`runtime error in \`f\`: …`) with the
 /// definition it names marked, as `module` refers to it (§6 rule 8): the
 /// runtime gives its name alone.
-fn runtime_error_named(e: &elab::Elab, module: &str, why: String) -> String {
-    match why.split_once("runtime error in `").and_then(|(a, b)| Some((a, b.split_once('`')?))) {
-        Some((before, (name, after))) => format!("{before}runtime error in `{}`{after}", e.mark_written(module, name, false, &[])),
-        None => why,
-    }
+fn runtime_error_named(e: &elab::Elab, module: &str, why: &str) -> core::Text {
+    // Each name it quotes (the function it is in, a type: `-` on `Nat`) as
+    // the module refers to it.
+    let parts = why.split('`').enumerate().map(|(i, seg)| if i % 2 == 1 { e.mark_written(module, seg, seg.starts_with(char::is_uppercase), &[]) } else { core::verbatim(seg) });
+    core::Text::join(parts, &text!("`"))
 }
 
 /// Check and prove the standard library itself (its lemmas and postconditions).
@@ -554,6 +544,7 @@ pub fn check_stdlib() -> String {
     for m in &modules {
         e.load_stdlib(m);
     }
+    e.release_metas();
     let mut out = String::new();
     for (m, d) in &e.diags {
         if let Some(f) = e.sources.get(m) {
@@ -615,7 +606,7 @@ fn route(c: &mut Checked, e: &elab::Elab, user: &str, m: &str, mut d: Diagnostic
             }
         }
     } else {
-        c.internal.push(format!("internal error (module `{m}`, which has no source): {}\n", d.message));
+        c.internal.push(format!("internal error (module `{m}`, which has no source): {}\n", d.message.plain()));
     }
 }
 
@@ -635,7 +626,7 @@ fn remembered<'a>(c: &'a mut Checked, e: &elab::Elab, user: &str) -> &'a std::co
     c.remembered.as_ref().unwrap()
 }
 
-fn prove(c: &mut Checked, e: &elab::Elab, user: &str) {
+fn prove(c: &mut Checked, e: &mut elab::Elab, user: &str) {
     let known = remembered(c, e, user).clone();
     let keys = verify::module_keys(e);
     let mut fresh: Vec<(String, verify::Verified)> = Vec::new();
@@ -647,6 +638,7 @@ fn prove(c: &mut Checked, e: &elab::Elab, user: &str) {
             Some((_, r)) => verify::Verified { diags: r.warnings.clone(), proved: r.proved, asked: 0, reused: 0 },
             None => {
                 let v = verify::proofs(e, &m);
+                e.proofs_done(&m);
                 let warnings = v.diags.iter().filter(|d| d.code == "W022").cloned().collect();
                 fresh.push((m.clone(), verify::Verified { diags: warnings, proved: v.proved, asked: 0, reused: 0 }));
                 v
@@ -686,6 +678,7 @@ fn prove(c: &mut Checked, e: &elab::Elab, user: &str) {
 fn elaborate(name: &str, text: &str, dir: &std::path::Path) -> (Checked, Option<(elab::Elab, String)>) {
     let mut c = parse_only(name, text);
     // Every declaration the parser recovered is checked (#599).
+    c.diags.extend(elab::stdlib::not_std(std::path::Path::new(name), &mut c.module));
     let stem = std::path::Path::new(name).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let mut e = elab::check_module(&stem, &c.file, &c.module, Some(dir));
     let user = c.module.name.as_ref().map(|q| q.dotted()).unwrap_or(stem);
@@ -767,7 +760,8 @@ fn emit_sample_index(file: &SourceFile, s: &literate::Sample, dir: &std::path::P
 /// Completion in a doc comment (#642 f): in a code block, as in code; after
 /// `[` in its text, the names a link can name. `false` if `at` is in none.
 fn complete_in_doc(name: &str, file: &SourceFile, dir: &std::path::Path, main: &std::path::Path, at: usize, out: &mut dyn FnMut(String)) -> bool {
-    let (module, _) = syntax::parse_module(&file.text);
+    let (mut module, _) = syntax::parse_module(&file.text);
+    let _ = elab::stdlib::not_std(std::path::Path::new(name), &mut module);
     let to = json::string(&main.to_string_lossy());
     let root = module.name.as_ref().map(|q| elab::program_root(dir, &q.dotted())).unwrap_or_else(|| dir.to_path_buf());
     let dir = root.as_path();
@@ -823,57 +817,64 @@ fn doc_comments(c: &mut Checked, e: &elab::Elab, user: &str, dir: &std::path::Pa
     }
 }
 
-/// Evaluate the module's `check` declarations (#532).
+/// Run the program's closed lemmas (§7.2): each holds where its statement
+/// computes to `True`.
 fn run_checks(c: &mut Checked, e: &elab::Elab, user: &str) {
     // From here on native code runs the program's code: its runtime errors
     // never name another package's private functions (§6 rule 9).
     e.hide_private(user);
-    // A module verified before has passed its `check`s (#628).
+    // A module verified before has passed its closed lemmas (#628).
     let known: std::collections::HashSet<String> = remembered(c, e, user).keys().cloned().collect();
     let mods: Vec<String> = program_modules(e, user).into_iter().filter(|m| !known.contains(m)).collect();
-    if !e.checks.iter().any(|(m, _, _)| mods.contains(m)) {
+    if !e.closed_lemmas.iter().any(|l| mods.contains(&l.module)) {
         return;
     }
-    // Native code (#555): one in-memory module for all of this program's checks.
+    // Native code (#555): one in-memory module for all of this program's lemmas.
     let mut ev = native::eval::Evaluator::new(&e.g);
     let mut runs = elab::settle::Runs::default();
-    for (m, span, t) in &e.checks {
+    let zonk = |t: &core::Tm| core::zonk_metas(&e.g, 0, t);
+    for l in &e.closed_lemmas {
+        let m = &l.module;
         if !mods.contains(m) {
             continue;
         }
-        // A `check` runs only proved code (§13): one reaching an obligation
-        // not proved, a measure's too, is set aside, and the proofs phase
-        // reports it; one calling `partial` code is an error (E0302).
-        if !e.may_run(m, *span, t, &mut runs) {
-            continue;
-        }
-        match ev.eval(t) {
-            Ok(v) if ev.is_false(v) => {
-                let mut d = diag::Diagnostic::error("E0260", "this `check` is false", *span).with_label(format!("evaluates to `{}`", e.g.well_known.false_con.map_or("False".to_string(), |c| e.named_con(c))));
-                if let core::Tm::PrimApp(core::Prim::Eq, sides, _) = t {
-                    if let [l, r] = sides.as_slice() {
-                        if let (Ok(lv), Ok(rv)) = (ev.eval(l), ev.eval(r)) {
-                            let ty = e.check_eq_tys.get(span);
-                            d = d
-                                .with_note(format!("left side:  `{}`", ev.show_as(lv, ty)))
-                                .with_note(format!("right side: `{}`", ev.show_as(rv, ty)));
+        let pres: Vec<core::Tm> = l.pres.iter().map(zonk).collect();
+        let tm = zonk(&l.tm);
+        // A closed lemma runs only proved code (§13): one reaching an
+        // obligation not proved, a measure's too, is set aside, and the
+        // proofs phase reports it.
+        let statement: Vec<&core::Tm> = pres.iter().chain([&tm]).collect();
+        let Some(called) = e.may_run(m, l.span, l.def, &statement, &mut runs) else { continue };
+        ev.may_call(called);
+        let name = e.named_def(l.def);
+        let failed = |err: String| {
+            diag::Diagnostic::error("E0261", text!("lemma `{name}` stopped with a runtime error"), l.span)
+                .with_label(text!("evaluating this failed"))
+                .with_note(runtime_error_named(e, m, &err))
+        };
+        match e.run_closed(l, &mut ev) {
+            // Proved or not in the proofs phase.
+            elab::Ran::Holds | elab::Ran::Open => {}
+            elab::Ran::False => {
+                let mut d = diag::Diagnostic::error("E0260", text!("lemma `{name}` is false"), l.span)
+                    .with_label(text!("evaluates to `{}`", e.g.well_known.false_con.map_or_else(|| text!("False"), |c| e.named_con(c))));
+                // The sides are shown only if that runs proved code too.
+                let sides = l.sides.as_ref().map(|(lt, rt, ty)| (lt, rt, zonk(ty)));
+                if let Some(((lt, rt, ty), called)) = sides.and_then(|s| e.may_show(&s.2, &mut runs).map(|c| (s, c))) {
+                    ev.may_call(called);
+                    match (ev.eval(&e.left_open(lt)), ev.eval(&e.left_open(rt))) {
+                        (Ok(lv), Ok(rv)) => {
+                            d = d.with_note(text!("left side:  `{}`", ev.show_as(lv, Some(&ty)))).with_note(text!("right side: `{}`", ev.show_as(rv, Some(&ty))));
                             ev.release(lv);
                             ev.release(rv);
                         }
+                        (Ok(v), Err(_)) | (Err(_), Ok(v)) => ev.release(v),
+                        (Err(_), Err(_)) => {}
                     }
                 }
                 route(c, e, user, m, d);
             }
-            Ok(v) => ev.release(v),
-            Err(err) => route(
-                c,
-                e,
-                user,
-                m,
-                diag::Diagnostic::error("E0261", "this `check` stopped with a runtime error", *span)
-                    .with_label("evaluating this failed")
-                    .with_note(runtime_error_named(e, m, err)),
-            ),
+            elab::Ran::Failed(err) => route(c, e, user, m, failed(err)),
         }
     }
 }
@@ -887,8 +888,9 @@ pub struct Ran {
 }
 
 /// `checkers build`: check and prove, then write an executable.
-pub fn build(name: &str, text: &str, dir: &std::path::Path, out: &std::path::Path, release: bool) -> Ran {
-    let mut ready = match prepare(name, text, dir, release) {
+pub fn build(name: &str, text: &str, dir: &std::path::Path, out: &std::path::Path, release: bool, tests: bool) -> Ran {
+    let prepared = if tests { prepare_tests(name, text, dir, release) } else { prepare(name, text, dir, release) };
+    let mut ready = match prepared {
         Ok(r) => r,
         Err(ran) => return ran,
     };
@@ -924,7 +926,10 @@ impl Ready {
 
     /// Write the program as an executable at `out`: the report (warnings).
     pub fn write(&mut self, out: &std::path::Path, code: Option<code_cache::Place>) -> Result<String, NotWritten> {
-        let built = native::build(&self.e.g, self.main, out, code);
+        // Linked under the file's name, without `.ck`.
+        let path = std::path::Path::new(&self.name);
+        let name = path.file_stem().map_or("program".into(), |n| n.to_string_lossy());
+        let built = native::build(&self.e.g, self.main, &name, out, code);
         phase::report(&self.name);
         match built {
             Ok(()) => Ok(shown_report(&self.c)),
@@ -948,12 +953,14 @@ pub fn prepare(name: &str, text: &str, dir: &std::path::Path, release: bool) -> 
         let mut admits: Vec<&elab::Admit> = e.admits.iter().collect();
         admits.sort_by(|a, b| (a.module.as_str(), a.span.start).cmp(&(b.module.as_str(), b.span.start)));
         for a in &admits {
-            let d = Diagnostic::error("E0455", "a release build can't rely on an `admit`", a.span)
-                .with_label(format!("assumed, not proven: {}", a.what.trim_start_matches("admit: ")))
-                .with_help("prove it, or build without `--release`");
+            // What it assumes, its names as its module refers to them.
+            let what = e.named_in(&a.module, &a.what);
+            let d = Diagnostic::error("E0455", text!("a release build can't rely on an `admit`"), a.span)
+                .with_label(text!("assumed, not proven: {}", core::Text::filed(what.trim_start_matches("admit: ").to_string())))
+                .with_help(text!("prove it, or build without `--release`"));
             report += &match e.sources.get(&a.module) {
                 Some(f) => d.render(f),
-                None => format!("error[E0455]: a release build can't rely on an `admit` ({}: {})\n", a.module, a.what),
+                None => format!("error[E0455]: a release build can't rely on an `admit` ({}: {what})\n", a.module),
             };
             report.push('\n');
         }
@@ -961,6 +968,24 @@ pub fn prepare(name: &str, text: &str, dir: &std::path::Path, release: bool) -> 
         return Err(Ran { report, code: 1 });
     }
     Ok(Ready { e, main, user, c, name: name.to_string() })
+}
+
+/// `ckc build --tests` (§17): check and prove the module, then make the
+/// program of its tests, ready for code generation.
+pub fn prepare_tests(name: &str, text: &str, dir: &std::path::Path, release: bool) -> Result<Ready, Ran> {
+    let made: std::cell::RefCell<Option<Result<core::DefId, core::Text>>> = std::cell::RefCell::new(None);
+    let roots = |e: &mut elab::Elab, user: &str| {
+        let r = e.test_program(user);
+        let out = r.clone().into_iter().collect();
+        *made.borrow_mut() = Some(r);
+        out
+    };
+    let (e, user, c) = elab::with_testing(|| ready(name, text, dir, release, &roots))?;
+    match made.into_inner() {
+        Some(Ok(main)) => Ok(Ready { e, main, user, c, name: name.to_string() }),
+        Some(Err(msg)) => Err(Ran { report: format!("{}error: {}\n", shown_report(&c), msg.plain()), code: 2 }),
+        None => Err(Ran { report: shown_report(&c), code: 2 }),
+    }
 }
 
 /// Check and prove a program for running: the elaborated program, `main`,
@@ -1007,13 +1032,12 @@ fn file_failed(c: &mut Checked, e: &elab::Elab, user: &str, failed: Vec<native::
     for f in failed {
         let module = f.owner.map_or_else(|| user.to_string(), |d| e.g.defs[d.0 as usize].module.to_string());
         let span = f.at.or_else(|| f.owner.and_then(|d| e.fn_meta.get(&d)).map(|m| m.span)).unwrap_or_default();
-        let why = runtime_error_named(e, &module, f.why);
-        let why = why.strip_prefix("runtime error: ").unwrap_or(&why).replace("`Nat`", &format!("`{}`", e.std_named("std.core", "Nat")));
-        let mut d = Diagnostic::error("E0273", format!("compile-time evaluation failed: {why}"), span)
-            .with_label("this fails with the values it has when compiling")
-            .with_note("an operation that can fail is proved not to, so this happens only where the program relies on an `admit`");
+        let why = runtime_error_named(e, &module, f.why.strip_prefix("runtime error: ").unwrap_or(&f.why));
+        let mut d = Diagnostic::error("E0273", text!("compile-time evaluation failed: {why}"), span)
+            .with_label(text!("this fails with the values it has when compiling"))
+            .with_note(text!("an operation that can fail is proved not to, so this happens only where the program relies on an `admit`"));
         for a in &admits {
-            d = d.with_secondary_in(a.module.clone(), a.span, "assumed here, without a proof");
+            d = d.with_secondary_in(a.module.clone(), a.span, text!("assumed here, without a proof"));
         }
         route(c, e, user, &module, d);
     }
@@ -1027,12 +1051,12 @@ fn ready(
     text: &str,
     dir: &std::path::Path,
     release: bool,
-    roots: &dyn Fn(&elab::Elab, &str) -> Vec<core::DefId>,
+    roots: &dyn Fn(&mut elab::Elab, &str) -> Vec<core::DefId>,
 ) -> Result<(elab::Elab, String, Checked), Ran> {
     let (mut c, e) = phase::time("types", || elaborate(name, text, dir));
     let Some((mut e, user)) = e else { return Err(Ran { report: c.report(), code: 2 }) };
-    phase::time("checks", || run_checks(&mut c, &e, &user));
-    phase::time("proofs", || prove(&mut c, &e, &user));
+    phase::time("lemmas", || run_checks(&mut c, &e, &user));
+    phase::time("proofs", || prove(&mut c, &mut e, &user));
     if c.errors() > 0 || !c.internal.is_empty() {
         return Err(Ran { report: shown_report(&c), code: 2 });
     }
@@ -1040,7 +1064,7 @@ fn ready(
     // values, static data (§8.9): those the program reaches from its roots,
     // in a development build within a work limit when only code generation
     // wants them.
-    let mut seen: std::collections::HashSet<core::DefId> = roots(&e, &user).into_iter().collect();
+    let mut seen: std::collections::HashSet<core::DefId> = roots(&mut e, &user).into_iter().collect();
     let mut todo: Vec<core::DefId> = seen.iter().copied().collect();
     while let Some(d) = todo.pop() {
         let Some(body) = &e.g.defs[d.0 as usize].body else { continue };
@@ -1096,9 +1120,10 @@ fn ready(
 /// `Err` holds the report of a program with errors; `Ok`, the report
 /// (warnings) and the code.
 pub fn stage(name: &str, text: &str, dir: &std::path::Path) -> Result<(String, String), String> {
-    let roots = |e: &elab::Elab, user: &str| module_functions(e, user);
-    let (e, user, mut c) = ready(name, text, dir, true, &roots).map_err(|r| r.report)?;
-    match native::stage(&e.g, &roots(&e, &user)) {
+    let roots = |e: &mut elab::Elab, user: &str| module_functions(e, user);
+    let (mut e, user, mut c) = ready(name, text, dir, true, &roots).map_err(|r| r.report)?;
+    let rs = roots(&mut e, &user);
+    match native::stage(&e.g, &rs) {
         Ok(shown) => Ok((shown_report(&c), shown)),
         Err(failed) => {
             file_failed(&mut c, &e, &user, failed);

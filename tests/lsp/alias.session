@@ -1,0 +1,30 @@
+# Names an import list gives other names (`x as y`): definition and references
+# lead to what they name; renaming renames the name it is asked at only.
+> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"capabilities":{"general":{"positionEncodings":["utf-8"]}}}}
+< 1
+> {"jsonrpc":"2.0","method":"initialized","params":{}}
+> {"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file://$ROOT/tests/lsp/alias/app.ck","languageId":"checkers","version":1,"text":$TEXT(alias/app.ck)}}}
+# `area_of` is shapes.ck's `area`.
+> {"jsonrpc":"2.0","id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":"file://$ROOT/tests/lsp/alias/app.ck"},"position":{"line":6,"character":6}}}
+< 1
+# Every use of `area`, by any name.
+> {"jsonrpc":"2.0","id":3,"method":"textDocument/references","params":{"textDocument":{"uri":"file://$ROOT/tests/lsp/alias/app.ck"},"position":{"line":6,"character":6},"context":{"includeDeclaration":true}}}
+< 1
+# Renaming `area_of`: where the list gives it, and its use.
+> {"jsonrpc":"2.0","id":4,"method":"textDocument/rename","params":{"textDocument":{"uri":"file://$ROOT/tests/lsp/alias/app.ck"},"position":{"line":6,"character":6},"newName":"measure"}}
+< 1
+# Renaming `area`, in the list: its declaration and each list naming it.
+> {"jsonrpc":"2.0","id":5,"method":"textDocument/rename","params":{"textDocument":{"uri":"file://$ROOT/tests/lsp/alias/app.ck"},"position":{"line":2,"character":34},"newName":"measure"}}
+< 1
+# Renaming `surface`, which again.ck's list gives: there, and its uses.
+> {"jsonrpc":"2.0","id":6,"method":"textDocument/rename","params":{"textDocument":{"uri":"file://$ROOT/tests/lsp/alias/app.ck"},"position":{"line":6,"character":40},"newName":"measure"}}
+< 1
+# A constructor through its type: the constructor, by its own name.
+> {"jsonrpc":"2.0","id":7,"method":"textDocument/rename","params":{"textDocument":{"uri":"file://$ROOT/tests/lsp/alias/app.ck"},"position":{"line":6,"character":20},"newName":"Round"}}
+< 1
+# The type, by the name given here.
+> {"jsonrpc":"2.0","id":8,"method":"textDocument/rename","params":{"textDocument":{"uri":"file://$ROOT/tests/lsp/alias/app.ck"},"position":{"line":6,"character":14},"newName":"Drawn"}}
+< 1
+> {"jsonrpc":"2.0","id":9,"method":"shutdown"}
+< 1
+> {"jsonrpc":"2.0","method":"exit"}

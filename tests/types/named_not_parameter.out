@@ -1,0 +1,41 @@
+error[E0355]: `x` is not a parameter or the result
+ --> named_not_parameter.ck:7:22
+  |
+7 | fn f y -> r : y~Int, x~Int, r~Int
+  |                      ^
+  = help: constraints can only give types to names in the header
+
+error[E0355]: `x` is not a parameter
+  --> named_not_parameter.ck:10:20
+   |
+10 | lemma l y : y~Int, x~Int
+   |                    ^
+   = help: constraints can only give types to names in the header
+
+error[E0355]: `x` is not a parameter of `E`
+  --> named_not_parameter.ck:13:12
+   |
+13 | enum E a : x~Type
+   |            ^
+   = help: constraints can only give types to names in the header
+
+error[E0353]: `x` is not a field of this constructor
+  --> named_not_parameter.ck:14:9
+   |
+14 |     K : x~Int
+   |         ^
+
+error[E0289]: this `forall` has no conclusion
+  --> named_not_parameter.ck:17:13
+   |
+17 |     ensures forall y : y~Int, x~Int.y == y
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: its last clause is what holds for all of its variables, e.g. `forall x : x~a, le x x`
+
+error[E0355]: `x` is not a variable of this `forall`
+  --> named_not_parameter.ck:17:31
+   |
+17 |     ensures forall y : y~Int, x~Int.y == y
+   |                               ^
+
+named_not_parameter.ck: 6 errors, 0 warnings

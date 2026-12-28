@@ -5,12 +5,16 @@
 
 module parallel
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
+import std.files
 import std.files (Fs, IoError)
+import std.future
 import std.future (Future)
 import std.string
+import std.collection.list
 import std.collection.list (sorted, perm)
 
 # ── Pure parallelism ─────────────────────────────────────────────────────────
@@ -79,17 +83,10 @@ fn compare_files p1 r1 p2 r2 term -> code : p1~Bytes, r1~Result IoError Bytes,
 
 fn read_failed path e term -> code : path~Bytes, e~IoError, term~Term, code~Io ExitCode
     do
-        eprint_bytes (b"parallel: " ++ path ++ b": " ++ string.bytes (files.describe e)) term
+        terminal.ewrite_bytes (b"parallel: " ++ path ++ b": " ++ string.bytes (files.describe e) ++ b"\n") term
         pure (Failure 2)
 
-# Write `msg` and a newline to standard error: a path in it as its bytes,
-# whatever they are.
-fn eprint_bytes msg term -> r : msg~Bytes, term~Term, r~Io Unit
-    do
-        out <- terminal.stderr term
-        (_, out) <- files.write_bytes (msg ++ b"\n") out
-        files.close out
-        pure ()
-
-check sort [3, 1, 2] == [1, 2, 3]
-check sort [] == []
+lemma sort_orders
+    ensures sort [3, 1, 2] == [1, 2, 3]
+lemma sort_empty_list
+    ensures sort [] == []

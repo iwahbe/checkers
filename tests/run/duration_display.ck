@@ -3,8 +3,9 @@
 # shows its part of the split, in the list's order.
 module duration_display
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (display)
 import std.time (Duration, Unit, millis, secs, Nanos, Micros, Millis, Seconds, Minutes, Hours)

@@ -1,0 +1,9 @@
+error[E0450]: cannot prove `ok y`, required to call `need`
+  --> pre_text_marked.ck:12:5
+   |
+12 |     need y
+   |     ^^^^^^ `need` requires `ok y`
+   = note: counterexample: y = 0
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+pre_text_marked.ck: 1 error, 0 warnings

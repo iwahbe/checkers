@@ -1,6 +1,6 @@
 module stack_overflow
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
 
 # Recursing deeper than the stack holds ends the program with a message and

@@ -54,9 +54,12 @@ fn pair_sum xs -> n : xs~List (Int, Int), n~Int
         (a, _) :: _ :: _ -> a
         []               -> 0
 
-check first_size (Rect 2 3) == 2
-check describe (-1) == "minus one"
-check pair_sum [(1, 2)] == 3
+lemma first_size_of_rect
+    ensures first_size (Rect 2 3) == 2
+lemma describe_minus_one
+    ensures describe (-1) == "minus one"
+lemma pair_sum_single_pair
+    ensures pair_sum [(1, 2)] == 3
 ```
 
 ### Record patterns
@@ -72,7 +75,8 @@ fn manhattan p -> n : p~Point, n~Nat
     let Point { x, y } = p
     (if x < 0 then 0 - x else x) + (if y < 0 then 0 - y else y)
 
-check manhattan (Point 3 (-4)) == 7
+lemma manhattan_of_point
+    ensures manhattan (Point 3 (-4)) == 7
 ```
 
 ### Sequence patterns
@@ -90,10 +94,14 @@ fn first_two s -> r : s~String, r~Option (Char, Char)
         a :: b :: _ -> Some (a, b)
         _           -> None
 
-check count [1, 2, 3] == 3
-check count b"abcd" == 4
-check count "h€llo" == 5
-check first_two "h€llo" == Some (c'h', c'€')
+lemma count_list_items
+    ensures count [1, 2, 3] == 3
+lemma count_bytes
+    ensures count b"abcd" == 4
+lemma count_chars_not_bytes
+    ensures count "h€llo" == 5
+lemma first_two_chars
+    ensures first_two "h€llo" == Some (c'h', c'€')
 ```
 
 `count` needs no `decreasing`: `uncons` promises that `rest` is smaller (`size rest < size xs`), and that is the measure guessed ([Termination](termination.md#guessed-measures)). Taking apart an array or a string this way takes constant time per element: the rest shares the value's storage.
@@ -174,7 +182,8 @@ fn value_type k -> t : k~Kind, t~Type
         Number -> Int
         Text   -> String
 
-check default_of Text == ""
+lemma default_text_empty
+    ensures default_of Text == ""
 ```
 
 **Variables in scope are refined too.** In each arm, every variable whose type mentions the matched variable has it replaced by the arm's pattern, so a function can take arguments whose types depend on another argument, and use them at the type each arm gives. A variable whose type may be a resource in general but holds none in an arm may be used freely there.
@@ -197,8 +206,10 @@ fn first s x -> n : s~Shape, x~values s Int, n~Int
                 []     -> 0
                 y :: _ -> y
 
-check first One 4 == 4
-check first Many [5, 6] == 5
+lemma first_of_one
+    ensures first One 4 == 4
+lemma first_of_many
+    ensures first Many [5, 6] == 5
 ```
 
 Only a `match` on a variable refines, and only types without unknowns left in them.

@@ -2,7 +2,7 @@
 # comparison and equality, as they grow past 128 bits and come back (§14).
 module numbers_past_a_word
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal

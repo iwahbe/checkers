@@ -2,8 +2,7 @@ module refined_fn_types
 
 # M10 (#576, #575, #580, #579, #578, #583): refined types inside types, refined function types,
 # refinements compared by implication, partial applications everywhere.
-# The E0262 case is in refined_fn_gain.ck (no proving once a file has a
-# type error).
+# The case that gains a refinement is in refined_fn_gain.ck.
 
 import std.collection.list
 

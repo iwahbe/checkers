@@ -34,6 +34,7 @@ import term (Assert)
 import term (Sig, Context, Problem, BadSort, NoCtors, BadApply, Unbound, EmptyLet, ConstantParams, Expected, NoPattern)
 import term (NotWellFounded, NoBaseCase, NotCovariant)
 import term (NamedTwice, PlainInGroup)
+import term
 import reserved
 import model
 

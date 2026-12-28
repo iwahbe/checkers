@@ -3,10 +3,11 @@
 # instance, and its dictionary passed at run time.
 module sorting
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal
+import std.collection.list
 import std.collection.list (sort, sort_as, sort_by)
 import std.collection.array
 import std.string (debug)

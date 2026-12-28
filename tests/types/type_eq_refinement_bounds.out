@@ -1,0 +1,25 @@
+error[E0240]: this `match` does not cover `Above`
+  --> type_eq_refinement_bounds.ck:11:5
+   |
+11 |     match e                                     # error E0240: `lo` may be `hi`
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not exhaustive
+   = note: counterexample: lo = 0, hi = 0, e = Above
+   = help: add an arm `Above -> …`, or a catch-all `_ -> …`
+
+error[E0450]: cannot prove that every `(n~Int, n > hi)` is a `(n~Int, n > lo)`
+  --> type_eq_refinement_bounds.ck:22:5
+   |
+22 |     Above                                       # error E0450
+   |     ^^^^^ `Above` builds a `G hi (n~Int, n > hi)`, but a `G hi (n~Int, n > lo)` is expected here
+   = note: two types are equal only if every value of each is a value of the other: a `(n~Int, n > lo)` needs `n > lo`
+   = note: counterexample: lo = 0, hi = -1, n = 0
+
+error[E0450]: cannot prove that every `(n~Int, n > lo)` is a `(n~Int, n > hi)`
+  --> type_eq_refinement_bounds.ck:22:5
+   |
+22 |     Above                                       # error E0450
+   |     ^^^^^ `Above` builds a `G hi (n~Int, n > hi)`, but a `G hi (n~Int, n > lo)` is expected here
+   = note: two types are equal only if every value of each is a value of the other: a `(n~Int, n > hi)` needs `n > hi`
+   = note: counterexample: lo = -1, hi = 0, n = 0
+
+type_eq_refinement_bounds.ck: 3 errors, 0 warnings

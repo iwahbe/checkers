@@ -1,0 +1,8 @@
+error[E0223]: `std.monad` is a name of the standard library's, and this file isn't one of its modules
+ --> std_module_name.ck:1:8
+  |
+1 | module std.monad
+  |        ^^^^^^^^^ modules named `std.…` are the standard library's
+  = help: give the module another name, such as `monad`
+
+std_module_name.ck: 1 error, 0 warnings

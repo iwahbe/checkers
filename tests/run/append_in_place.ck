@@ -3,7 +3,7 @@
 # with another variable, keeps its elements.
 module append_in_place
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal (Term)
 import std.terminal

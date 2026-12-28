@@ -10,7 +10,7 @@
 # Reid-Miller, *Fast set operations using treaps*, 1998).
 module std.collection.map
 
-import std.core (Bool, Eq, Functor, Option, Ord, Unit, fmap, size)
+import std.core (Bool, Eq, Functor, Option, Some, None, Ord, Unit, fmap, size)
 import std.seq (Seq, contains)
 import std.collection.list (List)
 import std.string (String)
@@ -298,7 +298,7 @@ export lemma len_insert key d m : Ord k, Hash k, key~k, d~v, m~Map k v
 
 # Removing a key that is there takes one off the count.
 export lemma len_remove key m : Ord k, Hash k, key~k, m~Map k v
-    ensures Seq.len (remove key m) == if has key m then Seq.len m - 1 else Seq.len m
+    ensures Seq.len (remove key m) + (if has key m then 1 else 0) == Seq.len m
     proof
         have treap.len_remove key (tree m)
 
@@ -308,6 +308,7 @@ export lemma lookup_union j m n : Ord k, Hash k, j~k, m~Map k v, n~Map k v
         Some d -> Some d
         None   -> lookup j n
     proof
+        have tree (union m n) == treap.union_with first (tree m) (tree n)
         have treap.get_union_with j first (tree m) (tree n)
 
 # A union has the keys of either map, with `f`'s value at a key of both.
@@ -319,6 +320,7 @@ export lemma lookup_union_with j f m n : Ord k, Hash k, j~k, f~(k -> v -> v -> v
                 None   -> Some a
         None   -> lookup j n
     proof
+        have tree (union_with f m n) == treap.union_with f (tree m) (tree n)
         have treap.get_union_with j f (tree m) (tree n)
 
 # An intersection has the keys of both maps, with `f`'s value at each.
@@ -330,6 +332,7 @@ export lemma lookup_intersection_with j f m n : Ord k, Hash k, j~k, f~(k -> v ->
                 None   -> None
         None   -> None
     proof
+        have tree (intersection_with f m n) == treap.inter_with f (tree m) (tree n)
         have treap.get_inter_with j f (tree m) (tree n)
 
 # A difference has `m`'s values at the keys not in `n`.
@@ -413,9 +416,9 @@ export lemma max_lookup j m : j~k, m~Map k v
 
 # `uncons` gives the smallest key, its value, and the map of the others.
 lemma uncons_lookup j m : Ord k, Hash k, j~k, m~Map k v
-    ensures match Seq.uncons m
-        None                -> lookup j m == None
-        Some ((x, d), rest) -> lookup j m == (if j == x then Some d else lookup j rest) and (has j rest implies x < j)
+    ensures match m
+        []             -> lookup j m == None
+        (x, d) :: rest -> lookup j m == (if j == x then Some d else lookup j rest) and (has j rest implies x < j)
     proof
         have treap.pop_get j (tree m)
         match treap.pop (tree m)
@@ -428,11 +431,11 @@ export lemma list_from_lookup j m : j~k, m~Map k v
     proof
         decreasing size m
         have uncons_lookup j m
-        match Seq.uncons m
-            Some ((x, d), rest) ->
+        match m
+            (x, d) :: rest ->
                 have list.from m == (x, d) :: list.from rest
                 have list_from_lookup j rest
-            None                -> have list.from m == []
+            []             -> have list.from m == []
 
 # The keys of the pairs of a map are its keys.
 lemma list_from_has j m : j~k, m~Map k v
@@ -441,20 +444,20 @@ lemma list_from_has j m : j~k, m~Map k v
         decreasing size m
         have uncons_lookup j m
         have has_lookup j m
-        match Seq.uncons m
-            Some ((x, d), rest) ->
+        match m
+            (x, d) :: rest ->
                 have list.from m == (x, d) :: list.from rest
                 have list_from_has j rest
                 have has_lookup j rest
-            None                -> have list.from m == []
+            []             -> have list.from m == []
 
 # The keys of a map's pairs are in strictly increasing order.
 export lemma list_from_sorted m : m~Map k v
     ensures list.sorted_by (\a b -> a < b) (list.keys (list.from m))
     proof
         decreasing size m
-        match Seq.uncons m
-            Some ((x, d), rest) ->
+        match m
+            (x, d) :: rest ->
                 have list.from m == (x, d) :: list.from rest
                 have list_from_sorted rest
                 match list.keys (list.from rest)
@@ -462,7 +465,7 @@ export lemma list_from_sorted m : m~Map k v
                         have list_from_has y rest
                         have uncons_lookup y m
                     []     -> auto
-            None                -> auto
+            []             -> auto
 
 # Maps with the same values at the same keys are equal (`==`): a map's form
 # is decided by its keys and values.

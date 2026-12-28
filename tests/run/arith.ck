@@ -2,8 +2,9 @@ module arith
 
 # Arbitrary-precision numbers (#500) and Euclidean division (§13.2).
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 

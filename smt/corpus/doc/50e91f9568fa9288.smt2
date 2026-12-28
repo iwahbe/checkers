@@ -1,0 +1,13 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(define-sort |#std.string.String| () (Seq Int))
+(declare-fun |#ck.manifest.valid_name| (|#std.string.String|) Bool)
+(declare-const |#name#0| |#std.string.String|)
+(assert true)
+(assert (= (|#ck.manifest.valid_name| |#name#0|) true))
+(assert (not false))
+(check-sat)
+(get-value (|#name#0|))
+;; reachable?

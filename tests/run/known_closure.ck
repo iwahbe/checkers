@@ -4,7 +4,7 @@ module known_closure
 # it captured: `adder 2` is computed when compiling, with `m` as 4, and
 # nothing is built when the program runs.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

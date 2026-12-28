@@ -7,11 +7,13 @@
 
 module echo
 
-import std.system (System, ExitCode, Clock)
+import std.system (System, ExitCode, Success, Failure, Clock)
 import std.io (Io)
 import std.cown (Sched)
 import std.future
+import std.terminal
 import std.terminal (Term)
+import std.net
 import std.net (Accepted, Conn, Deadlines, Listener, SocketAddr, LISTEN_DEFAULTS, LOOPBACK_V4)
 import std.time
 import std.bytes

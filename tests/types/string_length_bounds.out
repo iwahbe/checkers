@@ -1,0 +1,17 @@
+error[E0450]: cannot prove lemma `at_most_three`
+  --> string_length_bounds.ck:16:13
+   |
+16 |     ensures len s.bytes <= 3
+   |             ^^^^^^^^^^^^^^^^ `len s.bytes <= 3`
+   = note: facts in scope: `(len s) == 1`
+   = note: counterexample: s = "𐀀"
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0457]: no `s` meets `impossible`'s preconditions
+  --> string_length_bounds.ck:19:7
+   |
+19 | lemma impossible s : s~String, len s == 0, s != ""
+   |       ^^^^^^^^^^ `len s == 0` and `s != ""` can't both hold
+   = help: `impossible` could never be used; remove or correct one of them
+
+string_length_bounds.ck: 2 errors, 0 warnings

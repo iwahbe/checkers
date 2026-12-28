@@ -1,10 +1,13 @@
 //! The prover pipeline (SPEC §7, M3): obligations → SMT-LIB → Z3 → diagnostics.
 
+pub mod free;
 pub mod smt;
+mod grow;
 
-use crate::core::{Lit, Scope, Tm};
+use crate::core::{local_named, module_named, verbatim, wording, Joined, Lit, Scope, Text, Tm};
 use std::rc::Rc;
 use crate::diag::Diagnostic;
+use crate::core::article;
 use crate::elab::{Elab, ObKind, Obligation, Probe, ProbeKind, Vacuity, VacuityKind, WeakenRole};
 use crate::source::Span;
 use std::cell::RefCell;
@@ -227,7 +230,7 @@ fn modules_dir_for(std: bool) -> Option<std::path::PathBuf> {
 const MODULE_HEADER: &str = "checkers module 6";
 
 /// A module's key (`module_keys`), in two forms, each standing for
-/// exactly what the module's proofs and `check`s can depend on.
+/// exactly what the module's proofs and closed lemmas can depend on.
 #[derive(Clone, Debug)]
 pub struct ModuleKey {
     /// In this process: each text it covers by its number (`text_number`).
@@ -426,7 +429,7 @@ fn unflatten(line: &str) -> Option<Diagnostic> {
         }
         out
     };
-    let parts: Vec<String> = it.next()?.split('\u{1f}').map(unesc).collect();
+    let parts: Vec<Text> = it.next()?.split('\u{1f}').map(|t| Text::filed(unesc(t))).collect();
     let mut d = Diagnostic::warning(code, parts.first()?.clone(), Span { start, end });
     if let Some(l) = parts.get(1).filter(|l| !l.is_empty()) {
         d = d.with_label(l.clone());
@@ -952,7 +955,7 @@ fn ends_everywhere(e: &Elab, obs: &[&Obligation]) {
             continue;
         }
         let mut reduced = (*o).clone();
-        reduced.facts.drain(..n_pre);
+        reduced.facts.skip(n_pre);
         match cands.iter_mut().find(|(d, _)| *d == owner) {
             Some((_, v)) => v.push(reduced),
             None => cands.push((owner, vec![reduced])),
@@ -965,16 +968,38 @@ fn ends_everywhere(e: &Elab, obs: &[&Obligation]) {
     let user = &all[0].module;
     let defs = smt::Defs::default();
     // Each query without what is given last (`solve`) first, then, where
-    // that proves nothing and it leaves something out, the full query.
-    let queries: Vec<Option<smt::Query>> = all.iter().map(|o| smt::Builder::new(e, user).sharing(&defs).query(o).ok()).collect();
-    let mut answers = ask_all(user, &queries.iter().map(|q| q.as_ref().map(|q| q.lean_text())).collect::<Vec<_>>());
-    let full: Vec<Option<&str>> = queries
-        .iter()
-        .zip(&answers)
-        .map(|(q, a)| q.as_ref().filter(|q| q.leaves_out() && !matches!(a, Some(Answer::Unsat))).map(|q| q.text.as_str()))
-        .collect();
+    // that proves nothing and it leaves something out, the full query. As
+    // in `solve`, each query is asked as it is made, and keeps only the
+    // full text (as the numbers of its lines, `smt::Text`) where that is
+    // asked next: the candidates' queries in full, every variant, were all
+    // held at once.
+    let lines = std::rc::Rc::new(smt::Lines::default());
+    let queries: RefCell<Vec<Option<smt::Query>>> = RefCell::new(Vec::with_capacity(all.len()));
+    let mut answers = ask_produced(
+        user,
+        all.len(),
+        |k| {
+            let q = smt::Builder::new(e, user).sharing(&defs).query(all[k]).ok();
+            let first = q.as_ref().map(|q| q.lean_text().get().into_owned());
+            queries.borrow_mut().push(q);
+            first
+        },
+        |k, a| {
+            if let Some(q) = &mut queries.borrow_mut()[k] {
+                if q.leaves_out() && !matches!(a, Answer::Unsat) {
+                    q.keep_lines(&lines);
+                } else {
+                    q.forget_texts();
+                }
+            }
+        },
+    );
+    let queries = queries.into_inner();
+    let full: Vec<Option<&smt::Query>> =
+        queries.iter().zip(&answers).map(|(q, a)| q.as_ref().filter(|q| q.leaves_out() && !matches!(a, Some(Answer::Unsat)))).collect();
     if full.iter().any(Option::is_some) {
-        for (k, a) in ask_all(user, &full).into_iter().enumerate() {
+        let asked = ask_produced(user, full.len(), |k| Some(full[k]?.text.get().into_owned()), |_, _| {});
+        for (k, a) in asked.into_iter().enumerate() {
             if full[k].is_some() {
                 answers[k] = a;
             }
@@ -1036,24 +1061,41 @@ pub fn proved_before(e: &Elab, user: &str) -> Option<Verified> {
     Some(v)
 }
 
+/// Module `user`'s closed lemmas that running them doesn't decide
+/// (`Ran::Open`), to prove. One reaching code not proved is set aside, as
+/// where it would run: that code's error is reported.
+fn undecided<'a>(e: &'a Elab, user: &str) -> Vec<&'a crate::elab::KeptOb> {
+    let asked = |l: &&crate::elab::ClosedLemma| l.module == user && l.pres.iter().chain([&l.tm]).any(|t| e.unfixed(t));
+    let mut lemmas = e.closed_lemmas.iter().filter(asked).peekable();
+    if lemmas.peek().is_none() {
+        return Vec::new();
+    }
+    let mut ev = crate::native::eval::Evaluator::new(&e.g);
+    let mut runs = crate::elab::settle::Runs::default();
+    let zonk = |t: &Tm| crate::core::zonk_metas(&e.g, 0, t);
+    lemmas
+        .filter(|l| {
+            let statement: Vec<Tm> = l.pres.iter().chain([&l.tm]).map(zonk).collect();
+            let Some(called) = e.may_run(user, l.span, l.def, &statement.iter().collect::<Vec<_>>(), &mut runs) else { return false };
+            ev.may_call(called);
+            matches!(e.run_closed(l, &mut ev), crate::elab::Ran::Open)
+        })
+        .filter_map(|l| l.open.as_ref())
+        .collect()
+}
+
 fn verify(e: &Elab, user: &str) -> Verified {
     // The module's own functions whose calls' values the obligations need
     // are proved first, on demand (§8.9), so that those values are facts.
     settle_known(e, user);
     // Those proved already, so that the module's own functions could run
     // while it was checked or for the values above: taken as proved.
-    let early = e.early.borrow();
-    let obs: Vec<&Obligation> = e
-        .obligations
-        .iter()
-        .enumerate()
-        .filter(|(k, o)| o.module == user && !early.proved(*k, o))
-        .map(|(_, o)| o)
-        .filter(|o| o.only_if_nat.as_ref().is_none_or(|t| smt::is_nat(e, t)))
-        .collect();
+    let (early, open): (Vec<&crate::elab::KeptOb>, Vec<&crate::elab::KeptOb>) =
+        e.obligations.iter().filter(|o| o.module == user && o.only_if_nat.as_ref().is_none_or(|t| smt::is_nat(e, t))).partition(|o| o.proved.get());
+    let opened: Vec<Obligation> = open.into_iter().chain(undecided(e, user)).map(|o| e.kept_obligation(o)).collect();
+    let obs: Vec<&Obligation> = opened.iter().collect();
     let mut v = Verified { diags: Vec::new(), proved: 0, asked: 0, reused: 0 };
-    v.proved += early.counts.get(user).copied().unwrap_or(0);
-    drop(early);
+    v.proved += early.len();
     let (asked0, reused0) = (ASKED.load(std::sync::atomic::Ordering::Relaxed), REUSED.load(std::sync::atomic::Ordering::Relaxed));
     v.diags.extend(vacuous(e, user));
     guess_measures(e, user, &mut v);
@@ -1071,7 +1113,7 @@ fn verify(e: &Elab, user: &str) -> Verified {
     let (defs, queries, answers, weak) = solve(e, user, &obs);
     let fails = refuted(e, user, &obs, &answers, fails);
     // Cases one `match` leaves out that may occur: one error (E0240).
-    let mut uncovered: Vec<(Span, Vec<String>, usize)> = Vec::new();
+    let mut uncovered: Vec<(Span, Vec<Text>, usize)> = Vec::new();
     // A call whose result isn't shown to be of its type (E0456, or at a
     // known instance requiring less): a postcondition failing for the
     // same value returned is the same error, reported once.
@@ -1094,7 +1136,7 @@ fn verify(e: &Elab, user: &str) -> Verified {
         if let (Err(why), ObKind::Post { .. }) = (q, &o.kind) {
             let same = |j: usize| {
                 let p = obs[j];
-                p.span == o.span && p.module == o.module && p.text == o.text && matches!(&queries[j], Err(w) if w.0 == why.0)
+                p.span == o.span && p.module == o.module && p.text == o.text && matches!(&queries[j], Err(w) if w == why)
             };
             if let Some(g) = outside_posts.iter_mut().find(|g| same(g.1[0])) {
                 g.1.push(k);
@@ -1119,32 +1161,29 @@ fn verify(e: &Elab, user: &str) -> Verified {
             uncovered.push((o.span, vec![case.clone()], v.diags.len()));
         }
         match (q, a) {
-            (Err(why), _) => v.diags.push(outside(e, &[o], &why.0)),
+            (Err(why), _) => v.diags.push(outside(e, &[o], why)),
             (Ok(_), Some(Answer::Unsat)) if !proved => v.diags.push(failed(e, o, None)),
             (Ok(_), Some(Answer::Unsat)) => v.proved += 1,
             (Ok(q), Some(Answer::Sat(model))) => {
-                // A model of a query without the `forall` facts may break
-                // them, and one without every array's elements refined may
-                // hold elements no program can build (#692): shown only once
-                // checked against them.
-                let (shown, broken) = if q.foralls || q.elements { check_model(e, user, o, q, weak[k], &defs, &model) } else { (Some(model.clone()), None) };
-                let shown = shown.map(|m| render_model(e, &m, &ShownVars { query: &q.text, shown: &q.shown, strings: &q.string_vars, arrays: &q.array_vars, cons: &q.con_sorts }, &private_cons(e, user)));
+                // The query again, with its texts, which an answered one let
+                // go of, and with how its model is shown.
+                let (shown, broken) = counterexample(e, user, o, weak[k], &defs, model);
                 let any = shown.is_some();
                 let mut d = failed(e, o, shown);
                 if let Some(n) = broken {
                     d = d.with_note(n);
                 }
                 if any && !q.dropped.is_empty() {
-                    d = d.with_note(format!(
+                    d = d.with_note(text!(
                         "some facts could not be given to the prover, so the counterexample may be impossible: they involve {}",
-                        q.dropped.join("; ")
+                        q.dropped.iter().map(|why| why.text()).collect::<Vec<_>>().joined("; ")
                     ));
                 }
                 v.diags.push(d);
             }
             (Ok(_), Some(Answer::Unknown(why))) => {
                 let mut d = failed(e, o, None);
-                d = d.with_note(format!("Z3 gave up ({why})"));
+                d = d.with_note(text!("Z3 gave up ({})", verbatim(why)));
                 v.diags.push(d);
             }
             (Ok(_), None) => {}
@@ -1158,7 +1197,7 @@ fn verify(e: &Elab, user: &str) -> Verified {
             .filter(|o| !matches!(o.kind, ObKind::Post { at, .. } if bad_calls.contains(&at)))
             .collect();
         if let (false, Err(why)) = (os.is_empty(), &queries[ks[0]]) {
-            v.diags[*at] = outside(e, &os, &why.0);
+            v.diags[*at] = outside(e, &os, why);
             post_fails.retain(|p| p.0 != *at);
         }
     }
@@ -1181,11 +1220,8 @@ fn verify(e: &Elab, user: &str) -> Verified {
 /// once they are (`known_calls`): before the proofs phase chooses what it
 /// proves, so that each obligation is proved once.
 fn settle_known(e: &Elab, user: &str) {
-    let early = e.early.borrow();
-    let obs: Vec<&Obligation> = e.obligations.iter().enumerate().filter(|(k, o)| o.module == user && !early.proved(*k, o)).map(|(_, o)| o).collect();
-    drop(early);
-    for o in obs {
-        known_calls(e, o);
+    for o in e.obligations.iter().filter(|o| o.module == user && !o.proved.get()) {
+        known_calls(e, &e.kept_obligation(o));
     }
 }
 
@@ -1237,7 +1273,13 @@ fn computed(e: &Elab, obs: Vec<&Obligation>) -> (usize, Vec<Obligation>, Vec<boo
         }
     }
     ends_everywhere(e, &rest.iter().collect::<Vec<_>>());
+    let posts = free::post_types(e);
     for o in &mut rest {
+        let copies = free::copies(e, o, &posts);
+        let first = o.facts.len();
+        o.facts.extend(copies.facts);
+        o.free = crate::elab::FreeFacts { copies: (first, o.facts.len()), at: copies.at };
+        o.post_types = copies.posts;
         let known = known_calls(e, o);
         o.facts.extend(known);
     }
@@ -1246,32 +1288,30 @@ fn computed(e: &Elab, obs: Vec<&Obligation>) -> (usize, Vec<Obligation>, Vec<boo
 
 /// Prove `obs` and the measures of `guesses`, of module `user`, now,
 /// before the proofs phase, so that its functions can run while it is
-/// checked (§8.9): how many were proved, if every one is; else None (the
-/// proofs phase then asks again, and reports what fails).
-pub fn prove_now(e: &Elab, user: &str, obs: &[&Obligation], guesses: &[&crate::elab::termination::GuessGroup]) -> Option<usize> {
+/// checked (§8.9): how many obligations each guess took, if everything is
+/// proved; else None (the proofs phase then asks again, and reports what
+/// fails).
+pub fn prove_now(e: &Elab, user: &str, obs: &[&Obligation], guesses: &[&crate::elab::termination::GuessGroup]) -> Option<Vec<usize>> {
     let _proving = Proving::module(user);
-    let mut v = Verified { diags: Vec::new(), proved: 0, asked: 0, reused: 0 };
+    let mut counts = Vec::with_capacity(guesses.len());
     for g in guesses {
+        let mut v = Verified { diags: Vec::new(), proved: 0, asked: 0, reused: 0 };
         if !guess_group(e, user, g, &mut v) {
             return None;
         }
+        counts.push(v.proved);
     }
-    let obs: Vec<&Obligation> = obs.iter().copied().filter(|o| o.only_if_nat.as_ref().is_none_or(|t| smt::is_nat(e, t))).collect();
-    let (trivial, with_values, fails) = computed(e, obs);
-    v.proved += trivial;
+    let (_, with_values, fails) = computed(e, obs.to_vec());
     if with_values.is_empty() {
-        return Some(v.proved);
+        return Some(counts);
     }
     let obs: Vec<&Obligation> = with_values.iter().collect();
     let (_, queries, answers, _) = solve(e, user, &obs);
     if refuted(e, user, &obs, &answers, fails).contains(&true) {
         return None;
     }
-    for (q, a) in queries.iter().zip(answers) {
-        let (Ok(_), Some(Answer::Unsat)) = (q, a) else { return None };
-        v.proved += 1;
-    }
-    Some(v.proved)
+    let all = queries.iter().zip(answers).all(|(q, a)| matches!((q, a), (Ok(_), Some(Answer::Unsat))));
+    all.then_some(counts)
 }
 
 /// Ask Z3 about `obs`, of module `user`: each one's query (or why it has
@@ -1289,25 +1329,26 @@ fn solve(
     // parallel: each query's first ask (step 1) as soon as it is made.
     let defs = smt::Defs::default();
     let queries: RefCell<Vec<Result<smt::Query, smt::Outside>>> = RefCell::new(Vec::with_capacity(obs.len()));
-    // The postconditions of calls in reflected bodies (#343) and tables'
-    // elements (#638) are given last: most goals need none of them, their
-    // axioms make Z3 search more in every query, and a table's elements cost
-    // Z3 work to take in, a large table's more than the first query's
-    // limit. Steps 1 to 5 ask the query without them (the full query where
-    // there are none): `unsat` is a proof, as from any weaker query; where
-    // there are some, a model may break them, so `sat` is no
-    // counterexample, and the full query decides (6b), before the query
-    // without them is asked with the full work limit (6c).
-    fn lean_of(q: &smt::Query) -> &str {
+    // The postconditions of calls in reflected bodies (#343), tables'
+    // elements (#638) and some of what sizes are (#1539) are given last:
+    // most goals need none of them, their axioms make Z3 search more in
+    // every query, and a table's elements cost Z3 work to take in, a large
+    // table's more than the first query's limit. Steps 1 to 5 ask the query
+    // without them (the full query where there are none): `unsat` is a
+    // proof, as from any weaker query; where there are some, a model may break them, so `sat` is no
+    // counterexample: the full query decides (6b with the small work limit,
+    // 6d with the full one), and the query without them, asked with the
+    // full work limit between the two (6c), can still prove the goal.
+    fn lean_of(q: &smt::Query) -> &smt::Text {
         q.lean_text()
     }
     // 1. Everything but what is given last, with a small work limit (#639):
     //    most goals need little work, and this query's answer is final
     //    either way where it leaves nothing out: `unsat` is a proof, `sat` a
     //    real counterexample.
-    // Whether each query has postconditions of calls in reflected bodies,
-    // or tables' elements.
+    // Whether each query has something given last.
     let bodies: RefCell<Vec<bool>> = RefCell::new(Vec::with_capacity(obs.len()));
+    let lines = std::rc::Rc::new(smt::Lines::default());
     let dump = std::env::var_os("CHECKERS_SMT_DUMP").is_some();
     let firsts = ask_produced(
         user,
@@ -1316,9 +1357,9 @@ fn solve(
             let q = smt::Builder::new(e, user).sharing(&defs).with_body_posts().query(obs[k]);
             if dump {
                 let o = obs[k];
-                eprintln!(";; ── {:?} at {:?}\n{}", o.kind, o.span, q.as_ref().map_or(";; outside the fragment", |q| q.text.as_str()));
+                eprintln!(";; ── {:?} at {:?}\n{}", o.kind, o.span, q.as_ref().map_or(";; outside the fragment".into(), |q| q.text.get()));
             }
-            let first = q.as_ref().ok().map(|q| with_limit(lean_of(q), FIRST_RLIMIT));
+            let first = q.as_ref().ok().map(|q| with_limit(&lean_of(q).get(), FIRST_RLIMIT));
             bodies.borrow_mut().push(q.as_ref().is_ok_and(smt::Query::leaves_out));
             queries.borrow_mut().push(q);
             first
@@ -1326,21 +1367,37 @@ fn solve(
         // An answer that is final (below) needs none of the query's texts:
         // let go of them now, so that a module's queries aren't all held
         // until the last is answered. The others are kept for the steps
-        // after, at their size.
+        // after, as the numbers of their lines in one table (`Text`): the
+        // open queries' texts repeat most of their lines.
         |k, a| {
             if let Ok(q) = &mut queries.borrow_mut()[k] {
                 if matches!(a, Answer::Unsat) || matches!(a, Answer::Sat(_)) && !bodies.borrow()[k] {
                     q.forget_texts();
-                    if matches!(a, Answer::Unsat) {
-                        q.forget_shown();
-                    }
                 } else {
-                    q.fit_texts();
+                    q.keep_lines(&lines);
                 }
             }
         },
     );
     let (queries, bodies) = (queries.into_inner(), bodies.into_inner());
+    // Each open query's texts are joined again only as a step asks one.
+    let ask_joined = |texts: &[Option<&smt::Text>], limit: Option<u64>| -> Vec<Option<Answer>> {
+        if texts.iter().all(Option::is_none) {
+            return texts.iter().map(|_| None).collect();
+        }
+        ask_produced(
+            user,
+            texts.len(),
+            |k| {
+                let t = texts[k]?.get();
+                Some(match limit {
+                    Some(limit) => with_limit(&t, limit),
+                    None => t.into_owned(),
+                })
+            },
+            |_, _| {},
+        )
+    };
     // Left for the full query.
     let mut with_bodies = vec![false; obs.len()];
     let mut answers: Vec<Option<Answer>> = firsts
@@ -1366,10 +1423,10 @@ fn solve(
     }
     // The texts of the queries not answered yet (the others' are gone).
     let open = |k: usize| answers[k].is_none();
-    let texts: Vec<Option<&str>> = queries.iter().enumerate().map(|(k, q)| q.as_ref().ok().filter(|_| open(k)).map(|q| q.text.as_str())).collect();
-    let fallbacks: Vec<Option<&str>> =
-        queries.iter().enumerate().map(|(k, q)| q.as_ref().ok().filter(|_| open(k)).and_then(|q| q.without_axioms.as_deref())).collect();
-    let lean: Vec<Option<&str>> = queries.iter().enumerate().map(|(k, q)| q.as_ref().ok().filter(|_| open(k)).map(lean_of)).collect();
+    let texts: Vec<Option<&smt::Text>> = queries.iter().enumerate().map(|(k, q)| q.as_ref().ok().filter(|_| open(k)).map(|q| &q.text)).collect();
+    let fallbacks: Vec<Option<&smt::Text>> =
+        queries.iter().enumerate().map(|(k, q)| q.as_ref().ok().filter(|_| open(k)).and_then(|q| q.without_axioms.as_ref())).collect();
+    let lean: Vec<Option<&smt::Text>> = queries.iter().enumerate().map(|(k, q)| q.as_ref().ok().filter(|_| open(k)).map(lean_of)).collect();
     // Z3 gave up: weaker queries, weakest first. `unsat` from a weaker query
     // is still a proof (§7.2).
     // 2. Definitions uninterpreted: fast when the facts in scope suffice.
@@ -1387,7 +1444,7 @@ fn solve(
     // gave up: a query that can't prove its goal often searches until its
     // limit.
     const TIERS: usize = 4;
-    let weaker: Vec<[Option<&String>; TIERS]> = queries
+    let weaker: Vec<[Option<&smt::Text>; TIERS]> = queries
         .iter()
         .zip(&answers)
         .zip(&with_bodies)
@@ -1400,7 +1457,7 @@ fn solve(
     let mut gave_up: Vec<[bool; TIERS]> = vec![[true; TIERS]; obs.len()];
     for limit in [FIRST_RLIMIT, QUICK_RLIMIT] {
         for tier in 0..TIERS {
-            let ask_q: Vec<Option<String>> = weaker
+            let ask_q: Vec<Option<&smt::Text>> = weaker
                 .iter()
                 .enumerate()
                 .map(|(k, w)| {
@@ -1410,10 +1467,10 @@ fn solve(
                     if proven[k] || w[..tier].contains(&Some(t)) || !gave_up[k][tier] {
                         return None;
                     }
-                    Some(with_limit(t, limit))
+                    Some(t)
                 })
                 .collect();
-            for (k, a) in ask_all(user, &ask_q).into_iter().enumerate() {
+            for (k, a) in ask_joined(&ask_q, Some(limit)).into_iter().enumerate() {
                 match a {
                     Some(Answer::Unsat) => proven[k] = true,
                     Some(Answer::Sat(_)) => gave_up[k][tier] = false,
@@ -1428,16 +1485,17 @@ fn solve(
     //     answer is as final, and Z3 finds a model of it where checking one
     //     against a lemma would take enumerating a function's arguments, or
     //     induction.
-    let for_model: Vec<Option<String>> = queries
+    let for_model: Vec<Option<&smt::Query>> = queries
         .iter()
         .enumerate()
         .map(|(k, q)| match q {
-            Ok(q) if !proven[k] && answers[k].is_none() && !with_bodies[k] => q.without_lemmas(lean_of(q)).map(|t| with_limit(&t, FIRST_RLIMIT)),
+            Ok(q) if !proven[k] && answers[k].is_none() && !with_bodies[k] && !q.lemmas.is_empty() => Some(q),
             _ => None,
         })
         .collect();
     if for_model.iter().any(Option::is_some) {
-        for (k, a) in ask_all(user, &for_model).into_iter().enumerate() {
+        let asked = ask_produced(user, for_model.len(), |k| for_model[k]?.without_lemmas(&lean_of(for_model[k]?).get()).map(|t| with_limit(&t, FIRST_RLIMIT)), |_, _| {});
+        for (k, a) in asked.into_iter().enumerate() {
             match a {
                 Some(Answer::Unsat) => {
                     proven[k] = true;
@@ -1451,17 +1509,15 @@ fn solve(
     }
     // 6. Everything, with the full work limit: the query whose
     //    counterexample is real. Where the query leaves something out,
-    //    that is the full query (6b), asked before the query without what
-    //    it leaves out (6c): a goal that needs what is left out costs the
-    //    query without it nothing more, where asking that one first would
-    //    cost the whole limit (in the repository, no goal Z3 gives up on
-    //    with the full query is proved without what it leaves out).
-    let rest: Vec<Option<&str>> = lean
+    //    that is the full query: with the small work limit (6b), then the
+    //    query without what it leaves out with the full one (6c), then the
+    //    full query with the full one (6d).
+    let rest: Vec<Option<&smt::Text>> = lean
         .iter()
         .enumerate()
         .map(|(k, t)| if proven[k] || answers[k].is_some() || with_bodies[k] || bodies[k] { None } else { *t })
         .collect();
-    for (k, a) in ask_all(user, &rest).into_iter().enumerate() {
+    for (k, a) in ask_joined(&rest, None).into_iter().enumerate() {
         if proven[k] {
             answers[k] = Some(Answer::Unsat);
         } else if matches!(a, Some(Answer::Unsat)) {
@@ -1472,24 +1528,42 @@ fn solve(
         }
     }
     // The queries whose part without what they leave out is still open:
-    // asked again with the full limit (6c) where Z3 gives up on the full
-    // query.
+    // asked again with the full limit (6c) where the full query proves
+    // nothing with the small one.
     let lean_open: Vec<bool> = (0..obs.len()).map(|k| bodies[k] && lean[k].is_some() && !proven[k] && answers[k].is_none() && !with_bodies[k]).collect();
     for (k, open) in lean_open.iter().enumerate() {
         if *open {
             with_bodies[k] = true;
         }
     }
-    // 6b. With the postconditions of calls in reflected bodies and tables'
-    //     elements, where the query has some and they could matter: with
-    //     the small work limit, then the full one.
+    // 6b. With what is given last, where the query has some and it could
+    //     matter: with the small work limit.
+    // 6c. Then the query without what it leaves out, with the full work
+    //     limit, where it is still open: `unsat` is a proof. A goal the full
+    //     query doesn't prove within the small limit is mostly one its
+    //     axioms send Z3 searching, and proved without them (in
+    //     `smt/printed.ck`, dozens of termination goals: each full query
+    //     ran to the full limit and took Z3 940 MB, while the query without
+    //     what it leaves out proved the goal in 140k to 330k work).
+    // 6d. Then the full query with the full work limit, where neither
+    //     settled it: its counterexample is real.
     for limit in [FIRST_RLIMIT, RLIMIT] {
-        let full: Vec<Option<String>> = texts
-            .iter()
-            .enumerate()
-            .map(|(k, t)| if with_bodies[k] { t.as_ref().map(|t| with_limit(t, limit)) } else { None })
-            .collect();
-        for (k, a) in ask_all(user, &full).into_iter().enumerate() {
+        if limit == RLIMIT {
+            let lean_rest: Vec<Option<&smt::Text>> = lean
+                .iter()
+                .enumerate()
+                .map(|(k, t)| if lean_open[k] && with_bodies[k] && answers[k].is_none() { *t } else { None })
+                .collect();
+            for (k, a) in ask_joined(&lean_rest, None).into_iter().enumerate() {
+                if matches!(a, Some(Answer::Unsat)) {
+                    proven[k] = true;
+                    answers[k] = a;
+                    with_bodies[k] = false;
+                }
+            }
+        }
+        let full: Vec<Option<&smt::Text>> = texts.iter().enumerate().map(|(k, t)| if with_bodies[k] { *t } else { None }).collect();
+        for (k, a) in ask_joined(&full, Some(limit)).into_iter().enumerate() {
             if full[k].is_none() {
                 continue;
             }
@@ -1508,29 +1582,15 @@ fn solve(
             }
         }
     }
-    // 6c. Z3 gave up on the full query: the query without what it leaves
-    //     out, with the full work limit, where it is still open. `unsat` is
-    //     a proof; anything else leaves the full query's answer.
-    let lean_rest: Vec<Option<&str>> = lean
-        .iter()
-        .enumerate()
-        .map(|(k, t)| if lean_open[k] && matches!(answers[k], Some(Answer::Unknown(_)) | None) { *t } else { None })
-        .collect();
-    for (k, a) in ask_all(user, &lean_rest).into_iter().enumerate() {
-        if matches!(a, Some(Answer::Unsat)) {
-            proven[k] = true;
-            answers[k] = a;
-        }
-    }
     // 7. Z3 gave up on everything: a counterexample without the axioms, with
     //    the full work limit, is better than nothing (§7.2).
-    let retry: Vec<Option<&str>> = answers
+    let retry: Vec<Option<&smt::Text>> = answers
         .iter()
         .zip(&fallbacks)
         .map(|(a, f)| if matches!(a, Some(Answer::Unknown(_))) { *f } else { None })
         .collect();
     if retry.iter().any(|r| r.is_some()) {
-        for ((a, w), r) in answers.iter_mut().zip(&mut weak).zip(ask_all(user, &retry)) {
+        for ((a, w), r) in answers.iter_mut().zip(&mut weak).zip(ask_joined(&retry, None)) {
             if let Some(r @ Answer::Sat(_)) = r {
                 *a = Some(r);
                 *w = true;
@@ -1546,8 +1606,13 @@ fn solve(
 /// none is.
 fn guess_measures(e: &Elab, user: &str, v: &mut Verified) {
     let early = e.early.borrow();
-    for gr in e.guess_groups.iter().filter(|g| g.module == user && !early.guesses.contains(&g.members)) {
-        guess_group(e, user, gr, v);
+    for gr in e.guess_groups.iter().filter(|g| g.module == user) {
+        match early.guesses.get(&gr.members) {
+            Some(n) => v.proved += n,
+            None => {
+                guess_group(e, user, gr, v);
+            }
+        }
     }
 }
 
@@ -1556,6 +1621,7 @@ fn guess_measures(e: &Elab, user: &str, v: &mut Verified) {
 fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, v: &mut Verified) -> bool {
     use crate::core::{eval, Lit, Prim, Tm, Val};
     use crate::elab::termination::Measure;
+    let is_size = |t: &Tm| e.is_size_tm(t);
     // Combinations to try: one measure per member.
     let mut combos: Vec<Vec<Measure>> = Vec::new();
     if gr.members.len() == 1 {
@@ -1567,26 +1633,29 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
                 if a.1 != b.1 {
                     let mut comps = a.0.clone();
                     comps.extend(b.0.iter().cloned());
-                    combos.push(vec![(comps, format!("({}, {})", a.1, b.1))]);
+                    combos.push(vec![(comps, text!("({}, {})", a.1, b.1))]);
                 }
             }
         }
     } else {
-        // One candidate per member, as long as the product is small.
-        let mut acc: Vec<Vec<Measure>> = vec![Vec::new()];
-        for cs in &gr.candidates {
-            let mut next = Vec::new();
-            for a in &acc {
-                for c in cs {
-                    let mut x = a.clone();
-                    x.push(c.clone());
-                    next.push(x);
+        // One candidate per member, as long as the product is small: all
+        // numbers, then all sizes, which only compare with each other.
+        for sizes in [false, true] {
+            let mut acc: Vec<Vec<Measure>> = vec![Vec::new()];
+            for cs in &gr.candidates {
+                let mut next = Vec::new();
+                for a in &acc {
+                    for c in cs.iter().filter(|c| c.0.iter().all(|t| is_size(t) == sizes)) {
+                        let mut x = a.clone();
+                        x.push(c.clone());
+                        next.push(x);
+                    }
                 }
+                next.truncate(64);
+                acc = next;
             }
-            next.truncate(64);
-            acc = next;
+            combos.extend(acc);
         }
-        combos = acc;
     }
     // The group shares one measure, so its members' have one length
     // (§5.3): every call compares them.
@@ -1642,9 +1711,13 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             }
             let mut goal = lt;
             for bj in b.iter().rev() {
+                // A size is never below zero.
+                if is_size(bj) {
+                    continue;
+                }
                 goal = and(Tm::PrimApp(Prim::Le, vec![Tm::Lit(Lit::Num(0)), bj.clone()], crate::core::Pos::NONE), goal);
             }
-            let env: crate::core::Env = c.ob.ctx.iter().enumerate().map(|(l, x)| x.def.clone().unwrap_or_else(|| Val::var(l))).collect();
+            let env: crate::core::Env = c.ob.ctx.iter().enumerate().map(|(l, x)| x.def.cloned().unwrap_or_else(|| Val::var(l))).collect();
             let mut o = c.ob.clone();
             o.goal = eval(&e.g, &env, &goal);
             let func = e.named_def(c.caller);
@@ -1660,9 +1733,9 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
         doomed.push(same_at);
         sames.push(same);
     }
-    // Ask about the single measures, then the pairs, each first with a
-    // small work limit (a measure that holds is usually quick to show,
-    // and one that doesn't is slow to give up on), then the rest with
+    // Ask about the numbers, then the sizes, then the pairs, each first
+    // with a small work limit (a measure that holds is usually quick to
+    // show, and one that doesn't is slow to give up on), then the rest with
     // the quick one; take the first proved.
     let defs = smt::Defs::default();
     let base: Vec<usize> = obs.iter().scan(0, |k, os| {
@@ -1670,13 +1743,21 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
         *k += os.len();
         Some(at)
     }).collect();
-    let texts: Vec<Option<String>> = obs
-        .iter()
-        .flatten()
-        .map(|o| quick(smt::Builder::new(e, user).sharing(&defs).query(o).ok().map(|q| q.no_tables.unwrap_or(q.text))))
-        .collect();
-    let mut answers: Vec<Option<Answer>> = texts.iter().map(|_| None).collect();
+    // Each query's two texts, made when it is first asked about: a measure
+    // proved in one step needs none of the next steps' made.
+    let all: Vec<&Obligation> = obs.iter().flatten().collect();
+    let made: Vec<std::cell::OnceCell<(Option<String>, Option<String>)>> = vec![Default::default(); all.len()];
+    let texts = |k: usize| {
+        made[k].get_or_init(|| {
+            let q = smt::Builder::new(e, user).sharing(&defs).query(all[k]).ok();
+            // Asked first without some of what sizes are, as any query is.
+            let first = q.as_ref().map(|q| q.lean_text().get().into_owned());
+            (quick(first), quick(q.map(|q| q.no_tables.unwrap_or(q.text).into_string())))
+        })
+    };
+    let mut answers: Vec<Option<Answer>> = all.iter().map(|_| None).collect();
     let singles = combos.iter().take_while(|c| c.iter().all(|m| m.0.len() == 1)).count();
+    let numbers = combos[..singles].iter().take_while(|c| !c.iter().any(|m| is_size(&m.0[0]))).count();
     let small = |t: &Option<String>| {
         t.as_ref().map(|t| relimit(t, QUICK_RLIMIT, PROBE_RLIMIT))
     };
@@ -1685,14 +1766,14 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
     };
     let mut chosen: Option<usize> = None;
     'tiers: for limit in [true, false] {
-        for tier in [0..singles, singles..combos.len()] {
+        for tier in [0..numbers, numbers..singles, singles..combos.len()] {
             let ks: Vec<usize> = tier
                 .clone()
                 .filter(|ci| doomed[*ci].is_none())
                 .flat_map(|ci| base[ci]..base[ci] + obs[ci].len())
                 .filter(|k| !matches!(answers[*k], Some(Answer::Unsat)))
                 .collect();
-            let asked: Vec<Option<String>> = ks.iter().map(|k| if limit { small(&texts[*k]) } else { texts[*k].clone() }).collect();
+            let asked: Vec<Option<String>> = ks.iter().map(|k| if limit { small(&texts(*k).0) } else { texts(*k).1.clone() }).collect();
             for (k, a) in ks.iter().zip(ask_all(user, &asked)) {
                 answers[*k] = a;
             }
@@ -1721,10 +1802,10 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             .or(fails.first())
             .copied()
     };
-    let mut tried: Vec<(String, Option<Span>)> = Vec::new();
+    let mut tried: Vec<(Text, Option<Span>)> = Vec::new();
     for (ci, fails) in unproved.iter().enumerate() {
         let failed = doomed[ci].or_else(|| pick(fails));
-        tried.push((combos[ci].iter().map(|m| format!("`{}`", m.1)).collect::<Vec<_>>().join(" and "), failed));
+        tried.push((combos[ci].iter().map(|m| text!("`{}`", m.1)).collect::<Vec<_>>().joined(" and "), failed));
     }
     let first_call = gr.calls.first().map(|c| c.ob.span);
     match chosen {
@@ -1732,6 +1813,11 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             v.proved += obs[ci].len();
         }
         None => {
+            // The cycle structural recursion found, which says more than sizes.
+            if let Some(d) = &gr.unshrunk {
+                v.diags.push(d.clone());
+                return false;
+            }
             // At a call no measure was shown smaller at: for the measures
             // that leave the fewest calls unproved, the one `pick` names.
             let fewest = (0..obs.len())
@@ -1746,9 +1832,9 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             else {
                 return false;
             };
-            let names: Vec<String> = gr.members.iter().map(|d| format!("`{}`", e.named_def(*d))).collect();
+            let names: Vec<Text> = gr.members.iter().map(|d| text!("`{}`", e.named_def(*d))).collect();
             // A measure that fails at another call: labelled there.
-            let mut elsewhere: Vec<(Span, Vec<String>)> = Vec::new();
+            let mut elsewhere: Vec<(Span, Vec<Text>)> = Vec::new();
             for (ci, (m, f)) in tried.iter().take(8).enumerate() {
                 if let Some(sp) = f.filter(|sp| *sp != at && !sames[ci].contains(&at)) {
                     match elsewhere.iter_mut().find(|(s, _)| *s == sp) {
@@ -1757,15 +1843,15 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
                     }
                 }
             }
-            let shown: Vec<String> = tried.iter().take(8).map(|(m, _)| m.clone()).collect();
+            let shown: Vec<Text> = tried.iter().take(8).map(|(m, _)| m.clone()).collect();
             let note = if elsewhere.is_empty() {
-                format!("measures tried, none shown smaller here: {}", shown.join(", "))
+                text!("measures tried, none shown smaller here: {}", shown.joined(", "))
             } else {
-                format!("measures tried, none shown smaller at every recursive call: {}", shown.join(", "))
+                text!("measures tried, none shown smaller at every recursive call: {}", shown.joined(", "))
             };
             let labelled = |mut d: Diagnostic| {
                 for (sp, ms) in &elsewhere {
-                    d = d.with_secondary(*sp, format!("{} not shown smaller here", ms.join(", ")));
+                    d = d.with_secondary(*sp, text!("{} not shown smaller here", ms.joined(", ")));
                 }
                 d
             };
@@ -1773,21 +1859,21 @@ fn guess_group(e: &Elab, user: &str, gr: &crate::elab::termination::GuessGroup, 
             let lemma = gr.members.len() == 1 && e.fn_meta.get(&gr.members[0]).is_some_and(|m| !m.is_fn);
             if lemma {
                 let name = &names[0];
-                let d = Diagnostic::error("E0301", format!("{name} uses itself, but no measure found that each use makes smaller, so this is not an induction"), at)
-                    .with_label("the induction hypothesis")
+                let d = Diagnostic::error("E0301", text!("{name} uses itself, but no measure found that each use makes smaller, so this is not an induction"), at)
+                    .with_label(text!("the induction hypothesis"))
                     .with_note(note)
-                    .with_help(format!("use {name} only on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of its proof"));
+                    .with_help(text!("use {name} only on a part of a parameter you matched on, or add `{}` as the first line of its proof", e.prelude_example("decreasing <measure>", false)));
                 v.diags.push(labelled(d));
                 return false;
             }
-            let who = if names.len() == 1 { format!("{} terminates", names[0]) } else { format!("{} terminate", names.join(", ")) };
-            let mut d = Diagnostic::error("E0301", format!("cannot show that {who}: no measure found that every recursive call makes smaller"), at)
-                .with_label("recursive call");
+            let who = if names.len() == 1 { text!("{} terminates", names[0]) } else { text!("{} terminate", names.joined(", ")) };
+            let mut d = Diagnostic::error("E0301", text!("cannot show that {who}: no measure found that every recursive call makes smaller"), at)
+                .with_label(text!("recursive call"));
             if let Some(ObKind::Measure { via: Some(v), .. }) = gr.calls.iter().find(|c| c.ob.span == at).map(|c| &c.ob.kind) {
                 d = d.with_note(v.clone());
             }
             d = labelled(d.with_note(note));
-            v.diags.push(d.with_help("add `decreasing <measure>` as the first line of the function, or mark it `partial`"));
+            v.diags.push(d.with_help(text!("add `{}` as the first line of the function, or mark it `partial`", e.prelude_example("decreasing <measure>", false))));
         }
     }
     chosen.is_some()
@@ -1812,12 +1898,12 @@ fn vacuous(e: &Elab, user: &str) -> Vec<Diagnostic> {
         checks.len(),
         |k| {
             let c = checks[k];
-            let q = smt::Builder::new(e, user).sharing(&defs).named_facts().query(&c.ob);
+            let q = smt::Builder::new(e, user).sharing(&defs).named_facts().query(&e.kept_obligation(&c.ob));
             let ill_typed = q.as_ref().map_or(&[][..], |q| &q.ill_typed[..]);
             conds.push((0..c.conds.len()).filter(|k| c.conds[*k].is_some() && !ill_typed.contains(k)).collect());
-            let t = q.ok().filter(|_| !conds.last().is_some_and(|ks| ks.is_empty())).map(|q| with_limit(q.facts_only.as_deref().unwrap_or(q.lean_text()), VACUITY_RLIMIT));
+            let t = q.ok().filter(|_| !conds.last().is_some_and(|ks| ks.is_empty())).map(|q| with_limit(&q.facts_only.as_ref().unwrap_or(q.lean_text()).get(), VACUITY_RLIMIT));
             if dump {
-                eprintln!(";; ── can `{}`'s conditions hold, at {:?}\n{}", c.name, c.at, t.as_deref().unwrap_or(";; outside the fragment"));
+                eprintln!(";; ── can `{}`'s conditions hold, at {:?}\n{}", c.name.plain(), c.at, t.as_deref().unwrap_or(";; outside the fragment"));
             }
             t
         },
@@ -1847,8 +1933,8 @@ fn vacuous(e: &Elab, user: &str) -> Vec<Diagnostic> {
             .collect();
         let core: Vec<usize> = names.iter().filter_map(|w| w.strip_prefix("fact.")?.parse().ok()).collect();
         let typed = names.iter().any(|w| w.starts_with("given."));
-        let written = |k: &usize| c.conds[*k].as_deref();
-        let mut texts: Vec<&str> = Vec::new();
+        let written = |k: &usize| c.conds[*k].as_ref();
+        let mut texts: Vec<&Text> = Vec::new();
         for t in ks.iter().filter(|k| core.contains(k)).filter_map(written) {
             if !texts.contains(&t) {
                 texts.push(t);
@@ -1867,33 +1953,33 @@ fn vacuous(e: &Elab, user: &str) -> Vec<Diagnostic> {
 
 /// The error for conditions of `c` that can't all hold; `texts`: those
 /// the prover needed, as written; `typed`: and what the types say.
-fn vacuity_diag(c: &Vacuity, texts: &[&str], typed: bool) -> Diagnostic {
+fn vacuity_diag(c: &Vacuity, texts: &[&Text], typed: bool) -> Diagnostic {
     let n = &c.name;
     let (message, never) = match &c.kind {
         VacuityKind::Pre { params, lemma } => {
             let who = match params.as_slice() {
-                [] => format!("`{n}`'s preconditions can never hold"),
-                [p] => format!("no `{p}` meets `{n}`'s preconditions"),
-                _ => format!("no arguments meet `{n}`'s preconditions"),
+                [] => text!("`{n}`'s preconditions can never hold"),
+                [p] => text!("no `{p}` meets `{n}`'s preconditions"),
+                _ => text!("no arguments meet `{n}`'s preconditions"),
             };
-            let never = if *lemma { format!("`{n}` could never be used") } else { format!("a call of `{n}` could never be made") };
+            let never = if *lemma { text!("`{n}` could never be used") } else { text!("a call of `{n}` could never be made") };
             (who, never)
         }
-        VacuityKind::TypeParams => (format!("no arguments meet the conditions on `{n}`'s parameters"), format!("`{n}` could never be applied")),
-        VacuityKind::Fields => (format!("no fields meet `{n}`'s invariants"), format!("`{n}` could never be built")),
-        VacuityKind::Alias { subject } => (format!("no `{subject}` meets `{n}`'s predicates"), format!("`{n}` has no values")),
-        VacuityKind::ClassType { subject } => (format!("no `{subject}` meets the predicates on `{n}`"), format!("no instance could give `{n}` a type")),
+        VacuityKind::TypeParams => (text!("no arguments meet the conditions on `{n}`'s parameters"), text!("`{n}` could never be applied")),
+        VacuityKind::Fields => (text!("no fields meet `{n}`'s invariants"), text!("`{n}` could never be built")),
+        VacuityKind::Alias { subject } => (text!("no `{subject}` meets `{n}`'s predicates"), text!("`{n}` has no values")),
+        VacuityKind::ClassType { subject } => (text!("no `{subject}` meets the predicates on `{n}`"), text!("no instance could give `{n}` a type")),
     };
-    let quoted: Vec<String> = texts.iter().map(|t| format!("`{t}`")).collect();
-    let types = if typed { " for values of these types" } else { "" };
+    let quoted: Vec<Text> = texts.iter().map(|t| text!("`{t}`")).collect();
+    let types = if typed { text!(" for values of these types") } else { text!("") };
     let (label, fix) = match quoted.as_slice() {
-        [] => ("these conditions can't all hold".to_string(), "remove or correct one of them"),
-        [one] if typed => (format!("{one} can't hold{types}"), "remove or correct it"),
-        [one] => (format!("{one} can never hold"), "remove or correct it"),
-        [a, b] => (format!("{a} and {b} can't both hold{types}"), "remove or correct one of them"),
-        [init @ .., last] => (format!("{} and {last} can't all hold{types}", init.join(", ")), "remove or correct one of them"),
+        [] => (text!("these conditions can't all hold"), text!("remove or correct one of them")),
+        [one] if typed => (text!("{one} can't hold{types}"), text!("remove or correct it")),
+        [one] => (text!("{one} can never hold"), text!("remove or correct it")),
+        [a, b] => (text!("{a} and {b} can't both hold{types}"), text!("remove or correct one of them")),
+        [init @ .., last] => (text!("{} and {last} can't all hold{types}", init.joined(", ")), text!("remove or correct one of them")),
     };
-    Diagnostic::error("E0457", message, c.at).with_label(label).with_help(format!("{never}; {fix}"))
+    Diagnostic::error("E0457", message, c.at).with_label(label).with_help(text!("{never}; {fix}"))
 }
 
 /// W022 (#633 d): the branches of the program's own used code whose facts
@@ -1915,8 +2001,11 @@ fn unreachable(e: &Elab, user: &str) -> Vec<Diagnostic> {
         probes.len(),
         |k| {
             // Marked, so a cached answer is never taken for an obligation's.
-            let q = smt::Builder::new(e, user).sharing(&defs).query(&probes[k].ob).ok();
-            q.map(|q| with_limit(q.facts_only.as_deref().unwrap_or(q.lean_text()), PROBE_RLIMIT) + ";; reachable?\n")
+            let q = smt::Builder::new(e, user).sharing(&defs).query(&e.kept_obligation(&probes[k].ob)).ok();
+            q.map(|q| {
+                let t = q.facts_only.as_ref().unwrap_or(q.lean_text()).get();
+                with_limit(&q.without_lemmas(&t).unwrap_or_else(|| t.into_owned()), PROBE_RLIMIT) + ";; reachable?\n"
+            })
         },
         |_, _| {},
     );
@@ -1934,32 +2023,38 @@ fn unreachable(e: &Elab, user: &str) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for g in &never {
         let (span, kind, _, p) = **g;
+        // An arm its types rule out is reported as that.
+        if kind == ProbeKind::Arm && never.iter().any(|h| h.1 == ProbeKind::Types && inside(h.0, span)) {
+            continue;
+        }
         // Inside a branch already reported.
         if never.iter().any(|h| !(h.0 == span && h.1 == kind) && inside(span, h.3.region) && h.3.region != p.region) {
             continue;
         }
         let both = never.iter().any(|h| h.0 == span && h.1 != kind && matches!(h.1, ProbeKind::Then | ProbeKind::Else));
-        let src = e.sources.get(user).and_then(|f| f.text.get(span.start as usize..span.end as usize)).unwrap_or("").to_string();
+        let src = &p.ob.text;
         let mut d = match kind {
-            ProbeKind::Arm => Diagnostic::warning("W022", "this arm never runs", span)
-                .with_label("no value that can reach this `match` matches it")
-                .with_help("remove it: a `match` needs no arm for a case that can't occur"),
+            ProbeKind::Arm => Diagnostic::warning("W022", text!("this arm never runs"), span)
+                .with_label(text!("no value that can reach this `match` matches it"))
+                .with_help(text!("remove it: a `match` needs no arm for a case that can't occur")),
             ProbeKind::Then | ProbeKind::Else if both => {
                 if kind == ProbeKind::Else {
                     continue;
                 }
-                Diagnostic::warning("W022", "this `if` never runs", span)
-                    .with_label("the facts here contradict each other")
-                    .with_help("remove it")
+                Diagnostic::warning("W022", text!("this `if` never runs"), span)
+                    .with_label(text!("the facts here contradict each other"))
+                    .with_help(text!("remove it"))
             }
-            ProbeKind::Then => Diagnostic::warning("W022", "this condition is always false", span)
-                .with_label(format!("`{src}` can't be true here"))
-                .with_help("remove the `if`, keeping its `else` branch"),
-            ProbeKind::Else => Diagnostic::warning("W022", "this condition is always true", span)
-                .with_label(format!("`{src}` can't be false here"))
-                .with_help("remove the `if`, keeping its first branch"),
+            ProbeKind::Then => Diagnostic::warning("W022", text!("this condition is always false"), span)
+                .with_label(text!("`{src}` can't be true here"))
+                .with_help(text!("remove the `if`, keeping its `else` branch")),
+            ProbeKind::Else => Diagnostic::warning("W022", text!("this condition is always true"), span)
+                .with_label(text!("`{src}` can't be false here"))
+                .with_help(text!("remove the `if`, keeping its first branch")),
+            ProbeKind::Types => Diagnostic::warning("W022", src.clone(), span).with_label(text!("this case can't occur")),
+            ProbeKind::Body => Diagnostic::warning("W022", src.clone(), span).with_label(text!("no call can meet these type equations")),
         };
-        let mut before = p.ob.clone();
+        let mut before = e.kept_obligation(&p.ob);
         before.facts.truncate(p.before);
         if let Some(n) = facts_note(e, &before) {
             d = d.with_note(n);
@@ -2001,7 +2096,7 @@ fn known_calls(e: &Elab, o: &Obligation) -> Vec<crate::core::Val> {
     // The goal, the facts and the values of the `let`s they use, each
     // once (a chain of `let`s isn't its whole self again at each).
     let mut out = Vec::new();
-    for (at, t) in o.held_terms(&e.g, std::iter::once(&o.goal).chain(&o.facts)) {
+    for (at, t) in o.held_terms(&e.g, std::iter::once(&o.goal).chain(o.facts.iter())) {
         let mut found = Vec::new();
         collect(e, &t, 0, &mut found);
         let env = (0..at).map(Val::var).collect::<crate::core::Env>();
@@ -2022,7 +2117,7 @@ fn known_calls(e: &Elab, o: &Obligation) -> Vec<crate::core::Val> {
 /// equations it says, joined by `or`: `(som x) == (Som y _)`, each field
 /// the local is (`held`: the local holding it, of the arm's that names
 /// it) or `_`. `None` for any other fact.
-fn pattern_test<S: Scope + ?Sized>(e: &Elab, names: &S, t: &Tm, held: &dyn Fn(&Tm, crate::core::ConId, usize) -> Option<usize>) -> Option<String> {
+fn pattern_test<S: Scope + ?Sized>(e: &Elab, names: &S, t: &Tm, held: &dyn Fn(&Tm, crate::core::ConId, usize) -> Option<usize>) -> Option<Text> {
     use crate::core::{CaseTm, Prim};
     let wk = &e.g.well_known;
     let is_con = |t: &Tm, c: Option<crate::core::ConId>| matches!(t, Tm::ConApp(k, v) if Some(*k) == c && v.is_empty());
@@ -2066,193 +2161,369 @@ fn pattern_test<S: Scope + ?Sized>(e: &Elab, names: &S, t: &Tm, held: &dyn Fn(&T
         let con = Tm::ConApp(*c, args);
         arms.push(crate::core::show_marked(&e.g, &names, &Tm::PrimApp(Prim::Eq, vec![scrut, con], crate::core::Pos::NONE)));
     }
-    (!arms.is_empty()).then(|| arms.join(" or "))
+    (!arms.is_empty()).then(|| arms.joined(" or "))
+}
+
+/// `t`, a test that a value is one constructor whose fields no condition
+/// constrains (`p is Pair _ _`): the value, the constructor and its number
+/// of fields.
+fn one_test(e: &Elab, t: &Tm) -> Option<(Tm, crate::core::ConId, usize)> {
+    let wk = &e.g.well_known;
+    let is_con = |t: &Tm, c: Option<crate::core::ConId>| matches!(t, Tm::ConApp(k, v) if Some(*k) == c && v.is_empty());
+    let (s, ct) = match t {
+        Tm::PrimApp(crate::core::Prim::Eq, xs, _) => match &xs[..] {
+            [Tm::Case(s, ct), tru] if is_con(tru, wk.true_con) => (s, ct),
+            _ => return None,
+        },
+        Tm::Case(s, ct) => (s, ct),
+        _ => return None,
+    };
+    let [(c, n, b)] = &ct.branches[..] else { return None };
+    (is_con(b, wk.true_con) && ct.lits.is_empty() && ct.default.as_ref().is_none_or(|d| is_con(d, wk.false_con))).then(|| ((**s).clone(), *c, *n))
+}
+
+/// The later test of a field no local is (`nested_pattern`): its fact's
+/// number, marked taken.
+type NestedTest<'a> = dyn Fn(&Tm, crate::core::ConId, usize, &mut Vec<bool>) -> Option<usize> + 'a;
+
+/// The pattern `one_test` of `scrut` tests, over the context with `_` in
+/// it (`lvl` locals): each field the local that holds it, the pattern of
+/// a later test of it (`nested`), or `_`.
+#[allow(clippy::too_many_arguments)]
+fn nested_pattern(
+    e: &Elab,
+    tests: &[Option<(Tm, crate::core::ConId, usize)>],
+    scrut: &Tm,
+    c: crate::core::ConId,
+    n: usize,
+    lvl: usize,
+    held: &dyn Fn(&Tm, crate::core::ConId, usize) -> Option<usize>,
+    nested: &NestedTest,
+    taken: &mut Vec<bool>,
+) -> Tm {
+    let np = e.g.arity_ty(e.g.cons[c.0 as usize].ty);
+    let mut args = vec![Tm::Error; np];
+    for i in 0..n {
+        args.push(match held(scrut, c, i) {
+            Some(l) => Tm::Var(lvl - 1 - l),
+            None => match nested(scrut, c, i, taken).and_then(|j| tests[j].clone()) {
+                Some((s2, c2, n2)) => nested_pattern(e, tests, &s2, c2, n2, lvl, held, nested, taken),
+                None => Tm::Var(0),
+            },
+        });
+    }
+    Tm::ConApp(c, args)
 }
 
 /// The facts in scope, as Checkers source, most recent last.
-fn facts_note(e: &Elab, o: &Obligation) -> Option<String> {
+fn facts_note(e: &Elab, o: &Obligation) -> Option<Text> {
     // Named as the counterexample names them: past the context, the
     // goal's `forall` variables, which hide locals of their names.
     let names = o.scope(&e.g);
     let lvl = names.names.len();
     // `x >= 0` for a `Nat` local restates its type (#609): not shown.
-    let implied: Vec<String> = (0..o.ctx.len())
-        .filter(|l| crate::core::is_nat(&e.g, &o.ctx[*l].ty))
-        .map(|l| format!("{} >= 0", crate::core::show_marked(&e.g, &names, &Tm::Var(lvl - 1 - l))))
+    let implied: Vec<Text> = (0..o.ctx.len())
+        .filter(|l| crate::core::is_nat(&e.g, o.ctx.ty(*l)))
+        .map(|l| text!("{} >= 0", crate::core::show_marked(&e.g, &names, &Tm::Var(lvl - 1 - l))))
         .collect();
-    let mut shown: Vec<String> = implied.clone();
+    let mut shown: Vec<Text> = implied.clone();
     // A value a `let` holds is shown as its name: one the program names.
     let holds = o.let_holds_where(&e.g, |l| !l.name.starts_with('$'));
-    for f in &o.facts {
-        let t = crate::core::quote_held_in(&e.g, lvl, f, &holds);
-        // A field a local of the program holds (an arm's that names it).
-        let held = |s: &Tm, c: crate::core::ConId, i: usize| {
+    // A field a local of the program holds (an arm's that names it).
+    let held = |s: &Tm, c: crate::core::ConId, i: usize| {
+        let field = Tm::Field(Rc::new(s.clone()), c, i, crate::core::Pos::NONE);
+        (0..o.ctx.len()).rev().find(|l| {
+            let Some(x) = o.ctx.get(*l) else { return false };
+            !x.name.starts_with('$') && x.def.as_ref().is_some_and(|v| crate::core::tm_eq(&crate::core::quote(&e.g, lvl, v), &field))
+        })
+    };
+    let facts: Vec<Tm> = o.facts.iter().map(|f| crate::core::quote_held_in(&e.g, lvl, f, &holds)).collect();
+    // A test of a field no local is, by a later fact: shown inside the
+    // test of the value it is a field of (`p == (y, _, rest)`, a tuple's
+    // pairs as one), not as a fact of its own.
+    let tests: Vec<Option<(Tm, crate::core::ConId, usize)>> = facts.iter().map(|t| one_test(e, t)).collect();
+    let mut taken = vec![false; facts.len()];
+    // A copy of a fact at another type says what it says (`free_notes`).
+    taken[o.free.copies.0..o.free.copies.1].fill(true);
+    // What a type equation says of values: the equation is what the program
+    // says.
+    for (k, t) in facts.iter().enumerate() {
+        taken[k] |= matches!(t, Tm::PrimApp(crate::core::Prim::SameValues, ..));
+    }
+    for (k, t) in facts.iter().enumerate() {
+        if taken[k] {
+            continue;
+        }
+        let nested = |s: &Tm, c: crate::core::ConId, i: usize, taken: &mut Vec<bool>| -> Option<usize> {
             let field = Tm::Field(Rc::new(s.clone()), c, i, crate::core::Pos::NONE);
-            (0..o.ctx.len()).rev().find(|l| {
-                let x = &o.ctx[*l];
-                !x.name.starts_with('$') && x.def.as_ref().is_some_and(|v| crate::core::tm_eq(&crate::core::quote(&e.g, lvl, v), &field))
-            })
+            let j = (k + 1..facts.len()).find(|j| !taken[*j] && tests[*j].as_ref().is_some_and(|(x, _, _)| crate::core::tm_eq(x, &field)))?;
+            taken[j] = true;
+            Some(j)
         };
-        let s = pattern_test(e, &names, &t, &held).unwrap_or_else(|| crate::elab::shown_fact(crate::core::show_marked(&e.g, &names, &t)));
+        let s = match &tests[k] {
+            Some((scrut, c, n)) => {
+                let blank = [crate::core::Name::from("_")];
+                let under = crate::core::Under(&names, &blank);
+                let pat = nested_pattern(e, &tests, scrut, *c, *n, lvl + 1, &held, &nested, &mut taken);
+                crate::core::show_marked(&e.g, &under, &Tm::PrimApp(crate::core::Prim::Eq, vec![crate::core::shift(scrut, 1, 0), pat], crate::core::Pos::NONE))
+            }
+            None => pattern_test(e, &names, t, &held).unwrap_or_else(|| crate::elab::shown_fact(&e.g, crate::core::show_marked(&e.g, &names, t))),
+        };
         // `True` says nothing (a fact about new cowns of different types).
         if !shown.contains(&s) && !s.contains('$') && crate::core::plain(&s) != "True" {
             shown.push(s);
         }
     }
-    let shown: Vec<String> = shown.into_iter().skip(implied.len()).collect();
+    let shown: Vec<Text> = shown.into_iter().skip(implied.len()).collect();
     if shown.is_empty() {
         return None;
     }
     let n = shown.len();
-    let tail: Vec<String> = shown.into_iter().skip(n.saturating_sub(6)).map(|s| format!("`{s}`")).collect();
-    Some(format!("facts in scope{}: {}", if n > 6 { " (last 6)" } else { "" }, tail.join(", ")))
+    let tail: Vec<Text> = shown.into_iter().skip(n.saturating_sub(6)).map(|s| text!("`{s}`")).collect();
+    Some(text!("facts in scope{}: {}", if n > 6 { text!(" (last 6)") } else { Text::new() }, tail.joined(", ")))
+}
+
+/// At which types each fact with a type nothing fixes is known (§7.2): a
+/// fact and a goal that read alike may be at different types.
+fn free_notes(e: &Elab, o: &Obligation) -> Vec<Text> {
+    let names = o.scope(&e.g);
+    let lvl = names.names.len();
+    let holds = o.let_holds_where(&e.g, |l| !l.name.starts_with('$'));
+    let fact = |k: usize| {
+        let t = o.facts.iter().nth(k).map(|f| crate::core::quote_held_in(&e.g, lvl, f, &holds))?;
+        Some(crate::elab::shown_fact(&e.g, crate::core::show_marked(&e.g, &names, &t)))
+    };
+    let mut out = Vec::new();
+    for (k, at) in &o.free.at {
+        let Some(f) = fact(*k) else { continue };
+        let unknowns: std::collections::BTreeSet<u32> = at.iter().flatten().map(|(m, _)| m.0).collect();
+        let mut types: Vec<Text> = Vec::new();
+        for given in at {
+            // `None` for one left free, or given another that nothing fixes.
+            let known = |m: u32| {
+                let (_, t) = given.iter().find(|(x, _)| x.0 == m)?;
+                (!free::has_unsolved(e, t)).then(|| crate::core::show_marked(&e.g, &names, &crate::core::shift(t, lvl - o.ctx.len(), 0)))
+            };
+            let known: Vec<Option<Text>> = unknowns.iter().map(|m| known(*m)).collect();
+            let s = known.iter().map(|t| t.as_ref().map_or_else(|| text!("`_`"), |t| text!("`{t}`"))).collect::<Vec<_>>().joined(" with ");
+            if known.iter().any(Option::is_some) && !types.contains(&s) {
+                types.push(s);
+            }
+        }
+        let known = match &types[..] {
+            [] => text!("no other call here is made at a type it could be"),
+            _ => text!("here it is known at {}", crate::elab::and_list(&types)),
+        };
+        let s = text!("nothing fixes a type in `{f}`, so it may be any type; {known}");
+        if !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    // One known at one type only, which nothing says: a precondition, or a
+    // fact that may rest on one.
+    for (k, v) in o.facts.iter().take(o.free.copies.0).enumerate() {
+        if o.free.at.iter().any(|(x, _)| *x == k) || !free::has_free_type(e, &crate::core::quote(&e.g, lvl, v)) {
+            continue;
+        }
+        let Some(f) = fact(k) else { continue };
+        let s = text!("nothing fixes a type in `{f}`, so it is known at one type, which may be no other type here; write the type to fix it");
+        if !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    out
+}
+
+/// Where `o`'s goal has no variables, and running it can't decide it since
+/// that looks at a type nothing fixes: the note saying so, and how to write
+/// that type.
+fn by_type(e: &Elab, o: &Obligation) -> Option<(Text, Text)> {
+    let names = o.scope(&e.g);
+    let goal = crate::core::quote(&e.g, names.names.len(), &o.goal);
+    if !e.truth_by_type(&goal) {
+        return None;
+    }
+    let note = text!("nothing fixes a type in `{}`, so it must hold whatever that type is, but running it shows or measures a value by that type", crate::elab::first_line(&o.text));
+    let help = match free::place(e, &goal) {
+        Some((t, x)) => {
+            let shown = |t: &Tm| crate::core::show_marked(&e.g, &names, t);
+            let the = e.std_named("std.core", "the");
+            text!("write the type, with `{the}`: `{the} ({}) ({})`, with a type for `_`", shown(&t), shown(&x))
+        }
+        None => text!("write the type"),
+    };
+    Some((note, help))
 }
 
 /// `Nat`, as a diagnostic names it (§6 rule 8).
-fn nat(e: &Elab) -> String {
-    e.g.well_known.nat.map_or("Nat".to_string(), |d| e.named_def(d))
+fn nat(e: &Elab) -> Text {
+    e.g.well_known.nat.map_or_else(|| wording("Nat"), |d| e.named_def(d))
 }
 
-fn headline(e: &Elab, o: &Obligation) -> (String, String, String) {
+fn headline(e: &Elab, o: &Obligation) -> (Text, Text, Text) {
     // A block's first line: the rest is in a note (`in_full`).
     let o = &Obligation { text: crate::elab::first_line(&o.text), ..o.clone() };
     match &o.kind {
         ObKind::Pre { callee } => (
-            format!("cannot prove `{}`, required to call `{callee}`", o.text),
-            format!("`{callee}` requires `{}`", o.text),
-            "make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition".into(),
+            text!("cannot prove `{}`, required to call `{callee}`", o.text),
+            text!("`{callee}` requires `{}`", o.text),
+            text!("make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition"),
         ),
         ObKind::Post { func, .. } => (
-            format!("cannot prove `{}`, the postcondition of {}", o.text, crate::elab::shown_fn(func)),
-            "promised here".into(),
-            "make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`".into(),
+            text!("cannot prove `{}`, the postcondition of {}", o.text, crate::elab::shown_fn(func)),
+            text!("promised here"),
+            text!("make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`"),
         ),
         ObKind::Invariant { con } => (
-            format!("cannot prove `{}`, required to build `{con}`", o.text),
-            format!("`{con}` requires `{}`", o.text),
-            "check the value before building it, e.g. with an `if`".into(),
+            text!("cannot prove `{}`, required to build `{con}`", o.text),
+            text!("`{con}` requires `{}`", o.text),
+            text!("check the value before building it, e.g. with an `if`"),
         ),
         ObKind::TypeParams { ty, written } => (
-            format!("cannot prove `{}`, required to write the type `{written}`", o.text),
-            format!("`{ty}` requires `{}`", o.text),
-            "give arguments for which it holds, or require it where the type is written: in the function's preconditions, or in a condition on the enclosing type's parameters".into(),
+            text!("cannot prove `{}`, required to write the type `{written}`", o.text),
+            text!("`{ty}` requires `{}`", o.text),
+            text!("give arguments for which it holds, or require it where the type is written: in the function's preconditions, or in a condition on the enclosing type's parameters"),
         ),
         ObKind::CownInvariant { alias } => (
-            format!("cannot prove `{}`, the invariant of a cown holding `{alias}`", o.text),
-            format!("the cown's new contents must be a `{alias}`"),
-            format!("every behaviour on this cown must hand back a `{alias}`: check the new contents first, e.g. with an `if`"),
+            text!("cannot prove `{}`, the invariant of a cown holding `{alias}`", o.text),
+            text!("the cown's new contents must be a `{alias}`"),
+            text!("every behaviour on this cown must hand back a `{alias}`: check the new contents first, e.g. with an `if`"),
         ),
         ObKind::Refined { alias, value } => (
-            format!("cannot prove that `{value}` is a `{alias}` (`{}`)", o.text),
-            format!("this must be a `{alias}`"),
-            format!("make it true first, e.g. with an `if`, or start from a value that is already a `{alias}`"),
+            text!("cannot prove that `{value}` is a `{alias}` (`{}`)", o.text),
+            text!("this must be a `{alias}`"),
+            text!("make it true first, e.g. with an `if`, or start from a value that is already a `{alias}`"),
         ),
         // Each way, of two that must match (§7.5): what is held, and what
         // is expected, whichever way fails.
         ObKind::Weaken { exact: Some(x), value, sub, sup, .. } => (
-            format!("cannot prove that every `{sub}` is a `{sup}`"),
-            format!("`{value}` holds `{}` values where exactly `{}` values are expected", x.found, x.expected),
+            text!("cannot prove that every `{sub}` is {} `{sup}`", article(sup)),
+            text!("`{value}` holds `{}` values where exactly `{}` values are expected", x.found, x.expected),
             x.help.clone().unwrap_or_default(),
         ),
         ObKind::Weaken { role: WeakenRole::Param, value, sub, callee, .. } => (
-            format!("cannot prove that `{value}` can be called here"),
+            text!("cannot prove that `{value}` can be called here"),
             match callee {
-                Some(c) => format!("`{c}` may call this with any `{sub}`"),
-                None => format!("this may be called with any `{sub}`"),
+                Some(c) => text!("`{c}` may call this with any `{sub}`"),
+                None => text!("this may be called with any `{sub}`"),
             },
-            format!("pass a function that accepts every `{sub}`"),
+            text!("pass a function that accepts every `{sub}`"),
         ),
         ObKind::Weaken { role: WeakenRole::Result, value, sub, sup, .. } => (
-            format!("cannot prove that `{value}` returns a `{sup}`"),
-            format!("its result is a `{sub}`, which must be a `{sup}`"),
-            format!("pass a function whose result is always a `{sup}`"),
+            text!("cannot prove that `{value}` returns {} `{sup}`", article(sup)),
+            text!("its result is {} `{sub}`, which must be {} `{sup}`", article(sub), article(sup)),
+            text!("pass a function whose result is always {} `{sup}`", article(sup)),
+        ),
+        ObKind::Weaken { role: WeakenRole::Taken, value, sub, sup, .. } => (
+            text!("cannot prove that every `{sub}` is {} `{sup}`", article(sup)),
+            text!("`{value}` accepts only `{sup}` values, but any `{sub}` may be given to it here"),
+            text!("use one that accepts every `{sub}`"),
         ),
         ObKind::Weaken { role: WeakenRole::Element, value, sub, sup, .. } => (
-            format!("cannot prove that every `{sub}` is a `{sup}`"),
-            format!("`{value}` holds `{sub}` values where `{sup}` values are expected"),
-            format!("give the values the type `{sup}` where they are built, so that each is checked there"),
+            text!("cannot prove that every `{sub}` is {} `{sup}`", article(sup)),
+            text!("`{value}` holds `{sub}` values where `{sup}` values are expected"),
+            text!("give the values the type `{sup}` where they are built, so that each is checked there"),
+        ),
+        // Two types are equal where each one's values are the other's (§9.3).
+        ObKind::TypeEq { why, sub, sup } => (
+            text!("cannot prove that every `{sub}` is {} `{sup}`", article(sup)),
+            why.clone(),
+            Text::new(),
         ),
         ObKind::Measure { func, measure, .. } => (
-            format!("cannot prove that `{func}` terminates: `{measure}` may not get smaller in this call"),
-            format!("`decreasing {measure}` must be smaller here than on entry to `{func}`"),
-            "make sure the recursive call's arguments make the measure smaller, e.g. by checking a bound first".into(),
+            text!("cannot prove that `{func}` terminates: `{measure}` may not get smaller in this call"),
+            text!("`decreasing {measure}` must be smaller here than on entry to `{func}`"),
+            text!("make sure the recursive call's arguments make the measure smaller, e.g. by checking a bound first"),
         ),
         ObKind::DistinctCowns { first, second, held, caller, unlike } => (
-            format!("cannot prove `{}`, required for a `when` to hold its cowns", o.text),
+            text!("cannot prove `{}`, required for a `when` to hold its cowns", o.text),
             match (held, unlike) {
-                (Some(n), _) => format!("`{second}` is already held here as `{n}`"),
-                (None, Some((a, b))) => format!("this `when` holds `{first}`, a `{a}`, and `{second}`, a `{b}`"),
-                (None, None) => format!("this `when` holds `{first}` and `{second}`"),
+                (Some(n), _) => text!("`{second}` is already held here as `{n}`"),
+                (None, Some((a, b))) => text!("this `when` holds `{first}`, a `{a}`, and `{second}`, a `{b}`"),
+                (None, None) => text!("this `when` holds `{first}` and `{second}`"),
             },
             match (held, caller) {
-                (Some(_), _) => format!("a `when` holds each cown once: name `{second}` once"),
+                (Some(_), _) => text!("a `when` holds each cown once: name `{second}` once"),
                 (None, _) if unlike.is_some() => {
                     let (a, b) = unlike.as_ref().unwrap();
-                    format!("a `{a}` may be a `{b}`, and `!=` can't compare them: hold cowns whose types differ whatever their type variables are")
+                    text!("a `{a}` may be a `{b}`, and `!=` can't compare them: hold cowns whose types differ whatever their type variables are")
                 }
-                (None, Some(f)) => format!("require it of the caller: add `{}` to `{f}`'s signature", o.text),
-                (None, None) => format!("show that they differ where they come from: a precondition such as `{}`, or a cown made here with `cown.new`, which differs from every cown in scope", o.text),
+                (None, Some(f)) => text!("require it of the caller: add `{}` to `{f}`'s signature", o.text),
+                (None, None) => text!("show that they differ where they come from: a precondition such as `{}`, or a cown made here with `cown.new`, which differs from every cown in scope", o.text),
             },
         ),
         ObKind::NatSub => (
-            format!("cannot prove that this `{}` subtraction stays at or above zero", nat(e)),
-            format!("`-` on `{}` needs the left side to be at least the right", nat(e)),
-            "check it first (`if a >= b then a - b else …`), or write `a + (-b)` for a signed result".into(),
+            text!("cannot prove that this `{}` subtraction stays at or above zero", nat(e)),
+            text!("`-` on `{}` needs the left side to be at least the right", nat(e)),
+            text!(
+                "check it first (`{}`), or write `{}` for a signed result",
+                e.prelude_example("if a >= b then a - b else …", false),
+                e.prelude_example("a + (-b)", false)
+            ),
         ),
         ObKind::Div => (
-            "cannot prove that the divisor is not zero".into(),
-            "`/` and `%` need a non-zero right side".into(),
-            "check the divisor first, e.g. `if d != 0 then n / d else …`".into(),
+            text!("cannot prove that the divisor is not zero"),
+            text!("`/` and `%` need a non-zero right side"),
+            text!("check the divisor first, e.g. `{}`", e.prelude_example("if d != 0 then n / d else …", false)),
         ),
         ObKind::Index => {
-            // `o.text` is `INDEX < len ARRAY`, as written.
-            let (i, a) = o.text.split_once(" < len ").unwrap_or(("i", "src"));
-            let a_shown = if a.contains(' ') { format!("({a})") } else { a.to_string() };
+            // `o.text` is `INDEX < len ARRAY`, as written (`len` marked).
+            let len = text!(" < {} ", crate::core::std_named(&e.g, e.g.well_known.len, "len"));
+            let (i, a) = match o.text.find(&*len) {
+                Some(at) => (o.text.part(..at), o.text.part(at + len.len()..)),
+                None => (local_named("i"), local_named("src")),
+            };
+            let a_shown = if a.contains(' ') { text!("({a})") } else { a };
             (
-                format!("cannot prove that the index is in bounds (`{}`)", o.text),
-                format!("indexing needs `{}`", o.text),
-                format!("check the index first, e.g. `if {} then {a_shown}[{i}] else …`", o.text),
+                text!("cannot prove that the index is in bounds (`{}`)", o.text),
+                text!("indexing needs `{}`", o.text),
+                text!("check the index first, e.g. `if {} then {a_shown}[{i}] else …`", o.text),
             )
         }
         ObKind::Lemma { name } => (
-            format!("cannot prove lemma `{name}`"),
-            format!("`{}`", o.text),
-            "add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs".into(),
+            text!("cannot prove lemma `{name}`"),
+            text!("`{}`", o.text),
+            text!("add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs"),
         ),
-        ObKind::ClassType { name, given } => (
-            format!("cannot prove that every `{given}` satisfies `{}`, as `{name}` requires", o.text),
-            format!("`{}` is `{given}` here", name.rsplit('.').next().unwrap_or(name)),
-            format!("give `{}` a type whose values all satisfy it", name.rsplit('.').next().unwrap_or(name)),
+        ObKind::ClassType { name, given, base: Some(base) } => (
+            text!("cannot prove that `{given}` is `{base}`, or a refinement of it, as `{name}` must be"),
+            text!("`{}` is `{given}` here", name.part(name.rfind('.').map_or(0, |i| i + 1)..)),
+            text!("give `{}` the type `{base}`, or a refinement of it", name.part(name.rfind('.').map_or(0, |i| i + 1)..)),
+        ),
+        ObKind::ClassType { name, given, base: None } => (
+            text!("cannot prove that every `{given}` satisfies `{}`, as `{name}` requires", o.text),
+            text!("`{}` is `{given}` here", name.part(name.rfind('.').map_or(0, |i| i + 1)..)),
+            text!("give `{}` a type whose values all satisfy it", name.part(name.rfind('.').map_or(0, |i| i + 1)..)),
         ),
         ObKind::Refines { class, member, pre: true, at: Some((x, mine, theirs)), .. } => (
-            format!("`{member}` requires more of `{x}` than class `{class}` does"),
-            format!("`{mine}` here, `{theirs}` in the class"),
-            format!("a call through class `{class}` may pass any `{theirs}`: give `{x}` that type, or a type it implies"),
+            text!("`{member}` requires more of `{x}` than class `{class}` does"),
+            text!("`{mine}` here, `{theirs}` in the class"),
+            text!("a call through class `{class}` may pass any `{theirs}`: give `{x}` that type, or a type it implies"),
         ),
         ObKind::Refines { class, member, pre: false, at: Some((x, mine, theirs)), .. } => (
-            format!("`{member}`'s result `{x}` doesn't promise what class `{class}`'s does"),
-            format!("`{mine}` here, `{theirs}` in the class"),
-            format!("give `{x}` the class's type `{theirs}`, or a type implying it"),
+            text!("`{member}`'s result `{x}` doesn't promise what class `{class}`'s does"),
+            text!("`{mine}` here, `{theirs}` in the class"),
+            text!("give `{x}` the class's type `{theirs}`, or a type implying it"),
         ),
         ObKind::Refines { class, member, pre: true, .. } => (
-            format!("`{member}` requires `{}`, which class `{class}` doesn't", o.text),
-            "not implied by the class's preconditions".into(),
-            format!("a call through class `{class}` needn't establish it: remove it, or check it in the body"),
+            text!("`{member}` requires `{}`, which class `{class}` doesn't", o.text),
+            text!("not implied by the class's preconditions"),
+            text!("a call through class `{class}` needn't establish it: remove it, or check it in the body"),
         ),
         ObKind::Refines { class, member, pre: false, .. } => (
-            format!("`{member}` doesn't promise `{}`, which class `{class}` does", o.text),
-            format!("`{}` doesn't follow from this signature", o.text),
-            format!("promise at least what class `{class}` does: add `{}` to this signature, or a condition implying it", o.text),
+            text!("`{member}` doesn't promise `{}`, which class `{class}` does", o.text),
+            text!("`{}` doesn't follow from this signature", o.text),
+            text!("promise at least what class `{class}` does: add `{}` to this signature, or a condition implying it", o.text),
         ),
         ObKind::AtAlias { class, inst, alias, base, member, param: Some(p), .. } => (
-            format!("`{class}` at `{alias}` runs `{base}`'s instance, whose `{member}` may give `{}` {}", p.name, p.gives),
-            format!("`{class}` is used at `{alias}` here"),
-            format!(
+            text!("`{class}` at `{alias}` runs `{base}`'s instance, whose `{member}` may give `{}` {}", p.name, p.gives),
+            text!("`{class}` is used at `{alias}` here"),
+            text!(
                 "use `{base}` here, with a function that accepts every `{}`; or give `instance {inst}`'s `{member}` a signature in which `{}` is given only {}{}",
                 p.accepts,
                 p.name,
                 p.only,
-                p.example.as_ref().map_or(String::new(), |e| format!(", such as `{}~{e}`", p.name))
+                p.example.as_ref().map_or_else(Text::new, |e| text!(", such as `{}~{e}`", p.name))
             ),
         ),
         ObKind::AtAlias { class, inst, alias, base, member, call, param: None, inside, whole: Some((wt, wb)) } => {
@@ -2260,112 +2531,123 @@ fn headline(e: &Elab, o: &Obligation) -> (String, String, String) {
             // it by its type, or for a list with `list.all`.
             let formula = (!o.text.is_empty()).then(|| o.text.clone());
             let promise = match &formula {
-                Some(f) => format!("`{wt}` in its result, or `{f}` of it"),
-                None => format!("`{wt}` in its result"),
+                Some(f) => text!("`{wt}` in its result, or `{f}` of it"),
+                None => text!("`{wt}` in its result"),
             };
             match call {
                 Some(c) => (
                     match (inside, &formula) {
-                        (false, Some(f)) => format!("cannot prove that `{c}` has type `{wt}` (`{f} {}`)", if c.contains(' ') { format!("({c})") } else { c.clone() }),
-                        (false, None) => format!("cannot prove that `{c}` has type `{wt}`"),
-                        (true, _) => format!("cannot prove that the `{wb}` inside `{c}` has type `{wt}`"),
+                        (false, Some(f)) => text!("cannot prove that `{c}` has type `{wt}` (`{f} {}`)", if c.contains(' ') { text!("({c})") } else { c.clone() }),
+                        (false, None) => text!("cannot prove that `{c}` has type `{wt}`"),
+                        (true, _) => text!("cannot prove that the `{wb}` inside `{c}` has type `{wt}`"),
                     },
-                    format!("`{class}` at `{alias}` runs `{base}`'s instance, and its `{member}` isn't shown to give a `{alias}` here"),
-                    format!("use `{base}` here and check the result where a `{alias}` is needed; or promise it in a signature of `instance {inst}`'s `{member}`: {promise}"),
+                    text!("`{class}` at `{alias}` runs `{base}`'s instance, and its `{member}` isn't shown to give a `{alias}` here"),
+                    text!("use `{base}` here and check the result where a `{alias}` is needed; or promise it in a signature of `instance {inst}`'s `{member}`: {promise}"),
                 ),
                 None => (
                     if *inside {
-                        format!("`{class}` at `{alias}` runs `{base}`'s instance, whose `{member}` isn't shown to give a value of type `{wt}` inside its result")
+                        text!("`{class}` at `{alias}` runs `{base}`'s instance, whose `{member}` isn't shown to give a value of type `{wt}` inside its result")
                     } else {
-                        format!("`{class}` at `{alias}` runs `{base}`'s instance, whose `{member}` isn't shown to return a value of type `{wt}`")
+                        text!("`{class}` at `{alias}` runs `{base}`'s instance, whose `{member}` isn't shown to return a value of type `{wt}`")
                     },
-                    format!("`{class}` is used at `{alias}` here, by code that may call `{member}` with any arguments"),
-                    format!("use `{base}` here instead of `{alias}`; or promise it, for every argument, in a signature of `instance {inst}`'s `{member}`: {promise}"),
+                    text!("`{class}` is used at `{alias}` here, by code that may call `{member}` with any arguments"),
+                    text!("use `{base}` here instead of `{alias}`; or promise it, for every argument, in a signature of `instance {inst}`'s `{member}`: {promise}"),
                 ),
             }
         }
         ObKind::AtAlias { class, inst, alias, base, member, call: Some(c), param: None, inside, whole: None } => (
             match (inside, o.text.is_empty()) {
-                (_, true) => format!("cannot prove that the `{alias}`s inside `{c}` are `{alias}`s"),
-                (true, false) => format!("cannot prove `{}` of the `{alias}`s inside `{c}`", o.text),
-                (false, false) => format!("cannot prove that `{c}` is a `{alias}` (`{}`)", o.text),
+                (_, true) => text!("cannot prove that the `{alias}`s inside `{c}` are `{alias}`s"),
+                (true, false) => text!("cannot prove `{}` of the `{alias}`s inside `{c}`", o.text),
+                (false, false) => text!("cannot prove that `{c}` is a `{alias}` (`{}`)", o.text),
             },
-            format!("`{class}` at `{alias}` runs `{base}`'s instance, and its `{member}` isn't shown to give a `{alias}` here"),
-            format!("use `{base}` here and check the result where a `{alias}` is needed; or promise it in a signature of `instance {inst}`'s `{member}`"),
+            text!("`{class}` at `{alias}` runs `{base}`'s instance, and its `{member}` isn't shown to give a `{alias}` here"),
+            text!("use `{base}` here and check the result where a `{alias}` is needed; or promise it in a signature of `instance {inst}`'s `{member}`"),
         ),
         ObKind::AtAlias { class, inst, alias, base, member, call: None, param: None, whole: None, .. } => (
             if o.text.is_empty() {
-                format!("`{class}` at `{alias}` runs `{base}`'s instance, whose `{member}` isn't shown to return `{alias}`s")
+                text!("`{class}` at `{alias}` runs `{base}`'s instance, whose `{member}` isn't shown to return `{alias}`s")
             } else {
-                format!("`{class}` at `{alias}` runs `{base}`'s instance, whose `{member}` isn't shown to return a `{alias}` (`{}`)", o.text)
+                text!("`{class}` at `{alias}` runs `{base}`'s instance, whose `{member}` isn't shown to return a `{alias}` (`{}`)", o.text)
             },
-            format!("`{class}` is used at `{alias}` here, by code that may call `{member}` with any arguments"),
-            format!("use `{base}` here instead of `{alias}`; or promise it, for every argument, in a signature of `instance {inst}`'s `{member}`"),
+            text!("`{class}` is used at `{alias}` here, by code that may call `{member}` with any arguments"),
+            text!("use `{base}` here instead of `{alias}`; or promise it, for every argument, in a signature of `instance {inst}`'s `{member}`"),
         ),
         ObKind::KnownResult { call, alias, inside, pres, inst, member } => (
             if *inside {
-                format!("cannot prove `{}` of the `{alias}`s inside `{call}`", o.text)
+                text!("cannot prove `{}` of the `{alias}`s inside `{call}`", o.text)
             } else {
-                format!("cannot prove that `{call}` is a `{alias}` (`{}`)", o.text)
+                text!("cannot prove that `{call}` is a `{alias}` (`{}`)", o.text)
             },
-            if *inside { format!("the class promises `{alias}`s in the result only where {pres}") } else { format!("the class promises a `{alias}` only where {pres}") },
+            if *inside { text!("the class promises `{alias}`s in the result only where {pres}") } else { text!("the class promises a `{alias}` only where {pres}") },
             if *inside {
-                format!("make the call meet the class's precondition, or have `instance {inst}`'s `{member}` promise `{alias}`s in its result at these arguments too")
+                text!("make the call meet the class's precondition, or have `instance {inst}`'s `{member}` promise `{alias}`s in its result at these arguments too")
             } else {
-                format!("make the call meet the class's precondition, or have `instance {inst}`'s `{member}` promise a `{alias}` at these arguments too")
+                text!("make the call meet the class's precondition, or have `instance {inst}`'s `{member}` promise a `{alias}` at these arguments too")
             },
         ),
         ObKind::Auto => (
-            format!("`auto` cannot prove `{}`", o.text),
-            "the goal here".into(),
-            "split into cases with `match`, or add facts with `have`".into(),
+            text!("`auto` cannot prove `{}`", o.text),
+            text!("the goal here"),
+            text!("split into cases with `match`, or add facts with `have`"),
         ),
         ObKind::Have => (
-            format!("cannot prove `have {}`", o.text),
-            "asserted here".into(),
-            "prove it with a lemma, or add the facts it needs first".into(),
+            text!("cannot prove `have {}`", o.text),
+            text!("asserted here"),
+            text!("prove it with a lemma, or add the facts it needs first"),
         ),
         ObKind::Uncovered { case, binding } => (
-            format!("this {} does not cover {case}", if *binding { "pattern" } else { "`match`" }),
-            "not exhaustive".into(),
-            if *binding { crate::elab::BINDING_HELP.to_string() } else { uncovered_help(std::slice::from_ref(case)) },
+            text!("this {} does not cover {case}", if *binding { text!("pattern") } else { text!("`match`") }),
+            text!("not exhaustive"),
+            if *binding { wording(crate::elab::BINDING_HELP) } else { uncovered_help(std::slice::from_ref(case)) },
         ),
     }
 }
 
 /// What to do about cases a `match` leaves out that may occur.
-fn uncovered_help(cases: &[String]) -> String {
+fn uncovered_help(cases: &[Text]) -> Text {
     match cases {
-        [one] if one.starts_with('`') && !one.contains(" when ") && !one.contains(" for ") => {
-            format!("add an arm `{} -> …`, or a catch-all `_ -> …`", one.trim_matches('`'))
+        [one] if one.len() > 1 && one.starts_with('`') && one.ends_with('`') && !one.contains(" when ") && !one.contains(" for ") => {
+            text!("add an arm `{} -> …`, or a catch-all `_ -> …`", one.part(1..one.len() - 1))
         }
-        [_] => "add an arm for it, or a catch-all `_ -> …`".to_string(),
-        _ => "add arms for these, or a catch-all `_ -> …`".to_string(),
+        [_] => text!("add an arm for it, or a catch-all `_ -> …`"),
+        _ => text!("add arms for these, or a catch-all `_ -> …`"),
     }
 }
 
 /// The cases left out of one `match` that may occur, as one error (E0240):
 /// the first's diagnostic, its message and help naming them all.
-fn merge_uncovered(mut d: Diagnostic, cases: &[String]) -> Diagnostic {
+fn merge_uncovered(mut d: Diagnostic, cases: &[Text]) -> Diagnostic {
     if cases.len() > 1 {
         let n = cases.len();
         let list = match n {
-            2 => format!("{} or {}", cases[0], cases[1]),
-            3 => format!("{}, {} or {}", cases[0], cases[1], cases[2]),
-            _ => format!("{}, {}, {} and {} more", cases[0], cases[1], cases[2], n - 3),
+            2 => text!("{} or {}", cases[0], cases[1]),
+            3 => text!("{}, {} or {}", cases[0], cases[1], cases[2]),
+            _ => text!("{}, {}, {} and {} more", cases[0], cases[1], cases[2], n - 3),
         };
         if d.message.starts_with("this pattern") {
-            d.message = format!("this pattern does not cover {list}");
+            d.message = text!("this pattern does not cover {list}");
         } else {
-            d.message = format!("this `match` does not cover {list}");
+            d.message = text!("this `match` does not cover {list}");
             d.help = Some(uncovered_help(cases));
         }
     }
     d
 }
 
-fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
-    let (msg, label, help) = headline(e, o);
+fn failed(e: &Elab, o: &Obligation, model: Option<Text>) -> Diagnostic {
+    let (msg, label, mut help) = headline(e, o);
+    use crate::core::{eval, Val};
+    // The size gets smaller where the length may not.
+    if let Some(by) = &o.by_size {
+        let mut sized = o.clone();
+        let env: crate::core::Env = o.ctx.iter().enumerate().map(|(l, x)| x.def.cloned().unwrap_or_else(|| Val::var(l))).collect();
+        sized.goal = eval(&e.g, &env, &by.0);
+        let proved = |t: &smt::Text| matches!(ask(&o.module, &with_limit(&t.get(), QUICK_RLIMIT)), Answer::Unsat);
+        if smt::Builder::new(e, &o.module).query(&sized).is_ok_and(|q| proved(q.lean_text()) || q.leaves_out() && proved(&q.text)) {
+            help = text!("`{}` does get smaller here: write `{}`", by.1, text!("decreasing {}", by.1));
+        }
+    }
     let code = match o.kind {
         ObKind::Uncovered { .. } => "E0240",
         ObKind::Refines { .. } => "E0371",
@@ -2377,16 +2659,25 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
         d = d.with_note(v.clone());
     }
     if let ObKind::Refines { class, declared, at, .. } = &o.kind {
-        d = d.with_secondary_in(declared.0.clone(), declared.1, format!("declared in class `{class}`"));
+        d = d.with_secondary_in(declared.0.clone(), declared.1, text!("declared in class `{class}`"));
         if at.is_some() {
-            d = d.with_note(format!("it needs `{}`", crate::elab::first_line(&o.text)));
+            d = d.with_note(text!("it needs `{}`", crate::elab::first_line(&o.text)));
         }
+    }
+    if let ObKind::ClassType { base: Some(_), .. } = &o.kind {
+        d = d.with_note(text!("it needs `{}`", crate::elab::first_line(&o.text)));
     }
     if let ObKind::Weaken { exact, .. } = &o.kind {
         if let Some(x) = exact {
             d = d.with_note(x.note.clone());
         }
-        d = d.with_note(format!("it needs `{}`", crate::elab::first_line(&o.text)));
+        d = d.with_note(text!("it needs `{}`", crate::elab::first_line(&o.text)));
+    }
+    if let ObKind::Weaken { role: WeakenRole::Element, exact: None, value, sub, .. } = &o.kind {
+        d = d.with_note(text!("a refinement inside a type is gained only where every `{sub}` meets it: what is known of the values `{value}` holds doesn't count"));
+    }
+    if let ObKind::TypeEq { sup, .. } = &o.kind {
+        d = d.with_note(text!("two types are equal only if every value of each is a value of the other: {} `{sup}` needs `{}`", article(sup), crate::elab::first_line(&o.text)));
     }
     // Where an inherited predicate comes from (`type Mid = n~Small, …`).
     for n in &o.notes {
@@ -2396,14 +2687,21 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
         d = d.with_secondary_in(m.clone(), *at, text.clone());
     }
     if let ObKind::KnownResult { inst, member, .. } = &o.kind {
-        d = d.with_note(format!("this calls `instance {inst}`'s `{member}`, whose signature requires less than the class's and doesn't promise it here"));
+        d = d.with_note(text!("this calls `instance {inst}`'s `{member}`, whose signature requires less than the class's and doesn't promise it here"));
     }
     if let Some((m, at)) = returned(o) {
-        d = d.with_secondary_in(m, at, "the value returned");
+        d = d.with_secondary_in(m, at, text!("the value returned"));
+    }
+    // Why it fails, whatever the facts: a type to write.
+    if let Some((note, help)) = by_type(e, o) {
+        return d.with_note(note).with_help(help);
     }
     // A case left out: the facts are the case itself.
     if let Some(n) = facts_note(e, o).filter(|_| !matches!(o.kind, ObKind::Uncovered { .. })) {
         d = d.with_note(n);
+        for n in free_notes(e, o) {
+            d = d.with_note(n);
+        }
     }
     // Sealed functions from other modules (#537): what the prover knows
     // of the first it can't see into, by how its calls are translated (a
@@ -2417,9 +2715,9 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
     sealed.retain(|s| !smt::known(e, &o.module, s.def, s.class_fn).sees_into());
     let names: Vec<crate::core::Name> = o.ctx.iter().map(|l| l.name.clone()).collect();
     // What the prover is given of a function it can't see into.
-    let knows = |d, class_fn, whose: &str| match smt::known(e, &o.module, d, class_fn) {
-        smt::Known::Postconditions => format!("here the prover knows only {whose} postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`"),
-        _ => format!("{whose} signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`"),
+    let knows = |d, class_fn, whose: Text| match smt::known(e, &o.module, d, class_fn) {
+        smt::Known::Postconditions => text!("here the prover knows only {whose} postconditions, the values of its calls known at compile time, and the lemmas you bring in with `have`"),
+        _ => text!("{whose} signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`"),
     };
     // A class's default another module seals (#338).
     let hidden_default = sealed
@@ -2429,26 +2727,26 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
         .filter(|(d, via, _)| !smt::known(e, &o.module, *d, *via).sees_into())
         .map(|(d, via, c)| {
             let n = e.default_named(d, c);
-            format!("`{}` at `{}` is the default of class `{}`, sealed in `{}`: {}", n.name, n.at, n.class, c.module, knows(d, via, "its"))
+            text!("`{}` at `{}` is the default of class `{}`, sealed in `{}`: {}", n.name, n.at, n.class, module_named(&c.module), knows(d, via, text!("its")))
         });
     let sealed_note = sealed.first().map(|s| {
         let info = &e.g.defs[s.def.0 as usize];
         let (subject, plural, hidden) = e.sealed_subject(&o.module, s, &names);
         // A builtin has no body for the prover to see, wherever it is used.
-        let how = if info.body.is_none() { "built into" } else { "sealed in" };
+        let how = if info.body.is_none() { text!("built into") } else { text!("sealed in") };
         if hidden {
-            let uses = if plural { "use" } else { "uses" };
-            let how = if info.body.is_none() { "built into it" } else { "sealed there" };
-            format!("{subject} {uses} a private function of `{}`, {how}: {}", info.module, knows(s.def, s.class_fn, "that function's"))
+            let uses = if plural { text!("use") } else { text!("uses") };
+            let how = if info.body.is_none() { text!("built into it") } else { text!("sealed there") };
+            text!("{subject} {uses} a private function of `{}`, {how}: {}", module_named(&info.module), knows(s.def, s.class_fn, text!("that function's")))
         } else {
-            format!("{subject} is {how} `{}`: {}", info.module, knows(s.def, s.class_fn, "its"))
+            text!("{subject} is {how} `{}`: {}", module_named(&info.module), knows(s.def, s.class_fn, text!("its")))
         }
     });
     let sealed_note = sealed_note.or(hidden_default);
     match model.filter(|m| !m.is_empty()) {
         // One cown named twice needs no counterexample.
         Some(_) if matches!(&o.kind, ObKind::DistinctCowns { held, unlike, .. } if held.is_some() || unlike.is_some()) => {}
-        Some(m) if sealed_note.is_none() => d = d.with_note(format!("counterexample: {m}")),
+        Some(m) if sealed_note.is_none() => d = d.with_note(text!("counterexample: {m}")),
         _ => {}
     }
     if let Some(n) = sealed_note {
@@ -2464,20 +2762,21 @@ fn failed(e: &Elab, o: &Obligation, model: Option<String>) -> Diagnostic {
 
 /// One obligation outside what the prover handles, or the same one for
 /// several values returned, each with its facts.
-fn outside(e: &Elab, os: &[&Obligation], why: &str) -> Diagnostic {
+fn outside(e: &Elab, os: &[&Obligation], why: &smt::Outside) -> Diagnostic {
+    let why = why.text();
     let o = os[0];
     let (msg, label, _) = headline(e, o);
     let code = if matches!(o.kind, ObKind::Uncovered { .. }) { "E0240" } else { "E0451" };
     let mut d = Diagnostic::error(code, msg, o.span)
         .with_label(label)
         .with_notes(in_full(o))
-        .with_note(format!("this obligation is outside what the prover handles: it involves {why}"));
+        .with_note(text!("this obligation is outside what the prover handles: it involves {why}"));
     if let ObKind::Measure { via: Some(v), .. } = &o.kind {
         d = d.with_note(v.clone());
     }
     if let [o] = os {
         if let Some((m, at)) = returned(o) {
-            d = d.with_secondary_in(m, at, "the value returned");
+            d = d.with_secondary_in(m, at, text!("the value returned"));
         }
         d = d.with_notes(facts_note(e, o));
         for (m, at, text) in &o.labels {
@@ -2491,21 +2790,26 @@ fn outside(e: &Elab, os: &[&Obligation], why: &str) -> Diagnostic {
                 m,
                 at,
                 match facts_note(e, o) {
-                    Some(f) => format!("a value returned; {f}"),
-                    None => "a value returned".to_string(),
+                    Some(f) => text!("a value returned; {f}"),
+                    None => text!("a value returned"),
                 },
             );
         }
     }
-    d.with_help("state the fact you need as a lemma and bring it in with `have`")
+    d.with_help(text!("state the fact you need as a lemma and bring it in with `have`"))
 }
 
 /// A predicate written on several lines (a `match`), shown in full: the
 /// message has only its first line.
-fn in_full(o: &Obligation) -> Option<String> {
+fn in_full(o: &Obligation) -> Option<Text> {
     o.text.contains('\n').then(|| {
-        let body: Vec<String> = o.text.lines().map(|l| format!("    {l}")).collect();
-        format!("`{}` in full:\n{}", crate::elab::first_line(&o.text), body.join("\n"))
+        let mut body = Vec::new();
+        let mut at = 0;
+        for l in o.text.lines() {
+            body.push(text!("    {}", o.text.part(at..at + l.len())));
+            at += l.len() + 1;
+        }
+        text!("`{}` in full:\n{}", crate::elab::first_line(&o.text), body.joined("\n"))
     })
 }
 
@@ -2519,7 +2823,8 @@ fn returned(o: &Obligation) -> Option<(String, crate::source::Span)> {
 /// the `forall` facts in scope (#632), and each array's elements' refinement
 /// at every index (#692). The same query with them given to Z3, quantified,
 /// first with the model's values fixed. Then, for elements, each array of
-/// the model as long as it is there, its elements' facts given at each index
+/// the query (a local, or what a call or a part of a value is) as long as
+/// the model has it, its elements' facts given at each index
 /// without a quantifier, and without the postconditions of calls in bodies,
 /// which Z3 searches slowly: a model of that, unless with its values fixed
 /// it breaks them (as where Z3 gives up on the full query, §7.2). Then the
@@ -2529,70 +2834,507 @@ fn returned(o: &Obligation) -> Option<(String, crate::source::Span)> {
 /// A model of the query without the quantified axioms (`weak`, Z3 having
 /// given up on the full one, §7.2) is checked in that query: with the
 /// axioms, Z3 would give up again. Any other in the full query for a model
-/// (`Query::without_lemmas`), whose answers are the full query's.
-fn check_model(e: &Elab, user: &str, o: &Obligation, asked: &smt::Query, weak: bool, defs: &smt::Defs, model: &str) -> (Option<String>, Option<String>) {
+/// (`Query::without_lemmas`), whose answers are the full query's. With a
+/// counterexample, the query it is a model of.
+fn check_model<'a>(o: &Obligation, asked: &smt::Query, weak: bool, new: &dyn Fn() -> smt::Builder<'a>, model: &str) -> Result<(String, String), Text> {
     let why = |broken: bool| {
-        Some(if asked.foralls {
-            format!(
+        if asked.foralls {
+            text!(
                 "no counterexample: the one Z3 found {} a `forall` in scope, which the prover uses only by name, with `have`",
-                if broken { "breaks" } else { "could not be checked against" }
+                if broken { text!("breaks") } else { text!("could not be checked against") }
             )
         } else {
-            "no counterexample: the one Z3 found holds array elements that are not values of their type, and it found none that are".to_string()
-        })
+            text!("no counterexample: the one Z3 found holds array elements that are not values of their type, and it found none that are")
+        }
     };
     let builder = || {
-        let b = smt::Builder::new(e, user).sharing(defs).with_body_posts();
+        let b = new();
         if asked.foralls {
             b.with_foralls()
         } else {
             b
         }
     };
-    // The text Z3 is asked: the full query's (without its lemmas, which a
-    // model of the definitions satisfies, and which Z3 can't check one
-    // against), or the one without the quantified axioms that gave a
-    // `weak` model.
-    let asked_text = |q: &smt::Query| {
-        if weak {
-            q.without_axioms.clone().unwrap_or_else(|| q.text.clone())
-        } else {
-            q.without_lemmas(&q.text).unwrap_or_else(|| q.text.clone())
-        }
+    // A `weak` model is of the text without the quantified axioms, and
+    // without the definitions they are lemmas of: those with the facts here
+    // are too much for Z3 at once, and `realized` checks them.
+    let asked_text = |q: &smt::Query| match (&q.without_axioms, weak) {
+        (Some(t), true) => t.get().into_owned(),
+        _ => model_text(q, false),
     };
     let b = if asked.elements { builder().with_elements() } else { builder() };
-    let Ok(q) = b.query(o) else { return (None, why(false)) };
+    let Ok(q) = b.query(o) else { return Err(why(false)) };
     let text = with_limit(&asked_text(&q), QUICK_RLIMIT);
-    let broken = match ask(user, &pinned(&text, model)) {
-        Answer::Sat(m) => return (Some(m), None),
+    let broken = match ask(&o.module, &pinned(&text, model)) {
+        Answer::Sat(m) => return Ok((m, text)),
         // Broken by a `forall`, unless its elements could be what broke.
         Answer::Unsat => !asked.elements,
         Answer::Unknown(_) => false,
     };
-    let lengths: HashMap<String, usize> = model_values(model).filter_map(|(k, v)| Some((k, seq_items(&unlet(&v, &[]))?.len()))).collect();
+    let lengths = array_lengths(o, &q.element_arrays, new, &asked_text, model);
     if asked.elements && !lengths.is_empty() {
         if let Ok(shaped) = builder().with_lengths(lengths).query(o) {
             let full = with_limit(&asked_text(&shaped), QUICK_RLIMIT);
             // Without the axioms, without those postconditions too.
-            let lean = shaped.without_bodies.as_deref().filter(|_| !weak).map(|t| with_limit(&shaped.without_lemmas(t).unwrap_or_else(|| t.to_string()), QUICK_RLIMIT));
-            if let Answer::Sat(m) = ask(user, lean.as_deref().unwrap_or(&full)) {
+            let lean = shaped.without_bodies.as_ref().filter(|_| !weak).map(|t| t.get()).map(|t| with_limit(&shaped.without_lemmas(&t).unwrap_or_else(|| t.into_owned()), QUICK_RLIMIT));
+            if let Answer::Sat(m) = ask(&o.module, lean.as_deref().unwrap_or(&full)) {
                 if lean.is_none() {
-                    return (Some(m), None);
+                    return Ok((m, full));
                 }
                 // As where Z3 gives up on the full query (§7.2): shown
                 // unless it breaks those postconditions.
-                match ask(user, &pinned(&full, &m)) {
-                    Answer::Sat(m) => return (Some(m), None),
-                    Answer::Unknown(_) => return (Some(m), None),
+                match ask(&o.module, &pinned(&full, &m)) {
+                    Answer::Sat(m) => return Ok((m, full)),
+                    Answer::Unknown(_) => return Ok((m, full)),
                     Answer::Unsat => {}
                 }
             }
         }
     }
-    match ask(user, &text) {
-        Answer::Sat(m) => (Some(m), None),
-        _ => (None, why(broken)),
+    match ask(&o.module, &text) {
+        Answer::Sat(m) => Ok((m, text)),
+        _ => Err(why(broken)),
     }
+}
+
+/// The counterexample `model` gives to `o`, shown; or none, with why, where
+/// it is known.
+fn counterexample(e: &Elab, user: &str, o: &Obligation, weak: bool, defs: &smt::Defs, mut model: String) -> (Option<Text>, Option<Text>) {
+    let mut apart: Vec<String> = Vec::new();
+    // Each shape has half the work left: one whose fields go on without end
+    // leaves some for the next.
+    let mut left = RLIMIT;
+    loop {
+        let new = || smt::Builder::new(e, user).sharing(defs).with_body_posts().apart_from(&apart);
+        let Ok((q, by)) = new().query_shown(o) else { return (None, None) };
+        if !apart.is_empty() {
+            match ask_within(user, &model_text(&q, weak), &mut left) {
+                Answer::Sat(m) => model = m,
+                _ => break,
+            }
+        }
+        // A model of a query without the `forall` facts may break them, and
+        // one without every array's elements refined may hold elements no
+        // program can build (#692): shown only once checked against them.
+        let (m, broken) = checked_model(e, o, &q, &by, weak, &new, model.clone());
+        let Some(m) = m else { return (None, broken) };
+        if !by.opens {
+            return (Some(render_model(e, &m, &q.text.get(), &by, &private_cons(e, user))), broken);
+        }
+        let mut half = left / 2;
+        left -= half;
+        let shown = with_fields(e, user, o, weak, &new, (m, q, by), &mut half);
+        left += half;
+        match shown {
+            Ok(t) => return (Some(t), None),
+            Err(Some(shape)) => apart.push(shape),
+            Err(None) => break,
+        }
+    }
+    (None, Some(text!("no counterexample found: the ones Z3 gave have a field whose type is computed, and it found no value of that type for it, so this may be true though Z3 can't prove it")))
+}
+
+/// Z3's answer to `text` with the quick limit, or what is `left` of the
+/// work a search may do, less the work it took.
+fn ask_within(module: &str, text: &str, left: &mut u64) -> Answer {
+    if *left == 0 {
+        return Answer::Unknown("unknown".into());
+    }
+    let limit = QUICK_RLIMIT.min(*left);
+    let out = ask_out(module, &(with_limit(text, limit) + "(get-info :rlimit)\n"));
+    let (out, used) = out.rsplit_once("(:rlimit ").unwrap_or((&out, ""));
+    let used = used.trim_end().trim_end_matches(')').parse().unwrap_or(limit);
+    *left = left.saturating_sub(used);
+    answer(out.to_string())
+}
+
+/// The counterexample `m`, a model of its query, shown with the values of its
+/// computed fields; or, where none are found, its shape (`Opened::shape`).
+///
+/// A field whose type is computed is of a sort of its own to Z3 (§7.3), so
+/// its value in the model says nothing. Z3 is asked again with the model's
+/// constructors, each such field a variable at the type it has there
+/// (`Builder::opening`): the values it gives are shown. Those may hold such
+/// fields in turn, asked about next: first for values that hold none, so
+/// that this ends wherever the facts let it. A type may have no value but
+/// ones holding another without end (`Next x : x~T (n + 1)`), so none at all:
+/// the search ends when the work it may do (`left`) is done.
+#[allow(clippy::too_many_arguments)]
+fn with_fields<'a>(e: &Elab, user: &str, o: &Obligation, mut weak: bool, new: &dyn Fn() -> smt::Builder<'a>, m: (String, smt::Query, smt::Shown), left: &mut u64) -> Result<Text, Option<String>> {
+    let (mut m, mut q, mut by) = m;
+    let mut shape = None;
+    loop {
+        let mut found = None;
+        for plain in [true, false] {
+            let new = || new().opening(&m, plain);
+            let Ok((q2, by2)) = new().query_shown(o) else { break };
+            if by2.opened.new == 0 {
+                return Ok(render_model(e, &filled(&m, &by), &q.text.get(), &by, &private_cons(e, user)));
+            }
+            shape.get_or_insert_with(|| format!("(and true {})", by2.opened.shape.join(" ")));
+            // Without the quantified axioms where Z3 gives up on them, as
+            // for the first model.
+            let mut without = weak;
+            let mut answer = ask_within(user, &model_text(&q2, weak), left);
+            if matches!(answer, Answer::Unknown(_)) && !weak && q2.without_axioms.is_some() {
+                without = true;
+                answer = ask_within(user, &model_text(&q2, true), left);
+            }
+            if let Answer::Sat(m) = answer {
+                if let (Some(m), _) = checked_model(e, o, &q2, &by2, without, &new, m) {
+                    found = Some((m, q2, by2, without));
+                    break;
+                }
+            }
+        }
+        let Some(f) = found else { return Err(shape) };
+        (m, q, by, weak) = f;
+    }
+}
+
+/// `model` with each computed field (`Opened`) its value: `(field name
+/// value)`, whose sort is the one `name` has.
+fn filled(model: &str, by: &smt::Shown) -> String {
+    fn fill(x: &Sx, by: &smt::Opened, values: &std::collections::HashMap<String, Sx>) -> Sx {
+        match x {
+            Sx::List(l) => Sx::List(l.iter().map(|x| fill(x, by, values)).collect()),
+            Sx::Atom(a) => match by.fields.get(a) {
+                Some((v, _)) => Sx::List(vec![Sx::Atom(FIELD.into()), x.clone(), value(v, by, values)]),
+                None => values.get(a).cloned().unwrap_or_else(|| x.clone()),
+            },
+        }
+    }
+    fn value(v: &str, by: &smt::Opened, values: &std::collections::HashMap<String, Sx>) -> Sx {
+        match by.values.iter().find(|(n, _)| n == v).and_then(|(_, t)| parse_sx(t).into_iter().next()) {
+            Some(t) => fill(&t, by, values),
+            None => values.get(v).cloned().unwrap_or(Sx::Atom(String::new())),
+        }
+    }
+    if by.opened.fields.is_empty() {
+        return model.to_string();
+    }
+    let values = model_values(model).map(|(k, v)| (k, unlet(&v, &[]))).collect();
+    let pairs = by.vars.iter().map(|(n, _, _)| Sx::List(vec![Sx::Atom(n.clone()), value(n, &by.opened, &values)])).collect();
+    print_sx(&Sx::List(pairs))
+}
+
+/// The head of a computed field's value in a model (`filled`).
+const FIELD: &str = "field";
+
+/// How long each of `arrays`, terms of `o`'s query, is in `model`: in a
+/// model of that query with `model`'s values fixed. Left out: one Z3 gives
+/// no value of, as one that isn't a term where it is asked (it has the
+/// variable of a `forall`).
+fn array_lengths<'a>(o: &Obligation, arrays: &std::collections::BTreeSet<String>, new: &dyn Fn() -> smt::Builder<'a>, asked_text: &dyn Fn(&smt::Query) -> String, model: &str) -> HashMap<String, usize> {
+    let Ok(q) = new().query(o) else { return HashMap::new() };
+    let text = pinned(&with_limit(&asked_text(&q), QUICK_RLIMIT), model);
+    let Some(at) = text.rfind("(check-sat)") else { return HashMap::new() };
+    let lengths = |xs: &[&String]| -> Option<HashMap<String, usize>> {
+        let terms: String = xs.iter().map(|x| format!(" {x}")).collect();
+        let Answer::Sat(m) = ask(&o.module, &format!("{}(check-sat)\n(get-value ({}))\n", &text[..at], terms.trim_start())) else { return None };
+        let Some(Sx::List(pairs)) = parse_sx(&m).into_iter().next() else { return None };
+        let long = |p: &Sx| match p {
+            Sx::List(kv) => Some(seq_items(&unlet(kv.get(1)?, &[]))?.len()),
+            _ => None,
+        };
+        Some(xs.iter().zip(&pairs).filter_map(|(x, p)| Some((x.to_string(), long(p)?))).collect())
+    };
+    let all: Vec<&String> = arrays.iter().collect();
+    // A term Z3 doesn't know refuses the whole query: then each by itself.
+    lengths(&all).unwrap_or_else(|| all.iter().filter_map(|x| lengths(&[*x])).flatten().collect())
+}
+
+/// The text of `q` whose models are counterexamples: the full query's
+/// (without its lemmas, which a model of the definitions satisfies, and
+/// which Z3 can't check one against), or, where that gave none, the one
+/// without the quantified axioms (`weak`), with those definitions too.
+fn model_text(q: &smt::Query, weak: bool) -> String {
+    let t = if weak { q.without_axioms.as_ref().unwrap_or(&q.text).get() } else { q.text.get() };
+    q.without_lemmas(&t).unwrap_or_else(|| t.into_owned())
+}
+
+/// The counterexample `model` gives, a model of `q` or, if `weak`, of `q`
+/// without the quantified axioms; or none, with why, where it is known. It
+/// is made to agree with the definitions a `weak` one lacks (`realized`),
+/// checked against the facts `q` left out (`check_model`), and its strings
+/// made of characters, which Z3 may not have been asked for: only what a
+/// program can build is shown.
+fn checked_model<'a>(e: &Elab, o: &Obligation, q: &smt::Query, by: &smt::Shown, weak: bool, new: &dyn Fn() -> smt::Builder<'a>, mut model: String) -> (Option<String>, Option<Text>) {
+    let built = |m: &str| shape_of(by, m, true).0.iter().all(Stood::is_built);
+    let realize = |m: &str| realized(e, &o.module, q, by, &model_text(q, weak), m);
+    let none = |m: &str| {
+        Some(if built(m) {
+            text!("Z3 gave up (unknown)")
+        } else {
+            text!("no counterexample found: the only one Z3 gave holds a string no program can build, so this may be true though Z3 can't prove it")
+        })
+    };
+    if weak {
+        match realize(&model) {
+            Some(m) => model = m,
+            None => return (None, none(&model)),
+        }
+    }
+    let mut asked = None;
+    if q.foralls || q.elements {
+        match check_model(o, q, weak, new, &model) {
+            Ok((m, text)) => {
+                // Another than the one checked, against those definitions.
+                asked = Some((text, weak && !same_values(&m, &model)));
+                model = m;
+            }
+            Err(why) => return (None, Some(why)),
+        }
+    }
+    if asked.as_ref().is_some_and(|a| a.1) || !built(&model) {
+        let Some(m) = realize(&model) else { return (None, none(&model)) };
+        // Each part of what it must satisfy, asked with its values fixed.
+        if asked.is_some_and(|(text, _)| !same_values(&m, &model) && !matches!(ask(&o.module, &pinned(&text, &m)), Answer::Sat(_))) {
+            return (None, none(&model));
+        }
+        model = m;
+    }
+    (Some(model), None)
+}
+
+/// Whether two models give the variables they show the same values.
+fn same_values(a: &str, b: &str) -> bool {
+    let values = |m: &str| model_values(m).map(|(k, v)| (k, unlet(&v, &[]))).collect::<Vec<_>>();
+    values(a) == values(b)
+}
+
+/// A model of `text`, a text of `q` with every definition (`model_text`),
+/// from `model`, which may be one of less: without the quantified axioms, a
+/// string's length and bytes, and what an array's elements hold, are
+/// functions Z3 knows nothing of, so the model gives each value one of its
+/// own, not the one it has. Each string in it is made of characters. `None` where Z3 finds no such model.
+///
+/// The model's values are kept where they agree with the definitions. Else
+/// Z3 is asked again for a model of the same shape: first how long each
+/// string is, where each character is its own one byte or, failing that, up
+/// to four; then, with the definitions, for its characters, which are
+/// letters or, failing that, any. Given how long each string and
+/// array is, Z3 unfolds the definitions only so far. The other values are the
+/// model's or, failing that, any: a number may be a length the model made up.
+fn realized(e: &Elab, module: &str, q: &smt::Query, by: &smt::Shown, text: &str, model: &str) -> Option<String> {
+    let text = with_limit(text, QUICK_RLIMIT);
+    if shape_of(by, model, true).0.iter().all(Stood::is_built) {
+        if let Answer::Sat(m) = ask(module, &pinned(&text, model)) {
+            return Some(m);
+        }
+    }
+    let weak = with_limit(&q.without_axioms.as_ref().unwrap_or(&q.text).get(), QUICK_RLIMIT);
+    for values in [true, false] {
+        let (consts, pins) = shape_of(by, model, values);
+        let given = format!("{}{pins}", declared(e, &consts));
+        let strings: Vec<&str> = consts.iter().filter(|c| c.sort == Sort::Str).map(|c| c.name.as_str()).collect();
+        for letters in [true, false] {
+            let Some(lengths) = string_lengths(module, &weak, &given, &strings, letters) else { continue };
+            let bytes: String = strings.iter().zip(lengths).map(|(s, n)| string_of(s, n, letters)).collect();
+            if let Answer::Sat(m) = ask(module, &with_facts(&text, &format!("{given}{bytes}"))) {
+                return Some(m);
+            }
+            if strings.is_empty() {
+                break;
+            }
+        }
+    }
+    None
+}
+
+/// The shape of `model`'s values (`Shape`), each shown variable's said to
+/// be its: the constants in it, and those facts.
+fn shape_of(by: &smt::Shown, model: &str, values: bool) -> (Vec<Stood>, String) {
+    let mut s = Shape { cons: &by.cons, values, consts: Vec::new() };
+    let mut pins = String::new();
+    for (k, v) in model_values(model) {
+        let var = by.vars.iter().map(|(n, _, s)| (n, s)).chain(by.opened.fields.values().map(|(n, s)| (n, s))).find(|(n, _)| **n == k);
+        let Some((_, sort)) = var else { continue };
+        if let Some(v) = s.of(&unlet(&v, &[]), sort) {
+            pins += &format!("(assert (= {k} {}))\n", print_sx(&v));
+        }
+    }
+    (s.consts, pins)
+}
+
+/// A value of a model a constant stands for in its shape (`Shape`).
+struct Stood {
+    name: String,
+    sort: Sort,
+    value: Sx,
+}
+
+impl Stood {
+    /// Whether it is a value a program can build: a string is characters.
+    fn is_built(&self) -> bool {
+        self.sort != Sort::Str || seq_text(&self.value).is_some()
+    }
+}
+
+/// The shape of a model's values: each value with a constant for each
+/// string in it, for each value of a sort without values to write (a type
+/// variable's), and, unless `values`, for each number. Equal strings are
+/// one constant, and so are equal values of one such sort.
+struct Shape<'a> {
+    cons: &'a smt::ConSorts,
+    values: bool,
+    consts: Vec<Stood>,
+}
+
+impl Shape<'_> {
+    /// The shape of `x`, of sort `s`; `None` for a value not understood.
+    fn of(&mut self, x: &Sx, s: &Sort) -> Option<Sx> {
+        let atom = |a: &str| Sx::Atom(a.to_string());
+        match s {
+            Sort::Str => Some(self.stood(x, s)),
+            Sort::Int if !self.values => Some(self.stood(x, s)),
+            Sort::Int | Sort::Bool | Sort::Size => Some(x.clone()),
+            Sort::Unin(..) => Some(self.stood(x, s)),
+            Sort::Seq(el) => {
+                let items = seq_items(x)?;
+                let mut units = items.iter().map(|i| Some(Sx::List(vec![atom("seq.unit"), self.of(i, el)?]))).collect::<Option<Vec<_>>>()?;
+                Some(match units.len() {
+                    0 => x.clone(),
+                    1 => units.pop()?,
+                    _ => Sx::List(std::iter::once(atom("seq.++")).chain(units).collect()),
+                })
+            }
+            Sort::Bag(k) => self.table(x, k, &Sort::Int),
+            Sort::Fun(p, r) => self.table(x, p, r),
+            Sort::Data(_, sargs) => {
+                let head = match x {
+                    Sx::List(l) if !matches!(l.first(), Some(Sx::Atom(a)) if a == "as") => l.first()?,
+                    _ => x,
+                };
+                let (con, args) = con_parts(x)?;
+                if args.is_empty() {
+                    return (!con.contains("!val!")).then(|| x.clone());
+                }
+                let (_, fields) = self.cons.get(con.trim_matches('|'))?;
+                if fields.len() != args.len() {
+                    return None;
+                }
+                let args = fields.iter().zip(args).map(|((_, f), a)| self.of(a, &subst(f, sargs))).collect::<Option<Vec<_>>>()?;
+                Some(Sx::List(std::iter::once(head.clone()).chain(args).collect()))
+            }
+        }
+    }
+
+    /// The shape of an array Z3 gives as a table (`array_table`), from
+    /// sort `k` to sort `v`.
+    fn table(&mut self, x: &Sx, k: &Sort, v: &Sort) -> Option<Sx> {
+        match x {
+            Sx::List(l) if l.len() == 4 && matches!(&l[0], Sx::Atom(a) if a == "store") => {
+                Some(Sx::List(vec![l[0].clone(), self.table(&l[1], k, v)?, self.of(&l[2], k)?, self.of(&l[3], v)?]))
+            }
+            Sx::List(l) if l.len() == 2 && is_const(&l[0]) => Some(Sx::List(vec![l[0].clone(), self.of(&l[1], v)?])),
+            _ => None,
+        }
+    }
+
+    /// The constant that stands for `x`, of sort `s`: a number's is its own,
+    /// as two equal numbers may be so by chance.
+    fn stood(&mut self, x: &Sx, s: &Sort) -> Sx {
+        let known = self.consts.iter().find(|c| *s != Sort::Int && c.sort == *s && c.value == *x);
+        let name = known.map(|c| c.name.clone()).unwrap_or_else(|| {
+            let name = format!("|stood!{}|", self.consts.len());
+            self.consts.push(Stood { name: name.clone(), sort: s.clone(), value: x.clone() });
+            name
+        });
+        Sx::Atom(name)
+    }
+}
+
+/// The constructor a model's value is built with, `C` or `(as C sort)`, and
+/// its fields.
+fn con_parts(x: &Sx) -> Option<(&str, &[Sx])> {
+    let (head, args) = match x {
+        Sx::List(l) if !matches!(l.first(), Some(Sx::Atom(a)) if a == "as") => (l.first()?, &l[1..]),
+        _ => (x, &[][..]),
+    };
+    match head {
+        Sx::Atom(c) => Some((c, args)),
+        Sx::List(l) => match l.get(1)? {
+            Sx::Atom(c) => Some((c, args)),
+            _ => None,
+        },
+    }
+}
+
+/// The declarations of `consts`: those of one sort differ, but for numbers.
+fn declared(e: &Elab, consts: &[Stood]) -> String {
+    let mut out: String = consts.iter().map(|c| format!("(declare-const {} {})\n", c.name, c.sort.render(e))).collect();
+    for (k, c) in consts.iter().enumerate().filter(|(_, c)| c.sort != Sort::Int) {
+        if consts[..k].iter().any(|d| d.sort == c.sort) {
+            continue;
+        }
+        let same: Vec<&str> = consts[k..].iter().filter(|d| d.sort == c.sort).map(|d| d.name.as_str()).collect();
+        if same.len() > 1 {
+            out += &format!("(assert (distinct {}))\n", same.join(" "));
+        }
+    }
+    out
+}
+
+/// Query `text` with `facts` too.
+fn with_facts(text: &str, facts: &str) -> String {
+    let Some(at) = text.rfind("(check-sat)") else { return text.to_string() };
+    format!("{}{facts}{}", &text[..at], &text[at..])
+}
+
+/// How many characters each of `strings` has in a model of `text`, a query
+/// without the quantified axioms, with `given`: each its own one byte
+/// (`letters`), or one to four.
+fn string_lengths(module: &str, text: &str, given: &str, strings: &[&str], letters: bool) -> Option<Vec<usize>> {
+    let bytes = smt::BYTES;
+    if strings.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut facts = given.to_string();
+    if text.contains(&format!("(declare-fun {} ", smt::CHARS)) {
+        facts += &strings.iter().map(|s| format!("(assert (= ({} {s}) (seq.len {s})))\n", smt::CHARS)).collect::<String>();
+    }
+    if text.contains(&format!("(declare-fun {bytes} ")) {
+        for s in strings {
+            facts += &if letters {
+                format!("(assert (= ({bytes} {s}) {s}))\n")
+            } else {
+                format!("(assert (<= (seq.len {s}) (seq.len ({bytes} {s})) (* 4 (seq.len {s}))))\n")
+            };
+        }
+    }
+    let text = with_facts(text, &facts);
+    let at = text.rfind("(check-sat)")?;
+    let lengths: String = strings.iter().map(|s| format!(" (seq.len {s})")).collect();
+    let Answer::Sat(m) = ask(module, &format!("{}(check-sat)\n(get-value ({}))\n", &text[..at], lengths.trim_start())) else { return None };
+    let Some(Sx::List(pairs)) = parse_sx(&m).into_iter().next() else { return None };
+    pairs
+        .iter()
+        .map(|p| match p {
+            Sx::List(kv) => match kv.get(1)? {
+                Sx::Atom(n) => n.parse().ok(),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// That string `s` is `n` characters, each a constant of its own: `letters`,
+/// or any scalar values.
+fn string_of(s: &str, n: usize, letters: bool) -> String {
+    let c = |i: usize| format!("|{}.{i}|", s.trim_matches('|'));
+    let mut out: String = (0..n).map(|i| format!("(declare-const {} Int)\n", c(i))).collect();
+    let units: Vec<String> = (0..n).map(|i| format!("(seq.unit {})", c(i))).collect();
+    out += &match &units[..] {
+        [] => format!("(assert (= {s} (as seq.empty (Seq Int))))\n"),
+        [u] => format!("(assert (= {s} {u}))\n"),
+        _ => format!("(assert (= {s} (seq.++ {})))\n", units.join(" ")),
+    };
+    for c in (0..n).map(c) {
+        out += &if letters { format!("(assert (<= 97 {c} 122))\n") } else { format!("(assert (or (<= 0 {c} 55295) (<= 57344 {c} 1114111)))\n") };
+    }
+    out
 }
 
 /// The (name, value) pairs of a model.
@@ -2718,21 +3460,9 @@ fn parse_one(c: &[char], i: &mut usize) -> Option<Sx> {
     }
 }
 
-/// The variables a counterexample shows: (SMT name, display name, sort),
-/// which are `String`s and which arrays of anything but `U8` (#624), and
-/// each constructor with its fields' sorts (`Query::con_sorts`).
-struct ShownVars<'a> {
-    /// The query: its sorts' declarations.
-    query: &'a str,
-    shown: &'a [(String, String, Sort)],
-    strings: &'a [String],
-    arrays: &'a [String],
-    cons: &'a smt::ConSorts,
-}
-
 /// What a counterexample's values are made into terms by: the program's
 /// declarations, the constructors in `hide` (another package's private
-/// ones, §6 rule 9), each constructor's fields' sorts (`ShownVars::cons`),
+/// ones, §6 rule 9), each constructor's fields' sorts (`smt::Shown`),
 /// and `std.collection.array`'s `from` where it is loaded, which an array is shown
 /// built with, from a list.
 struct Shown<'a> {
@@ -2740,6 +3470,7 @@ struct Shown<'a> {
     g: &'a crate::core::Globals,
     hide: &'a HashSet<String>,
     cons: &'a smt::ConSorts,
+    opened: &'a smt::Opened,
     from: Option<crate::core::DefId>,
     /// `not`, which a negation Z3 writes is shown with.
     not: Option<crate::core::DefId>,
@@ -2856,16 +3587,17 @@ impl<'a> Shown<'a> {
         Some(t)
     }
 
-    /// Bytes as text: a `String` where they are UTF-8 (§7.3), else `Bytes`.
-    fn text(b: Vec<u8>) -> Tm {
-        match String::from_utf8(b) {
-            Ok(t) => Tm::Lit(Lit::Str(Rc::from(t))),
-            Err(e) => Tm::Lit(Lit::Bytes(Rc::from(e.into_bytes()))),
+    /// A string's characters (§7.3) as a literal; `…` where they are none a
+    /// program can build.
+    fn text(x: &Sx) -> Tm {
+        match seq_text(x) {
+            Some(t) => Tm::Lit(Lit::Str(Rc::from(t))),
+            None => Tm::Shown(crate::core::Shown::Elided),
         }
     }
 }
 
-/// `s` with its datatype's parameters `T0`, `T1`, … (`Query::con_sorts`)
+/// `s` with its datatype's parameters `T0`, `T1`, … (`smt::Shown`)
 /// replaced by `args`.
 fn subst(s: &Sort, args: &[Sort]) -> Sort {
     let all = |xs: &[Sort]| xs.iter().map(|x| subst(x, args)).collect();
@@ -2875,25 +3607,24 @@ fn subst(s: &Sort, args: &[Sort]) -> Sort {
             None => s.clone(),
         },
         Sort::Unin(n, xs) => Sort::Unin(n.clone(), all(xs)),
-        Sort::Int | Sort::Bool | Sort::Str => s.clone(),
+        Sort::Int | Sort::Bool | Sort::Str | Sort::Size => s.clone(),
         Sort::Seq(x) => Sort::Seq(Box::new(subst(x, args))),
         Sort::Bag(x) => Sort::Bag(Box::new(subst(x, args))),
         Sort::Data(t, xs) => Sort::Data(*t, all(xs)),
-        Sort::Tuple(xs) => Sort::Tuple(all(xs)),
         Sort::Fun(p, r) => Sort::Fun(Box::new(subst(p, args)), Box::new(subst(r, args))),
     }
 }
 
-/// Whether `con`, an SMT symbol, is a tuple's constructor
-/// (`smt::tuple_con`), which Z3 writes without its quotes (`tuple2`).
-fn is_tuple(con: &str) -> bool {
-    con.trim_matches('|').strip_prefix("tuple").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+/// A constructor's name without the sorts it is at, which a nested type's
+/// ends in (`Cons<Int>`, §7.3).
+fn at_any_sorts(con: &str) -> &str {
+    con.split_once('<').map_or(con, |(c, _)| c)
 }
 
 /// Whether `con`, an SMT symbol, is a datatype's stand-in base constructor
 /// (`smt::base_sym`): no value a program can build.
 fn is_base(con: &str) -> bool {
-    con.trim_matches('|').ends_with("#base")
+    at_any_sorts(con.trim_matches('|')).ends_with("#base")
 }
 
 /// A value in a model, of sort `s` where that is known, as a term the
@@ -2904,6 +3635,14 @@ fn is_base(con: &str) -> bool {
 /// that says nothing (of an abstract type), or one not understood.
 fn model_value(x: &Sx, s: Option<&Sort>, m: &Shown) -> Option<Tm> {
     use crate::core::Shown as S;
+    // A computed field, at the sort its type has there (`filled`).
+    if let Sx::List(l) = x {
+        if let [Sx::Atom(h), Sx::Atom(f), v] = &l[..] {
+            if let (true, Some((_, s))) = (h == FIELD, m.opened.fields.get(f)) {
+                return model_value(v, Some(s), m);
+            }
+        }
+    }
     match s {
         // A function giving only a stand-in (from an empty type) is no
         // function a program has.
@@ -2917,12 +3656,14 @@ fn model_value(x: &Sx, s: Option<&Sort>, m: &Shown) -> Option<Tm> {
             let items = seq_items(x)?;
             return m.array(items.iter().map(|x| model_value(x, Some(e), m)).collect::<Option<_>>()?);
         }
+        Some(Sort::Str) => return Some(Shown::text(x)),
         Some(Sort::Bag(e)) => return model_bag(x, e, m),
+        Some(Sort::Size) => return Some(Tm::Shown(S::Size)),
         _ => {}
     }
-    // A byte sequence: a `String` (its UTF-8 bytes, §7.3) or `Bytes`.
+    // A byte sequence.
     if let Some(b) = seq_bytes(x) {
-        return Some(Shown::text(b));
+        return Some(Tm::Lit(Lit::Bytes(Rc::from(b))));
     }
     match x {
         // Elements past a byte: no value a program builds.
@@ -3150,7 +3891,22 @@ fn model_body(x: &Sx, r: Option<&Sort>, p: &Sort, depth: usize, m: &Shown) -> Op
     }
 }
 
-/// An integer in a model.
+/// An integer in a model, `-3` as `(- 3)`.
+fn integer(x: &Sx) -> Option<Tm> {
+    match x {
+        Sx::Atom(a) => number(a),
+        Sx::List(l) => match (&l[..], l.get(1)) {
+            ([Sx::Atom(h), _], Some(n)) if h == "-" => match integer(n)? {
+                Tm::Lit(Lit::Num(n)) => Some(Tm::Lit(Lit::Num(-n))),
+                Tm::Lit(Lit::Big(n)) => Some(Tm::Lit(Lit::Big(Rc::new(-(*n).clone())))),
+                _ => None,
+            },
+            _ => None,
+        },
+    }
+}
+
+/// An integer in a model, without a sign.
 fn number(a: &str) -> Option<Tm> {
     match a.parse::<i128>() {
         Ok(n) => Some(Tm::Lit(Lit::Num(n))),
@@ -3165,15 +3921,8 @@ fn model_con(con: &str, args: &[Sx], s: Option<&Sort>, m: &Shown) -> Option<Tm> 
     if is_base(con) {
         return Some(Tm::Shown(S::Elided));
     }
-    if is_tuple(con) {
-        let sorts = match s {
-            Some(Sort::Tuple(xs)) => xs.as_slice(),
-            _ => &[],
-        };
-        return Some(Tm::Tuple(args.iter().enumerate().map(|(k, x)| model_value(x, sorts.get(k), m)).collect::<Option<_>>()?));
-    }
     let key = con.trim_matches('|');
-    if m.hide.contains(key) {
+    if m.hide.contains(at_any_sorts(key)) {
         return Some(m.cons.get(key).map_or(Tm::Shown(S::Elided), |(c, _)| Tm::Con(*c)));
     }
     let (c, fields) = m.cons.get(key)?;
@@ -3189,7 +3938,15 @@ fn model_con(con: &str, args: &[Sx], s: Option<&Sort>, m: &Shown) -> Option<Tm> 
             Some(Sort::Data(_, a)) => subst(f, a),
             _ => f.clone(),
         };
-        shown[*k] = model_value(x, Some(&f), m)?;
+        shown[*k] = match model_value(x, Some(&f), m) {
+            Some(v) => v,
+            // A nested type's value further in than the query looks: Z3
+            // chose nothing about it (§7.3).
+            // Of a type its declaration doesn't say.
+            None if smt::is_held(&f) => Tm::Shown(S::Elided),
+            None if matches!((x, &f), (Sx::Atom(a), Sort::Data(t, _)) if a.contains("!val!") && grow::growth(m.e).nested(m.e, *t)) => Tm::Shown(S::Elided),
+            None => return None,
+        };
     }
     all.extend(shown);
     Some(Tm::ConApp(*c, all))
@@ -3242,6 +3999,11 @@ fn seq_bytes(x: &Sx) -> Option<Vec<u8>> {
     }
 }
 
+/// The text whose characters' scalar values are `x`, in a model.
+fn seq_text(x: &Sx) -> Option<String> {
+    seq_items(x)?.iter().map(|c| matches!(c, Sx::Atom(n) if n.parse::<u32>().is_ok()).then(|| char::from_u32(print_sx(c).parse().ok()?)).flatten()).collect()
+}
+
 /// The elements of a sequence in a model.
 fn seq_items(x: &Sx) -> Option<Vec<Sx>> {
     match x {
@@ -3291,27 +4053,27 @@ fn is_hidden(x: &Sx, hide: &HashSet<String>) -> bool {
             _ => return false,
         },
     };
-    hide.contains(con.trim_matches('|'))
+    hide.contains(at_any_sorts(con.trim_matches('|')))
 }
 
-/// The counterexample `text` gives, for the variables `shown`. A value of
-/// a constructor in `hide` (another package's private one, §6 rule 9) is
+/// The counterexample `text` gives, a model of `query`, for the variables
+/// `by` names. A value of a constructor in `hide` (another package's private one, §6 rule 9) is
 /// `…`; a variable whose whole value is one isn't listed, but variables
 /// with the same such value are shown equal, as cowns are. A function
 /// is `<function>` inside another value, and a variable whose whole value
 /// is one isn't listed: it would say nothing.
-fn render_model(e: &Elab, text: &str, q: &ShownVars, hide: &HashSet<String>) -> String {
-    let (shown, strings, arrays) = (q.shown, q.strings, q.arrays);
+fn render_model(e: &Elab, text: &str, query: &str, by: &smt::Shown, hide: &HashSet<String>) -> Text {
+    let (shown, strings, arrays) = (&by.vars, &by.strings, &by.arrays);
     let from = e.g.defs.iter().position(|d| &*d.module == "std.collection.array" && &*d.name == "from").map(|i| crate::core::DefId(i as u32));
     let not = e.g.defs.iter().position(|d| &*d.module == "std.core" && &*d.name == "not").map(|i| crate::core::DefId(i as u32));
-    let decls = q.query.lines().filter(|l| l.starts_with("(declare-sort ") || l.starts_with("(declare-datatypes ")).map(|l| format!("{l}\n")).collect();
+    let decls = query.lines().filter(|l| l.starts_with("(declare-sort ") || l.starts_with("(define-sort ") || l.starts_with("(declare-datatypes ")).map(|l| format!("{l}\n")).collect();
     let bag_def = |n: &str| e.g.defs.iter().position(|d| &*d.module == "std.collection.bag" && &*d.name == n).map(|i| crate::core::DefId(i as u32));
     let bag_of = bag_def("empty").zip(bag_def("add"));
-    let m = Shown { e, g: &e.g, hide, cons: q.cons, from, not, decls, bag_of, ev: Default::default() };
+    let m = Shown { e, g: &e.g, hide, cons: &by.cons, opened: &by.opened, from, not, decls, bag_of, ev: Default::default() };
     let sx = parse_sx(text);
-    let Some(Sx::List(pairs)) = sx.first() else { return String::new() };
-    let mut found: Vec<(usize, String)> = Vec::new();
-    let mut cowns: Vec<(String, usize, Vec<String>)> = Vec::new();
+    let Some(Sx::List(pairs)) = sx.first() else { return Text::new() };
+    let mut found: Vec<(usize, Text)> = Vec::new();
+    let mut cowns: Vec<(String, usize, Vec<Text>)> = Vec::new();
     for p in pairs {
         if let Sx::List(kv) = p {
             if let (Some(Sx::Atom(k)), Some(v)) = (kv.first(), kv.get(1)) {
@@ -3327,8 +4089,7 @@ fn render_model(e: &Elab, text: &str, q: &ShownVars, hide: &HashSet<String>) -> 
                             };
                             seq_items(&v).and_then(|items| m.array(items.iter().map(|x| model_value(x, elem, &m)).collect::<Option<_>>()?))
                         }
-                        // A `String` is its UTF-8 bytes to the solver (§7.3).
-                        Some(b) if strings.contains(k) => Some(Shown::text(b)),
+                        _ if strings.contains(k) => Some(Shown::text(&v)),
                         Some(b) => Some(Tm::Lit(Lit::Bytes(Rc::from(b)))),
                         None => model_value(&v, Some(sort), &m),
                     };
@@ -3343,15 +4104,15 @@ fn render_model(e: &Elab, text: &str, q: &ShownVars, hide: &HashSet<String>) -> 
                             None => cowns.push((raw, lvl, vec![shown[pos].1.clone()])),
                         }
                     } else if let Some(t) = t {
-                        found.push((lvl, format!("{} = {}", shown[pos].1, crate::core::show_marked(&e.g, &[] as &[crate::core::Name], &t))));
+                        found.push((lvl, text!("{} = {}", shown[pos].1, crate::core::show_marked(&e.g, &[] as &[crate::core::Name], &t))));
                     }
                 }
             }
         }
     }
-    found.extend(cowns.into_iter().filter(|c| c.2.len() > 1).map(|(_, lvl, names)| (lvl, names.join(" = "))));
+    found.extend(cowns.into_iter().filter(|c| c.2.len() > 1).map(|(_, lvl, names)| (lvl, names.joined(" = "))));
     found.sort();
-    found.into_iter().map(|x| x.1).collect::<Vec<_>>().join(", ")
+    found.into_iter().map(|x| x.1).collect::<Vec<_>>().joined(", ")
 }
 
 #[cfg(test)]
@@ -3395,14 +4156,13 @@ mod tests {
             let model = "((|#xs#0| (seq.unit 300)) (|#ys#1| (seq.++ (seq.unit 300) (seq.unit 1))) (|#t#2| (|std.time.Instant| 5)))";
             let bytes = || super::Sort::Seq(Box::new(super::Sort::Int));
             let sorts = [bytes(), bytes(), super::Sort::Int];
-            let shown = [("|#xs#0|", "xs"), ("|#ys#1|", "ys"), ("|#t#2|", "t")].map(|(k, n)| (k.to_string(), n.to_string()));
+            let shown = [("|#xs#0|", "xs"), ("|#ys#1|", "ys"), ("|#t#2|", "t")].map(|(k, n)| (k.to_string(), super::local_named(n)));
             let shown: Vec<_> = shown.into_iter().zip(sorts).map(|((k, n), s)| (k, n, s)).collect();
             let hide: HashSet<String> = ["std.time.Instant".to_string()].into();
-            let cons = Default::default();
-            let vars = super::ShownVars { query: "", shown: &shown, strings: &[], arrays: &[], cons: &cons };
+            let by = super::smt::Shown { vars: shown, strings: Vec::new(), arrays: Vec::new(), cons: Default::default(), opened: Default::default(), opens: false };
             let (_, e) = crate::elaborate("main.ck", "module main\n", &std::env::temp_dir());
             let (e, _) = e.unwrap();
-            assert_eq!(super::render_model(&e, model, &vars, &hide), "xs = …, ys = …");
+            assert_eq!(super::render_model(&e, model, "", &by, &hide).plain(), "xs = …, ys = …");
         })
     }
 
@@ -3441,6 +4201,17 @@ mod tests {
             assert!(c.errors() > 0, "{name} has type errors");
             assert_eq!(super::rejected() - before, 0, "Z3 rejected a query checking {name}");
         }
+    }
+
+    /// A module whose proofs ask texts without lemmas for a model
+    /// (`Query::without_lemmas`), at two instances of one parametric
+    /// datatype: Z3 rejects none of them, each instance's sort declared once.
+    #[test]
+    fn texts_without_lemmas_make_no_query_z3_rejects() {
+        let before = super::rejected();
+        let c = crate::with_big_stack(|| crate::check("main.ck", "module main\n\nimport std.collection.set\n"));
+        assert_eq!(c.errors(), 0, "{}", c.report());
+        assert_eq!(super::rejected() - before, 0, "Z3 rejected a query checking std.collection.set");
     }
 
     /// A query with a pattern Z3 drops (an `ite` in it), solved on several

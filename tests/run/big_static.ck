@@ -3,8 +3,9 @@ module big_static
 # Numbers past a word, written in the program or computed when it is
 # compiled, are static data: past 128 bits too, of either sign.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 

@@ -3,7 +3,7 @@ module class_default_qualified
 # In a default, `C.f` at the class's parameter is the instance's own
 # function, as `f` is; at another type it goes through the dictionary.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

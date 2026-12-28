@@ -1,23 +1,29 @@
-error[E0262]: type mismatch: expected `F Int`, found `F Nat`
+error[E0450]: cannot prove that every `Int` is a `Nat`
   --> equation_invariant.ck:15:14
    |
-15 |     only_int e                                  # error E0262: `FNat` makes an `F Nat`
-   |              ^ this expression has type `F Nat`
+15 |     only_int e                                  # error E0450: `FNat` makes an `F Nat`
+   |              ^ `e` holds `Nat` values where exactly `Int` values are expected
    = note: constructor `FNat` of `F` fixes its parameter with `t == Nat`, so `Nat` and `Int` must match exactly
+   = note: it needs `n >= 0`
+   = note: counterexample: n = -1
 
-error[E0262]: type mismatch: expected `F Int`, found `F Nat`
+error[E0450]: cannot prove that every `Int` is a `Nat`
   --> equation_invariant.ck:18:5
    |
-18 |     e                                           # error E0262
-   |     ^ this expression has type `F Nat`
+18 |     e                                           # error E0450
+   |     ^ `e` holds `Nat` values where exactly `Int` values are expected
    = note: constructor `FNat` of `F` fixes its parameter with `t == Nat`, so `Nat` and `Int` must match exactly
+   = note: it needs `n >= 0`
+   = note: counterexample: n = -1
 
-error[E0262]: type mismatch: expected `G (List Int)`, found `G (List Nat)`
+error[E0450]: cannot prove that every `Int` is a `Nat`
   --> equation_invariant.ck:25:5
    |
-25 |     e                                           # error E0262
-   |     ^ this expression has type `G (List Nat)`
+25 |     e                                           # error E0450
+   |     ^ `e` holds `Nat` values where exactly `Int` values are expected
    = note: constructor `GList` of `G` fixes its parameter with `t == List Int`, so `Nat` and `Int` must match exactly
+   = note: it needs `n >= 0`
+   = note: counterexample: n = -1
 
 error[E0359]: `H` marks `+t`, but constructor `HNat` fixes `t` with `t == Nat`
   --> equation_invariant.ck:28:25
@@ -61,7 +67,7 @@ error[E0359]: `Both` marks `+a`, but its equation `a == b` mentions `a`
    |
 69 | export abstract record Both +a b : a == b       # error E0359
    |                              ^ declared `+` here
-   = note: `a == b` holds only of identical types, so `a` must match exactly
+   = note: `a == b` holds only of equal types, so `a` must match exactly
    = help: remove the mark
 
 equation_invariant.ck: 9 errors, 0 warnings

@@ -5,7 +5,7 @@ module known_own_call_imported
 
 import known_own_call (by_value)
 
-export lemma uses_import
+export lemma uses_import n : n~Nat
     ensures True
     proof
-        have by_value
+        have by_value n

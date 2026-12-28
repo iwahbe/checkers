@@ -1,0 +1,7 @@
+error[E0201]: type mismatch: expected `String`, found a number
+  --> error_debug_instance_known.ck:13:9
+   |
+13 |         1
+   |         ^ this is a number, not a `String`
+
+error_debug_instance_known.ck: 1 error, 0 warnings

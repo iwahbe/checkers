@@ -4,9 +4,11 @@ module lines
 # come in any order, but a `terminal` call is atomic (#559): no line is ever
 # split by another.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.cown
 import std.cown (Cown, Sched)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 

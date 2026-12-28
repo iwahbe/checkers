@@ -3,7 +3,7 @@ module format_template
 # `format` templates: named and positional holes, options, `{debug x}`,
 # escaped braces, and a template with no holes.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (format, debug, Hex, Quoted)

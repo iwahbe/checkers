@@ -3,8 +3,9 @@ module class_alias
 # A class used at a refinement alias runs the instance of the type the
 # alias stands for, directly, explicitly and through a clause.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 

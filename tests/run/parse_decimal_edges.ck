@@ -3,10 +3,12 @@ module parse_decimal_edges
 # Signs, exponents, leading zeros and points at the edges of the number
 # grammar, from bytes and from lists of bytes.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.collection.list
+import std.decimal
 import std.decimal (Decimal, DecimalError)
 import std.parse (Parsable)
 import std.string (debug)

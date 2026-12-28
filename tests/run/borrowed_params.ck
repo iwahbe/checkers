@@ -5,7 +5,7 @@ module borrowed_params
 # parameters, on numbers too big for a word and on strings, and nothing is
 # left live at exit.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

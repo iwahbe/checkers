@@ -14,6 +14,9 @@ fn snoc_onto s n -> r : s~Snoc, n~Nat, r~Snoc
     decreasing n
     if n == 0 then s else snoc_onto (Snoc s 1) (n - 1)
 
-check long 4000000 == long 4000000
-check snoc_onto Lin 4000000 == snoc_onto Lin 4000000
-check long 3 == [1, 1, 1]
+lemma long_lists_equal
+    ensures long 4000000 == long 4000000
+lemma long_snocs_equal
+    ensures snoc_onto Lin 4000000 == snoc_onto Lin 4000000
+lemma long_ones
+    ensures long 3 == [1, 1, 1]

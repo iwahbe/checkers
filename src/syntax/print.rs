@@ -16,7 +16,11 @@ pub fn module(m: &Module) -> String {
         };
         out += &format!("({kw} {}", i.path.dotted());
         if let Some(items) = &i.items {
-            out += &format!(" ({})", names(items));
+            let shown = |i: &ImportItem| match &i.alias {
+                Some(a) => format!("({} as {})", i.name.name, a.name),
+                None => i.name.name.clone(),
+            };
+            out += &format!(" ({})", items.iter().map(shown).collect::<Vec<_>>().join(" "));
         }
         if let Some(a) = &i.alias {
             out += &format!(" as {}", a.name);
@@ -49,10 +53,16 @@ fn decl(d: &Decl) -> String {
         (Export::Transparent, true) => "internal-transparent ",
     };
     match &d.kind {
-        DeclKind::Fn { partial, name, params, result, constraints, decreasing, body } => {
+        DeclKind::Fn { partial, test, name, params, result, constraints, decreasing, body } => {
             let mut s = format!(
-                "({ex}{}fn {} ({})",
-                if *partial { "partial " } else { "" },
+                "({ex}{} {} ({})",
+                if *test {
+                    "test"
+                } else if *partial {
+                    "partial fn"
+                } else {
+                    "fn"
+                },
                 name.name,
                 names(params)
             );
@@ -107,7 +117,6 @@ fn decl(d: &Decl) -> String {
             s + ")"
         }
         DeclKind::Const { name, value } => format!("({ex}const {} {})", name.name, expr(value, 1)),
-        DeclKind::Check { expr: e } => format!("(check {})", expr(e, 1)),
         DeclKind::Class { name, params, context, members } => {
             let mut s = format!("({ex}class {} {}", name.name, names(params));
             if !context.is_empty() {

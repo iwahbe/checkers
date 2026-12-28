@@ -16,12 +16,18 @@ fn equal xs ys -> r : Ord a, xs~Array a, ys~Array a, xs <= ys, ys <= xs, r~Bool,
     xs == ys
 
 # What the order is, at known arrays.
-check b"" <= b"a"
-check b"ab" <= b"ab"
-check b"ab" < b"abc"
-check b"ab" < b"b"
-check not (b"b" <= b"ab")
-check b"\x7F" < b"\x80"
+lemma empty_before_any
+    ensures b"" <= b"a"
+lemma equal_bytes_ordered
+    ensures b"ab" <= b"ab"
+lemma prefix_before_longer
+    ensures b"ab" < b"abc"
+lemma first_byte_decides
+    ensures b"ab" < b"b"
+lemma later_not_before
+    ensures not (b"b" <= b"ab")
+lemma bytes_unsigned_order
+    ensures b"\x7F" < b"\x80"
 
 # Not every array comes before a longer one.
 fn wrong xs ys -> r : xs~Bytes, ys~Bytes, len xs < len ys, r~Bool, r

@@ -1,0 +1,13 @@
+error[E0450]: cannot prove lemma `wrong`
+  --> axiom_class_type_empty.ck:14:13
+   |
+14 |     ensures match p
+   |             ^^^^^^^ `match p …`
+   = note: `match p …` in full:
+               match p
+               Some i -> outer d i != -7
+               None   -> False
+   = note: counterexample: p = None
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+axiom_class_type_empty.ck: 1 error, 0 warnings

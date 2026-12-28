@@ -2,9 +2,11 @@ module tools_stdlib
 
 # The standard library additions for the build tool and formatter (#582).
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
+import std.files
 import std.files (Entry)
 import std.string
 import std.bytes

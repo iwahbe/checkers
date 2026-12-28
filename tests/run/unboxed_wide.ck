@@ -5,8 +5,9 @@ module unboxed_wide
 # taken apart by its two callers (a function called from one place is put
 # there); where the machine returns fewer words, the result is a value.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 import std.hint (blackbox)

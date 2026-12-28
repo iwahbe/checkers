@@ -1,0 +1,8 @@
+error[E0450]: cannot prove lemma `tag_wrong`
+  --> closed_lemma_proved.ck:27:13
+   |
+27 |     ensures (Tagged 1 2).tag == 3
+   |             ^^^^^^^^^^^^^^^^^^^^^ `(Tagged 1 2).tag == 3`
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+closed_lemma_proved.ck: 1 error, 0 warnings

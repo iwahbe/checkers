@@ -1,0 +1,28 @@
+error[E0207]: `T -> b.T` has no field `size`
+  --> named_no_field.ck:15:7
+   |
+15 |     f.size
+   |       ^^^^ this is a `T -> b.T`, not a record
+   = help: `T` here is from module `same_name.a`, imported unqualified; `b.T` is from module `same_name.b`
+
+error[E0207]: record `S` has no field `size`
+  --> named_no_field.ck:21:7
+   |
+21 |     s.size
+   |       ^^^^
+   = help: its fields are `n`
+
+error[E0207]: record `R` has no field `n`
+  --> named_no_field.ck:24:7
+   |
+24 |     x.n
+   |       ^
+   = help: its fields are `size`
+
+error[E0243]: `R` has no field `n`
+  --> named_no_field.ck:28:13
+   |
+28 |         R { n = 1 } -> 1
+   |             ^
+
+named_no_field.ck: 4 errors, 0 warnings

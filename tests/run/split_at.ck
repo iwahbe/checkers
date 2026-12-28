@@ -5,7 +5,7 @@ module split_at
 # walking at most `n` elements. `take`, `drop` and the `_while` functions
 # are built on `split_at`.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)
@@ -22,24 +22,42 @@ instance Seq Ints
             []        -> None
             x :: rest -> Some (x, Ints rest)
 
-check split_at 2 [1, 2, 3] == ([1, 2], [3])
-check split_at 2 [1, 2] == ([1, 2], [])
-check split_at 0 [1, 2] == ([], [1, 2])
-check split_at 1 "€x" == ("€", "x")
-check split_at 2 b"abc" == (b"ab", b"c")
-check split_at 1 (View "abc" 2) == (View "abc" 1, View "bc" 1)
-check split_at 1 (Ints [7, 8]) == (View (Ints [7, 8]) 1, Ints [8])
-check take 2 "abc" == "ab"
-check drop 2 "abc" == "c"
-check at_least 2 [1, 2]
-check not (at_least 3 [1, 2])
-check at_least 1 (View "abc" 1)
-check not (at_least 2 (View "abc" 1))
-check not (at_least 3 (Ints [7, 8]))
-check split_while (\c -> c != c' ') "ab cd" == ("ab", " cd")
-check take_while (\x -> x > 0) [1, 2, 0, 3] == [1, 2]
-check drop_while (\x -> x > 0) [1, 2, 0, 3] == [0, 3]
-check take_while (\x -> x > 0) [1, 2] == [1, 2]
+lemma split_at_list
+    ensures split_at 2 [1, 2, 3] == ([1, 2], [3])
+lemma split_at_whole_list
+    ensures split_at 2 [1, 2] == ([1, 2], [])
+lemma split_at_zero
+    ensures split_at 0 [1, 2] == ([], [1, 2])
+lemma split_at_string_chars
+    ensures split_at 1 "€x" == ("€", "x")
+lemma split_at_bytes
+    ensures split_at 2 b"abc" == (b"ab", b"c")
+lemma split_at_view
+    ensures split_at 1 (View "abc" 2) == (View "abc" 1, View "bc" 1)
+lemma split_at_ints
+    ensures split_at 1 (Ints [7, 8]) == (View (Ints [7, 8]) 1, Ints [8])
+lemma take_string_prefix
+    ensures take 2 "abc" == "ab"
+lemma drop_string_prefix
+    ensures drop 2 "abc" == "c"
+lemma at_least_exact_length
+    ensures at_least 2 [1, 2]
+lemma at_least_too_short
+    ensures not (at_least 3 [1, 2])
+lemma at_least_view_length
+    ensures at_least 1 (View "abc" 1)
+lemma at_least_view_too_short
+    ensures not (at_least 2 (View "abc" 1))
+lemma at_least_ints_too_short
+    ensures not (at_least 3 (Ints [7, 8]))
+lemma split_while_at_space
+    ensures split_while (\c -> c != c' ') "ab cd" == ("ab", " cd")
+lemma take_while_stops
+    ensures take_while (\x -> x > 0) [1, 2, 0, 3] == [1, 2]
+lemma drop_while_stops
+    ensures drop_while (\x -> x > 0) [1, 2, 0, 3] == [0, 3]
+lemma take_while_takes_all
+    ensures take_while (\x -> x > 0) [1, 2] == [1, 2]
 
 # The first three, or all of them if there are fewer.
 fn first_three xs -> r : Seq s, xs~s, r~Seq.Piece s

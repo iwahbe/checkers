@@ -2,6 +2,7 @@
 # `make` or `pick` is not in scope.
 module class_names_by_class
 
+import class_names.make
 import class_names.make (Make)
 
 class Local t

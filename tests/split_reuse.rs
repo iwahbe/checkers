@@ -20,7 +20,7 @@ fn program(n: usize, cut: bool, shared: bool) -> String {
     format!(
         "module reuse
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

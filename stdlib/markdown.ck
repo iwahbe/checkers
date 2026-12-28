@@ -42,7 +42,7 @@
 # entities does (`replaceCodePoint`, after HTML's table for the C1 controls).
 module std.markdown
 
-import std.core (Bool, Char, Nat, Option, fmap, not)
+import std.core (Bool, True, False, Char, Nat, Option, Some, None, fmap, not)
 import std.seq (at_least, drop, len, take)
 import std.collection.list (List)
 import std.collection.array (Bytes)
@@ -673,11 +673,6 @@ fn is_para k : k~Kind
         KPara -> True
         _     -> False
 
-fn is_list k : k~Kind
-    match k
-        KList _ -> True
-        _       -> False
-
 fn accepts_lines k : k~Kind
     match k
         KFence _ _ _ -> True
@@ -1133,9 +1128,11 @@ fn list_item src s k nn indent -> r : src~Bytes, s~S, k~Kind, nn~Nat, nn == (adv
     match list_marker src s.ln k nn indent
         Some (data, ln) ->
             let s2 = close_unmatched (with_ln s ln)
+            have s2.ln == ln
             let s3 = match tip_kind s2.opens
                 KList d -> if same_list d data then s2 else add_child s2 (KList data) nn
                 _       -> add_child s2 (KList data) nn
+            have s3.ln == ln
             Container (add_child s3 (KItem data) nn)
         None            -> NoStart
 
@@ -1974,7 +1971,8 @@ fn items_of defs resolve raws acc -> r : defs~List (Def, Span), resolve~(String 
 #
 # ```
 # #! import std.markdown
-# check markdown.to_html (markdown.parse "*hi*") == "<p><em>hi</em></p>\n"
+# lemma to_html_emphasis
+#     ensures markdown.to_html (markdown.parse "*hi*") == "<p><em>hi</em></p>\n"
 # ```
 export fn parse text -> d : text~String, d~Document
     parse_with (\_ -> None) text

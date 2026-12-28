@@ -1,5 +1,6 @@
 module error_argument_class
 
+import std.parse
 import std.parse (Parsable)
 
 # What an argument that failed to check would decide isn't known, because

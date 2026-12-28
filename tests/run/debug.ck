@@ -3,8 +3,9 @@ module debug
 # `debug` shows values as Checkers source: strings quoted at every level,
 # the top included; functions as `<function>`.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 

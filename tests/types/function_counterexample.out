@@ -3,7 +3,7 @@ error[E0450]: cannot prove lemma `field`
    |
 18 |     ensures h != Handler h.name h.run
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^ `h != Handler h.name h.run`
-   = note: counterexample: h = Handler 2 (\x -> 2)
+   = note: counterexample: h = Handler 0 (\x -> 0)
    = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
 
 error[E0450]: cannot prove lemma `argument`

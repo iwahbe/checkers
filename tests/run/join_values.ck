@@ -4,7 +4,7 @@ module join_values
 
 import std.future (Future)
 import std.future
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success, Failure)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

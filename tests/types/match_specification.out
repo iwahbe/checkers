@@ -1,0 +1,33 @@
+error[E0240]: this `match` does not cover `Above`
+  --> match_specification.ck:21:5
+   |
+21 |     match e
+   |     ^^^^^^^ not exhaustive
+   = note: counterexample: lo = 0, hi = 0, e = Above
+   = help: add an arm `Above -> …`, or a catch-all `_ -> …`
+
+error[E0240]: this `match` does not cover `Above`
+  --> match_specification.ck:25:13
+   |
+25 |     ensures match e
+   |             ^^^^^^^ not exhaustive
+   = note: counterexample: lo = 0, hi = 0, e = Above
+   = help: add an arm `Above -> …`, or a catch-all `_ -> …`
+
+error[E0240]: this `match` does not cover `[]`
+  --> match_specification.ck:39:5
+   |
+39 |     match xs
+   |     ^^^^^^^^ not exhaustive
+   = note: counterexample: xs = []
+   = help: add an arm `[] -> …`, or a catch-all `_ -> …`
+
+error[E0240]: this `match` does not cover `[]`
+  --> match_specification.ck:43:13
+   |
+43 |     ensures match xs
+   |             ^^^^^^^^ not exhaustive
+   = note: counterexample: xs = []
+   = help: add an arm `[] -> …`, or a catch-all `_ -> …`
+
+match_specification.ck: 4 errors, 0 warnings

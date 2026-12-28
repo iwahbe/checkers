@@ -2,7 +2,7 @@ module deep
 
 # Non-tail recursion nests (big stack); tail recursion runs in constant space.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.collection.list (map)

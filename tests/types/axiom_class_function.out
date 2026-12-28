@@ -1,0 +1,16 @@
+warning[W022]: this condition is always false
+ --> axiom_class_function.ck:8:8
+  |
+8 |     if x.n <= 0 then -1 else 4
+  |        ^^^^^^^^ `x.n <= 0` can't be true here
+  = help: remove the `if`, keeping its `else` branch
+
+error[E0450]: cannot prove lemma `wrong`
+  --> axiom_class_function.ck:25:13
+   |
+25 |     ensures if n > 0 then outer (Up n) != -7 else n > -5
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `if n > 0 then outer (Up n) != -7 else n > -5`
+   = note: counterexample: n = -5
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+axiom_class_function.ck: 1 error, 1 warning

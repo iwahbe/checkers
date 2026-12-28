@@ -383,31 +383,6 @@ pub fn concat(a: W, b: W) -> W {
     from_items(la.join(lb), v)
 }
 
-/// `parts[0] ++ parts[1] ++ …` (each borrowed): one new array, each element
-/// copied once, laid out to hold them all. An empty part adds nothing; with
-/// one part not empty, the result is that part.
-pub fn concat_all(parts: &[W]) -> W {
-    let full: Vec<W> = parts.iter().copied().filter(|p| len(*p) > 0).collect();
-    match full[..] {
-        [] => return dup(parts[0]),
-        [p] => return dup(p),
-        _ => {}
-    }
-    let l = full.iter().map(|p| layout(*p)).reduce(Layout::join).unwrap();
-    let n = full.iter().map(|p| len(*p)).sum();
-    if l != Words && full.iter().all(|p| layout(*p) == l) {
-        let (w, r) = (l.width(), alloc_array(l, n));
-        let mut at = 0;
-        for &p in &full {
-            unsafe { std::ptr::copy_nonoverlapping(data(p), data(r).add(at * w), len(p) * w) };
-            at += len(p);
-        }
-        return r;
-    }
-    let mut items = full.iter().flat_map(|p| (0..len(*p)).map(move |i| get(*p, i)));
-    build(l, n, |_| items.next().unwrap())
-}
-
 /// The room, in bytes, for elements needing `need` (a multiple of 8) after
 /// an array with room `have`: as it is if they fit, else doubled, so
 /// appending a piece at a time copies the elements a logarithmic number of
@@ -421,6 +396,153 @@ fn grown(need: usize, have: usize) -> usize {
 fn doubled(need: usize, have: usize) -> usize {
     let grown = need.max(have.saturating_mul(2));
     if grown / 8 <= MAX_ROOM { grown } else { need }
+}
+
+/// `a` (an array no one else refers to, not a slice) with room for at
+/// least `need` bytes of elements (a multiple of 8): as it is if they fit,
+/// else grown in place (`realloc`), its room doubled.
+fn reserve(a: W, need: usize) -> W {
+    let have = room(a);
+    if need <= have {
+        return a;
+    }
+    let new = grown(need, have);
+    let Some(size) = new.checked_add(HDR + 16) else { crate::fatal("out of memory") };
+    let a = crate::word::regrow(a, HDR + 16 + have, size);
+    set_room(a, new);
+    a
+}
+
+/// The bytes `n` elements of `l` take, rounded up to a word.
+fn bytes_for(l: Layout, n: usize) -> usize {
+    let Some(b) = n.checked_mul(l.width()).and_then(|b| b.checked_next_multiple_of(8)) else { crate::fatal("out of memory") };
+    b
+}
+
+// `f xs ++ s` on strings, bytes and arrays made tail recursion (`f.acc`,
+// SPEC §14): the accumulator holds what goes after the call's result, the
+// pieces put in front of it one at a time. Putting each in front of the
+// value so far would copy that value at each step, so the accumulator is
+// that value *reversed*, an array no other code sees: each piece is written
+// reversed after it, in place, its room doubling as it grows, and at the end
+// the base case's value too, and the whole reversed once, in place. Each
+// element is copied once in and moved once by the reversal.
+
+/// The reversed accumulator `acc` (owned) with the piece `s` (borrowed) put
+/// in front of what it holds: `s`'s elements written after `acc`'s, last
+/// first. In place where `acc` is no one else's and has `s`'s layout.
+#[inline]
+pub fn push_reversed(acc: W, s: W) -> W {
+    let m = len(s);
+    if m == 0 {
+        return acc;
+    }
+    // Bytes and strings, the common case, without looking at layouts.
+    if is_kind(acc, K_BYTES) && is_kind(s, K_BYTES) && !is_slice(acc) && unique(acc) {
+        let n = len(acc);
+        let Some(need) = (n + m).checked_next_multiple_of(8) else { crate::fatal("out of memory") };
+        let acc = if need > room(acc) { reserve(acc, need) } else { acc };
+        unsafe {
+            if m == 1 {
+                *data(acc).add(n) = *data(s);
+            } else {
+                reverse_into::<u8>(data(s), data(acc).add(n), m);
+            }
+        }
+        set_slot(acc, 0, (n + m) as u64);
+        return acc;
+    }
+    let l = layout(acc);
+    if l != layout(s) || is_slice(acc) || !unique(acc) {
+        return push_reversed_new(acc, s);
+    }
+    let (n, w) = (len(acc), l.width());
+    let acc = reserve(acc, bytes_for(l, n + m));
+    unsafe {
+        let (src, dst) = (data(s), data(acc).add(n * w));
+        match l {
+            Words => {
+                let (src, dst) = (src as *const W, dst as *mut W);
+                for i in 0..m {
+                    *dst.add(i) = dup(*src.add(m - 1 - i));
+                }
+            }
+            // By width, so each element is one load and one store
+            // (`write_unaligned`: a slice's elements needn't be aligned).
+            _ => match w {
+                1 => reverse_into::<u8>(src, dst, m),
+                2 => reverse_into::<u16>(src, dst, m),
+                4 => reverse_into::<u32>(src, dst, m),
+                _ => reverse_into::<u64>(src, dst, m),
+            },
+        }
+    }
+    set_slot(acc, 0, (n + m) as u64);
+    acc
+}
+
+/// The `m` elements of type `T` at `src` written at `dst`, last first.
+#[inline(always)]
+unsafe fn reverse_into<T: Copy>(src: *const u8, dst: *mut u8, m: usize) {
+    let (src, dst) = (src as *const T, dst as *mut T);
+    for i in 0..m {
+        unsafe { dst.add(i).write_unaligned(src.add(m - 1 - i).read_unaligned()) };
+    }
+}
+
+/// `push_reversed` into a new accumulator: `s`'s elements are of another
+/// layout (or `acc` is someone else's too, which only code other than
+/// `f.acc`'s could make).
+#[cold]
+fn push_reversed_new(acc: W, s: W) -> W {
+    let l = layout(acc).join(layout(s));
+    let mut v = items(acc);
+    v.extend(items(s).into_iter().rev());
+    drop_w(acc);
+    from_items(l, v)
+}
+
+/// A new reversed accumulator holding the piece `s` (borrowed, not
+/// empty), with room for as much again.
+pub fn start_reversed(s: W) -> W {
+    if is_kind(s, K_BYTES) {
+        // Bytes and strings, without looking at layouts.
+        let m = len(s);
+        let need = bytes_for(U8, m);
+        let room = doubled(need, need);
+        let r = alloc_obj(info(K_BYTES, 0, 0), HDR + 16 + room);
+        set_slot(r, 0, m as u64);
+        set_slot(r, 1, 0);
+        set_room(r, room);
+        unsafe { reverse_into::<u8>(data(s), data(r), m) };
+        return r;
+    }
+    let l = layout(s);
+    let need = bytes_for(l, len(s));
+    let room = doubled(need, need);
+    let r = alloc_obj(if l == U8 { info(K_BYTES, 0, 0) } else { info(K_ARRAY, 0, l as u64) }, HDR + 16 + room);
+    set_slot(r, 0, 0);
+    set_slot(r, 1, 0);
+    set_room(r, room);
+    push_reversed(r, s)
+}
+
+/// The value the reversed accumulator `acc` (owned) holds, after `base`
+/// (borrowed): `base` written reversed after it, then all of it reversed in
+/// place.
+pub fn finish_reversed(acc: W, base: W) -> W {
+    let r = push_reversed(acc, base);
+    let n = len(r);
+    let p = data(r);
+    unsafe {
+        match if is_kind(r, K_BYTES) { 1 } else { layout(r).width() } {
+            1 => std::slice::from_raw_parts_mut(p, n).reverse(),
+            2 => std::slice::from_raw_parts_mut(p as *mut u16, n).reverse(),
+            4 => std::slice::from_raw_parts_mut(p as *mut u32, n).reverse(),
+            _ => std::slice::from_raw_parts_mut(p as *mut u64, n).reverse(),
+        }
+    }
+    r
 }
 
 /// `a ++ b` in a new array of layout `l` (packed, both's) with `bytes` of
@@ -461,6 +583,36 @@ pub fn append_in_room(a: W, b: W) -> Option<W> {
     Some(a)
 }
 
+/// `a ++ b`, `a` borrowed and `b` owned, when `b` has no other reference,
+/// isn't a slice, has `a`'s layout and room for `a`'s elements too: `b`'s
+/// elements moved up and `a`'s written in front, and `b` is the result.
+/// `None` (and nothing done) otherwise.
+pub fn prepend_in_room(a: W, b: W) -> Option<W> {
+    let (n, m) = (len(a), len(b));
+    let l = layout(b);
+    if a == b || is_slice(b) || !unique(b) || layout(a) != l {
+        return None;
+    }
+    let w = l.width();
+    if bytes_for(l, n + m) > room(b) {
+        return None;
+    }
+    unsafe {
+        let p = data(b);
+        std::ptr::copy(p, p.add(n * w), m * w);
+        if l == Words {
+            let (src, dst) = (data(a) as *const W, p as *mut W);
+            for i in 0..n {
+                *dst.add(i) = dup(*src.add(i));
+            }
+        } else {
+            std::ptr::copy_nonoverlapping(data(a), p, n * w);
+        }
+    }
+    set_slot(b, 0, (n + m) as u64);
+    Some(b)
+}
+
 #[inline]
 pub fn concat_own(a: W, b: W) -> W {
     let (n, m) = (len(a), len(b));
@@ -483,21 +635,7 @@ pub fn concat_own(a: W, b: W) -> W {
         drop_w(a);
         return r;
     }
-    let a = if need > have {
-        let new = grown(need, have);
-        let Some(size) = new.checked_add(HDR + 16) else { crate::fatal("out of memory") };
-        let p = unsafe { std::alloc::realloc(a as *mut u8, std::alloc::Layout::from_size_align_unchecked(HDR + 16 + have, 8), size) };
-        if p.is_null() {
-            crate::fatal("out of memory");
-        }
-        // The grown object's memory, which `realloc` may have copied it to.
-        crate::word::allocated(size);
-        let a = p as W;
-        set_room(a, new);
-        a
-    } else {
-        a
-    };
+    let a = reserve(a, need);
     if l == Words {
         let (src, dst) = (data(b) as *const W, data(a) as *mut W);
         for i in 0..m {
@@ -602,6 +740,38 @@ mod tests {
         assert_eq!((s, len(s), room(s), blob(s)), (r, 10, 16, &b"qrstuvwxyz"[..]));
         assert_eq!(blob(keep), b"q");
         for x in [s, keep, b, c] {
+            drop_w(x);
+        }
+    }
+
+    #[test]
+    fn growth_takes_kept_memory() {
+        // A string grown from 8 bytes of room to 16 moves to memory of that
+        // size the thread kept, the block freed last, not `realloc`'s.
+        let freed = new_bytes(b"0123456789abcdef");
+        let block = freed;
+        drop_w(freed);
+        let (a, b) = (new_bytes(b"01234567"), new_bytes(b"8"));
+        let r = concat_own(a, b);
+        assert_eq!((r, len(r), room(r), blob(r)), (block, 9, 16, &b"012345678"[..]));
+        drop_w(r);
+        drop_w(b);
+    }
+
+    /// The reversed accumulator of `f xs ++ s` (`f.acc`): pieces put in
+    /// front one at a time, in place, and the value they make at the end.
+    #[test]
+    fn reversed_accumulator() {
+        let (p, q, base) = (new_bytes(b"ab"), new_bytes(b"cde"), new_bytes(b"<"));
+        let acc = start_reversed(p);
+        let acc = push_reversed(acc, q);
+        let acc = push_reversed(acc, p);
+        let r = finish_reversed(acc, base);
+        assert_eq!(blob(r), b"<abcdeab");
+        let ws = from_items(Words, vec![dup(p), dup(q)]);
+        let r2 = finish_reversed(start_reversed(ws), ws);
+        assert_eq!(items(r2).into_iter().map(|w| blob(w).to_vec()).collect::<Vec<_>>(), [b"ab".to_vec(), b"cde".to_vec(), b"ab".to_vec(), b"cde".to_vec()]);
+        for x in [r, r2, ws, p, q, base] {
             drop_w(x);
         }
     }

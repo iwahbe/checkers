@@ -36,7 +36,8 @@ fn find x lo hi -> r : x~Int, lo~Nat, hi~Nat, lo <= hi, hi <= len T, r~Bool
     else
         False
 
-check has 27 and not (has 28)
+lemma finds_only_members
+    ensures has 27 and not (has 28)
 ",
         elems.join(", ")
     )

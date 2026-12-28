@@ -77,7 +77,8 @@ The width of a circle of radius `r`.
 <h1 id="package-geometry">Package <code>geometry</code></h1>
 <p>A package documented from its own directory: <code>checkers doc .</code> names it from
 <code>checkers.json</code>, not from the directory.</p>
-<pre><code class="language-checkers"><span class="kw">check</span> diameter <span class="nu">2</span> == <span class="nu">4</span>
+<pre><code class="language-checkers"><span class="kw">lemma</span> diameter_doubles
+    <span class="kw">ensures</span> diameter <span class="nu">2</span> == <span class="nu">4</span>
 </code></pre>
 <h2 id="modules">Modules</h2>
 <table>
@@ -100,7 +101,8 @@ A package documented from its own directory: `checkers doc .` names it from
 `checkers.json`, not from the directory.
 
 ```
-check diameter 2 == 4
+lemma diameter_doubles
+    ensures diameter 2 == 4
 ```
 
 ## Modules

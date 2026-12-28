@@ -1,4 +1,4 @@
-error[E0201]: type mismatch: expected `std.io.Io system.ExitCode`, found `std.io.Io Unit`
+error[E0201]: type mismatch: expected `std.io.Io std.system.ExitCode`, found `std.io.Io Unit`
   --> main_signature.ck:10:5
    |
 10 |     terminal.print_line "hello" term

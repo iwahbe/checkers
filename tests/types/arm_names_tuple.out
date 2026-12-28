@@ -1,0 +1,11 @@
+error[E0450]: cannot prove that `walk` terminates: `n` may not get smaller in this call
+  --> arm_names_tuple.ck:12:12
+   |
+12 |     have z~Same p
+   |            ^^^^^^ `decreasing n` must be smaller here than on entry to `walk`
+   = note: the type `Same` calls `walk y rest p` here, where `p` is `(y, _, rest)`
+   = note: facts in scope: `p == (y, _, rest)`
+   = note: counterexample: n = 0, p = (0, 7719, [])
+   = help: make sure the recursive call's arguments make the measure smaller, e.g. by checking a bound first
+
+arm_names_tuple.ck: 1 error, 0 warnings

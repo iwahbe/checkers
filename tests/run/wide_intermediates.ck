@@ -4,8 +4,9 @@ module wide_intermediates
 # 128 bits by their bounds (§14): kept in registers, each result the same
 # as on numbers of any size, below zero too, at the edges of the bounds.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 import std.hint (blackbox)

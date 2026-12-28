@@ -4,10 +4,13 @@
 module net_loopback
 
 import std.future
-import std.system (System, ExitCode, Net)
+import std.system (System, ExitCode, Success, Failure, Net)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
+import std.net
 import std.net (Conn, Accepted, SocketAddr, LISTEN_DEFAULTS, LOOPBACK_V4)
+import std.string
 import std.string (debug, display)
 
 # Everything the peer sends, until it finishes sending.

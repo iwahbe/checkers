@@ -3,6 +3,7 @@
 # one (E0406, E0407); a guard can't use an arm's resource (E0408).
 module resource_parts
 
+import std.files
 import std.files (File)
 import std.io (Io)
 

@@ -293,7 +293,7 @@ internal fn is_keyword t : t~Tok
 
 internal let KEYWORDS = [b"module", b"import", b"as", b"export", b"internal", b"abstract", b"transparent", b"fn",
                          b"enum", b"record", b"type", b"let", b"lemma", b"ensures", b"proof", b"have", b"auto", b"admit",
-                         b"check", b"match", b"if", b"then", b"else", b"do", b"decreasing", b"partial",
+                         b"test", b"match", b"if", b"then", b"else", b"do", b"decreasing", b"partial",
                          b"ghost", b"own", b"when", b"using", b"par", b"class", b"instance", b"forall"]
 
 # A binary operator (§9.4), including `|` between patterns.
@@ -382,7 +382,7 @@ fn starts_only t : t~Tok
     is_keyword t and contains LINE_KEYWORDS t.text
 
 let LINE_KEYWORDS = [b"module", b"import", b"export", b"internal", b"fn", b"partial", b"enum", b"record", b"type",
-                     b"lemma", b"class", b"instance", b"check", b"let", b"have", b"when", b"ensures",
+                     b"lemma", b"class", b"instance", b"test", b"let", b"have", b"when", b"ensures",
                      b"proof", b"decreasing"]
 
 # Brackets left open are closed by such a line at or left of their own.
@@ -572,7 +572,7 @@ fn opens_block toks -> b : toks~List Tok, b~Bool
     else
         first == b"match" or first == b"when"
 
-let HEADS = [b"fn", b"enum", b"record", b"lemma", b"class", b"instance", b"proof"]
+let HEADS = [b"fn", b"enum", b"record", b"lemma", b"test", b"class", b"instance", b"proof"]
 
 fn any_head ws : ws~List Bytes
     match ws

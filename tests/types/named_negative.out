@@ -1,0 +1,15 @@
+error[E0205]: too many arguments: this has type `Int`, which is not a function
+ --> named_negative.ck:8:7
+  |
+8 |     x -size
+  |       ^^^^^ extra argument
+  = help: `-size` is a negative argument, since its `-` is glued to it; to subtract, put a space after the `-`: `- size`
+
+error[E0205]: too many arguments: this has type `Int`, which is not a function
+  --> named_negative.ck:11:13
+   |
+11 |     \x -> x -n
+   |             ^^ extra argument
+   = help: `-n` is a negative argument, since its `-` is glued to it; to subtract, put a space after the `-`: `- n`
+
+named_negative.ck: 2 errors, 0 warnings

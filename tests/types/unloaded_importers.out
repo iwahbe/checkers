@@ -1,0 +1,22 @@
+warning[W020]: function `another_modules_name` is never used
+  --> unloaded_importers.ck:28:13
+   |
+28 | internal fn another_modules_name -> n : n~Nat
+   |             ^^^^^^^^^^^^^^^^^^^^ nothing exported reaches it
+   = help: remove it, or export it if other packages should use it
+
+warning[W020]: enum `Unlisted` is never used
+  --> unloaded_importers.ck:50:15
+   |
+50 | internal enum Unlisted
+   |               ^^^^^^^^ nothing exported reaches it
+   = help: remove it, or export it if other packages should use it
+
+warning[W020]: function `unlisted` is never used
+  --> unloaded_importers.ck:53:13
+   |
+53 | internal fn unlisted -> n : n~Nat
+   |             ^^^^^^^^ nothing exported reaches it
+   = help: remove it, or export it if other packages should use it
+
+unloaded_importers.ck: 0 errors, 3 warnings

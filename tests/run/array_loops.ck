@@ -5,9 +5,11 @@ module array_loops
 # soon as they are made (`and`, `or`, a call's result, a `match`'s
 # default arm). Each loop passes its arrays on unchanged.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
+import std.string
 import std.string (debug)
 import std.collection.array
 import std.bytes

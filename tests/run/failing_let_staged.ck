@@ -4,9 +4,10 @@ module failing_let_staged
 # known argument is put into: an error when the program is compiled (SPEC
 # §8.9), so nothing runs.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.string (debug)
+import std.terminal
 import std.terminal (Term)
 
 lemma positive n : n~Int

@@ -1,0 +1,16 @@
+warning[W022]: this condition is always true
+ --> axiom_string.ck:8:8
+  |
+8 |     if valid_utf8 s.bytes then 4 else -1
+  |        ^^^^^^^^^^^^^^^^^^ `valid_utf8 s.bytes` can't be false here
+  = help: remove the `if`, keeping its first branch
+
+error[E0450]: cannot prove lemma `wrong`
+  --> axiom_string.ck:15:13
+   |
+15 |     ensures if valid_utf8 b then outer (String b) != -7 else b == b""
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `if valid_utf8 b then outer (String b) != -7 else b == b""`
+   = note: `valid_utf8` is built into `std.string`: its signature promises nothing of its result but its type, so here the prover knows only that, the values of its calls known at compile time, and the lemmas you bring in with `have`
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+axiom_string.ck: 1 error, 1 warning

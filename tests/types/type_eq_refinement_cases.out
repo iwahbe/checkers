@@ -1,0 +1,39 @@
+error[E0240]: this `match` does not cover `IsP`
+  --> type_eq_refinement_cases.ck:18:5
+   |
+18 |     match e                                     # error E0240: `IsP`
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not exhaustive
+   = note: counterexample: e = IsP
+   = help: add an arm `IsP -> …`, or a catch-all `_ -> …`
+
+error[E0240]: this `match` does not cover `IsP`
+  --> type_eq_refinement_cases.ck:24:9
+   |
+24 |         match e                                 # error E0240: `IsP`
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not exhaustive
+   = note: counterexample: e = IsP
+   = help: add an arm `IsP -> …`, or a catch-all `_ -> …`
+
+warning[W022]: this arm never runs: `IsP` builds a `W P`, and this is a `W Int`
+  --> type_eq_refinement_cases.ck:33:9
+   |
+33 |         IsP   -> 1                              # warning W022
+   |         ^^^ this case can't occur
+
+error[E0240]: this `match` does not cover `IsList`
+  --> type_eq_refinement_cases.ck:46:5
+   |
+46 |     match e                                     # error E0240: `IsList`
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not exhaustive
+   = note: counterexample: e = IsList
+   = help: add an arm `IsList -> …`, or a catch-all `_ -> …`
+
+error[E0240]: this `match` does not cover `IsFn`
+  --> type_eq_refinement_cases.ck:50:5
+   |
+50 |     match e                                     # error E0240: `IsFn`
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not exhaustive
+   = note: counterexample: e = IsFn
+   = help: add an arm `IsFn -> …`, or a catch-all `_ -> …`
+
+type_eq_refinement_cases.ck: 4 errors, 1 warning

@@ -54,7 +54,7 @@ Runs on Linux (x86-64) and macOS (Apple silicon). Z3 is built from source and li
 
 ```sh
 cargo build --release
-target/release/ckc check examples/sort.ck           # type-check, run the `check`s, prove
+target/release/ckc check examples/sort.ck           # type-check, run the closed lemmas, prove
 target/release/ckc parse examples/json.ck           # print the syntax tree
 target/release/ckc build tools/checkers.ck -o target/release/checkers
 target/release/checkers run examples/wc.ck FILE     # build (kept in .checkers/), then run `main`

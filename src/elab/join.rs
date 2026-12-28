@@ -35,13 +35,13 @@ pub struct JoinBranch {
 /// where that value is the join's: its branch's path condition.
 struct Side {
     ty: Val,
-    guard: Vec<(Val, String)>,
+    guard: Vec<(Val, Text)>,
 }
 
 /// A predicate of one side about the join's subject.
 struct Layer {
     val: Val,
-    text: String,
+    text: Text,
     /// It says only that the subject is in a constant range (#616).
     range: bool,
 }
@@ -74,7 +74,7 @@ impl Elab {
         for b in &branches[1..] {
             if let Some(g) = self.refined_mismatch(&b.cx, &ty, &b.ty, b.span) {
                 self.report_gained(&b.cx, &ty, &b.ty, &g, b.span, "this expression");
-            } else if let Some((d, args)) = self.refined_alias(&ty) {
+            } else if let Some((d, args)) = self.refined_seen(&ty) {
                 if !self.same_refinement(b.cx.lvl(), &b.ty, &ty) {
                     let v = self.eval(&b.cx, &b.tm);
                     self.refined_obligation(&b.cx, d, args, v, b.span);
@@ -133,10 +133,6 @@ impl Elab {
                 let parts: Vec<Option<Val>> = args.iter().enumerate().map(|(k, a)| (vs.get(k) == Some(&Variance::Co)).then(|| self.fresh_literals(a)).flatten()).collect();
                 parts.iter().any(Option::is_some).then(|| Val::TyCon(t, args.iter().zip(parts).map(|(a, p)| p.unwrap_or_else(|| a.clone())).collect()))
             }
-            Val::TupleTy(xs) => {
-                let parts: Vec<Option<Val>> = xs.iter().map(|a| self.fresh_literals(a)).collect();
-                parts.iter().any(Option::is_some).then(|| Val::TupleTy(xs.iter().zip(parts).map(|(a, p)| p.unwrap_or_else(|| a.clone())).collect()))
-            }
             _ => None,
         }
     }
@@ -145,10 +141,18 @@ impl Elab {
     /// `Some 300`, checked against a type parameter): the range of their
     /// values. `None` for any other type.
     pub fn literal_range(&self, ty: &Val) -> Option<Range> {
-        let Val::Neutral(Head::Meta(m), _) = self.force(ty) else { return None };
+        let ty = self.force(ty);
+        // An unknown type itself (over the locals it may mention), not a
+        // class's type read from a dictionary not found yet (`Seq.Elem s`):
+        // that dictionary decides it, and another of its types (`Seq.Piece
+        // s`) is not a literal's.
+        let Val::Neutral(Head::Meta(_), sp) = &ty else { return None };
+        if sp.iter().any(|e| !matches!(e, Elim::App(..))) {
+            return None;
+        }
         let mut range: Option<Range> = None;
         for d in &self.deferred {
-            if !matches!(self.force(&d.ty), Val::Neutral(Head::Meta(m2), _) if m2 == m) {
+            if !self.same_type(&self.force(&d.ty), &ty) {
                 continue;
             }
             let Some((_, Tm::Lit(Lit::Num(n)))) = &d.lit else { return None };
@@ -170,9 +174,9 @@ impl Elab {
     /// mention only locals of `cx`: as much of its path condition as can be
     /// said outside the branch, with their text. A `match` arm's equation
     /// binds its pattern's names, so it is left out.
-    fn path_condition(&self, cx: &Cx, bcx: &Cx, facts: usize) -> Vec<(Val, String)> {
+    fn path_condition(&self, cx: &Cx, bcx: &Cx, facts: usize) -> Vec<(Val, Text)> {
         let mut out = Vec::new();
-        for (_, f) in bcx.facts.iter().skip(facts) {
+        for crate::elab::Fact { v: f, .. } in bcx.facts.iter().skip(facts) {
             let f = if self.val_in_scope(f, bcx.lvl(), cx.lvl()) {
                 f.clone()
             } else {
@@ -184,7 +188,7 @@ impl Elab {
                 }
             };
             let f = &f;
-            let text = shown_fact(self.show_val(cx, f));
+            let text = shown_fact(&self.g, self.show_val(cx, f));
             // A fact about a name the program never wrote, or `True`, which
             // says nothing.
             if text.contains('$') || crate::core::plain(&text) == "True" {
@@ -280,7 +284,7 @@ impl Elab {
                 let nat = crate::core::is_nat(&self.g, &base);
                 for (ls, r) in others.iter_mut().zip(&rs) {
                     let env = crate::core::Env::from(vec![subj.clone()]);
-                    let bounds = super::interval::range_preds(*r, nat).into_iter().map(|(t, text)| Layer { val: eval(&self.g, &env, &t), text: rename_words(&text, &[("n".to_string(), name.clone())]), range: true });
+                    let bounds = super::interval::range_preds(*r, nat).into_iter().map(|(t, text)| Layer { val: eval(&self.g, &env, &t), text: rename_words(&text, &[("n".to_string(), local_named(&name))]), range: true });
                     ls.splice(0..0, bounds);
                 }
             }
@@ -290,7 +294,7 @@ impl Elab {
             }
             // One refinement of `Nat` or `Int`: the range's bounds, then the rest.
             let nat = crate::core::is_nat(&self.g, &base);
-            let mut all: Vec<(Tm, String)> = super::interval::range_preds(r, nat).into_iter().map(|(t, text)| (t, rename_words(&text, &[("n".to_string(), name.clone())]))).collect();
+            let mut all: Vec<(Tm, Text)> = super::interval::range_preds(r, nat).into_iter().map(|(t, text)| (t, rename_words(&text, &[("n".to_string(), local_named(&name))]))).collect();
             all.extend(preds);
             let base = if nat { self.nat() } else { self.int() };
             return Some(self.alias_over(cx, &name, &base, all));
@@ -303,12 +307,12 @@ impl Elab {
     /// The predicates at a join's top, as terms over `cx` and the subject:
     /// the disjunction of the sides' (`Co`; none if a side has none), or
     /// each side's, under its condition (`Contra`).
-    fn top_preds(&self, cx: &Cx, sides: &[&Side], layers: Vec<Vec<Layer>>, pol: Variance) -> Vec<(Tm, String)> {
+    fn top_preds(&self, cx: &Cx, sides: &[&Side], layers: Vec<Vec<Layer>>, pol: Variance) -> Vec<(Tm, Text)> {
         let l = cx.lvl() + 1;
         let tm = |v: &Val| quote(&self.g, l, v);
-        let mut out: Vec<(Tm, String)> = Vec::new();
+        let mut out: Vec<(Tm, Text)> = Vec::new();
         // What every side says holds whichever branch is taken: as it is, once.
-        let common: Vec<String> = layers[0].iter().map(|x| x.text.clone()).filter(|t| layers.iter().all(|ls| ls.iter().any(|x| x.text == *t))).collect();
+        let common: Vec<Text> = layers[0].iter().map(|x| x.text.clone()).filter(|t| layers.iter().all(|ls| ls.iter().any(|x| x.text == *t))).collect();
         for x in layers[0].iter().filter(|x| common.contains(&x.text)) {
             if !out.iter().any(|(_, o)| *o == x.text) {
                 out.push((tm(&x.val), x.text.clone()));
@@ -323,7 +327,7 @@ impl Elab {
             Variance::Co => {
                 // Each side: its condition, then its predicates. One with
                 // neither may be any value: nothing to say.
-                let parts: Vec<Vec<(Tm, String)>> = sides
+                let parts: Vec<Vec<(Tm, Text)>> = sides
                     .iter()
                     .zip(&layers)
                     .map(|(s, ls)| s.guard.iter().map(|(g, t)| (tm(g), t.clone())).chain(ls.iter().map(|x| (tm(&x.val), x.text.clone()))).collect())
@@ -331,10 +335,10 @@ impl Elab {
                 if parts.iter().any(|p| p.is_empty()) {
                     return out;
                 }
-                let mut texts: Vec<String> = Vec::new();
+                let mut texts: Vec<Text> = Vec::new();
                 let mut disj: Option<Tm> = None;
                 for p in parts {
-                    let text = p.iter().map(|(_, t)| operand(t, &[" or ", " implies "])).collect::<Vec<_>>().join(" and ");
+                    let text = p.iter().map(|(_, t)| operand(t, &[" or ", " implies "])).collect::<Vec<_>>().joined(" and ");
                     if texts.contains(&text) {
                         continue;
                     }
@@ -345,15 +349,15 @@ impl Elab {
                         Some(d) => self.if_tm(d, self.bool_lit(true), conj),
                     });
                 }
-                out.push((disj.expect("a side"), texts.join(" or ")));
+                out.push((disj.expect("a side"), texts.joined(" or ")));
             }
             _ => {
                 for (s, ls) in sides.iter().zip(&layers) {
                     let cond = s.guard.iter().map(|(g, _)| tm(g)).reduce(|a, b| self.if_tm(a, b, self.bool_lit(false)));
-                    let cond_text = s.guard.iter().map(|(_, t)| operand(t, &[" or ", " implies "])).collect::<Vec<_>>().join(" and ");
+                    let cond_text = s.guard.iter().map(|(_, t)| operand(t, &[" or ", " implies "])).collect::<Vec<_>>().joined(" and ");
                     for x in ls {
                         let (t, text) = match &cond {
-                            Some(c) => (self.if_tm(c.clone(), tm(&x.val), self.bool_lit(true)), format!("{} implies {}", operand(&cond_text, &[" implies "]), x.text)),
+                            Some(c) => (self.if_tm(c.clone(), tm(&x.val), self.bool_lit(true)), text!("{} implies {}", operand(&cond_text, &[" implies "]), x.text)),
                             None => (tm(&x.val), x.text.clone()),
                         };
                         if !out.iter().any(|(_, o)| *o == text) {
@@ -368,12 +372,12 @@ impl Elab {
 
     /// `skel` refined by `preds` (terms over `cx` and the subject), an
     /// anonymous alias; `skel` itself if there are none.
-    fn alias_over(&mut self, cx: &Cx, subject: &str, skel: &Val, preds: Vec<(Tm, String)>) -> Val {
+    fn alias_over(&mut self, cx: &Cx, subject: &str, skel: &Val, preds: Vec<(Tm, Text)>) -> Val {
         if preds.is_empty() {
             return skel.clone();
         }
         let base = quote(&self.g, cx.lvl(), skel);
-        let base_text = crate::core::plain(&self.show_val(cx, skel));
+        let base_text = self.show_val(cx, skel);
         let preds = preds.into_iter().map(|(tm, text)| Pred { tm, text, span: Span::default(), is_post: false, alias: None, via: Default::default() }).collect();
         let t = self.anon_alias(cx, subject, &base_text, base, preds);
         self.eval(cx, &t)
@@ -391,7 +395,7 @@ impl Elab {
             if let Some((d, args)) = self.refined_alias(&v) {
                 let mut names = self.alias_param_names(cx, d, &args);
                 if let Some(x) = self.g.alias_subject.get(&d) {
-                    names.push((x.to_string(), name.to_string()));
+                    names.push((x.to_string(), local_named(name)));
                 }
                 let plain = args.is_empty();
                 for p in self.alias_preds.get(&d).cloned().unwrap_or_default() {
@@ -439,17 +443,6 @@ impl Elab {
                     out.push(self.join_at(cx, &parts, pol.then(vs.get(k).copied().unwrap_or(Variance::Inv)), None)?);
                 }
                 Some(Val::TyCon(*t, out.into()))
-            }
-            Val::TupleTy(xs) if forced.iter().all(|f| matches!(f, Val::TupleTy(ys) if ys.len() == xs.len())) => {
-                let mut out = Vec::new();
-                for k in 0..xs.len() {
-                    let parts: Vec<Side> = forced.iter().enumerate().map(|(j, f)| match f {
-                        Val::TupleTy(ys) => with(j, &ys[k]),
-                        _ => unreachable!(),
-                    }).collect();
-                    out.push(self.join_at(cx, &parts, pol, None)?);
-                }
-                Some(Val::TupleTy(out.into()))
             }
             Val::Pi(_, m, i, ..) if forced.iter().all(|f| matches!(f, Val::Pi(_, n, j, ..) if n == m && j == i)) => {
                 let (m, i) = (*m, *i);
@@ -522,23 +515,24 @@ fn contiguous(rs: &[Range]) -> bool {
 
 /// `text` as an operand where one of `ops` would take it apart:
 /// parenthesized if it has one.
-fn operand(text: &str, ops: &[&str]) -> String {
+fn operand(text: &Text, ops: &[&str]) -> Text {
     if ops.iter().any(|o| text.contains(o)) && !(text.starts_with('(') && text.ends_with(')')) {
-        format!("({text})")
+        text!("({text})")
     } else {
-        text.to_string()
+        text.clone()
     }
 }
 
 /// A fact as Checkers source: `c` for `c == True`, `not (c)` for `c ==
 /// False` (the marks aside), as the facts in scope are shown.
-pub fn shown_fact(s: String) -> String {
+pub fn shown_fact(g: &crate::core::Globals, s: Text) -> Text {
     let plain = crate::core::plain(&s);
-    let lhs = s.rfind(" == ").map(|i| &s[..i]);
-    match (plain.ends_with(" == True").then_some(lhs).flatten(), plain.ends_with(" == False").then_some(lhs).flatten()) {
-        (Some(t), _) => t.to_string(),
-        (_, Some(f)) if f.starts_with('(') => format!("not {f}"),
-        (_, Some(f)) => format!("not ({f})"),
+    let lhs = s.rfind(" == ").map(|i| s.part(..i));
+    let not = || crate::core::std_named(g, g.well_known.not, "not");
+    match (lhs.clone().filter(|_| plain.ends_with(" == True")), lhs.filter(|_| plain.ends_with(" == False"))) {
+        (Some(t), _) => t,
+        (_, Some(f)) if f.starts_with('(') => text!("{} {f}", not()),
+        (_, Some(f)) => text!("{} ({f})", not()),
         _ => s,
     }
 }

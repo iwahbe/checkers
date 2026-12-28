@@ -1,0 +1,35 @@
+$ checkers test --seed 1 tests/tool/growing_inputs.ck
+-- stdout
+FAIL  tests/tool/growing_inputs.ck: nested: failed
+      input: n = More 0 (More [] (More [] End))
+      seed:  1
+      again: checkers test --seed 1 --run '^nested$' tests/tool/growing_inputs.ck
+ok    tests/tool/growing_inputs.ck: refined
+FAIL  tests/tool/growing_inputs.ck: counted: failed
+      input: c = Next 0 (Next 1 (Next 2 Stop))
+      seed:  1
+      again: checkers test --seed 1 --run '^counted$' tests/tool/growing_inputs.ck
+FAIL  tests/tool/growing_inputs.ck: parity: failed
+      input: p = Halved (Halved ParityEnd)
+      seed:  1
+      again: checkers test --seed 1 --run '^parity$' tests/tool/growing_inputs.ck
+FAIL  tests/tool/growing_inputs.ck: mutual: failed
+      input: p = PingTo (Pong (Some (PingTo (Pong None))))
+      seed:  1
+      again: checkers test --seed 1 --run '^mutual$' tests/tool/growing_inputs.ck
+FAIL  tests/tool/growing_inputs.ck: turning: failed
+      input: t = Turned (Turned (Turned (TurnEnd [])))
+      seed:  1
+      again: checkers test --seed 1 --run '^turning$' tests/tool/growing_inputs.ck
+FAIL  tests/tool/growing_inputs.ck: perfect: failed
+      input: p = Twice (Twice (Leaf ((0, 0), 0, 0)))
+      seed:  1
+      again: checkers test --seed 1 --run '^perfect$' tests/tool/growing_inputs.ck
+ok    tests/tool/growing_inputs.ck: constructor
+FAIL  tests/tool/growing_inputs.ck: unheld: failed
+      input: u = Tagged (Tag 0) (Tagged (Tag 0) Bare)
+      seed:  1
+      again: checkers test --seed 1 --run '^unheld$' tests/tool/growing_inputs.ck
+2 passed, 7 failed
+-- stderr
+-- exit 1

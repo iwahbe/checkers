@@ -1,8 +1,10 @@
 //! Names in messages: two different declarations of the same name in one
 //! diagnostic (`T` from two modules) are each shown as the module the
-//! diagnostic is in refers to it: unqualified if that name is it there,
-//! else through the qualifier of an import of its module (`b.T`), else by
-//! its module's full name. Other names are shown as declared, except
+//! diagnostic is in refers to it: unqualified if that name is it there
+//! (or by the name an import list gives it), a constructor through its
+//! type (`Shape.Circle`), else through the qualifier of an import of its
+//! module (`b.T`), else by its module's full name. Other names are shown
+//! as declared, if the module refers to them so, except
 //! another package's private declarations, which are never named (§6
 //! rule 9).
 //!
@@ -10,8 +12,8 @@
 //! diagnostic's text is unmarked once it is complete, when it is filed.
 
 use super::index::Target;
-use super::{Elab, ModuleInfo, Sym};
-use crate::core::{marks, show_marked, unmark, Icit, Marked, Scope, Tm, TyId};
+use super::{Cx, Elab, ModuleInfo, Sym};
+use crate::core::{local_named, marks, show_marked, unmark, verbatim, Icit, Marked, Scope, Text, Tm, TyId};
 use crate::diag::Diagnostic;
 use crate::source::Span;
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,7 +28,7 @@ impl Elab {
             Marked::Def(d) => &self.g.defs[d.0 as usize].module,
             Marked::Ty(t) => &self.g.tys[t.0 as usize].module,
             Marked::Con(c) => &self.g.tys[self.g.cons[c.0 as usize].ty.0 as usize].module,
-            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } => "",
+            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } | Marked::Prelude { .. } | Marked::Local => "",
         }
     }
 
@@ -38,7 +40,7 @@ impl Elab {
             Marked::Def(d) => (&self.g.defs[d.0 as usize].name, Sym::Def(d)),
             Marked::Ty(t) => (&self.g.tys[t.0 as usize].name, Sym::Ty(t)),
             Marked::Con(c) => (&self.g.cons[c.0 as usize].name, Sym::Con(c)),
-            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } => return false,
+            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } | Marked::Prelude { .. } | Marked::Local => return false,
         };
         let home = self.home_of(m);
         if self.package_of(home) == self.package_of(module) {
@@ -57,17 +59,31 @@ impl Elab {
             let (all, exported) = if matches!(sym, Sym::Ty(_)) { (&mi.types, &mi.exported_types) } else { (&mi.values, &mi.exported_values) };
             all.get(&**name) == Some(&sym) && !exported.contains(&**name)
         }) && self.reexported_to(module, sym, name).is_none()
+            // An enum's constructor is reached through its type too (§6 rule 15).
+            && !self.type_of_con(m).is_some_and(|(t, tname, open)| open && self.reexported_to(module, Sym::Ty(t), &tname).is_some())
+    }
+
+    /// The type an enum's constructor `m` is reached through, its name, and
+    /// whether it isn't abstract. A record's is written by its own name.
+    fn type_of_con(&self, m: Marked) -> Option<(TyId, String, bool)> {
+        let Marked::Con(c) = m else { return None };
+        let t = self.g.cons[c.0 as usize].ty;
+        let ti = &self.g.tys[t.0 as usize];
+        (!ti.is_record).then(|| (t, ti.name.to_string(), !ti.is_abstract))
     }
 
     /// The first module, in the order they were loaded, that re-exports
-    /// `sym` (declared as `name`) to `module` (§6 rule 12).
-    pub fn reexported_to(&self, module: &str, sym: Sym, name: &str) -> Option<&str> {
-        let ty_ns = matches!(sym, Sym::Ty(_));
-        self.reexporters
-            .get(&sym)?
-            .iter()
-            .find(|r| self.modules.get(*r).is_some_and(|mi| mi.sym(name, ty_ns) == Some(sym)) && self.sees(module, r, name, ty_ns))
-            .map(|r| r.as_str())
+    /// `sym` (declared as `name`) to `module`, and the name it gives it
+    /// (§6 rule 12).
+    pub fn reexported_to(&self, module: &str, sym: Sym, name: &str) -> Option<(&str, &str)> {
+        self.reexporters.get(&sym)?.iter().find_map(|r| Some((r.as_str(), self.reexported_as(module, r, sym, name)?)))
+    }
+
+    /// The name module `r` re-exports `sym` (declared as `name`) to
+    /// `module` by, if it does.
+    fn reexported_as(&self, module: &str, r: &str, sym: Sym, name: &str) -> Option<&str> {
+        let mi = self.modules.get(r)?;
+        mi.reexports_sym(sym, name).into_iter().find(|(n, ty_ns)| self.sees(module, r, n, *ty_ns)).map(|(n, _)| n.as_str())
     }
 
     /// Record, for native code, the functions a runtime error in a program
@@ -99,11 +115,11 @@ impl Elab {
     /// rule 9), by what was called to reach it. With whether that is
     /// plural (`<=`, `<`, `>=` and `>` on `String`), and whether the
     /// function is such a private one.
-    pub fn sealed_subject<S: Scope + ?Sized>(&self, module: &str, s: &crate::elab::Sealed, names: &S) -> (String, bool, bool) {
+    pub fn sealed_subject<S: Scope + ?Sized>(&self, module: &str, s: &crate::elab::Sealed, names: &S) -> (Text, bool, bool) {
         if !self.hidden_from(module, Marked::Def(s.def)) {
-            return (format!("`{}`", show_marked(&self.g, names, &Tm::Def(s.def))), false, false);
+            return (text!("`{}`", show_marked(&self.g, names, &Tm::Def(s.def))), false, false);
         }
-        let Some(via) = &s.via else { return ("this".to_string(), false, true) };
+        let Some(via) = &s.via else { return (text!("this"), false, true) };
         let mut h = via;
         let mut implicit = Vec::new();
         while let Tm::App(f, a, i, _, _) = h {
@@ -113,26 +129,26 @@ impl Elab {
             h = f;
         }
         implicit.reverse();
-        let Tm::Def(f) = h else { return ("this".to_string(), false, true) };
+        let Tm::Def(f) = h else { return (text!("this"), false, true) };
         let called = &self.g.defs[f.0 as usize];
         // A class's function at an instance: its operators, or its name,
         // at the instance's types.
-        let class = self.class_defs.values().find(|c| {
+        let class = self.class_defs.iter().find(|(_, c)| {
             *c.module == *called.module
                 && c.members.iter().any(|m| matches!(m, crate::syntax::ast::ClassMember::Fn { name, .. } if *name.name == *called.name))
         });
-        let Some(class) = class.filter(|_| self.g.well_known.class_fns.contains(f)) else {
-            return (format!("`{}`", show_marked(&self.g, names, &Tm::Def(*f))), false, true);
+        let Some((&class_ty, class)) = class.filter(|_| self.g.well_known.class_fns.contains(f)) else {
+            return (text!("`{}`", show_marked(&self.g, names, &Tm::Def(*f))), false, true);
         };
-        let at: Vec<String> = implicit.iter().take(class.params.len()).map(|t| show_marked(&self.g, names, t)).collect();
-        let at = at.join("`, `");
+        let at: Vec<Text> = implicit.iter().take(class.params.len()).map(|t| show_marked(&self.g, names, t)).collect();
+        let at = Text::join(at, &text!("`, `"));
         let ops: Vec<&str> = if *called.module == *"std.core" { crate::elab::Elab::spellings(&called.name) } else { Vec::new() };
         match ops.as_slice() {
-            [] => (format!("`{}.{}` at `{at}`", class.name, called.name), false, true),
-            [one] => (format!("`{one}` on `{at}`"), false, true),
+            [] => (text!("`{}.{}` at `{at}`", self.named_ty(class_ty), local_named(&called.name)), false, true),
+            [one] => (text!("`{}` on `{at}`", verbatim(one)), false, true),
             [init @ .., last] => {
-                let init: Vec<String> = init.iter().map(|o| format!("`{o}`")).collect();
-                (format!("{} and `{last}` on `{at}`", init.join(", ")), true, true)
+                let init = init.iter().map(|o| text!("`{}`", verbatim(o)));
+                (text!("{} and `{}` on `{at}`", Text::join(init, &text!(", ")), verbatim(last)), true, true)
             }
         }
     }
@@ -152,16 +168,22 @@ impl Elab {
         self.class_methods.contains(&d) || self.class_lemmas.contains(&d) || self.inst_fns.contains(&d) || self.inst_member_of.contains_key(&d) || self.dict_defs.contains(&d)
     }
 
-    /// How `module` refers to `m`, named `name`: unqualified, or with a
-    /// qualifier, and whether that is unqualified.
+    /// How `module` refers to `m`, named `name` (§6 rule 8): unqualified,
+    /// by the name an import list gives it if not its own, a constructor
+    /// through its type, or with a qualifier; and whether that is one name.
     pub(super) fn referred_as(&self, module: &str, m: Marked, name: &str) -> (String, bool) {
         let home = self.home_of(m).to_string();
-        let Some(mi) = self.modules.get(module) else { return (format!("{home}.{name}"), false) };
+        let Some(mut mi) = self.modules.get(module) else { return (format!("{home}.{name}"), false) };
+        // A module that doesn't parse declares and imports nothing here: a
+        // message about it names what a program has without an import.
+        if mi.broken {
+            mi = self.modules.get(super::stdlib::PRELUDE).unwrap_or(mi);
+        }
         let sym = match m {
             Marked::Def(d) => Sym::Def(d),
             Marked::Ty(t) => Sym::Ty(t),
             Marked::Con(c) => Sym::Con(c),
-            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } => return (name.to_string(), true),
+            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } | Marked::Prelude { .. } | Marked::Local => return (name.to_string(), true),
         };
         if [true, false].into_iter().any(|type_pos| in_scope(mi, name, type_pos) == Some(sym)) {
             return (name.to_string(), true);
@@ -169,23 +191,42 @@ impl Elab {
         if home == module {
             return (name.to_string(), true);
         }
+        // The name an import list gives it (`x as y`).
+        let given = mi.alias_at.keys().filter(|(n, ty_ns)| in_scope(mi, n, *ty_ns) == Some(sym)).map(|(n, _)| n);
+        if let Some(n) = given.min_by_key(|n| (n.len(), *n)) {
+            return (n.clone(), true);
+        }
+        // An enum's constructor through its type (§6 rule 15).
+        let ty = self.type_of_con(m).filter(|x| x.2).map(|(t, tname, _)| (t, self.referred_as(module, Marked::Ty(t), &tname)));
+        if let Some((_, (t, true))) = &ty {
+            return (format!("{t}.{name}"), false);
+        }
         // The shortest qualifier for its module, or a module re-exporting
         // it there (§6 rule 12), then the first.
-        let ty_ns = matches!(sym, Sym::Ty(_));
-        let through = |to: &str| {
-            to == home || self.modules.get(to).is_some_and(|r| r.reexports(name, ty_ns) && r.sym(name, ty_ns) == Some(sym) && self.sees(module, to, name, ty_ns))
-        };
-        let q = mi.qualifiers.iter().filter(|(_, to)| through(to)).map(|(q, _)| q).min_by_key(|q| (q.len(), (*q).clone()));
-        match q {
-            Some(q) => (format!("{q}.{name}"), false),
-            // By its module's full name, or, where its module doesn't show
-            // it to `module`, by one re-exporting it there.
-            None if !self.sees(module, &home, name, ty_ns) && home != module => match self.reexported_to(module, sym, name) {
-                Some(r) => (format!("{r}.{name}"), false),
-                None => (format!("{home}.{name}"), false),
-            },
-            None => (format!("{home}.{name}"), false),
+        let through = |to: &str| if to == home { Some(name) } else { self.reexported_as(module, to, sym, name) };
+        let q = mi.qualifiers.iter().filter_map(|(q, to)| Some((q, through(to)?))).min_by_key(|(q, _)| (q.len(), *q));
+        if let Some((q, n)) = q {
+            return (format!("{q}.{n}"), false);
         }
+        // Its type through one.
+        if let Some((t, (r, _))) = &ty {
+            if mi.qualifiers.values().any(|to| *to == home || self.reexported_as(module, to, Sym::Ty(*t), "").is_some()) {
+                return (format!("{r}.{name}"), false);
+            }
+        }
+        // By its module's full name, or, where its module doesn't show it
+        // to `module`, by one re-exporting it, or its type, there.
+        if !self.sees(module, &home, name, true) && !self.sees(module, &home, name, false) {
+            if let Some((r, n)) = self.reexported_to(module, sym, name) {
+                return (format!("{r}.{n}"), false);
+            }
+            if let Some((t, (r, _))) = &ty {
+                if self.reexported_to(module, Sym::Ty(*t), "").is_some() {
+                    return (format!("{r}.{name}"), false);
+                }
+            }
+        }
+        (format!("{home}.{name}"), false)
     }
 
     /// How each marked global in `texts` is shown in `module`: the name
@@ -215,6 +256,8 @@ impl Elab {
                     Marked::Var { level, .. } => {
                         vars.entry(n).or_default().insert(level, m);
                     }
+                    // A local, shown as written.
+                    Marked::Local => {}
                     // Another package's private declaration: not named.
                     _ if self.hidden_from(module, m) => {
                         shown.insert(m, "…".to_string());
@@ -245,15 +288,15 @@ impl Elab {
                     // A class's type (`Seq.Elem`): through its class.
                     if let Some((class, member)) = self.class_type_of(*m) {
                         let cname = self.g.tys[class.0 as usize].name.to_string();
-                        let (r, plain) = self.referred_as(module, Marked::Ty(class), &cname);
-                        if !plain {
+                        let (r, _) = self.referred_as(module, Marked::Ty(class), &cname);
+                        if r != cname {
                             shown.insert(*m, format!("{r}.{member}"));
                         }
                         continue;
                     }
                     if *self.marked_name(*m) == **name && !self.is_member(*m) {
-                        let (r, plain) = self.referred_as(module, *m, name);
-                        if !plain {
+                        let (r, _) = self.referred_as(module, *m, name);
+                        if r != *name {
                             shown.insert(*m, r);
                         }
                     }
@@ -425,25 +468,32 @@ impl Elab {
     /// The names `d` gives as written (`Marked::Written`), each marked as
     /// the declaration it is in `module`, or left as written if it is none.
     fn resolve_written(&self, module: &str, d: &mut Diagnostic) {
-        let resolve = |s: &mut String| {
-            if !s.contains('\u{1}') {
-                return;
-            }
-            *s = unmark(s, &mut |m, n| match m {
-                Marked::Written { type_pos } => match self.written_sym(module, n, type_pos) {
-                    Some(Sym::Def(d)) => self.named_def(d),
-                    Some(Sym::Ty(t)) => self.named_ty(t),
-                    Some(Sym::Con(c)) => self.named_con(c),
-                    _ => n.to_string(),
-                },
-                m => crate::core::mark(m, n),
-            });
-        };
+        let resolve = |s: &mut Text| *s = self.resolved(module, s);
         resolve(&mut d.message);
         d.label.iter_mut().for_each(resolve);
         d.help.iter_mut().for_each(resolve);
         d.notes.iter_mut().for_each(resolve);
         d.secondary.iter_mut().for_each(|l| resolve(&mut l.text));
+    }
+
+    /// `t` with each name given as written, in `module` (`Marked::Written`)
+    /// or in a program importing only the prelude (`Marked::Prelude`),
+    /// marked as the declaration it is there, or as a local if it is none.
+    fn resolved(&self, module: &str, t: &Text) -> Text {
+        if !t.contains('\u{1}') {
+            return t.clone();
+        }
+        t.renamed(&mut |m, n| {
+            let sym = match m {
+                Marked::Written { type_pos } => self.written_sym(module, n, type_pos),
+                Marked::Prelude { type_pos } => self.written_sym(super::stdlib::PRELUDE, n, type_pos),
+                m => return crate::core::mark(m, n),
+            };
+            match sym {
+                Some(s) => self.named_sym(s),
+                None => crate::core::local_named(n),
+            }
+        })
     }
 
     /// Names for the declarations marked in `texts` (`by_name`, which
@@ -509,7 +559,7 @@ impl Elab {
             Marked::Def(d) => Target::Def(d),
             Marked::Ty(t) => Target::Ty(t),
             Marked::Con(c) => Target::Con(c),
-            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } => return None,
+            Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } | Marked::Prelude { .. } | Marked::Local => return None,
         };
         let (home, sp) = self.decl_at.get(&t)?;
         Some((home.clone(), self.real_span(home, *sp)))
@@ -519,36 +569,40 @@ impl Elab {
     /// them (see `names_for`).
     fn name_globals(&self, module: &str, d: &mut Diagnostic) {
         let mut texts: Vec<&str> = vec![&d.message];
-        texts.extend(d.label.as_deref());
-        texts.extend(d.help.as_deref());
-        texts.extend(d.notes.iter().map(|n| n.as_str()));
-        texts.extend(d.secondary.iter().map(|l| l.text.as_str()));
+        texts.extend(d.label.iter().map(|t| &**t));
+        texts.extend(d.help.iter().map(|t| &**t));
+        texts.extend(d.notes.iter().map(|t| &**t));
+        texts.extend(d.secondary.iter().map(|l| &*l.text));
         if names_checked() {
-            for name in self.unmarked(module, &texts) {
-                unmarked_found(format!("{} `{name}`", d.code), crate::core::plain(&d.message));
+            for (name, text) in self.unmarked(module, &texts) {
+                let message = crate::core::plain(&d.message);
+                // Where it is, when not in the message: a label, a note.
+                let place = if text == message { message } else { format!("{message}\" in \"{text}") };
+                unmarked_found(format!("{} `{name}`", d.code), place);
             }
         }
         if !texts.iter().any(|t| t.contains('\u{1}')) {
             return;
         }
         let Named { shown, help, notes, labels } = self.names_for(module, &texts);
-        let mut f = |s: &str| crate::core::articles(&unmark(s, &mut |m: Marked, n: &str| shown.get(&m).cloned().unwrap_or_else(|| n.to_string())));
+        let mut f = |s: &Text| s.shown_with(&mut |m, n| shown.get(&m).cloned().unwrap_or_else(|| n.to_string()));
         d.message = f(&d.message);
-        d.label = d.label.as_deref().map(&mut f);
-        d.help = d.help.as_deref().map(&mut f);
+        d.label = d.label.as_ref().map(&mut f);
+        d.help = d.help.as_ref().map(&mut f);
         for n in &mut d.notes {
             *n = f(n);
         }
         for l in &mut d.secondary {
             l.text = f(&l.text);
         }
-        d.notes.extend(notes);
+        // These name what is shown, by the names just given it.
+        d.notes.extend(notes.into_iter().map(Text::filed));
         // Their files are found when the diagnostic is filed (`finish`).
         for (home, span, text) in labels {
             let module = (home != module).then_some(home);
-            d.secondary.push(crate::diag::Label { module, span, text, file: None });
+            d.secondary.push(crate::diag::Label { module, span, text: Text::filed(text), file: None });
         }
-        if let Some(h) = help {
+        if let Some(h) = help.map(Text::filed) {
             match d.help {
                 None => d.help = Some(h),
                 Some(_) => d.notes.push(h),
@@ -558,12 +612,13 @@ impl Elab {
 
     /// Text for a tool (hover, completion) with the globals it names
     /// shown as `module` refers to them (see `names_for`).
-    pub fn named_in(&self, module: &str, s: &str) -> String {
+    pub fn named_in(&self, module: &str, s: &Text) -> String {
         if !s.contains('\u{1}') {
             return s.to_string();
         }
-        let shown = self.names_for(module, &[s]).shown;
-        crate::core::articles(&unmark(s, &mut |m, n| shown.get(&m).cloned().unwrap_or_else(|| n.to_string())))
+        let s = self.resolved(module, s);
+        let shown = self.names_for(module, &[&s]).shown;
+        s.shown_with(&mut |m, n| shown.get(&m).cloned().unwrap_or_else(|| n.to_string())).to_string()
     }
 }
 
@@ -609,99 +664,112 @@ impl Elab {
     /// `type_pos` is false), with each name in it that is a declaration
     /// there marked, as `module` resolves it: so that a diagnostic quoting
     /// what was written names declarations as one naming them itself does
-    /// (§6 rule 8). A local of the text's context (`locals`), a qualified
-    /// name (`b.T`), and words inside string or character literals are left
-    /// as written.
-    pub fn mark_written(&self, module: &str, text: &str, type_pos: bool, locals: &[&str]) -> String {
+    /// (§6 rule 8). A local of the text's context (`locals`) is marked as
+    /// one (`Marked::Local`); a qualified name (`b.T`), and words inside
+    /// string or character literals are left as written.
+    pub fn mark_written(&self, module: &str, text: &str, type_pos: bool, locals: &[&str]) -> Text {
         self.mark_written_by(module, text, type_pos, &|w| locals.contains(&w))
+    }
+
+    /// An instance's types as written in `module` (`Ord (List a)`), as a
+    /// message quotes them: each lower-case name a type variable, as the
+    /// parser reads an instance's head, so a local (`Marked::Local`); the
+    /// rest marked as `module` resolves them (`mark_written`).
+    pub fn head_shown(&self, module: &str, text: &str) -> Text {
+        self.mark_written_with(module, text, true, &|w| w.starts_with(|c: char| c.is_lowercase() || c == '_').then(|| crate::core::mark(Marked::Local, w)))
+    }
+
+    /// `text`, an example a message gives (`instance Ord (List a) : Ord
+    /// a`), as a program that imports only the prelude writes it: each name
+    /// the prelude gives marked as that declaration, each other name the
+    /// example's own, a local (`Marked::Local`). Names marked already (the
+    /// program's own, put in) are kept.
+    pub fn prelude_example(&self, text: &str, type_pos: bool) -> Text {
+        let prelude = super::stdlib::PRELUDE;
+        self.mark_written_with(prelude, text, type_pos, &|w| self.written_sym(prelude, w, type_pos).is_none().then(|| crate::core::mark(Marked::Local, w)))
     }
 
     /// `mark_written`, with `is_local` saying whether a word is a local of
     /// the text's context: in a context, asked of its map of names
     /// (`Cx::lookup`), so that quoting a text costs nothing for each local
     /// in scope.
-    pub fn mark_written_by(&self, module: &str, text: &str, type_pos: bool, is_local: &dyn Fn(&str) -> bool) -> String {
-        self.mark_written_with(module, text, type_pos, &|w| is_local(w).then(|| w.to_string()))
+    pub fn mark_written_by(&self, module: &str, text: &str, type_pos: bool, is_local: &dyn Fn(&str) -> bool) -> Text {
+        self.mark_written_with(module, text, type_pos, &|w| is_local(w).then(|| crate::core::mark(Marked::Local, w)))
     }
 
     /// `mark_written`, with `local` giving, for a word that is a local of
     /// the text's context, how it is shown (`core::marked_local`, or as
     /// written). A local followed by `.` is one too: its field.
-    pub fn mark_written_with(&self, module: &str, text: &str, type_pos: bool, local: &dyn Fn(&str) -> Option<String>) -> String {
+    pub fn mark_written_with(&self, module: &str, text: &str, type_pos: bool, local: &dyn Fn(&str) -> Option<Text>) -> Text {
+        self.mark_text(module, text, type_pos, local, false)
+    }
+
+    /// `text`, a predicate written in the current module in `cx` (a
+    /// declaration's precondition, invariant, condition or promise), as
+    /// any diagnostic quotes it, in this module or another: each name in
+    /// it that is a declaration marked as this module resolves it, now
+    /// (`mark_written` leaves this module's to the filing, which resolves
+    /// them in the module the diagnostic is in); its locals, the
+    /// declaration's parameters, as written (`Marked::Local`).
+    pub fn text_kept(&self, cx: &Cx, text: &str) -> Text {
+        self.text_kept_as(cx, text, false)
+    }
+
+    /// `text_kept`, for a type when `type_pos`.
+    pub fn text_kept_as(&self, cx: &Cx, text: &str, type_pos: bool) -> Text {
+        self.mark_text(&self.cur, text, type_pos, &|w| cx.lookup(w).is_some().then(|| crate::core::mark(Marked::Local, w)), true)
+    }
+
+    /// `mark_written_with`; with `now`, the current module's names are
+    /// resolved as it sees them now, not when the diagnostic is filed.
+    /// Names already marked in `text` (a value shown in it) are kept, but
+    /// for a local, which is named as `local` names it, if it is one.
+    fn mark_text(&self, module: &str, text: &str, type_pos: bool, local: &dyn Fn(&str) -> Option<Text>, now: bool) -> Text {
         // The module being checked: its names are resolved when the
         // diagnostic is filed, once its declarations exist.
         let mi = self.modules.get(module);
         if mi.is_none() && module != self.cur {
-            return text.to_string();
+            return verbatim(text);
         }
-        let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
-        let chars: Vec<(usize, char)> = text.char_indices().collect();
-        let mut out = String::with_capacity(text.len());
-        let mut i = 0;
-        while i < chars.len() {
-            let (at, c) = chars[i];
-            // A literal: as written.
-            if c == '"' || (c == '\'' && (i == 0 || !ident(chars[i - 1].1))) {
-                let mut j = i + 1;
-                while j < chars.len() && chars[j].1 != c {
-                    j += if chars[j].1 == '\\' { 2 } else { 1 };
-                }
-                let end = chars.get(j + 1).map_or(text.len(), |x| x.0);
-                out.push_str(&text[at..end]);
-                i = j + 1;
-                continue;
+        let later = module == self.cur && !now;
+        // A local marked already (a text kept, quoted again): as this
+        // context names it, if it is one of its locals.
+        let text = unmark(text, &mut |m, n| match m {
+            Marked::Local => local(n).unwrap_or_else(|| crate::core::local_named(n)).to_string(),
+            m => crate::core::mark(m, n).to_string(),
+        });
+        Text::quoted(&text, &mut |w| {
+            if let Some(shown) = local(w.name) {
+                return Some(shown);
             }
-            if !(c.is_alphabetic() || c == '_') || (i > 0 && (ident(chars[i - 1].1) || chars[i - 1].1 == '.')) {
-                out.push(c);
-                i += 1;
-                continue;
-            }
-            let mut j = i;
-            while j < chars.len() && ident(chars[j].1) {
-                j += 1;
-            }
-            let end = chars.get(j).map_or(text.len(), |x| x.0);
-            let word = &text[at..end];
-            let qualified = chars.get(j).is_some_and(|x| x.1 == '.') && chars.get(j + 1).is_some_and(|x| x.1.is_alphabetic() || x.1 == '_');
-            i = j;
-            if let Some(shown) = local(word) {
-                out.push_str(&shown);
-                continue;
+            if w.qualifier {
+                return None;
             }
             // In the module being checked, its own declarations may not be
             // declared yet: resolved when the diagnostic is filed.
-            let sym = (!qualified && module != self.cur).then(|| mi.and_then(|mi| in_scope(mi, word, type_pos))).flatten();
-            match sym {
-                Some(Sym::Def(d)) => out.push_str(&self.named_def(d)),
-                Some(Sym::Ty(t)) => out.push_str(&self.named_ty(t)),
-                Some(Sym::Con(c)) => out.push_str(&self.named_con(c)),
-                // Not a declaration yet (one being declared): resolved when
-                // the diagnostic is filed.
-                None if !qualified && module == self.cur => out.push_str(&crate::core::written(word, type_pos)),
-                _ => out.push_str(word),
+            if later {
+                return Some(crate::core::written(w.name, type_pos));
             }
-        }
-        out
+            match in_scope(mi?, w.name, type_pos)? {
+                Sym::Len | Sym::Univ => None,
+                s => Some(self.named_sym(s)),
+            }
+        })
+    }
+
+    /// A name the prelude re-exports, named as `std_named` names it, from
+    /// the module declaring it.
+    pub fn prelude_named(&self, name: &str) -> Text {
+        self.std_named(prelude_home(name), name)
     }
 
     /// The declaration `name` of standard-library module `module` (a type
     /// first, then a value), as a diagnostic's own wording names it (`Nat`
     /// in "numbers (`Nat` or `Int`)"): marked, so that it is told apart from
     /// a program's own of that name (§6 rule 8).
-    /// A name the prelude re-exports, named as `std_named` names it, from
-    /// the module declaring it.
-    pub fn prelude_named(&self, name: &str) -> String {
-        self.std_named(prelude_home(name), name)
-    }
-
-    pub fn std_named(&self, module: &str, name: &str) -> String {
+    pub fn std_named(&self, module: &str, name: &str) -> Text {
         let sym = self.modules.get(module).and_then(|m| m.types.get(name).or_else(|| m.values.get(name)).copied());
-        match sym {
-            Some(Sym::Def(d)) => self.named_def(d),
-            Some(Sym::Ty(t)) => self.named_ty(t),
-            Some(Sym::Con(c)) => self.named_con(c),
-            _ => name.to_string(),
-        }
+        sym.map_or_else(|| crate::core::local_named(name), |s| self.named_sym(s))
     }
 
     /// What `name`, as written in `module`, is there (in a type when
@@ -712,34 +780,41 @@ impl Elab {
 
     /// A class's type written `C.T` in `module`, as a diagnostic names it:
     /// whole, and by `T` alone, each marked where the class is known there.
-    pub fn class_type_named(&self, module: &str, full: &str) -> (String, String) {
+    pub fn class_type_named(&self, module: &str, full: &str) -> (Text, Text) {
         let (class, short) = full.rsplit_once('.').unwrap_or(("", full));
         let tid = match self.written_sym(module, class, true) {
             Some(Sym::Ty(t)) if self.class_defs.contains_key(&t) => Some(t),
             _ => None,
         };
         let def = tid.and_then(|t| self.assoc_defs.get(&(t, short.to_string())).copied());
-        let short_n = def.map_or(short.to_string(), |d| crate::core::mark(Marked::Def(d), short));
+        let short_n = def.map_or_else(|| local_named(short), |d| crate::core::mark(Marked::Def(d), short));
         match tid {
-            Some(t) => (format!("{}.{short_n}", self.named_ty(t)), short_n),
-            None => (full.to_string(), short_n),
+            Some(t) => (text!("{}.{short_n}", self.named_ty(t)), short_n),
+            None => (local_named(full), short_n),
         }
     }
 
-    /// The names in `texts` given as `` `name` `` without marks that are
-    /// declarations in scope in `module`.
-    fn unmarked(&self, module: &str, texts: &[&str]) -> Vec<String> {
+    /// The names in `texts`' quoted texts (between backquotes) given
+    /// without marks that are declarations in scope in `module`: each name
+    /// `mark_written` would mark, none of a qualified name's parts, a field,
+    /// or words in literals. Each with the text it is in.
+    fn unmarked(&self, module: &str, texts: &[&str]) -> Vec<(String, String)> {
         let Some(mi) = self.modules.get(module) else { return Vec::new() };
         let mut out = Vec::new();
         for t in texts {
-            // Marked names aren't looked at.
+            // Marked names aren't looked at: each stands for a word.
             let plain = unmark(t, &mut |_, _| "\u{2}".to_string());
             for (i, seg) in plain.split('`').enumerate() {
-                let ident = !seg.is_empty() && seg.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.');
-                // `len` and `Type` are built in: one of each, never marked.
-                let declared = |t| in_scope(mi, seg, t).is_some_and(|s| !matches!(s, Sym::Len | Sym::Univ));
-                if i % 2 == 1 && ident && (declared(false) || declared(true)) {
-                    out.push(seg.to_string());
+                if i % 2 == 0 {
+                    continue;
+                }
+                for w in crate::core::text::words(seg) {
+                    let word = w.name;
+                    // `len` and `Type` are built in: one of each, never marked.
+                    let declared = |t| in_scope(mi, word, t).is_some_and(|s| !matches!(s, Sym::Len | Sym::Univ));
+                    if !w.qualifier && (declared(false) || declared(true)) && !out.iter().any(|o: &(String, String)| o.0 == word) {
+                        out.push((word.to_string(), crate::core::plain(t)));
+                    }
                 }
             }
         }

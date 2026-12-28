@@ -1,0 +1,3 @@
+{
+ "stdlib/unused_probe.ck": "module std.unused_probe\n\nexport fn used x -> r : x~a, r~a\n    x\n\nfn helper x -> r : x~a, r~a\n    x\n"
+}

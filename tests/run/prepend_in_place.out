@@ -1,0 +1,13 @@
+-- stdout
+-ababab
+-
+-abab abab
+b"<xyxyxy"
+["a", "b", "w", "w", "w"]
+[-1, 70000, 7, 7, 7]
+[1, 2, 7, 7, 7]
+[0, 0, 1, 2, 3]
+2001
+-- stderr
+checkers runtime: 0 objects live at exit
+-- exit 0

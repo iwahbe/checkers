@@ -9,20 +9,22 @@ error[E0450]: cannot prove `r >= 0`, the postcondition of `wrong`
    = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
 
 error[E0450]: cannot prove that every `(n~Int, -5 > 0 implies n >= 0)` is a `Nat`
-  --> instance_known_result.ck:35:5
+  --> instance_known_result.ck:36:5
    |
-35 |     wrapped b (-5)
+36 |     wrapped b (-5)
    |     ^^^^^^^^^^^^^^ `wrapped b (-5)` holds `(n~Int, -5 > 0 implies n >= 0)` values where `Nat` values are expected
    = note: it needs `n >= 0`
+   = note: a refinement inside a type is gained only where every `(n~Int, -5 > 0 implies n >= 0)` meets it: what is known of the values `wrapped b (-5)` holds doesn't count
    = note: counterexample: n = -1
    = help: give the values the type `Nat` where they are built, so that each is checked there
 
 error[E0450]: cannot prove that every `(n~Int, -5 > 0 implies n >= 0)` is a `Nat`
-  --> instance_known_result.ck:49:5
+  --> instance_known_result.ck:50:5
    |
-49 |     listed b (-5)
+50 |     listed b (-5)
    |     ^^^^^^^^^^^^^ `listed b (-5)` holds `(n~Int, -5 > 0 implies n >= 0)` values where `Nat` values are expected
    = note: it needs `n >= 0`
+   = note: a refinement inside a type is gained only where every `(n~Int, -5 > 0 implies n >= 0)` meets it: what is known of the values `listed b (-5)` holds doesn't count
    = note: counterexample: n = -1
    = help: give the values the type `Nat` where they are built, so that each is checked there
 

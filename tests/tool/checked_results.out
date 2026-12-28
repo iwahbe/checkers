@@ -1,0 +1,71 @@
+$ checkers test --seed 1 tests/tool/checked_results.ck
+-- stdout
+FAIL  tests/tool/checked_results.ck: applied: failed
+      input: n = 3
+      seed:  1
+      again: checkers test --seed 1 --run '^applied$' tests/tool/checked_results.ck
+FAIL  tests/tool/checked_results.ck: applied_in_list: failed
+      input: n = 3
+      seed:  1
+      again: checkers test --seed 1 --run '^applied_in_list$' tests/tool/checked_results.ck
+FAIL  tests/tool/checked_results.ck: applied_in_action: failed
+      input: n = 3
+      seed:  1
+      again: checkers test --seed 1 --run '^applied_in_action$' tests/tool/checked_results.ck
+FAIL  tests/tool/checked_results.ck: applied_array: failed
+      input: n = 3
+      seed:  1
+      again: checkers test --seed 1 --run '^applied_array$' tests/tool/checked_results.ck
+FAIL  tests/tool/checked_results.ck: applied_twice: failed
+      input: n = 3
+      seed:  1
+      again: checkers test --seed 1 --run '^applied_twice$' tests/tool/checked_results.ck
+FAIL  tests/tool/checked_results.ck: applied_function: failed
+      input: n = 3
+      seed:  1
+      again: checkers test --seed 1 --run '^applied_function$' tests/tool/checked_results.ck
+FAIL  tests/tool/checked_results.ck: applied_refined: failed
+      input: n = 0
+      seed:  1
+      again: checkers test --seed 1 --run '^applied_refined$' tests/tool/checked_results.ck
+FAIL  tests/tool/checked_results.ck: applied_refined_in_refined: failed
+      input: n = 3
+      seed:  1
+      again: checkers test --seed 1 --run '^applied_refined_in_refined$' tests/tool/checked_results.ck
+FAIL  tests/tool/checked_results.ck: applied_to_input: failed
+      input: m = 0, n = 0
+      seed:  1
+      again: checkers test --seed 1 --run '^applied_to_input$' tests/tool/checked_results.ck
+FAIL  tests/tool/checked_results.ck: in_constructor: failed
+      input: n = 3
+      seed:  1
+      again: checkers test --seed 1 --run '^in_constructor$' tests/tool/checked_results.ck
+FAIL  tests/tool/checked_results.ck: by_function: failed
+      input: n = 3
+      seed:  1
+      again: checkers test --seed 1 --run '^by_function$' tests/tool/checked_results.ck
+FAIL  tests/tool/checked_results.ck: by_field: failed
+      input: n = 3
+      seed:  1
+      again: checkers test --seed 1 --run '^by_field$' tests/tool/checked_results.ck
+FAIL  tests/tool/checked_results.ck: by_recursion: failed
+      input: n = 3
+      seed:  1
+      again: checkers test --seed 1 --run '^by_recursion$' tests/tool/checked_results.ck
+FAIL  tests/tool/checked_results.ck: nested: failed
+      input: n = 3
+      seed:  1
+      again: checkers test --seed 1 --run '^nested$' tests/tool/checked_results.ck
+FAIL  tests/tool/checked_results.ck: deep: failed
+      input: n = 3
+      seed:  1
+      again: checkers test --seed 1 --run '^deep$' tests/tool/checked_results.ck
+FAIL  tests/tool/checked_results.ck: class_type: failed
+      input: n = 3
+      seed:  1
+      again: checkers test --seed 1 --run '^class_type$' tests/tool/checked_results.ck
+ok    tests/tool/checked_results.ck: met
+ok    tests/tool/checked_results.ck: declared
+2 passed, 16 failed
+-- stderr
+-- exit 1

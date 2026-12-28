@@ -46,7 +46,7 @@ fn  enum  record  type  let  class  instance
 lemma  ensures  proof  have  auto  admit  check  forall
 match  if  then  else  do  and  or  implies
 decreasing  partial  ghost  own
-when  using  par
+when  using  par  test
 ```
 
 `not` and `len` are ordinary functions of the prelude, not keywords.
@@ -83,10 +83,14 @@ fn first own n -> r : own~Nat, n~Nat, r~Nat
 | `\u{N…}` | the Unicode scalar value `N…` (one to six hex digits), as UTF-8 | strings, characters, bytes literals |
 
 ```checkers
-check 'a' + 1 == 98
-check "caf\u{e9}" == "café"
-check b"\u{e9}" == b"\xc3\xa9"
-check b"\xff"[0] == 255
+lemma char_plus_int
+    ensures 'a' + 1 == 98
+lemma string_unicode_escape
+    ensures "caf\u{e9}" == "café"
+lemma bytes_unicode_escape
+    ensures b"\u{e9}" == b"\xc3\xa9"
+lemma bytes_hex_escape
+    ensures b"\xff"[0] == 255
 ```
 
 **Templates.** A string glued to a lowercase name before it, `tag"…"`, is a template ([Expressions](expressions.md#templates)). Its text is read as a string's, with the same escapes, and `{{` and `}}` stand for `{` and `}`; `{…}` is a hole, which holds tokens up to the `}` that closes it, strings and brackets included. A `}` that closes no hole is E0005, and a hole still open at the end of the line is E0006. A string with a space before it, or glued to a keyword, is an ordinary string.
@@ -129,10 +133,14 @@ record Point
 fn inc n -> m : n~Int, m~Int
     n + 1
 
-check (inc . inc) 1 == 3
-check len [1, 2, 3] == 3
-check b"abc"[1] == 'b'
-check (Point 1 2).y == 2
+lemma spaced_composition
+    ensures (inc . inc) 1 == 3
+lemma spaced_list_argument
+    ensures len [1, 2, 3] == 3
+lemma glued_index
+    ensures b"abc"[1] == 'b'
+lemma glued_field_access
+    ensures (Point 1 2).y == 2
 ```
 
 ### Signs
@@ -150,9 +158,12 @@ A sign negates the argument it is glued to, so `f -1` passes `-1` to `f`; at the
 fn abs x -> y : x~Int, y~Int
     if x < 0 then -x else x
 
-check abs -3 == 3
-check 3 - -1 == 4
-check [1, -2] == [1, 0 - 2]
+lemma sign_on_argument
+    ensures abs -3 == 3
+lemma minus_negative
+    ensures 3 - -1 == 4
+lemma sign_in_list
+    ensures [1, -2] == [1, 0 - 2]
 ```
 
 ## Layout

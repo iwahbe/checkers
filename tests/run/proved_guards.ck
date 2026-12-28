@@ -7,10 +7,12 @@ module proved_guards
 # into its caller, and is called from two places, so it stays a function of
 # its own.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.cown
 import std.cown (Cown, Sched)
 import std.string (debug)
+import std.terminal
 import std.terminal (Term)
 import std.hint (blackbox)
 

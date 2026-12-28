@@ -1,0 +1,25 @@
+error[E0450]: cannot prove that the divisor is not zero
+  --> closed_lemma_unproved_type_fn.ck:10:8
+   |
+10 |     if 1 / n == 1 then List Int else Int
+   |        ^^^^^ `/` and `%` need a non-zero right side
+   = note: counterexample: n = 0
+   = help: check the divisor first, e.g. `if d != 0 then n / d else …`
+
+error[E0450]: cannot prove that the divisor is not zero
+  --> closed_lemma_unproved_type_fn.ck:17:12
+   |
+17 |         if 1 / x.value == 1 then "one" else "other"
+   |            ^^^^^^^^^^^ `/` and `%` need a non-zero right side
+   = note: counterexample: x = Box 0
+   = help: check the divisor first, e.g. `if d != 0 then n / d else …`
+
+error[E0260]: lemma `neither` is false
+  --> closed_lemma_unproved_type_fn.ck:58:13
+   |
+58 |     ensures debug (Holds 1) == ""
+   |             ^^^^^^^^^^^^^^^^^^^^^ evaluates to `False`
+   = note: left side:  `"Holds 1"`
+   = note: right side: `""`
+
+closed_lemma_unproved_type_fn.ck: 3 errors, 0 warnings

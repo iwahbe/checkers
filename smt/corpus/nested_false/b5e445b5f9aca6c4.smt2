@@ -1,0 +1,13 @@
+(set-option :produce-models true)
+(set-option :timeout 60000)
+(set-option :reproducible-resource-limit 200000)
+(set-logic ALL)
+(declare-datatypes ((|#nested_false.Count| 0)) (((|#nested_false.Stop|) (|#nested_false.Next| (|#nested_false.Next.0| Int) (|#nested_false.Next.1| |#nested_false.Count|)))))
+(declare-const |#c#0| |#nested_false.Count|)
+(assert true)
+(assert (=> (|is-#nested_false.Next| |#c#0|) (and (>= (|#nested_false.Next.0| |#c#0|) 0) (=> (|is-#nested_false.Next| (|#nested_false.Next.1| |#c#0|)) (and (>= (|#nested_false.Next.0| (|#nested_false.Next.1| |#c#0|)) 0) (<= (|#nested_false.Next.0| (|#nested_false.Next.1| |#c#0|)) 1))) (<= (|#nested_false.Next.0| |#c#0|) 0))))
+(assert (= |#c#0| (as |#nested_false.Stop| |#nested_false.Count|)))
+(assert (not false))
+(check-sat)
+(get-value (|#c#0|))
+;; reachable?

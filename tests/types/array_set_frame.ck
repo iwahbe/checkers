@@ -3,7 +3,7 @@ module array_set_frame
 import std.collection.array
 
 # `set` changes element `i` and no other.
-fn set_first xs -> r : xs~Array Nat, len xs >= 2, r~Array Nat, r[1] == xs[1]
+fn set_first xs -> r : xs~Array Nat, len xs >= 2, r~Array Nat, len r == len xs, r[1] == xs[1]
     array.set xs 0 5
 
 lemma other xs i x j : xs~Array Int, i~Nat, i < len xs, x~Int, j~Nat, j < len xs, j != i

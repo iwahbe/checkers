@@ -1,0 +1,3 @@
+{
+ "tests/json/overlay_import.ck": "module overlay_import\n\nimport std.string (\n\nfn five x -> r : x~Int, r~Int, r == 5\n    5\n\nfn uses x -> r : x~Int, x == five 1, r~Int\n    x\n"
+}

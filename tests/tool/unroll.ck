@@ -8,7 +8,7 @@ module unroll
 # build doesn't unroll: `power 3 x` calls a copy for `n = 3`, which calls
 # `power` itself.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

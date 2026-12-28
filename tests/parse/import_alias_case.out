@@ -1,0 +1,25 @@
+(module import_alias_case)
+(import a.b ((Shape as shape) (area as Area) (LIMIT as Most) (Circle as _circle)))
+
+error[E0133]: `shape` can't be another name for `Shape`, which is capitalised
+ --> import_alias_case.ck:4:22
+  |
+4 | import a.b (Shape as shape, area as Area, LIMIT as Most, Circle as _circle)
+  |                      ^^^^^
+  = help: start the new name with a capital letter
+
+error[E0133]: `Area` can't be another name for `area`, which isn't capitalised
+ --> import_alias_case.ck:4:37
+  |
+4 | import a.b (Shape as shape, area as Area, LIMIT as Most, Circle as _circle)
+  |                                     ^^^^
+  = help: start the new name with a lower-case letter
+
+error[E0133]: `_circle` can't be another name for `Circle`, which is capitalised
+ --> import_alias_case.ck:4:68
+  |
+4 | import a.b (Shape as shape, area as Area, LIMIT as Most, Circle as _circle)
+  |                                                                    ^^^^^^^
+  = help: start the new name with a capital letter
+
+import_alias_case.ck: 3 errors, 0 warnings

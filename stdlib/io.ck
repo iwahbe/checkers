@@ -1,7 +1,7 @@
 # io.ck — actions: what a program does to the world outside it (SPEC §8).
 module std.io
 
-import std.core (Functor, Result, fmap)
+import std.core (Functor, Result, Ok, Err, fmap)
 import std.monad (Applicative, Monad, bind, bind_ext, pure)
 import std.monad
 

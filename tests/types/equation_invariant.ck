@@ -12,17 +12,17 @@ export fn only_int e -> n : e~F Int, n~Int
         FInt x -> x
 
 export fn by_arg e -> n : e~F Nat, n~Int
-    only_int e                                  # error E0262: `FNat` makes an `F Nat`
+    only_int e                                  # error E0450: `FNat` makes an `F Nat`
 
 export fn by_result e -> f : e~F Nat, f~F Int
-    e                                           # error E0262
+    e                                           # error E0450
 
 # Mentioned anywhere in the equation, not only as a whole side.
 export enum G t : t~Type
     GList x : x~Int, t == List Int
 
 export fn deep e -> f : e~G (List Nat), f~G (List Int)
-    e                                           # error E0262
+    e                                           # error E0450
 
 # An abstract type can't mark such a parameter.
 export abstract enum H +t : t~Type              # error E0359

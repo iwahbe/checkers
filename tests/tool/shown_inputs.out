@@ -1,0 +1,13 @@
+$ checkers test --seed 1 tests/tool/shown_inputs.ck
+-- stdout
+FAIL  tests/tool/shown_inputs.ck: picked: failed
+      input: p = Picked True "" []
+      seed:  1
+      again: checkers test --seed 1 --run '^picked$' tests/tool/shown_inputs.ck
+FAIL  tests/tool/shown_inputs.ck: applied: failed
+      input: a = At (Wrap "") 3
+      seed:  1
+      again: checkers test --seed 1 --run '^applied$' tests/tool/shown_inputs.ck
+0 passed, 2 failed
+-- stderr
+-- exit 1

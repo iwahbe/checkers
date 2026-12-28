@@ -6,7 +6,7 @@ error[E0456]: `Seq` at `(ys~List Int, ys != [])` runs `List Int`'s instance, who
 12 |     count xs
    |     ^^^^^ `Seq` is used at `(ys~List Int, ys != [])` here, by code that may call `split_at` with any arguments
    = note: facts in scope: `xs1 != []`, `n <= (len xs)`
-   = note: counterexample: xs1 = [-1], n = 1, xs = [2]
+   = note: counterexample: xs1 = [-1], n = 1, xs = [1]
    = help: use `List Int` here instead of `(ys~List Int, ys != [])`; or promise it, for every argument, in a signature of `instance Seq (List Int)`'s `split_at`
 
 counterexample_two_locals.ck: 1 error, 0 warnings

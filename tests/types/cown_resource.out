@@ -1,32 +1,32 @@
 error[E0405]: `f` holds a resource (`File`), which can't be put in a cown
-  --> cown_resource.ck:12:5
+  --> cown_resource.ck:15:5
    |
-12 |     cown.new f s
+15 |     cown.new f s
    |     ^^^^^^^^^^^^
    = note: `f` is passed to `cown.new`; a cown's handle can be shared, so nothing would make sure what it holds is closed
-   = help: keep the resource with one owner, passing it on through calls, `fork` and `join`; a cown may hold the rest of the state
+   = help: keep the resource with one owner, passing it on through calls, `std.future.fork` and `std.future.join`; a cown may hold the rest of the state
 
 error[E0405]: `f` holds a resource (`File`), which can't be put in a cown
-  --> cown_resource.ck:19:5
-   |
-19 |     cown.new (Job f 0) s
-   |     ^^^^^^^^^^^^^^^^^^^^
-   = note: `f` is passed to `cown.new`; a cown's handle can be shared, so nothing would make sure what it holds is closed
-   = help: keep the resource with one owner, passing it on through calls, `fork` and `join`; a cown may hold the rest of the state
-
-error[E0405]: `v` is `own`, so it may be a resource, which can't be put in a cown
   --> cown_resource.ck:22:5
    |
-22 |     cown.new v s
+22 |     cown.new (Job f 0) s
+   |     ^^^^^^^^^^^^^^^^^^^^
+   = note: `f` is passed to `cown.new`; a cown's handle can be shared, so nothing would make sure what it holds is closed
+   = help: keep the resource with one owner, passing it on through calls, `std.future.fork` and `std.future.join`; a cown may hold the rest of the state
+
+error[E0405]: `v` is `own`, so it may be a resource, which can't be put in a cown
+  --> cown_resource.ck:25:5
+   |
+25 |     cown.new v s
    |     ^^^^^^^^^^^^
    = help: remove `own`: a cown holds only values that aren't resources
 
 error[E0405]: `f` holds a resource (`File`), which can't be put in an actor's state
-  --> cown_resource.ck:25:5
+  --> cown_resource.ck:28:5
    |
-25 |     actor.new (Some f) s
+28 |     actor.new (Some f) s
    |     ^^^^^^^^^^^^^^^^^^^^
    = note: `f` is passed to `actor.new`; a cown's handle can be shared, so nothing would make sure what it holds is closed
-   = help: keep the resource with one owner, passing it on through calls, `fork` and `join`; a cown may hold the rest of the state
+   = help: keep the resource with one owner, passing it on through calls, `std.future.fork` and `std.future.join`; a cown may hold the rest of the state
 
 cown_resource.ck: 4 errors, 0 warnings

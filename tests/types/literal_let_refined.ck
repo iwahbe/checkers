@@ -3,6 +3,7 @@
 # alias it doesn't satisfy.
 module literal_let_refined
 
+import std.cown
 import std.cown (Cown, Sched)
 import std.io (Io)
 

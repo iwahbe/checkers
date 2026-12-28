@@ -5,7 +5,7 @@ module closed_lambda
 # allocates nothing. `closed` chooses its result when it runs
 # (`blackbox`), so it returns a closure, rather than taking `x` too.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

@@ -5,8 +5,9 @@ module known_closures
 # a record, is laid out as the runtime's closure, with nothing built when the
 # program runs.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
 import std.string (debug)
 

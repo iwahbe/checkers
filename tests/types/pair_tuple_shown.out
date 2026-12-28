@@ -1,0 +1,13 @@
+error[E0201]: type mismatch: expected `Bool`, found a number
+ --> pair_tuple_shown.ck:9:14
+  |
+9 |     take (1, 2, "a")
+  |              ^ this is a number, not a `Bool`
+
+error[E0201]: type mismatch: expected `String`, found a number
+  --> pair_tuple_shown.ck:12:23
+   |
+12 |     Pair 1 (Pair True 2)
+   |                       ^ this is a number, not a `String`
+
+pair_tuple_shown.ck: 2 errors, 0 warnings

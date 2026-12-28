@@ -8,9 +8,12 @@ module private_name
 import private.shapes (area, perimeter, Size)
 import private.shapes as s
 
-check area 2 3 == 6
-check perimeter 2 3 == 10
-check s.perimeter 2 3 == 10
+lemma private_area_import
+    ensures area 2 3 == 6
+lemma private_perimeter_import
+    ensures perimeter 2 3 == 10
+lemma private_perimeter_qualified
+    ensures s.perimeter 2 3 == 10
 
 fn corner -> c : c~s.Corner
     s.Corner 0 0
@@ -21,4 +24,5 @@ fn measured -> z : z~Size
 fn measured_qualified -> z : z~Size
     s.Measured 3
 
-check s.Square 2 == s.Square 2
+lemma private_square_qualified
+    ensures s.Square 2 == s.Square 2

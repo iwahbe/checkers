@@ -6,7 +6,8 @@ module type_eq_given_var
 fn zero t -> r : t~ghost Type, t == Int, r~t
     0
 
-check zero Int == 0
+lemma zero_of_int
+    ensures zero Int == 0
 
 fn not_bool -> r : r~Bool
     zero Bool

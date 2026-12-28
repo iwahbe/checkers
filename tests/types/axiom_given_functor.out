@@ -1,0 +1,9 @@
+error[E0450]: cannot prove lemma `wrong`
+  --> axiom_given_functor.ck:27:13
+   |
+27 |     ensures (if n > 0 then (inner (One n)).one else n) == n and n > 0
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(if n > 0 then (inner (One n)).one else n) == n and n > 0`
+   = note: counterexample: n = 0
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+axiom_given_functor.ck: 1 error, 0 warnings

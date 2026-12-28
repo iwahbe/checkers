@@ -4,7 +4,7 @@ Every error and warning the compiler reports has a code. Errors stop a program f
 
 Codes are never reused: a code whose rule is withdrawn is retired, not given a new meaning.
 
-**Checking past errors.** An error doesn't stop the check. After a syntax error, every declaration that could be parsed is still checked; a function whose body couldn't be parsed keeps its signature, so its callers are checked against it. A declaration with errors gets no proofs, and an obligation or `check` that mentions one is set aside rather than reported, since it would only repeat the error. Everything else is proved and run, so one mistake doesn't hide the rest.
+**Checking past errors.** An error doesn't stop the check. After a syntax error, every declaration that could be parsed is still checked; a function whose body couldn't be parsed keeps its signature, so its callers are checked against it. A declaration with errors gets no proofs, and an obligation or lemma with no parameters that mentions one is set aside rather than reported, since it would only repeat the error. Everything else is proved and run, so one mistake doesn't hide the rest.
 
 **Unknown types in messages.** A type the checker hasn't worked out is shown as `_`, or, when it stands for a function's type parameter, as that parameter's name after `?` (`List ?a`), with a note saying whose parameter it is.
 
@@ -45,6 +45,10 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0127` | `<-` outside a `do` block |
 | `E0128` | a `do` block that ends with a bind |
 | `E0129` | a declaration both `export` and `internal` |
+| `E0130` | a `test` without a result (`-> r`) |
+| `E0131` | a `test` written `export` or `internal`: no code can call a test |
+| `E0132` | an import with both a list and `as` after it: a list brings no qualifier to rename |
+| `E0133` | a name given to an import with `as` that isn't capitalised as the name is |
 
 ## Names and types
 
@@ -55,7 +59,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0203` | a parameter's type can't be inferred; give it a constraint |
 | `E0204` | an unknown name |
 | `E0205` | too many arguments: applying something that isn't a function |
-| `E0206` | a module or class has no export or member of that name |
+| `E0206` | a module, class or type has no export, member or constructor of that name |
 | `E0207` | a record has no field of that name, or the value isn't a record |
 | `E0208` | a literal in a standard-library module whose type's module that module doesn't import (never reported outside the standard library) |
 | `E0210` | an operator applied to a type it doesn't work on |
@@ -80,9 +84,9 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0246` | a tuple pattern of the wrong size |
 | `E0247` | building, matching or reading the fields of an abstract type outside its module |
 | `E0248` | a `match` on a type other than a list that takes it apart both with `[]` or `::` and with its constructors |
-| `E0260` | a `check` is false |
-| `E0261` | a `check` stopped with a run-time error |
-| `E0262` | a refinement gained through a type argument of an existing value (`List Int` as `List Nat`) |
+| `E0260` | a lemma with no parameters is false: running it gave `False` |
+| `E0261` | a lemma with no parameters stopped with a run-time error while running |
+| `E0262` | a value inside a type would have to be of a class's type of its own (`List Int` as `List (Encoding.Unit s)`) |
 | `E0263` | `==` or `!=` on values that may not compare: functions, values that may contain them, a type without `Eq` |
 | `E0273` | an operation that fails when it runs, its values known when compiling (possible only in a program that relies on an `admit`) |
 | `E0280` | an instance of something that isn't a class |
@@ -109,9 +113,9 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | Code | Meaning |
 |---|---|
 | `E0301` | no measure shows the recursion ends |
-| `E0302` | a function that isn't `partial`, a `check` or a `par` component calls a `partial` one |
+| `E0302` | a function that isn't `partial`, a type, a proof or a `par` component calls a `partial` one |
 | `E0303` | a function with `decreasing` used as a value in its own recursion |
-| `E0304` | functions that call each other with measures of different lengths |
+| `E0304` | functions that call each other with measures of different lengths, or one a size and one a number |
 
 ## Declarations
 
@@ -144,6 +148,11 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `E0374` | a declaration's interface names a declaration less visible than it: an `export fn` whose signature names a private type, a precondition calling a private function, an exported record's field of an `internal` type; an `internal` declaration re-exported to every importer whose signature names another that isn't exported |
 | `E0375` | a class that holds itself through the clauses on its parameters (`class Left a : Right a` with `class Right a : Left a`, or `class Selfish a : Selfish a`) |
 | `E0376` | a class's function or lemma taking the class's parameter at another kind than its own: as a `ghost Type` when the class applies it to types (`f` in `f a`), so it isn't a `Type`, or a `Type` as `ghost (Type -> Type)` |
+| `E0377` | a `proof` on a lemma with no parameters that is run: it would never be used |
+| `E0378` | a test's input whose values a run can't make: an abstract type, a function, a type parameter, a `ghost` input or field, a constructor with a type equation, or a type holding one of these |
+| `E0379` | a test's precondition that can't run (`forall`) |
+| `E0380` | a test that states nothing of its result: no postcondition, and no refinement of its result's type |
+| `E0381` | a refinement in a test's result type that no run can check: inside a function type or an abstract type, of a `ghost` value, or with `forall`; also where a field of the type puts it there (`Fun Nat`, with a field `f~(Int -> a)`) |
 
 ## Usage: resources and `ghost`
 
@@ -191,4 +200,4 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 | `W033` | a `compile_fail` block that compiles, or fails with another error |
 | `W034` | a documentation block whose `main` doesn't exit with `Success` |
 
-`W020` to `W024` aren't reported for the standard library or a package's dependencies. What counts as reachable: from `main` in a program; from the exports in a library; and, in both, from every `check`, lemma and instance. A module with neither `main` nor exports has every declaration counted as used.
+`W020` to `W024` aren't reported for the standard library or a package's dependencies. What counts as reachable: from `main` in a program; from the exports in a library; and, in both, from every lemma and instance. A module with neither `main` nor exports has every declaration counted as used.

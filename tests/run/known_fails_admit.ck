@@ -4,7 +4,7 @@ module known_fails_admit
 # relies on an `admit` (SPEC §8.9): `ckc build` reports the error at the
 # operation, as `ckc check` does, and doesn't run the program.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

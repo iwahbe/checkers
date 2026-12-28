@@ -1,5 +1,0 @@
-;; work 256
-sat
-((|#name#1| (seq.unit 2))
- (|#ps#0| (as |#std.collection.list.Nil|
-    (|#std.collection.list.List| |#ck.packages.Package|))))

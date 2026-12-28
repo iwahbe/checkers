@@ -8,9 +8,10 @@ module debug_by_type
 
 import std.collection.array
 import std.collection.bag
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
+import std.string
 import std.string (Debug, debug)
 
 record Meters
@@ -79,4 +80,5 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         terminal.print_line (shown (bag.of ["a", "b", "a"])) t
         pure Success
 
-check shown (Box (Meters 2)) == "Box (Meters 2)" and twice "a" == "[\"a\", \"a\"]"
+lemma shown_by_type
+    ensures shown (Box (Meters 2)) == "Box (Meters 2)" and twice "a" == "[\"a\", \"a\"]"

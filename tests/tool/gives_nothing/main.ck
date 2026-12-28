@@ -6,4 +6,5 @@ import lib.hidden
 import lib.picks
 import lib.uses
 
-check internal_only.shared == uses.one
+lemma shared_is_one
+    ensures internal_only.shared == uses.one

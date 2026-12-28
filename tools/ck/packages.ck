@@ -6,7 +6,9 @@ module ck.packages
 
 import std.system (Env, Proc)
 import std.io (Io)
+import std.terminal
 import std.terminal (Term)
+import std.files
 import std.files (Fs)
 import std.env
 import std.proc
@@ -15,6 +17,7 @@ import std.string
 import std.bytes
 import std.collection.list (reverse)
 import std.collection.list
+import ck.manifest
 import ck.manifest (Version, Source, Git, Path, Dep, Manifest, Locked, Pinned, PinnedGit, PinnedPath, PackageName)
 
 # What resolving needs.

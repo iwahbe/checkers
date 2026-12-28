@@ -5,7 +5,7 @@ module tuple_last_one_field
 # words of `(1, 2, 3)`. It is still shown as its type says, the last
 # component by its own type, a hand-written `Debug` given the whole value.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (Debug, debug)
@@ -36,5 +36,7 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
         terminal.print_line (shown (1, Box (n, Box (3, 4)))) t
         pure Success
 
-check debug (1, Box (2, 3)) == "(1, Box (2, 3))"
-check debug (1, Pair (2, 3)) == "(1, <2 3>)"
+lemma debug_box_in_tuple
+    ensures debug (1, Box (2, 3)) == "(1, Box (2, 3))"
+lemma debug_pair_in_tuple
+    ensures debug (1, Pair (2, 3)) == "(1, <2 3>)"

@@ -4,9 +4,9 @@ module known_instance
 # without and with type parameters, with a context, of a class over a type
 # constructor, with a class's type, and one that shows values of its type
 # parameter; each gives what the instance's function gives, at run time
-# and in a `check`.
+# and in a lemma that runs.
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.collection.array
@@ -54,7 +54,8 @@ instance Packed (List a)
 fn boxed x -> s : x~a, s~String
     describe (Box x)
 
-check size [[True], [False, True]] == 2 and describe (Box 3) == "Box 3"
+lemma instances_at_known_types
+    ensures size [[True], [False, True]] == 2 and describe (Box 3) == "Box 3"
 
 fn bools xs -> n : xs~List (List Bool), n~Int
     size xs

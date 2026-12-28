@@ -94,6 +94,29 @@ pub fn is_std_file(name: &str, path: &std::path::Path) -> bool {
     same(&own) == same(path)
 }
 
+/// The file `m` was read from, at `path`, isn't the standard library's, but
+/// `m` names itself one of its modules: E0223, and `m` loses the name (its
+/// file's is taken), since that module is another one (§6 rule 5).
+pub fn not_std(path: &std::path::Path, m: &mut Module) -> Option<Diagnostic> {
+    let named = m.name.take_if(|q| q.dotted().starts_with("std.") && !is_std_file(&q.dotted(), path))?;
+    let name = named.dotted();
+    let shown = crate::core::module_named(&name);
+    let d = Diagnostic::error("E0223", text!("`{shown}` is a name of the standard library's, and this file isn't one of its modules"), named.span)
+        .with_label(text!("modules named `std.…` are the standard library's"));
+    // A file of another copy of the standard library.
+    let up = name.split('.').count() - 1;
+    let copy = path.ancestors().nth(up).is_some_and(|d| crate::overlay::is_file(&d.join("prelude.ck")));
+    Some(if copy {
+        // It is written as part of that library (`__builtin`, the types of
+        // literals): what is wrong with it here follows from this.
+        m.imports.clear();
+        m.decls.clear();
+        d.with_help(text!("to check another copy of the standard library, set `CHECKERS_STD` to its directory"))
+    } else {
+        d.with_help(text!("give the module another name, such as `{}`", crate::core::module_named(name.trim_start_matches("std."))))
+    })
+}
+
 /// The standard-library modules exporting the value `name`: a function,
 /// constant or lemma declared `export`, or a function of an exported
 /// class. Read from the sources, for an unknown name's help.
@@ -154,14 +177,14 @@ fn named_by_others(m: &Module, e: &Expr, sibling: &dyn Fn(&str) -> Option<Module
             None => m
                 .imports
                 .iter()
-                .find(|i| i.items.iter().flatten().any(|x| x.name == *n))
-                .is_none_or(|i| exported_in(&i.path.dotted(), n)),
+                .find_map(|i| Some((i, i.items.iter().flatten().find(|x| x.local().name == *n)?)))
+                .is_none_or(|(i, x)| exported_in(&i.path.dotted(), &x.name.name)),
         },
         ExprKind::Field(q, n) => match &q.kind {
             ExprKind::Var(q) => m
                 .imports
                 .iter()
-                .find(|i| i.alias.as_ref().or(i.path.parts.last()).is_some_and(|a| a.name == *q))
+                .find(|i| i.qualifier().is_some_and(|a| a.name == *q))
                 .is_none_or(|i| exported_in(&i.path.dotted(), &n.name)),
             _ => true,
         },
@@ -275,19 +298,20 @@ impl Elab {
         match &m.name {
             Some(q) if q.dotted() == name => {}
             other => {
+                let shown = crate::core::module_named(name);
                 let span = other.as_ref().map(|q| q.span).unwrap_or_default();
                 let found = other.as_ref().map(|q| q.dotted()).unwrap_or_default();
                 let why = if key == name {
-                    format!("because it is imported as `{name}`")
+                    text!("because it is imported as `{shown}`")
                 } else {
                     let pkg = key.strip_suffix(name).unwrap_or(key).trim_end_matches('.');
-                    format!("its path in package `{pkg}`")
+                    text!("its path in package `{}`", crate::core::module_named(pkg))
                 };
                 self.diags.push((
                     key.to_string(),
-                    Diagnostic::error("E0223", format!("this file must declare `module {name}`, {why}"), span)
-                        .with_label(if found.is_empty() { "no module declaration".to_string() } else { format!("declares `{found}`") })
-                        .with_help(format!("start the file with `module {name}`")),
+                    Diagnostic::error("E0223", text!("this file must declare `module {shown}`, {why}"), span)
+                        .with_label(if found.is_empty() { text!("no module declaration") } else { text!("declares `{}`", crate::core::module_named(&found)) })
+                        .with_help(text!("start the file with `module {shown}`")),
                 ));
             }
         }
@@ -355,6 +379,140 @@ impl Elab {
     pub fn stdlib_error(&mut self, name: &str, d: Diagnostic) {
         self.diags.push((name.to_string(), d));
     }
+}
+
+/// The program's modules under `root` (#548): every `.ck` file whose path
+/// is a module's name (`a/b.ck` is `a.b`), by path; none under a hidden
+/// directory or `target` (`overlay::list_sources`). What `ckc index` takes
+/// for a package. An empty `root` is the current directory.
+pub fn package_modules(root: &std::path::Path) -> Vec<String> {
+    fn walk(base: &std::path::Path, dir: &std::path::Path, out: &mut Vec<String>) {
+        for (name, is_dir) in crate::overlay::list_sources(dir) {
+            let p = dir.join(&name);
+            if is_dir {
+                walk(base, &p, out);
+            } else if p.extension().is_some_and(|x| x == "ck") {
+                if let Ok(rel) = p.strip_prefix(base) {
+                    let parts: Vec<String> = rel.with_extension("").iter().map(|c| c.to_string_lossy().to_string()).collect();
+                    // Only names a module can have (§9.1).
+                    if parts.iter().all(|s| s.chars().next().is_some_and(|c| c.is_ascii_lowercase()) && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
+                        out.push(parts.join("."));
+                    }
+                }
+            }
+        }
+    }
+    let root = if root.as_os_str().is_empty() { std::path::Path::new(".") } else { root };
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out
+}
+
+/// The modules a module's text imports, read from its `import` lines
+/// alone: the text before its first declaration, which is a line at the
+/// left margin, outside parentheses, that is neither its `module` line nor
+/// an `import` (§9.2: imports come first).
+pub fn imports_of(text: &str) -> Vec<String> {
+    let mut depth = 0i32;
+    let mut end = text.len();
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let code = line.split('#').next().unwrap_or("");
+        if depth == 0 && code.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            let mut words = code.split_whitespace();
+            let first = words.next().unwrap_or("");
+            let import = match first {
+                "module" | "import" => true,
+                "export" | "internal" => words.next() == Some("import"),
+                _ => false,
+            };
+            if !import {
+                end = at;
+                break;
+            }
+        }
+        depth += code.matches('(').count() as i32 - code.matches(')').count() as i32;
+        at += line.len();
+    }
+    let (m, _) = crate::syntax::parse_module(&text[..end]);
+    m.imports.iter().map(|i| i.path.dotted()).collect()
+}
+
+/// What the modules of package `pkg` (`std`, or the program's, `.`, under
+/// `base`) other than those `loaded` import from `targets`, modules of that
+/// package: for each target one of them imports, the names those modules
+/// can use of it, as their text says (§9.7).
+pub fn used_elsewhere(pkg: &str, base: Option<&std::path::Path>, targets: &HashSet<&str>, loaded: &[String]) -> HashMap<String, HashSet<String>> {
+    let modules = match (pkg, base) {
+        ("std", _) => modules(),
+        (".", Some(b)) => package_modules(b),
+        _ => Vec::new(),
+    };
+    let mut out: HashMap<String, HashSet<String>> = HashMap::new();
+    for m in modules {
+        if loaded.contains(&m) {
+            continue;
+        }
+        let text = if pkg == "std" {
+            source(&m)
+        } else {
+            base.and_then(|b| crate::overlay::read(&b.join(m.split('.').collect::<PathBuf>().with_extension("ck"))).ok())
+        };
+        let text = text.unwrap_or_default();
+        for i in every_import(&text) {
+            let path = i.path.dotted();
+            if !targets.contains(path.as_str()) {
+                continue;
+            }
+            let names = out.entry(path).or_default();
+            names.extend(i.items.iter().flatten().map(|x| x.name.name.clone()));
+            if let Some(q) = i.qualifier() {
+                names.extend(after_qualifier(&text, &q.name));
+            }
+        }
+    }
+    out
+}
+
+/// Every import written in `text`: a module's own, and those of the code
+/// in its doc comments. A line that only looks like one may be among them.
+fn every_import(text: &str) -> Vec<crate::syntax::ast::Import> {
+    let mut out = Vec::new();
+    // A comment's code, and its lines that aren't shown (`#!`).
+    let mut lines = text.lines().map(|l| {
+        let mut l = l.trim_start();
+        for mark in ["#", "#!"] {
+            l = l.strip_prefix(mark).unwrap_or(l).trim_start();
+        }
+        l
+    });
+    while let Some(l) = lines.next() {
+        if !["import ", "export import ", "internal import "].iter().any(|k| l.starts_with(k)) {
+            continue;
+        }
+        let code = |l: &str| l.split('#').next().unwrap_or("").to_string();
+        let mut import = code(l);
+        while import.matches('(').count() > import.matches(')').count() {
+            let Some(l) = lines.next() else { break };
+            import.push(' ');
+            import.push_str(&code(l));
+        }
+        import.push('\n');
+        out.extend(crate::syntax::parse_module(&import).0.imports);
+    }
+    out
+}
+
+/// The names written after `q.` anywhere in `text`: in code, in a
+/// template's holes, and in comments, whose links and code name
+/// declarations too.
+fn after_qualifier(text: &str, q: &str) -> Vec<String> {
+    let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
+    text.match_indices(&format!("{q}."))
+        .filter(|(at, _)| !text[..*at].ends_with(ident))
+        .map(|(at, x)| text[at + x.len()..].chars().take_while(|c| ident(*c)).collect::<String>())
+        .filter(|n| !n.is_empty())
+        .collect()
 }
 
 /// Does standard-library module `from` import module `to`, directly or

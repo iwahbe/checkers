@@ -1,0 +1,8 @@
+error[E0284]: no instance of `Base` for `Int`
+  --> error_instance_clause.ck:12:1
+   |
+12 | instance Derived Int
+   | ^^^^^^^^^^^^^^^^^^^^ needs `Base Int`
+   = help: declare `instance Base …` for this type, beside the class or the type
+
+error_instance_clause.ck: 1 error, 0 warnings

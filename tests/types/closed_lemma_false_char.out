@@ -1,0 +1,33 @@
+error[E0260]: lemma `emoji_in_option` is false
+ --> closed_lemma_false_char.ck:5:13
+  |
+5 |     ensures Some (c'😀', 4) == Some (c'a', 4)
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluates to `False`
+  = note: left side:  `Some (c'😀', 4)`
+  = note: right side: `Some (c'a', 4)`
+
+error[E0260]: lemma `escaped_chars_in_list` is false
+ --> closed_lemma_false_char.ck:7:13
+  |
+7 |     ensures [c'é', c'\n'] == []
+  |             ^^^^^^^^^^^^^^^^^^^ evaluates to `False`
+  = note: left side:  `[c'é', c'\n']`
+  = note: right side: `[]`
+
+error[E0260]: lemma `escaped_chars_in_tuple` is false
+ --> closed_lemma_false_char.ck:9:13
+  |
+9 |     ensures (c'\'', c'\\', c'\t', c'\u{1}', 7) == (c'a', c'b', c'c', c'd', 7)
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluates to `False`
+  = note: left side:  `(c'\'', c'\\', c'\t', c'\u{1}', 7)`
+  = note: right side: `(c'a', c'b', c'c', c'd', 7)`
+
+error[E0260]: lemma `first_of_char_list` is false
+  --> closed_lemma_false_char.ck:17:13
+   |
+17 |     ensures first [c'é'] == first []
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^ evaluates to `False`
+   = note: left side:  `Ok c'é'`
+   = note: right side: `Err "empty"`
+
+closed_lemma_false_char.ck: 4 errors, 0 warnings

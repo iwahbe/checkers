@@ -312,7 +312,7 @@ impl Graph for Known {
     fn alike(a: &Known, x: u32, b: &Known, y: u32) -> bool {
         match (a.node(x), b.node(y)) {
             (Node::Con(c, xs), Node::Con(d, ys)) => c == d && xs.len() == ys.len(),
-            (Node::Tuple(xs), Node::Tuple(ys)) | (Node::Pap(xs), Node::Pap(ys)) => xs.len() == ys.len(),
+            (Node::Tuple(xs), Node::Tuple(ys)) | (Node::Pap(xs), Node::Pap(ys)) | (Node::Size(xs), Node::Size(ys)) => xs.len() == ys.len(),
             (Node::Array(l, xs), Node::Array(k, ys)) => l == k && xs.len() == ys.len(),
             (m, n) => m.parts().is_empty() && m == n,
         }
@@ -346,6 +346,8 @@ pub enum Node {
     /// A function given some of its arguments: the function's node, then
     /// the arguments'.
     Pap(Box<[u32]>),
+    /// A size (§5.3): its parts' node, then its numbers'.
+    Size(Box<[u32]>),
     /// An erased value where no type says so (an argument a partial
     /// application holds): the word 0, not `()`'s.
     Erased,
@@ -364,7 +366,7 @@ impl Node {
     /// The node's parts.
     pub fn parts(&self) -> &[u32] {
         match self {
-            Node::Con(_, xs) | Node::Tuple(xs) | Node::Array(_, xs) | Node::Pap(xs) => xs,
+            Node::Con(_, xs) | Node::Tuple(xs) | Node::Array(_, xs) | Node::Pap(xs) | Node::Size(xs) => xs,
             _ => &[],
         }
     }
@@ -446,7 +448,8 @@ impl Known {
                 (Node::Tuple(xs), Node::Tuple(ys)) if xs.len() == ys.len() => todo.extend(xs.iter().copied().zip(ys.iter().copied())),
                 (Node::Array(l, xs), Node::Array(k, ys)) if l == k && xs.len() == ys.len() => todo.extend(xs.iter().copied().zip(ys.iter().copied())),
                 (Node::Pap(xs), Node::Pap(ys)) if xs.len() == ys.len() => todo.extend(xs.iter().copied().zip(ys.iter().copied())),
-                (Node::Con(..), _) | (Node::Tuple(_), _) | (Node::Array(..), _) | (Node::Pap(_), _) => return false,
+                (Node::Size(xs), Node::Size(ys)) => todo.extend(xs.iter().copied().zip(ys.iter().copied())),
+                (Node::Con(..), _) | (Node::Tuple(_), _) | (Node::Array(..), _) | (Node::Pap(_), _) | (Node::Size(_), _) => return false,
                 _ if m != n => return false,
                 _ => {}
             }
@@ -510,6 +513,7 @@ impl Known {
                 Node::Str(s) => out.push_str(&format!("{s:?}")),
                 Node::Bytes(b) => out.push_str(&checkers_rt::ops::show_bytes(b)),
                 Node::Unit | Node::Erased => out.push_str("()"),
+                Node::Size(_) => out.push_str("<size>"),
                 Node::Closure(Code::Def(d)) => out.push_str(&g.defs[d.0 as usize].name),
                 Node::Closure(Code::Con(c)) => out.push_str(&g.cons[c.0 as usize].name),
                 // A lambda: its code, the values it captured put in.
@@ -772,6 +776,12 @@ impl Builder {
                         s.write(&hashes[*x as usize].to_le_bytes());
                     }
                 }
+                Node::Size(xs) => {
+                    s.write_u8(13);
+                    for x in xs.iter() {
+                        s.write(&hashes[*x as usize].to_le_bytes());
+                    }
+                }
                 Node::Array(l, xs) => {
                     s.write_u8(7);
                     s.write_u8(*l);
@@ -907,7 +917,7 @@ mod kept {
         }
     }
 
-    persist_enum!(Node { Int(a), Big(a), Str(a), Bytes(a), Unit, Con(a, b), Tuple(a), Array(a, b), Closure(a), Pap(a), Erased });
+    persist_enum!(Node { Int(a), Big(a), Str(a), Bytes(a), Unit, Con(a, b), Tuple(a), Array(a, b), Closure(a), Pap(a), Erased, Size(a) });
 
     impl Persist for Known {
         fn put(&self, w: &mut W) {

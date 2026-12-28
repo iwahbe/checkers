@@ -5,4 +5,4 @@ module refined_fn_gain
 type Big = n~Int, n >= 5
 
 fn gain xs -> ys : xs~List Int, ys~List Big
-    xs                                          # error E0262: `List Int` is not `List Big`
+    xs                                          # error E0450: `List Int` is not `List Big`

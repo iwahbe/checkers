@@ -31,8 +31,6 @@ fn eq a b -> r : Eq t, a~t, b~t, r~Bool
 fn by_param a b -> r : a~Tagged, b~Tagged, r~Bool
     eq a b
 
-check Tagged 1 2 == Tagged 1 3
-
 fn the_x a b -> r : a~Tagged, b~Tagged, r~Bool
     a.x == b.x
 

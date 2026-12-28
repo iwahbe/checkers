@@ -3,7 +3,7 @@
 # a million steps run in constant stack (§14).
 module tail_apply_bind
 
-import std.system (System, ExitCode)
+import std.system (System, ExitCode, Success)
 import std.io (Io)
 import std.terminal
 import std.string (debug)

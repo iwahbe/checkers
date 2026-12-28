@@ -1,16 +1,16 @@
 error[E0450]: cannot prove that `(n + 1)` is a `Small` (`((n + 1)) < 10`)
-  --> cown_invariant.ck:25:14
+  --> cown_invariant.ck:26:14
    |
-25 |         pure (n + 1)                            # may reach 10
+26 |         pure (n + 1)                            # may reach 10
    |              ^^^^^^^ this must be a `Small`
    = note: facts in scope: `n < 10`
    = note: counterexample: n = 9
    = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
 
 error[E0450]: cannot prove that `12` is a `Small` (`12 < 10`)
-  --> cown_invariant.ck:29:14
+  --> cown_invariant.ck:30:14
    |
-29 |     cown.new 12 sched
+30 |     cown.new 12 sched
    |              ^^ this must be a `Small`
    = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
 

@@ -1,66 +1,66 @@
 error[E0450]: cannot prove that `0` is a `Pos` (`0 > 0`)
-  --> literal_let_refined.ck:17:15
+  --> literal_let_refined.ck:18:15
    |
-17 |     let xs = [0]
+18 |     let xs = [0]
    |               ^ this must be a `Pos`
    = help: make it true first, e.g. with an `if`, or start from a value that is already a `Pos`
 
 error[E0450]: cannot prove that `1000` is a `Small` (`1000 < 256`)
-  --> literal_let_refined.ck:25:15
+  --> literal_let_refined.ck:26:15
    |
-25 |     let xs = [1000]
+26 |     let xs = [1000]
    |               ^^^^ this must be a `Small`
    = help: make it true first, e.g. with an `if`, or start from a value that is already a `Small`
 
 error[E0450]: cannot prove that `0` is a `Pos` (`0 > 0`)
-  --> literal_let_refined.ck:29:18
+  --> literal_let_refined.ck:30:18
    |
-29 |     let o = Some 0
+30 |     let o = Some 0
    |                  ^ this must be a `Pos`
    = help: make it true first, e.g. with an `if`, or start from a value that is already a `Pos`
 
 error[E0450]: cannot prove that `0` is a `Pos` (`0 > 0`)
-  --> literal_let_refined.ck:33:17
+  --> literal_let_refined.ck:34:17
    |
-33 |     let p = (1, 0)
+34 |     let p = (1, 0)
    |                 ^ this must be a `Pos`
    = help: make it true first, e.g. with an `if`, or start from a value that is already a `Pos`
 
 error[E0450]: cannot prove that `1 - 1` is a `Pos` (`(1 - 1) > 0`)
-  --> literal_let_refined.ck:37:15
+  --> literal_let_refined.ck:38:15
    |
-37 |     let xs = [1 - 1]
+38 |     let xs = [1 - 1]
    |               ^^^^^ this must be a `Pos`
    = note: counterexample: 1 - 1 = 0
    = help: make it true first, e.g. with an `if`, or start from a value that is already a `Pos`
 
 error[E0450]: cannot prove that `0` is a `Pos` (`0 > 0`)
-  --> literal_let_refined.ck:41:13
+  --> literal_let_refined.ck:42:13
    |
-41 |     let x = 0
+42 |     let x = 0
    |             ^ this must be a `Pos`
    = help: make it true first, e.g. with an `if`, or start from a value that is already a `Pos`
 
 error[E0450]: cannot prove `x > 0`, required to call `need`
-  --> literal_let_refined.ck:49:5
+  --> literal_let_refined.ck:50:5
    |
-49 |     need x
+50 |     need x
    |     ^^^^^^ `need` requires `x > 0`
    = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
 
 error[E0450]: cannot prove that `y` is a `Pos` (`y > 0`)
-  --> literal_let_refined.ck:62:21
+  --> literal_let_refined.ck:63:21
    |
-62 |     x > y and take [y] == 0
+63 |     x > y and take [y] == 0
    |                     ^ this must be a `Pos`
    = note: facts in scope: `x > 0`, `(x > 0)`
    = note: counterexample: x = 1
    = help: make it true first, e.g. with an `if`, or start from a value that is already a `Pos`
 
 error[E0450]: cannot prove that `0` is a `Pos` (`0 > 0`)
-  --> literal_let_refined.ck:69:23
+  --> literal_let_refined.ck:70:23
    |
-69 |         c <- cown.new 0 sched
+70 |         c <- cown.new 0 sched
    |                       ^ this must be a `Pos`
    = help: make it true first, e.g. with an `if`, or start from a value that is already a `Pos`
 
