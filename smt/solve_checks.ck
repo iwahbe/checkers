@@ -15,7 +15,7 @@ import std.bytes
 import std.collection.list
 import smtlib (Query)
 import term (Term, Context, App, Boolean, Let, Var, Fun)
-import cert (Step, Linear, Cong, LenConcat)
+import cert (Step, Linear, Cong, LenConcat, Inject)
 import solve (Limits, Proved, GaveUp, Incomplete, OutOfWork, Valid, Quantified)
 
 fn query src -> q : src~Bytes, q~Option Query
@@ -393,6 +393,33 @@ let FLAG_AND = b"(set-logic ALL)(declare-datatypes ((B 0)) (((mk (flag Bool)))))
 check solved NTH_AND 100000 == Proved
 check solved NTH_TRUE 100000 == Proved
 check solved FLAG_AND 100000 == Proved
+
+# More of the same: equal constructions whose fields are a connective and
+# `p` (an `Inject` step, whose certificate has it); `true` and `false` as a
+# field and `false` as a unit's element; a connective inside a connective,
+# each of whose structures is added. A connective under a `let` is split
+# too, but its parts are `let` terms, atoms that nothing ties to what
+# they bind (`u`).
+let DT_HEAD = b"(set-logic ALL)(declare-datatypes ((B 0)) (((mk (flag Bool)))))(declare-const u Bool)(declare-const v Bool)(declare-const w Bool)(declare-const p Bool)"
+let FLAG_INJECT = DT_HEAD ++ b"(assert (= (mk (and u v)) (mk p)))(assert p)(assert (not u))(check-sat)"
+let FLAG_TRUE = DT_HEAD ++ b"(assert (not (flag (mk true))))(check-sat)"
+let FLAG_FALSE = DT_HEAD ++ b"(assert (not (not (flag (mk false)))))(check-sat)"
+let NTH_FALSE = DT_HEAD ++ b"(assert (not (not (seq.nth (seq.unit false) 0))))(check-sat)"
+let NTH_NESTED = DT_HEAD ++ b"(assert (seq.nth (seq.unit (and u (or v w))) 0))(assert (not v))(assert (not w))(check-sat)"
+let NTH_LET = DT_HEAD ++ b"(assert (seq.nth (seq.unit (let ((a u)) (and a v))) 0))(assert (not u))(check-sat)"
+
+fn is_inject s -> r : s~Step, r~Bool
+    match s
+        Inject _ _ _ -> True
+        _            -> False
+
+check solved FLAG_INJECT 100000 == Proved
+check first_where is_inject (steps_of FLAG_INJECT) 0 < len (steps_of FLAG_INJECT)
+check solved FLAG_TRUE 100000 == Proved
+check solved FLAG_FALSE 100000 == Proved
+check solved NTH_FALSE 100000 == Proved
+check solved NTH_NESTED 100000 == Proved
+check solved NTH_LET 100000 == GaveUp Incomplete
 
 # Equalities between selections from terms of a deep sort: finding their
 # sort (`term.sort_cost`: the selector's field instantiated) costs more as
