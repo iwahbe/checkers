@@ -139,10 +139,11 @@ impl Elab {
                 self.once_constraints(constraints);
             }
             DeclKind::Const { value, .. } => self.once_expr(value),
-            DeclKind::Class { name, params, context, members } => {
+            DeclKind::Class { name, params, kinds, context, members } => {
                 let n = name.name.clone();
                 let class = |e: &Elab| text!("class `{}`", e.mark_written(&e.cur, &n, true, &[]));
                 self.once(&*params, &class);
+                self.once_constraints(kinds);
                 context.iter_mut().for_each(|e| self.once_expr(e));
                 self.members_once(members, |m| (m.name(), matches!(m, ClassMember::Type { .. })), &class);
                 members.iter_mut().for_each(|m| self.once_class_member(m));
@@ -360,7 +361,7 @@ impl Elab {
             | ExprKind::Admit
             | ExprKind::Error => {}
             ExprKind::Neg(a) | ExprKind::Own(a) | ExprKind::SectionL(_, a) | ExprKind::SectionR(_, a) | ExprKind::Field(a, _) => self.once_expr(a),
-            ExprKind::App(a, b) | ExprKind::Binary(_, a, b) | ExprKind::Arrow(a, b) | ExprKind::Index(a, b) => {
+            ExprKind::App(a, b) | ExprKind::Binary(_, a, b) | ExprKind::Arrow(_, a, b) | ExprKind::Index(a, b) => {
                 self.once_expr(a);
                 self.once_expr(b);
             }

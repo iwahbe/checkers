@@ -277,6 +277,9 @@ pub enum DeclKind {
     Class {
         name: Ident,
         params: Vec<Ident>,
+        /// Its parameters' kinds, where its header gives them (`class
+        /// Functor f : f~(+Type -> Type)`): each a `Constraint::Typed`.
+        kinds: Vec<Constraint>,
         /// Clauses on its parameters (`class Monad m : Applicative m`,
         /// #1272), written as an instance's context is.
         context: Vec<Expr>,
@@ -399,8 +402,9 @@ pub enum ExprKind {
     List(Vec<Expr>),
     App(Box<Expr>, Box<Expr>),
     Binary(Op, Box<Expr>, Box<Expr>),
-    /// Function type `a -> b`
-    Arrow(Box<Expr>, Box<Expr>),
+    /// Function type `a -> b`; with a mark, a kind (`+Type -> Type`) whose
+    /// type constructors use that argument only as the mark says (§9.8).
+    Arrow(Option<Polarity>, Box<Expr>, Box<Expr>),
     /// A refinement type `(n~Int, n >= 5)` or a refined function type
     /// `(x~Int -> y~Int, x >= 5, y > x)` written inside a type (#576).
     Refine(Box<RefineTy>),
@@ -542,7 +546,7 @@ mod kept {
         Alias { name, params, constraints },
         Lemma { name, params, constraints, decreasing, lets, ensures, proof },
         Const { name, value },
-        Class { name, params, context, members },
+        Class { name, params, kinds, context, members },
         Instance { class, tys, context, members }
     });
     persist_enum!(ClassMember {
@@ -571,7 +575,7 @@ mod kept {
         List(a),
         App(a, b),
         Binary(a, b, c),
-        Arrow(a, b),
+        Arrow(mark, a, b),
         Refine(a),
         Neg(a),
         Own(a),

@@ -1,0 +1,57 @@
+error[E0450]: cannot prove `n >= 0`, required to write the type `(Holds (-1))`
+  --> kind_marks_conditions.ck:18:29
+   |
+18 | fn pos_given x -> r : x~Pos (Holds (-1)), r~Int
+   |                             ^^^^^^^^^^^^ `Holds` requires `n >= 0`
+   = help: give arguments for which it holds, or require it where the type is written: in the function's preconditions, or in a condition on the enclosing type's parameters
+
+error[E0450]: cannot prove `n >= 0`, required to write the type `(Takes (-1))`
+  --> kind_marks_conditions.ck:21:29
+   |
+21 | fn neg_given x -> r : x~Neg (Takes (-1)), r~Int
+   |                             ^^^^^^^^^^^^ `Takes` requires `n >= 0`
+   = help: give arguments for which it holds, or require it where the type is written: in the function's preconditions, or in a condition on the enclosing type's parameters
+
+error[E0450]: cannot prove that `Last` can be called here
+  --> kind_marks_conditions.ck:30:25
+   |
+30 | fn rest x -> r : x~Rest Last, r~Int
+   |                         ^^^^ `Rest` may call this with any `Int`
+   = note: it needs `n >= 0`
+   = note: counterexample: n = -1
+   = help: pass a function that accepts every `Int`
+
+error[E0450]: cannot prove `n >= 0`, required to call `pos_implicit`
+  --> kind_marks_conditions.ck:48:35
+   |
+48 |         have pos_implicit List [] (the (Tag (-1)) (Tag 3))
+   |                                   ^^^^^^^^^^^^^^^^^^^^^^^^ `pos_implicit` requires `n >= 0`, and here `n` is `-1`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove `n >= 0`, required to call `neg_implicit`
+  --> kind_marks_conditions.ck:54:49
+   |
+54 |         have neg_implicit Sink (Sink (\_ -> 0)) (the (Tag (-1)) (Tag 3))
+   |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^ `neg_implicit` requires `n >= 0`, and here `n` is `-1`
+   = help: make it true before the call, e.g. with an `if` or a `match`, or strengthen this function's precondition
+
+error[E0450]: cannot prove that every `Int` is a `Nat`
+  --> kind_marks_conditions.ck:58:5
+   |
+58 |     x
+   |     ^ `x` holds `Int` values where `Nat` values are expected
+   = note: it needs `n >= 0`
+   = note: a refinement inside a type is gained only where every `Int` meets it: what is known of the values `x` holds doesn't count
+   = note: counterexample: n = -1
+   = help: give the values the type `Nat` where they are built, so that each is checked there
+
+error[E0450]: cannot prove that every `Int` is a `Nat`
+  --> kind_marks_conditions.ck:61:5
+   |
+61 |     x
+   |     ^ `x` accepts only `Nat` values, but any `Int` may be given to it here
+   = note: it needs `n >= 0`
+   = note: counterexample: n = -1
+   = help: use one that accepts every `Int`
+
+kind_marks_conditions.ck: 7 errors, 0 warnings

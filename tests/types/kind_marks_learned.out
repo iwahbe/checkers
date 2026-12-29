@@ -1,0 +1,17 @@
+error[E0354]: `Under` occurs in a negative position in field `x`
+ --> kind_marks_learned.ck:8:37
+  |
+8 |     MkUnder rep x : rep~IsFn f t, x~f t
+  |                                     ^^^
+  = note: in a `match` arm for `MkUnder`, field `rep` can say that `f` is a type that holds `Under`, so `Under` can be in field `x`'s type: constructor `Fn` of `IsFn` fixes its parameter with `t == (Under f -> Int)`
+  = help: a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent
+
+error[E0354]: `Taker` occurs in a negative position in field `x`
+  --> kind_marks_learned.ck:23:38
+   |
+23 |     MkTaker is x : is~IsTaken f t, x~f t
+   |                                      ^^^
+   = note: in a `match` arm for `MkTaker`, field `is` can say that `f` is a type that holds `Taker`, so `Taker` can be in field `x`'s type: constructor `Taken` of `IsTaken` fixes its parameter with `t == Taker f`
+   = help: a type may not appear to the left of `->` in its own constructors; this would make the logic inconsistent
+
+kind_marks_learned.ck: 2 errors, 0 warnings

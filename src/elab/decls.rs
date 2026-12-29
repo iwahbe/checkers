@@ -96,6 +96,8 @@ impl Elab {
         self.decl_spans.insert(name.to_string(), m.decls.iter().zip(&ids).map(|(d, id)| (d.span, *id)).collect());
         self.note_decls(name, m, &ids);
         self.phase_type_params(m, &ids);
+        let tys: Vec<TyId> = ids.iter().flatten().filter_map(|s| if let Sym::Ty(t) = s { Some(*t) } else { None }).collect();
+        self.mark_class_params(&tys);
         self.declaring = None;
         self.register_module_type_bases();
         // Declarations in the order of what they use, not of the file (#557).
@@ -236,6 +238,7 @@ impl Elab {
                 super::order::Node::Dicts(_) | super::order::Node::TypeDicts(_) => unreachable!("a plan's groups don't hold the dictionaries' node"),
             }
             self.declaring = None;
+            self.check_marks(false);
         }
         // Each dictionary has its body.
         for (k, _) in &dicts {
@@ -247,6 +250,7 @@ impl Elab {
         self.phase_positivity(m, &ids);
         let all: Vec<(usize, Option<Sym>)> = ids.iter().copied().enumerate().collect();
         self.phase_bodies(m, &all, HashMap::new(), true);
+        self.check_marks(true);
         self.g.meta_scope(format!("{name}#end").into());
         self.retry_late();
         for (did, binders, result, preds) in std::mem::take(&mut self.pending_bounds) {
@@ -1834,7 +1838,7 @@ impl Elab {
             self.g.fuel.set(DEFAULT_FUEL);
             let mut cx = self.bind_type_params(*tid);
             let mut preds = Vec::new();
-            let ptys = self.g.tys[tid.0 as usize].params.clone();
+            let mut ptys = self.g.tys[tid.0 as usize].params.clone();
             // Its class clauses (#385): the type's last parameters, its
             // dictionaries, implicit; the conditions after them may use them.
             let mut dicts = Vec::new();
@@ -1856,8 +1860,12 @@ impl Elab {
                 }
                 let v = self.eval(&cx, &ty);
                 let name = format!("$d{}", dicts.len());
-                cx.bind(&name, v, Mult::Many);
+                cx.bind(&name, v.clone(), Mult::Many);
                 dicts.push((Rc::from(name.as_str()), ty));
+                for l in self.mark_by_clause(&mut cx, &v, &|_, l| l < ptys.len()) {
+                    ptys[l].1 = self.local_kind(&cx, l);
+                    self.g.tys[tid.0 as usize].params[l].1 = ptys[l].1.clone();
+                }
             }
             if !dicts.is_empty() {
                 // The type takes each dictionary right after the last
@@ -1952,6 +1960,7 @@ impl Elab {
             let Some(Sym::Def(did)) = id else { continue };
             self.g.fuel.set(DEFAULT_FUEL);
             let mut cx = Cx::default();
+            let marks_from = self.mark_wants.len();
             let mut ptys = Vec::new();
             // A parameter's type is what the alias's definition makes it
             // (`lo <= n` with `n~Int` makes `lo` an `Int`), and a type when
@@ -2002,6 +2011,9 @@ impl Elab {
             cx.facts.truncate(facts_before);
             self.iface = None;
             self.solve_deferred();
+            for l in self.mark_by_uses(&mut cx, marks_from, &|l| l < params.len()) {
+                ptys[l] = self.local_kind(&cx, l);
+            }
             // Whether its predicates can all hold, with its type's (E0457).
             let mut all = cx.clone();
             let mut conds = Vec::new();
@@ -2030,7 +2042,7 @@ impl Elab {
             let mut ty = Tm::Univ(0);
             for (p, pt) in params.iter().zip(pty_terms).rev() {
                 body = Tm::Lam(Rc::from(p.name.as_str()), Mult::Zero, Icit::Expl, Rc::new(body));
-                ty = Tm::Pi(Rc::from(p.name.as_str()), Mult::Zero, Icit::Expl, Rc::new(pt), Rc::new(ty), false);
+                ty = Tm::Pi(Rc::from(p.name.as_str()), Mult::Zero, Icit::Expl, Rc::new(pt), Rc::new(ty), Arrow::Fn);
             }
             let info = &mut self.g.defs[did.0 as usize];
             info.body = Some(body);
@@ -2407,7 +2419,7 @@ impl Elab {
                     out.push(n.clone());
                 }
             }
-            ExprKind::App(a, b) | ExprKind::Arrow(a, b) | ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+            ExprKind::App(a, b) | ExprKind::Arrow(_, a, b) | ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
                 self.collect_free(cx, a, declared, out);
                 self.collect_free(cx, b, declared, out);
             }
@@ -2474,6 +2486,30 @@ impl Elab {
         let m = self.dict_mult(&ty);
         cx.bind(&name, v, m);
         binders.push((Rc::from(name.as_str()), m, Icit::Impl, ty));
+        self.mark_binders(cx, binders);
+    }
+
+    /// The last binder, a class clause's dictionary, says of the type
+    /// constructors it is about what the class's kinds do.
+    fn mark_binders(&mut self, cx: &mut Cx, binders: &mut [(Name, Mult, Icit, Tm)]) {
+        let ty = cx.locals[cx.lvl() - 1].ty.clone();
+        for l in self.mark_by_clause(cx, &ty, &|_, _| true) {
+            binders[l].3 = self.local_kind(cx, l);
+        }
+    }
+
+    /// Bind `name`, a class function's own type variable of kind `a`, or
+    /// the dictionary of its own `clause`. The dictionary's type is given
+    /// back; a variable's kind is read once what follows is elaborated,
+    /// with the marks its clauses ask.
+    pub(super) fn bind_own_var(&mut self, cx: &mut Cx, name: &str, a: Tm, av: Val, m: Mult, clause: bool) -> Option<Tm> {
+        cx.bind(name, av.clone(), m);
+        if clause {
+            // Not the class's own parameters', which are its header's.
+            self.mark_by_clause(cx, &av, &|cx, l| cx.locals[l].name.starts_with('\''));
+        }
+        let kind = !clause && matches!(self.force(&av), Val::Pi(..));
+        (!kind).then_some(a)
     }
 
     /// The class clauses of the types `e` writes (#385), a parameter's or
@@ -2487,6 +2523,13 @@ impl Elab {
             inner.push(binders.len());
             binders.push((name, self.dict_mult(&ty), Icit::Impl, ty));
         }
+        // Each clause marks those it is about, once all are bound.
+        for k in inner.clone() {
+            let ty = cx.locals[k].ty.clone();
+            for l in self.mark_by_clause(cx, &ty, &|_, _| true) {
+                binders[l].3 = self.local_kind(cx, l);
+            }
+        }
     }
 
     /// A class's function's field type (`'a ~ Type -> {'$c0 ~ C a} -> x~A ->
@@ -2499,11 +2542,13 @@ impl Elab {
                 if p.name.starts_with('\'') {
                     let a = self.elab_type(cx, &r.dom);
                     let av = self.eval(cx, &a);
-                    let m = if self.class_clause(&r.dom).is_some() { self.dict_mult(&a) } else { Mult::Zero };
-                    cx.bind(&p.name, av, m);
+                    let clause = self.class_clause(&r.dom).is_some();
+                    let m = if clause { self.dict_mult(&a) } else { Mult::Zero };
+                    let a = self.bind_own_var(cx, &p.name, a, av, m, clause);
                     let b = self.member_type(cx, rest);
+                    let a = a.unwrap_or_else(|| self.local_kind(cx, cx.lvl() - 1));
                     cx.pop();
-                    return Tm::Pi(Rc::from(&p.name[1..]), m, Icit::Impl, Rc::new(a), Rc::new(b), false);
+                    return Tm::Pi(Rc::from(&p.name[1..]), m, Icit::Impl, Rc::new(a), Rc::new(b), Arrow::Fn);
                 }
             }
         }
@@ -2512,7 +2557,7 @@ impl Elab {
         for (name, ty) in implied.into_iter().rev() {
             cx.pop();
             let m = self.dict_mult(&ty);
-            t = Tm::Pi(name, m, Icit::Impl, Rc::new(ty), Rc::new(t), false);
+            t = Tm::Pi(name, m, Icit::Impl, Rc::new(ty), Rc::new(t), Arrow::Fn);
         }
         t
     }
@@ -2592,6 +2637,7 @@ impl Elab {
         let obligations_from = self.obligations.len();
         let saved_untyped = std::mem::take(&mut self.untyped);
         let made_from = self.mark();
+        let marks_from = self.mark_wants.len();
         let mut cx = Cx::default();
         let mut binders = Vec::new();
         let mut declared: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
@@ -2645,7 +2691,7 @@ impl Elab {
                 let ty = |sp| Expr { kind: ExprKind::Con("Type".into()), span: sp };
                 let mut kind = ty(sp);
                 for _ in 0..arity {
-                    kind = Expr { kind: ExprKind::Arrow(Box::new(ty(sp)), Box::new(kind)), span: sp };
+                    kind = Expr { kind: ExprKind::Arrow(None, Box::new(ty(sp)), Box::new(kind)), span: sp };
                 }
                 self.elab_type(&mut cx, &kind)
             };
@@ -2666,9 +2712,7 @@ impl Elab {
         // comes right before the first that needs it, below.
         if self.inst_fn_sig {
             for e in params.iter().chain(result).filter_map(|p| Self::typed_constraint(cs, &p.name)).map(|(e, _)| e) {
-                for (name, ty) in self.implied_into(&mut cx, e) {
-                    binders.push((name, self.dict_mult(&ty), Icit::Impl, ty));
-                }
+                self.bind_implied(&mut cx, &mut binders, &mut Vec::new(), e);
             }
         }
         let n_implicit = binders.len();
@@ -2771,6 +2815,11 @@ impl Elab {
         });
         let deferred = std::mem::replace(&mut self.ty_cond_defer, saved_defer).unwrap_or_default();
         self.sig_types = saved_sig_types;
+        // Type constructors named only in the signature have the marks it
+        // asks of them.
+        for l in self.mark_by_uses(&mut cx, marks_from, &|l| l < autos.len()) {
+            binders[l].3 = self.local_kind(&cx, l);
+        }
         // Types' equations on their parameters (#209): where a parameter's
         // type has one, at any depth, it holds (a value of it exists).
         let mut ty_givens = Vec::new();
@@ -3084,7 +3133,7 @@ impl Elab {
     pub fn pi_of(binders: &[(Name, Mult, Icit, Tm)], result: Tm) -> Tm {
         let mut t = result;
         for (n, m, i, ty) in binders.iter().rev() {
-            t = Tm::Pi(n.clone(), *m, *i, Rc::new(ty.clone()), Rc::new(t), false);
+            t = Tm::Pi(n.clone(), *m, *i, Rc::new(ty.clone()), Rc::new(t), Arrow::Fn);
         }
         t
     }
@@ -3819,7 +3868,7 @@ fn strip_refinements(e: &Expr) -> Expr {
             preds: Vec::new(),
         })),
         ExprKind::App(a, b) => ExprKind::App(go(a), go(b)),
-        ExprKind::Arrow(a, b) => ExprKind::Arrow(go(a), go(b)),
+        ExprKind::Arrow(m, a, b) => ExprKind::Arrow(*m, go(a), go(b)),
         ExprKind::Tuple(xs) => ExprKind::Tuple(xs.iter().map(strip_refinements).collect()),
         ExprKind::List(xs) => ExprKind::List(xs.iter().map(strip_refinements).collect()),
         ExprKind::Par(xs) => ExprKind::Par(xs.iter().map(strip_refinements).collect()),
@@ -3848,7 +3897,7 @@ pub(crate) fn mentions_free(e: &Expr, name: &str) -> bool {
             }
             !bound.iter().any(|b| b == name) && r.preds.iter().any(|p| mentions(p, name))
         }
-        ExprKind::App(a, b) | ExprKind::Arrow(a, b) => mentions_free(a, name) || mentions_free(b, name),
+        ExprKind::App(a, b) | ExprKind::Arrow(_, a, b) => mentions_free(a, name) || mentions_free(b, name),
         ExprKind::Tuple(v) | ExprKind::List(v) | ExprKind::Par(v) => v.iter().any(|x| mentions_free(x, name)),
         _ => mentions(e, name),
     }
@@ -3944,7 +3993,7 @@ pub(crate) fn ghost_kind<'c>(cs: &'c [Constraint], name: &str) -> Option<&'c Exp
 /// Is `e` a kind: `Type`, `Type -> Type`, and so on?
 pub(crate) fn is_kind(e: &Expr) -> bool {
     match &e.kind {
-        ExprKind::Arrow(a, b) => is_kind(a) && is_kind(b),
+        ExprKind::Arrow(_, a, b) => is_kind(a) && is_kind(b),
         _ => is_type_con(e),
     }
 }
@@ -3953,7 +4002,7 @@ pub(crate) fn is_kind(e: &Expr) -> bool {
 /// one); `None` for a kind taking a type constructor.
 pub(crate) fn kind_arity(e: &Expr) -> Option<usize> {
     match &e.kind {
-        ExprKind::Arrow(a, b) if is_type_con(a) => kind_arity(b).map(|n| n + 1),
+        ExprKind::Arrow(_, a, b) if is_type_con(a) => kind_arity(b).map(|n| n + 1),
         _ => is_type_con(e).then_some(0),
     }
 }

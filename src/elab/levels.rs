@@ -1131,7 +1131,7 @@ impl Kernel<'_> {
                 for (j, &k) in order.iter().enumerate().rev() {
                     let p = rename_free(&terms.params[k], 0, &|i| j - 1 - at[k - 1 - i]);
                     let icit = if self.e.g.is_ty_dict(*c, k) { Icit::Impl } else { Icit::Expl };
-                    ty = Tm::Pi(Rc::from("a"), Mult::Zero, icit, Rc::new(p), Rc::new(ty), false);
+                    ty = Tm::Pi(Rc::from("a"), Mult::Zero, icit, Rc::new(p), Rc::new(ty), Arrow::Fn);
                 }
                 eval(&self.e.g, &Env::new(), &ty)
             }
@@ -1285,7 +1285,7 @@ impl Kernel<'_> {
         }
         let ty = (0..n).rev().fold(Tm::Univ(terms.sort), |b, i| {
             let a = quote(&self.e.g, l + i, &inner.tys[l + i]);
-            Tm::Pi(Rc::from("a"), Mult::Zero, Icit::Expl, Rc::new(a), Rc::new(b), false)
+            Tm::Pi(Rc::from("a"), Mult::Zero, Icit::Expl, Rc::new(a), Rc::new(b), Arrow::Fn)
         });
         self.eval(cx, &ty)
     }
@@ -1447,10 +1447,10 @@ impl Kernel<'_> {
         let (np, nf) = (terms.params.len(), terms.fields[tag].len());
         let mut ty = Tm::TyConApp(t, (0..np).map(|i| Tm::Var(np + nf - 1 - i)).collect());
         for (f, i) in terms.fields[tag].iter().zip(&self.e.g.cons[c.0 as usize].fields).rev() {
-            ty = Tm::Pi(i.0.clone(), i.1, i.2, Rc::new(f.clone()), Rc::new(ty), false);
+            ty = Tm::Pi(i.0.clone(), i.1, i.2, Rc::new(f.clone()), Rc::new(ty), Arrow::Fn);
         }
         for p in terms.params.iter().rev() {
-            ty = Tm::Pi(Rc::from("p"), Mult::Zero, Icit::Impl, Rc::new(p.clone()), Rc::new(ty), false);
+            ty = Tm::Pi(Rc::from("p"), Mult::Zero, Icit::Impl, Rc::new(p.clone()), Rc::new(ty), Arrow::Fn);
         }
         // The type's own are over its parameters alone.
         let under = |t: &Tm| rename_free(t, 0, &|i| i + nf);

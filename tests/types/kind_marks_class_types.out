@@ -1,0 +1,36 @@
+error[E0382]: `\a -> a -> Int` is not of kind `+Type -> Type`
+  --> kind_marks_class_types.ck:30:35
+   |
+30 | export fn not_held p -> n : p~Pos (\a -> Carrier.C (Option a)), n~Nat
+   |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: `+` asks that a type constructor only holds values of its argument: none is to the left of an `->`
+
+error[E0382]: `\a -> W (Option a)` is not of kind `+Type -> Type`
+  --> kind_marks_class_types.ck:33:40
+   |
+33 | export fn not_held_by_w p -> n : p~Pos (\a -> W (Option a)), n~Nat
+   |                                        ^^^^^^^^^^^^^^^^^^^^
+   = note: a type that `instance Carrier (Option a)` gives doesn't only hold values of the argument
+
+error[E0382]: `\a -> a` is not of kind `-Type -> Type`
+  --> kind_marks_class_types.ck:36:36
+   |
+36 | export fn not_taken p -> n : p~Neg (\a -> Carrier.C (List a)), n~Nat
+   |                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: `-` asks that a type constructor only takes values of its argument: they are to the left of an `->`
+
+error[E0382]: `\a -> W (List a)` is not of kind `-Type -> Type`
+  --> kind_marks_class_types.ck:39:41
+   |
+39 | export fn not_taken_by_w p -> n : p~Neg (\a -> W (List a)), n~Nat
+   |                                         ^^^^^^^^^^^^^^^^^^
+   = note: a type that `instance Carrier (List a)` gives doesn't only take values of the argument
+
+error[E0354]: `Bad` occurs in a negative position in `Carrier.C (Of f)`
+  --> kind_marks_class_types.ck:69:17
+   |
+69 |     type C = f (Bad f)
+   |                 ^^^
+   = help: `Bad` holds `Carrier.C (Of f)`, so it may not appear to the left of `->` in it; this would make the logic inconsistent
+
+kind_marks_class_types.ck: 5 errors, 0 warnings

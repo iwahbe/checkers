@@ -10,7 +10,7 @@
 //! one is E0405, asked with those (`CownUse`).
 
 use super::{eval, Cx, Elab};
-use crate::core::{field_named, local_named, quote, show_marked, text::Text, ConId, DefId, Elim, Env, Head, Mult, Name, Tm, TyId, Val};
+use crate::core::{field_named, local_named, quote, show_marked, text::Text, Arrow, ConId, DefId, Elim, Env, Head, Mult, Name, Tm, TyId, Val};
 use crate::diag::Diagnostic;
 use crate::source::Span;
 use std::rc::Rc;
@@ -254,7 +254,7 @@ impl Elab {
     /// values are resources? `val_linear` says that they may be.
     fn surely_linear(&mut self, ty: &Val, own: &[usize]) -> bool {
         match self.force(ty) {
-            Val::Pi(.., once) => once,
+            Val::Pi(.., arrow) => arrow == Arrow::Once,
             Val::Neutral(Head::Var(l), _) => own.contains(&l),
             Val::TyCon(id, args) => {
                 if self.is_owner(id) {

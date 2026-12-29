@@ -63,6 +63,37 @@ fn unary_after prev next pattern : prev~After, next~Option Tok, pattern~Bool
         Token p -> not (operand_end p) or (pattern and next_is_number next)
         _       -> True
 
+# A `+` that marks the argument of a kind, `(+Type -> Type)`, rather than
+# one that starts a section, `(+ 1)`: after an `->` or a `~`, or an opening
+# bracket and before a type and an `->`.
+fn is_mark prev t rest : prev~After, t~Tok, rest~List Tok
+    match prev
+        Token p -> syntax.is_punct t b"+" and (syntax.is_punct p b"->" or syntax.is_punct p b"~"
+                                               or syntax.is_punct p b"(" and arrow_follows rest 0)
+        _       -> False
+
+# Whether `toks` are a type, then an `->`. `depth`: how many brackets are
+# open.
+fn arrow_follows toks depth : toks~List Tok, depth~Nat
+    match toks
+        []        -> False
+        t :: rest ->
+            if syntax.is_open t
+                arrow_follows rest (depth + 1)
+            else if syntax.is_close t
+                depth > 0 and arrow_follows rest (depth - 1)
+            else if depth > 0
+                arrow_follows rest depth
+            else if syntax.is_punct t b"->"
+                True
+            else
+                (is_name t or is_upper t or syntax.is_punct t b".") and arrow_follows rest 0
+
+fn is_upper t : t~Tok
+    match t.kind
+        Upper -> True
+        _     -> False
+
 fn field_dot prev t : prev~After, t~Tok
     match prev
         Token p -> syntax.is_punct t b"." and glued_postfix p t
@@ -178,7 +209,7 @@ fn emit toks cur target what base lead acc -> r : toks~List Tok, cur~Cursor, tar
             let col = cur.col + n
             let brackets = fill cur.brackets col
             let polarity = cur.header and (syntax.is_punct t b"+" or syntax.is_punct t b"-")
-            let unary = polarity or is_unary cur.prev t next cur.pattern
+            let unary = polarity or is_mark cur.prev t rest or is_unary cur.prev t next cur.pattern
             let field = field_dot cur.prev t
             let prev = if unary then Unary else if field then Field else Token t
             let brackets2 = if syntax.is_open t

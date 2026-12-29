@@ -1,0 +1,17 @@
+error[E0236]: `Held` would have to hold itself
+  --> universe_kind_marks.ck:12:49
+   |
+12 |     if n == 0 then v else by_held (n - 1) (Held (Held List) [v])
+   |                           -------------------------------------- but `by_held` takes and returns the same `Held`
+   |                                                 ^^^^^^^^^^^ this `Held` must be smaller than the one it is put in
+   = note: `Held` holds a type, and a type that holds types can't hold itself
+
+error[E0236]: `Any` would have to hold itself
+  --> universe_kind_marks.ck:23:45
+   |
+23 |     if n == 0 then v else by_taken (n - 1) (Any (Takes Any, Any) (Takes (\_ -> 0), v))
+   |                           ------------------------------------------------------------ but `by_taken` takes and returns the same `Any`
+   |                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here `Any` must be smaller than itself
+   = note: `Any` holds a type, and a type that holds types can't hold itself
+
+universe_kind_marks.ck: 2 errors, 0 warnings

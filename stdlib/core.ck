@@ -225,7 +225,7 @@ instance Monoid Int
 
 # A container whose elements a function can be applied to, keeping its
 # shape: `List`, `Option`, and `Array` (in `std.collection.array`).
-export class Functor f
+export class Functor f : f~(+Type -> Type)
     # `g` applied to each element.
     fn fmap g xs -> ys : g~(a -> b), xs~f a, ys~f b
     # Applying the identity changes nothing.

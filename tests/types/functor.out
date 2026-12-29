@@ -45,6 +45,6 @@ error[E0354]: `Rose` occurs in field `kids` as an argument of `f`, a parameter, 
    |
 81 |     Node x kids : x~a, kids~f (Rose f a)
    |                                ^^^^
-   = help: a recursive type may appear only directly or as an argument of a type that holds only values of it, like `List`; `f` could be any type constructor, so nothing is known of how it uses its argument
+   = help: a recursive type may appear only directly or as an argument of a type that holds only values of it, like `List`; `f` could be any type constructor, unless its kind says that it only holds values of its argument: `f~(+Type -> Type)`
 
 functor.ck: 7 errors, 0 warnings
