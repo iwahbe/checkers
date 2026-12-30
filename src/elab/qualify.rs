@@ -42,6 +42,10 @@ impl Elab {
             Marked::Con(c) => (&self.g.cons[c.0 as usize].name, Sym::Con(c)),
             Marked::Var { .. } | Marked::Meta(_) | Marked::Written { .. } | Marked::Prelude { .. } | Marked::Local => return false,
         };
+        // What a proof and its type are called (§7.2), which no program writes.
+        if matches!(m, Marked::Ty(t) if Some(t) == self.g.well_known.proof) || matches!(m, Marked::Con(c) if Some(c) == self.g.well_known.proof_con) {
+            return false;
+        }
         let home = self.home_of(m);
         if self.package_of(home) == self.package_of(module) {
             return false;
@@ -189,6 +193,13 @@ impl Elab {
             return (name.to_string(), true);
         }
         if home == module {
+            return (name.to_string(), true);
+        }
+        if matches!(m, Marked::Con(c) if Some(c) == self.g.well_known.proof_con) {
+            return (name.to_string(), true);
+        }
+        // A proof's type (§7.2): `Proof`, where that is no other name.
+        if matches!(m, Marked::Ty(t) if Some(t) == self.g.well_known.proof) && [true, false].into_iter().all(|type_pos| in_scope(mi, name, type_pos).is_none()) {
             return (name.to_string(), true);
         }
         // The name an import list gives it (`x as y`).

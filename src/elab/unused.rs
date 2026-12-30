@@ -443,7 +443,8 @@ impl Elab {
                 let info = &self.g.tys[tid.0 as usize];
                 let mut never_built = false;
                 for c in &info.ctors {
-                    if built.contains(c) {
+                    // `auto` and a lemma's call build a proof (§7.2).
+                    if built.contains(c) || Some(*c) == self.g.well_known.proof_con {
                         continue;
                     }
                     never_built = true;

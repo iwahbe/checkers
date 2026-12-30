@@ -850,13 +850,18 @@ impl Elab {
     }
 
     /// A module this one imports that declares `name` without exporting
-    /// it, for a `help:` on an unknown or unexported name.
+    /// it, for a `help:` on an unknown or unexported name. The type of a
+    /// proof counts in every module: messages show it to all, whatever they
+    /// import.
     pub fn private_in_imports(&self, name: &str) -> Option<String> {
         let m = self.module();
         let mut imported: Vec<&String> = m.qualifiers.values().chain(m.listed.iter().map(|l| &l.module)).collect();
         imported.sort();
         imported.dedup();
-        imported.into_iter().find(|m| self.declares_privately(m, name)).cloned()
+        imported.into_iter().find(|m| self.declares_privately(m, name)).cloned().or_else(|| {
+            let t = &self.g.tys[self.g.well_known.proof?.0 as usize];
+            (*t.name == *name).then(|| t.module.to_string())
+        })
     }
 
     /// A `help:` for `name`, a function of a class in scope that isn't in
@@ -1061,6 +1066,9 @@ impl Elab {
             _ => verbatim(&t.name),
         };
         let (home, shown) = (module_named(module), verbatim(name));
+        if self.g.well_known.proof.is_some() && mi.sym(name, true) == self.g.well_known.proof.map(Sym::Ty) {
+            return d.with_note(text!("the type of a proof, `{shown} P`, is only shown in messages: a program can't write it"));
+        }
         match (same_package, abstract_ty) {
             (true, Some(tid)) => {
                 let keyword = if mi.is_internal(&self.g.tys[tid.0 as usize].name, true) { text!("internal") } else { text!("export") };
@@ -1400,6 +1408,14 @@ impl Elab {
             ("std.core", "Unit") => {
                 wk.unit = Some(tid);
                 wk.unit_con = ctors.first().copied();
+            }
+            ("std.core", "Proof") => {
+                wk.proof = Some(tid);
+                wk.proof_con = ctors.first().copied();
+                // Shown as no program writes it, as a function is (§9.11).
+                if let Some(c) = ctors.first() {
+                    self.g.cons[c.0 as usize].name = "<proof>".into();
+                }
             }
             ("std.core", "Pair") => {
                 wk.pair = Some(tid);
@@ -3308,12 +3324,12 @@ impl Elab {
                             ..Default::default()
                         },
                     );
-                    // A lemma returns `Unit`; its content is the `ensures` clause.
-                    let u = crate::core::unit_ty_tm(&self.g);
+                    // A lemma's result is a proof, of what its `ensures`
+                    // says, once that is elaborated
+                    // (`phase_lemma_statements`).
                     let rv = self.eval(&sig.cx, &sig.result);
-                    let uv = self.unit();
-                    let _ = unify(&self.g, sig.cx.lvl(), &rv, &uv);
-                    let _ = u;
+                    let proof = eval(&self.g, &crate::core::Env::new(), &crate::core::proof_ty_tm(&self.g));
+                    let _ = unify(&self.g, sig.cx.lvl(), &rv, &proof);
                     sig
                 }
                 _ => continue,
@@ -3450,7 +3466,7 @@ impl Elab {
                     // A class's function: each instance proves its postconditions (#615).
                     let checked = !posts.is_empty() && !self.class_methods.contains(did) && !test;
                     self.tail_owes =
-                        checked.then(|| TailOwes::Posts(PostTarget { posts, func: fname, binders: sig.cx.env.to_vec(), result: sig.result_name.clone(), invariants: Vec::new() }));
+                        checked.then(|| PostTarget { posts, func: fname, binders: sig.cx.env.to_vec(), result: sig.result_name.clone(), invariants: Vec::new() });
                     let _ = decreasing;
                     self.own_tyvars = self.own_tyvars(&sig);
                     self.resource_uses.clear();
@@ -3572,12 +3588,13 @@ impl Elab {
                             // Concluding a `forall` (#635): its variables are
                             // in scope in the proof, its premises facts.
                             let goal = self.intro_forall(&mut sig.cx, &ens.tm, goal);
-                            let saved = self.proof_goal.replace((goal, ens.text.clone()));
-                            let unit = self.unit();
+                            // A proof is a value of the type that says the goal.
+                            let stated = quote(&self.g, sig.cx.lvl(), &goal);
+                            let ty = self.proof_type(&sig.cx, stated, ens.text.clone(), ensures.span);
+                            let ty = self.eval(&sig.cx, &ty);
+                            let saved = self.proof_goal.replace((goal, ens.text.clone(), ty.clone()));
                             self.in_proof += 1;
-                            self.tail_owes = Some(TailOwes::Goal);
-                            let pt = self.check_block(&mut sig.cx, block, &unit, true);
-                            self.tail_owes = None;
+                            let pt = self.check_block(&mut sig.cx, block, &ty, true);
                             let pt = crate::core::zonk_metas(&self.g, sig.cx.lvl(), &pt);
                             self.levels.proofs.insert(*did, (sig.cx.clone(), pt));
                             self.in_proof -= 1;
@@ -3679,6 +3696,18 @@ impl Elab {
             self.givens = saved_givens;
             let n = sig.binders.len();
             self.levels.lets.insert(*did, (n..n + lets_tm.len()).map(|l| quote(&self.g, l, &cx.locals[l].ty)).collect());
+            // A call of it is a proof of what it concludes at the arguments.
+            let concl = lets_tm.iter().enumerate().rev().fold(crate::core::zonk_metas(&self.g, cx.lvl(), &ens.tm), |b, (i, v)| {
+                let x = &cx.locals[n + i];
+                Tm::Let(x.name.clone(), Mult::Many, Rc::new(quote(&self.g, n + i, &x.ty)), Rc::new(v.clone()), Rc::new(b))
+            });
+            // Its `let`s are its own: shown by their values.
+            let text = (0..lets_tm.len()).rev().fold(ens.text.clone(), |text, i| {
+                let v = self.shown_operand(&sig.cx, &cx.env[n + i]);
+                rename_words(&text, &[(cx.locals[n + i].name.to_string(), v)])
+            });
+            let proof = self.proof_type(&sig.cx, concl, text, ens.span);
+            self.g.defs[did.0 as usize].ty = Self::pi_of(&sig.binders, proof);
             self.lemma_stmts.insert(*did, (cx, ens.clone()));
             let spec = Spec {
                 preds: sig.preds.clone(),

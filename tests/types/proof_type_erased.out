@@ -1,0 +1,8 @@
+error[E0401]: `f` holds a resource (`File`), so it must be used exactly once, but `drops` never uses it
+  --> proof_type_erased.ck:18:17
+   |
+18 | export fn drops f -> r : f~File, r~Nat
+   |                 ^
+   = help: close it, or pass it on
+
+proof_type_erased.ck: 1 error, 0 warnings

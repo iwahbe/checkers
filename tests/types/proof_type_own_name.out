@@ -1,0 +1,14 @@
+error[E0201]: type mismatch: expected `Proof Nat`, found `std.core.Proof (n + 0 == n)`
+  --> proof_type_own_name.ck:12:5
+   |
+12 |     zero n
+   |     ^^^^^^ this expression has type `std.core.Proof (n + 0 == n)`
+
+error[E0201]: type mismatch: expected `std.core.Proof (n == n)`, found `Proof Nat`
+  --> proof_type_own_name.ck:17:9
+   |
+17 |         Proof n
+   |         ^^^^^^^ this expression has type `Proof Nat`
+   = help: end the proof with `auto`, which proves the goal from the facts in scope
+
+proof_type_own_name.ck: 2 errors, 0 warnings

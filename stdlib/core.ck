@@ -278,3 +278,9 @@ export transparent fn the t x -> r : t~ghost Type, x~t, r~t, r == x
 export record Pair a b : a~Type, b~Type
     first~a
     second~b
+
+# A proof, whose type `Proof P` says what it proves: this type, refined by
+# `P`. Only the compiler names it, and only `auto`, `admit` and a lemma's
+# call give one.
+enum Proof
+    Proved

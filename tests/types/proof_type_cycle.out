@@ -1,0 +1,99 @@
+error[E0301]: `itself` uses itself, but no measure found that each use makes smaller, so this is not an induction
+ --> proof_type_cycle.ck:8:9
+  |
+8 |         itself n
+  |         ^^^^^^^^ the induction hypothesis
+  = note: measures tried, none shown smaller here: `n`
+  = help: use `itself` only on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of its proof
+
+error[E0301]: `itself_value` uses itself, but not on a smaller argument, so this is not an induction
+  --> proof_type_cycle.ck:13:17
+   |
+13 |         let f = itself_value
+   |                 ^^^^^^^^^^^^ the induction hypothesis
+   = help: use `itself_value` only on a part of a parameter you matched on, such as `rest` in `x :: rest`, or add `decreasing <measure>` as the first line of its proof
+
+error[E0301]: `itself_listed` uses itself, but not on a smaller argument, so this is not an induction
+  --> proof_type_cycle.ck:19:16
+   |
+19 |         match [itself_listed]
+   |                ^^^^^^^^^^^^^ the induction hypothesis
+   = help: use `itself_listed` only on a part of a parameter you matched on, such as `rest` in `x :: rest`, or add `decreasing <measure>` as the first line of its proof
+
+error[E0301]: cannot show that `pong`, `ping` terminate: no measure found that every recursive call makes smaller
+  --> proof_type_cycle.ck:26:9
+   |
+26 |         pong n
+   |         ^^^^^^ recursive call
+   = note: measures tried, none shown smaller here: `n` and `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+error[E0450]: cannot prove lemma `about_let`
+  --> proof_type_cycle.ck:36:13
+   |
+36 |     ensures by_let n != by_let n
+   |             ^^^^^^^^^^^^^^^^^^^^ `by_let n != by_let n`
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0450]: cannot prove `r != r`, the postcondition of `by_let`
+  --> proof_type_cycle.ck:38:34
+   |
+38 | fn by_let n -> r : n~Nat, r~Nat, r != r
+   |                                  ^^^^^^ promised here
+39 |     let p = about_let n
+40 |     0
+   |     - the value returned
+   = note: counterexample: n = 0
+   = help: make the body establish it in every branch; facts about other functions come from their postconditions, or from a lemma brought in with `have`
+
+error[E0301]: cannot show that `by_let` terminates: no measure found that every recursive call makes smaller
+  --> proof_type_cycle.ck:39:13
+   |
+39 |     let p = about_let n
+   |             ^^^^^^^^^^^ recursive call
+   = note: the signature of `about_let` calls `by_let n` here
+   = note: measures tried, none shown smaller here: `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+error[E0450]: cannot prove lemma `about_list`
+  --> proof_type_cycle.ck:43:13
+   |
+43 |     ensures by_list n != by_list n
+   |             ^^^^^^^^^^^^^^^^^^^^^^ `by_list n != by_list n`
+   = help: add a `proof` block: `match` on a parameter or a call's result for case analysis, and `have` for facts it needs
+
+error[E0301]: cannot show that `by_list` terminates: no measure found that every recursive call makes smaller
+  --> proof_type_cycle.ck:46:12
+   |
+46 |     match [about_list]
+   |            ^^^^^^^^^^ recursive call
+   = note: the signature of `about_list` calls `by_list n` here, for any `n`
+   = note: measures tried, none shown smaller here: `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+error[E0301]: cannot show that `by_mention` terminates: no measure found that every recursive call makes smaller
+  --> proof_type_cycle.ck:57:10
+   |
+57 |     have mentions n
+   |          ^^^^^^^^^^ recursive call
+   = note: the signature of `mentions` calls `by_mention n` here
+   = note: measures tried, none shown smaller here: `n`
+   = help: add `decreasing <measure>` as the first line of the function, or mark it `partial`
+
+error[E0301]: `Counted Int.grows` uses itself, but no measure found that each use makes smaller, so this is not an induction
+  --> proof_type_cycle.ck:82:13
+   |
+82 |             Counted.grows x
+   |             ^^^^^^^^^^^^^^^ the induction hypothesis
+   = note: measures tried, none shown smaller here: `x`
+   = help: use `Counted Int.grows` only on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of its proof
+
+error[E0301]: cannot show that `Same Int.same` terminates: no argument gets structurally smaller in this recursive call
+  --> proof_type_cycle.ck:91:14
+   |
+91 |         have Same.reflexive x
+   |              ^^^^^^^^^^^^^^^^ recursive call
+   = note: the signature of `Same Int.reflexive` calls `same x` here
+   = help: recurse on a part of a parameter you matched on, or add `decreasing <measure>` as the first line of `Same Int.same`, or mark it `partial`
+
+proof_type_cycle.ck: 12 errors, 0 warnings

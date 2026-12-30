@@ -1,0 +1,12 @@
+$ checkers run --release tests/tool/admitted_value.ck
+-- stdout
+-- stderr
+error[E0455]: a release build can't rely on an `admit`
+  --> tests/tool/admitted_value.ck:13:16
+   |
+13 |         match [admit]
+   |                ^^^^^ assumed, not proven: n < 10
+   = help: prove it, or build without `--release`
+
+error: `--release` refuses this program: it relies on 1 `admit`
+-- exit 1

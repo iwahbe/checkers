@@ -770,6 +770,10 @@ pub struct WellKnown {
     /// `own (Io a)`, an action that holds a resource, run exactly once:
     /// the same type as `Io a` but for that (`std.io`'s `IoOnce`).
     pub io_once: Option<TyId>,
+    /// What a proof is (§7.2): `Proof P` is this type refined by `P`
+    /// (`std.core`'s private `Proof`), and its one value.
+    pub proof: Option<TyId>,
+    pub proof_con: Option<ConId>,
     /// `std.string`'s `debug`, the derived `Debug` (#126).
     pub debug: Option<DefId>,
     /// `std.core`'s `not` and `std.seq`'s `len`: what a message writes for
@@ -2158,6 +2162,45 @@ pub fn unit_val(g: &Globals) -> Val {
 /// `unit_val` as a term.
 pub fn unit_tm(g: &Globals) -> Tm {
     g.well_known.unit_con.map_or(Tm::Error, |c| Tm::ConApp(c, Vec::new()))
+}
+
+/// The one value of a proof's type (§7.2).
+pub fn proof_tm(g: &Globals) -> Tm {
+    g.well_known.proof_con.map_or(Tm::Error, |c| Tm::ConApp(c, Vec::new()))
+}
+
+/// What `Proof P` refines, for any `P` (§7.2).
+pub fn proof_ty_tm(g: &Globals) -> Tm {
+    g.well_known.proof.map_or(Tm::Error, |t| Tm::TyConApp(t, Vec::new()))
+}
+
+/// Whether `v` is a proof's type, `Proof P`, whatever its `P`.
+pub fn is_proof_ty(g: &Globals, v: &Val) -> bool {
+    matches!(force(g, v.clone()), Val::TyCon(t, _) if Some(t) == g.well_known.proof)
+}
+
+/// The parameters of lemma `d`, whose calls are proofs (§7.2): `None` if
+/// `d` isn't one.
+pub fn lemma_arity(g: &Globals, d: DefId) -> Option<usize> {
+    let info = &g.defs[d.0 as usize];
+    if info.body.is_some() {
+        return None;
+    }
+    let (mut n, mut ty) = (0, &info.ty);
+    while let Tm::Pi(_, _, _, _, b, _) = ty {
+        n += 1;
+        ty = b;
+    }
+    matches!(ty.head(), Tm::Def(a) if is_anon_alias(g, *a) && proof_alias(g, *a)).then_some(n)
+}
+
+/// Whether anonymous alias `d` is a `Proof P`.
+fn proof_alias(g: &Globals, d: DefId) -> bool {
+    let mut b = g.defs[d.0 as usize].body.as_ref();
+    while let Some(Tm::Lam(_, _, _, x)) = b {
+        b = Some(x);
+    }
+    matches!(b, Some(Tm::TyConApp(t, _) | Tm::TyCon(t)) if Some(*t) == g.well_known.proof)
 }
 
 /// Whether `t` is `Unit`, the type, `()` (§9.5).
@@ -4075,7 +4118,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
                 None => format!("#{i}"),
             }
         }
-        Tm::Def(d) if is_anon_alias(g, *d) => show_anon(g, ns, *d, t, None),
+        Tm::Def(d) if is_anon_alias(g, *d) => paren(p > 1 && proof_alias(g, *d), show_anon(g, ns, *d, t, None)),
         Tm::Def(d) => global(Marked::Def(*d), &g.defs[d.0 as usize].name),
         Tm::TyCon(t) => global(Marked::Ty(*t), &g.tys[t.0 as usize].name),
         // `Unit`'s value, as `()` writes it (§9.5).
@@ -4117,7 +4160,7 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
             // An inline refinement (#576) prints as written.
             if let Tm::Def(d) = h {
                 if is_anon_alias(g, *d) {
-                    return show_anon(g, ns, *d, t, None);
+                    return paren(p > 1 && proof_alias(g, *d), show_anon(g, ns, *d, t, None));
                 }
             }
             if let Tm::Meta(m) = h {
@@ -4179,6 +4222,11 @@ fn show_prec<S: Scope + ?Sized>(g: &Globals, ns: &mut Ns<S>, t: &Tm, p: u8) -> S
             let ti = &g.tys[ty.0 as usize];
             // Its header's dictionaries are never shown (#385).
             let args = &args[..args.len().min(ti.params.len() - ti.dicts)];
+            // A proof whose type says nothing (§7.2).
+            if Some(*ty) == g.well_known.proof {
+                let truth = g.well_known.true_con.map_or("True".into(), |c| global(Marked::Con(c), "True"));
+                return paren(p > 1, format!("{} {truth}", global(Marked::Ty(*ty), &ti.name)));
+            }
             if args.is_empty() {
                 return global(Marked::Ty(*ty), &ti.name);
             }
@@ -4361,10 +4409,10 @@ pub fn defs_in(t: &Tm, out: &mut Vec<DefId>) {
     }
 }
 
-/// An inline refinement `(n~Int, n >= 5)` (#576): an alias with no name of
-/// its own, named by its text.
+/// An inline refinement `(n~Int, n >= 5)` (#576), or a proof's type `Proof
+/// (n > 0)` (§7.2): an alias with no name of its own, named by its text.
 pub fn is_anon_alias(g: &Globals, d: DefId) -> bool {
-    g.defs[d.0 as usize].name.starts_with('(')
+    g.alias_text.contains_key(&d)
 }
 
 /// The definition at the head of an application, if any.
@@ -4700,6 +4748,8 @@ mod kept {
         sched,
         io,
         io_once,
+        proof,
+        proof_con,
         debug,
         not,
         len,

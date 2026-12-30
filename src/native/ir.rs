@@ -216,6 +216,13 @@ impl<'g> Compiler<'g> {
         self.go(t)
     }
 
+    /// The arguments `t`, a lemma's call, is still a function of; `None` if
+    /// it isn't one.
+    fn lemma_missing(&self, t: &Tm) -> Option<usize> {
+        let Tm::Def(d) = t.head() else { return None };
+        Some(crate::core::lemma_arity(self.g, *d)?.saturating_sub(t.spine().1.len()))
+    }
+
     fn go(&self, t: &Tm) -> Ir {
         match t {
             Tm::Var(i) => self.var(*i),
@@ -223,6 +230,12 @@ impl<'g> Compiler<'g> {
             // code is run only for a descriptor (`computed`).
             Tm::Def(d) if self.gives_type(*d) => Ir::Erased,
             Tm::App(..) if matches!(t.head(), Tm::Def(d) if self.gives_type(*d)) => Ir::Erased,
+            // A lemma's call is a proof, which is erased (§13.1): its
+            // arguments are never evaluated.
+            Tm::Def(_) | Tm::App(..) if self.lemma_missing(t).is_some() => {
+                let proof = self.go(&crate::core::proof_tm(self.g));
+                (0..self.lemma_missing(t).unwrap_or(0)).fold(proof, |b, _| Ir::Lam(self.owner, Arc::new(b)))
+            }
             // A constant known at compile time is its value (§8.9).
             Tm::Def(d) => match crate::core::known_const(self.g, *d) {
                 Some(v) => self.go(&v),

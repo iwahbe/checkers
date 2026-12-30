@@ -170,6 +170,9 @@ impl Elab {
     /// What a built-in type without equality is (#614 c): `None` for the
     /// built-in types that compare and for every declared type.
     fn no_equality(&self, id: TyId) -> Option<Text> {
+        if Some(id) == self.g.well_known.proof {
+            return Some(text!("a proof"));
+        }
         let ti = &self.g.tys[id.0 as usize];
         if !ti.is_abstract || !ti.ctors.is_empty() || !ti.module.starts_with("std.") {
             return None;
@@ -251,7 +254,9 @@ impl Elab {
             Some(field) if same => text!("its {field} is ghost, and isn't kept when the program runs"),
             Some(field) => text!("it contains `{}`, whose {field} is ghost, and isn't kept when the program runs", shown()),
             None if matches!(self.force(ty), Val::Pi(..)) => text!("it is a function type"),
-            None if same => text!("it is {what}"),
+            None if same || (matches!(self.force(ty), Val::TyCon(..)) && tm_eq(&quote(&self.g, lvl, &self.force(ty)), &quote(&self.g, lvl, &self.force(bad)))) => {
+                text!("it is {what}")
+            }
             None => text!("it contains {what}, `{}`", shown()),
         }
     }

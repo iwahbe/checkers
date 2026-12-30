@@ -1,0 +1,22 @@
+error[E0290]: `f n`'s `forall`s have 1 variable
+  --> proof_type_have.ck:16:20
+   |
+16 |         have f n 3 4
+   |                    ^ a value too many
+   = help: remove it: `have f n 3`
+
+error[E0290]: `p` has no `forall` to give values to
+  --> proof_type_have.ck:22:16
+   |
+22 |         have p 4
+   |                ^ a value too many
+   = help: remove it: `have p`
+
+error[E0454]: `have f` needs all of the lemma's arguments
+  --> proof_type_have.ck:28:14
+   |
+28 |         have f
+   |              ^
+   = help: pass every parameter of the lemma
+
+proof_type_have.ck: 3 errors, 0 warnings
