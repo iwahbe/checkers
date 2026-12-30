@@ -54,13 +54,6 @@ error[E0378]: test `equation` can't make its input `s~Shown Int`
    |                           ^^^^^^^^^ `ShownInt` has a type equation: which types it makes is a fact
    = help: take the values it is built from, and build it in the test
 
-error[E0401]: `e` holds a resource (`Elems String`), so it must be used exactly once, but `class_type` never uses it
-  --> test_inputs.ck:58:17
-   |
-58 | test class_type e -> ok : e~Elems String, ok~Bool, ok
-   |                 ^
-   = help: close it, or pass it on
-
 error[E0378]: test `class_type` can't make its input `e~Elems String`
   --> test_inputs.ck:58:29
    |
@@ -82,4 +75,4 @@ error[E0378]: test `ghostly`'s input `n` is `ghost`
    |              ^ a test's inputs are made and given to it when it runs
    = help: remove `ghost`, or make the value inside the test
 
-test_inputs.ck: 12 errors, 0 warnings
+test_inputs.ck: 11 errors, 0 warnings

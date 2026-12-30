@@ -21,6 +21,7 @@ pub mod exposed;
 mod interval;
 mod join;
 pub mod kept;
+mod given;
 mod hidden;
 pub use join::shown_fact;
 pub use closed::Ran;
@@ -1821,7 +1822,7 @@ pub struct Elab {
     /// where it is written, and its entry in `insts` if its implicit
     /// arguments made one. The application adds its explicit type
     /// arguments (`elab_app`).
-    pub app_use: Option<(DefId, Span, Option<usize>)>,
+    pub app_use: Option<(DefId, Span, Option<usize>, Option<usize>)>,
     /// Elaborating the head of an application: a bare function name gets its
     /// refined type only as a value (#579).
     pub in_app_head: bool,
@@ -2121,6 +2122,13 @@ pub struct Elab {
     /// parameter, and cowns, asked once its types are known
     /// (`check_hidden`).
     pub resource_uses: Vec<hidden::ResourceUse>,
+    /// Uses of generic functions in this module's code, asked once its
+    /// bodies are done (`check_given`).
+    pub call_uses: Vec<given::CallUse>,
+    /// Calls that pass a variable to use exactly once where it may be
+    /// copied or dropped, which the usage check reports: the function and
+    /// the call's span.
+    pub copied_in: Vec<(DefId, Span)>,
     /// Checking a function's body, outside the lambdas and behaviours in
     /// it: an expression in a tail position there is its result.
     pub fn_result: bool,
@@ -2460,6 +2468,8 @@ impl Elab {
             own_later: None,
             own_tyvars: Vec::new(),
             resource_uses: Vec::new(),
+            call_uses: Vec::new(),
+            copied_in: Vec::new(),
             fn_result: false,
             lam_doms: None,
             resources_to_show: Vec::new(),
@@ -3422,7 +3432,9 @@ struct LinPath {
 /// finitely many type arguments, each written one way: a variable (`NONE`, or
 /// `ONE`, a resource) applied to those inputs. A value that differs from the
 /// one the type is inside is taken as unknown (`UNKNOWN`), and a type read
-/// from it (a class's, from its instance) as a resource. The answer is the
+/// from it as a resource. A class's type read from an instance's dictionary
+/// is one where a type the instance is for is, since no instance gives one
+/// otherwise (`check_given_types`). The answer is the
 /// least one that each type's fields agree with, reached in rounds from "no".
 struct LinFix {
     rows: Vec<LinRow>,
@@ -3704,9 +3716,12 @@ impl Elab {
                         return true;
                     }
                 }
-                // A `match` stuck on an unknown: a resource if an arm may be one (#672 e).
-                Val::Neutral(_, sp) if sp.iter().any(|e| matches!(e, Elim::Case(..))) => match sp.last() {
-                    Some(Elim::Case(c, env)) => {
+                // A `match` stuck on an unknown: a resource if an arm may be
+                // one (#672 e), given what the `match` is applied to.
+                Val::Neutral(_, sp) if sp.iter().any(|e| matches!(e, Elim::Case(..))) => {
+                    let at = sp.iter().rposition(|e| matches!(e, Elim::Case(..))).unwrap_or(0);
+                    let then = &sp[at + 1..];
+                    if let Elim::Case(c, env) = &sp[at] {
                         // A recursive type function meets its own `match`
                         // again: what it gives there is the same type, a
                         // resource only if a base arm is (`futures ts`
@@ -3717,6 +3732,8 @@ impl Elab {
                             if fix.as_deref().is_some_and(|f| f.rows.iter().any(|r| r.linear && r.step == LinStep::Case(key))) {
                                 return true;
                             }
+                            // Which it may be given at another argument.
+                            work.extend(then.iter().filter_map(|e| if let Elim::App(a, _) = e { Some((a.clone(), path.clone())) } else { None }));
                             continue;
                         }
                         let inner = Some(Rc::new(LinPath { step: LinStep::Case(key), up: path }));
@@ -3724,7 +3741,7 @@ impl Elab {
                         let mut arm = |n: usize, body: &Tm| {
                             let mut e = env.clone();
                             e.extend((0..n).map(|_| fresh()));
-                            arms.push(eval(&self.g, &e, body));
+                            arms.push(then.iter().fold(eval(&self.g, &e, body), |v, e| crate::core::elim(&self.g, v, e.clone())));
                         };
                         for (_, n, b) in c.branches.iter() {
                             arm(*n, b);
@@ -3744,8 +3761,7 @@ impl Elab {
                             return true;
                         }
                     }
-                    _ => return true,
-                },
+                }
                 _ => {}
             }
         }
@@ -3795,7 +3811,7 @@ impl Elab {
                 if fix.rows[r].step == LinStep::Ty(id) {
                     for (k, a) in fix.rows[r].args.iter().enumerate() {
                         if self.lin_inputs(id, k).is_none() && !tm_eq(a, &key[k]) {
-                            args[k] = Val::var(LinFix::UNKNOWN);
+                            args[k] = Val::var(self.unknown_arg(id, k, &key));
                             key[k] = quote(&self.g, LinFix::KEY, &args[k]);
                         }
                     }
@@ -3823,6 +3839,17 @@ impl Elab {
             fix.learn(LinStep::Ty(id), key);
         }
         linear
+    }
+
+    /// What an unknown argument for parameter `k` of `id` is taken as, given
+    /// the others: a dictionary, as the types it is for.
+    fn unknown_arg(&self, id: TyId, k: usize, args: &[Tm]) -> usize {
+        let ty = &self.g.tys[id.0 as usize].params[k].1;
+        if !matches!(ty.head(), Tm::TyCon(c) | Tm::TyConApp(c, _) if self.class_defs.contains_key(c)) {
+            return LinFix::UNKNOWN;
+        }
+        let one = LinFix::KEY - 1 - LinFix::ONE;
+        if (0..k).any(|j| decls::occurs_var(ty, k - 1 - j) && decls::occurs_var(&args[j], one)) { LinFix::ONE } else { LinFix::NONE }
     }
 
     /// The argument `a` for parameter `k` of `id`, as `LinFix` sees it.

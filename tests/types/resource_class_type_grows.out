@@ -1,7 +1,7 @@
-error[E0401]: `g` holds a resource (`Grow Int`), so it must be used exactly once, but `twice` may use it more than once
-  --> resource_class_type_grows.ck:26:10
+error[E0401]: `g` holds a resource (`Grow File`), so it must be used exactly once, but `twice` may use it more than once
+  --> resource_class_type_grows.ck:33:10
    |
-26 | fn twice g -> r : g~Grow Int, r~(Grow Int, Grow Int)
+33 | fn twice g -> r : g~Grow File, r~(Grow File, Grow File)
    |          ^
    = help: a resource can't be copied: each operation on it gives back the one to use next, `(x, f) <- op f`
 

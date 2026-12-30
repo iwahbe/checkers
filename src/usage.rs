@@ -583,6 +583,7 @@ impl U<'_> {
                 for (lvl, c) in &used.uses {
                     if *c != Count::Zero && self.binders[*lvl].mult == Mult::One && carried.contains(lvl) {
                         self.copied_by.entry(*lvl).or_insert_with(|| callee.clone());
+                        self.e.copied_in.extend(head_def(f).zip(call));
                     }
                 }
             }

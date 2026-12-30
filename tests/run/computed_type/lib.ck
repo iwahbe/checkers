@@ -1,6 +1,6 @@
 module computed_type.lib
 
-export fn pick b -> r : b~Bool, r~Type
+export transparent fn pick b -> r : b~Bool, r~Type
     if b then String else Int
 
 export fn text s -> r : s~String, r~pick True

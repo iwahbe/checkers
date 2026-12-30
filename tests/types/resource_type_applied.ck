@@ -19,8 +19,8 @@ class Keeps t
     type Kept
     fn keep x -> r : x~own t, r~Kept
 
-instance Opens Int
-    type Opened = Option File
+instance Opens (List a)
+    type Opened = Option a
     fn open x
         None
 
@@ -34,14 +34,21 @@ enum Tagged t
 fn no_resource x -> r : x~Both Option Int, r~(Both Option Int, Both Option Int)
     (x, x)
 
+record Chosen
+    b~Bool
+    x~(if b then List else Option) Int
+
+fn no_resource_chosen x -> r : x~Chosen, r~(Chosen, Chosen)
+    (x, x)
+
 # Errors.
 fn by_constructor x -> r : x~Applied Option, r~(Applied Option, Applied Option)
     (x, x)
 
-fn by_class_type x -> r : x~Opens.Opened Int, r~(Opens.Opened Int, Opens.Opened Int)
+fn by_class_type x -> r : x~Opens.Opened (List File), r~(Opens.Opened (List File), Opens.Opened (List File))
     (x, x)
 
-fn by_clause x -> r : x~Holder Int, r~(Holder Int, Holder Int)
+fn by_clause x -> r : x~Holder (List File), r~(Holder (List File), Holder (List File))
     (x, x)
 
 fn by_equation f -> r : f~File, r~(Tagged (Option File), Tagged (Option File))

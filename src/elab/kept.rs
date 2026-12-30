@@ -220,6 +220,8 @@ impl Persist for Elab {
             own_later,
             own_tyvars,
             resource_uses,
+            call_uses,
+            copied_in,
             fn_result,
             lam_doms,
             resources_to_show,
@@ -470,6 +472,8 @@ impl Persist for Elab {
         own_later.put(w);
         own_tyvars.put(w);
         resource_uses.put(w);
+        call_uses.put(w);
+        copied_in.put(w);
         fn_result.put(w);
         lam_doms.put(w);
         resources_to_show.put(w);
@@ -715,6 +719,8 @@ impl Persist for Elab {
         e.own_later = Persist::get(r)?;
         e.own_tyvars = Persist::get(r)?;
         e.resource_uses = Persist::get(r)?;
+        e.call_uses = Persist::get(r)?;
+        e.copied_in = Persist::get(r)?;
         e.fn_result = Persist::get(r)?;
         e.lam_doms = Persist::get(r)?;
         e.resources_to_show = Persist::get(r)?;
@@ -878,7 +884,8 @@ persist_struct!(tyeq::AliasTeq { lhs, rhs, text, ty, params, shown });
 persist_struct!(tyeq::TypeTeq { tid, args, q });
 persist_struct!(hidden::ConUse { con, cx, args, spans, span, owner, givens, own_tyvars });
 persist_struct!(hidden::CownUse { cx, ty, made, actor, span, owner, givens, own_tyvars });
-persist_enum!(hidden::ResourceUse { Con(a), Cown(a) });
+persist_enum!(hidden::ResourceUse { Con(a), Cown(a), Call(a) });
+persist_struct!(given::CallUse { def, cx, args, spans, span, line, owner, givens, own_tyvars });
 persist_struct!(join::JoinBranch { ty, cx, tm, span });
 persist_struct!(reach::Origin { ty, con, field });
 persist_enum!(eq::Bad { NoEq(a), Unsure(a), Unknown(a, b), Var(a) });

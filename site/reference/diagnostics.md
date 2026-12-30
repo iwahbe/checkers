@@ -160,7 +160,7 @@ Codes are never reused: a code whose rule is withdrawn is retired, not given a n
 
 | Code | Meaning |
 |---|---|
-| `E0401` | a resource used zero times or more than once, captured by a closure or an action that may be used more than once, held across a `do` block's line outside `Io`, or given to a constructor's field whose type the type built doesn't mention |
+| `E0401` | a resource used zero times or more than once, captured by a closure or an action that may be used more than once, held across a `do` block's line outside `Io`, given to a constructor's field whose type the type built doesn't mention, given to a type parameter that no `own` parameter mentions, or given by an instance for a class's type |
 | `E0402` | a resource used on some paths and not others |
 | `E0403` | a `ghost` value used in code that runs |
 | `E0404` | a resource dropped by `_` or by a record pattern |

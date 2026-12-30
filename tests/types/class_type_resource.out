@@ -1,0 +1,25 @@
+error[E0401]: `Handle` is `Option File` here, a resource, which an instance can't give for a class's type
+  --> class_type_resource.ck:23:5
+   |
+23 |     type Handle = Option File
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: a function for any instance of `Opens` can't tell that a `Opens.Handle` is a resource, so it could copy or drop one
+   = help: leave the resource out of the class: use it in functions whose types name it
+
+error[E0401]: `Handle` is `own (Unit -> Unit)` here, a resource, which an instance can't give for a class's type
+  --> class_type_resource.ck:28:5
+   |
+28 |     type Handle = own (Unit -> Unit)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: a function for any instance of `Opens` can't tell that a `Opens.Handle` is a resource, so it could copy or drop one
+   = help: leave the resource out of the class: use it in functions whose types name it
+
+error[E0401]: `Kept` is `File` here, a resource, which an instance can't give for a class's type
+  --> class_type_resource.ck:35:1
+   |
+35 | instance Default Int
+   | ^^^^^^^^^^^^^^^^^^^^
+   = note: a function for any instance of `Default` can't tell that a `Default.Kept` is a resource, so it could copy or drop one
+   = help: leave the resource out of the class: use it in functions whose types name it
+
+class_type_resource.ck: 3 errors, 0 warnings

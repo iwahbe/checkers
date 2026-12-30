@@ -325,7 +325,7 @@ lemma display_int_plain
     ensures display 7 [] == "7"
 ```
 
-An instance gives the type with `type Name = T`, or leaves it out to take the default (E0364 if there is none). In the instance's signatures, `Name` is that type.
+An instance gives the type with `type Name = T`, or leaves it out to take the default (E0364 if there is none). In the instance's signatures, `Name` is that type. It can't be a resource's (`type Handle = Option File`, E0401), since a function for any instance has no way to tell; `type Elem = a`, of an instance for `List a`, is fine.
 
 Outside the class, the type is `C.Name t`: `Display.Options Money`, or `Display.Options a` under the constraint `Display a` (E0284 without one; `C.Name` alone is E0291). At a type whose instance is known, it is that instance's type: `Display.Options Money` is `MoneyOption`, to the type checker and the prover alike. At a type parameter, it is a type of its own, equal only to itself, so generic code can pass `[]`, or options it was given, and nothing else:
 

@@ -28,7 +28,7 @@ fn moved f -> r : f~File, r~Any
     match v
         Any x -> Any x
 
-fn apply k x -> r : k~(x~own a -> b), x~own a, r~b
+fn apply k x -> r : k~own (x~own a -> b), x~own a, r~b
     k x
 
 fn as_value f -> r : f~File, r~Any
