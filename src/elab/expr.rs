@@ -1,5 +1,6 @@
 //! Expressions: bidirectional checking and inference.
 
+use super::seq::SeqParts;
 use super::*;
 use crate::syntax::ast::{Constraint, Expr, ExprKind, Ident, Stmt};
 use crate::syntax::token::Op;
@@ -282,6 +283,10 @@ impl Elab {
             ExprKind::Tuple(items) => crate::core::tuple_ty_split(&self.g, &exp, items.len()),
             _ => None,
         };
+        let seq = match &e.kind {
+            ExprKind::List(_) | ExprKind::Binary(Op::Cons, ..) => self.seq_view(cx, &exp, e.span),
+            _ => None,
+        };
         match (&e.kind, &exp) {
             // A branch whose type is inferred: its lambda's type is too,
             // below, from what it holds (§8.4).
@@ -377,77 +382,20 @@ impl Elab {
                 let ty = crate::core::tuple_ty(&self.g, parts);
                 self.branch_of_parts(cx, expected, t, ty, e.span)
             }
-            (ExprKind::List(items), Val::TyCon(id, args)) if Some(*id) == self.g.well_known.list && self.join_of(expected).is_some() => {
-                // The elements are branches of their own join, as in a list
-                // whose type is inferred.
-                // An empty list's elements may be of any type: it says
-                // nothing of the join's, which the other values decide.
-                let (ts, elem) = if items.is_empty() {
-                    (Vec::new(), self.fresh_meta_val(cx))
+            // A sequence expected (§9.8): a list, one its type says how to
+            // build, or one not known yet.
+            (ExprKind::List(_) | ExprKind::Binary(Op::Cons, ..), _) if seq.is_some() => {
+                let view = seq.expect("a sequence's type");
+                let (items, rest): (Vec<&Expr>, Option<&Expr>) = match &e.kind {
+                    ExprKind::Binary(_, l, r) => (vec![l], Some(r)),
+                    ExprKind::List(items) => (items.iter().collect(), None),
+                    _ => unreachable!("a sequence"),
+                };
+                if self.join_of(expected).is_some() {
+                    self.check_seq_branch(cx, expected, &view, &items, rest, e.span)
                 } else {
-                    let facts = cx.facts.len();
-                    let (p, m) = self.join_placeholder(cx, Some(&args[0]));
-                    let ts = items.iter().map(|it| self.check(cx, it, &p, false)).collect();
-                    (ts, self.joined_type(cx, facts, m, &p))
-                };
-                let t = self.list_tm(cx, &elem, ts);
-                let ty = self.ty_val(self.g.well_known.list, vec![elem]);
-                self.branch_of_parts(cx, expected, t, ty, e.span)
-            }
-            (ExprKind::Binary(Op::Cons, l, r), Val::TyCon(id, args)) if Some(*id) == self.g.well_known.list && self.join_of(expected).is_some() => {
-                // `x :: xs` holds what `[x]` and `xs` do: their join.
-                let facts = cx.facts.len();
-                let (p, m) = self.join_placeholder(cx, Some(&args[0]));
-                let lt = self.check(cx, l, &p, false);
-                let elem = self.joined_type(cx, facts, m, &p);
-                let (q, n) = self.join_placeholder(cx, Some(&exp));
-                let rt = self.check(cx, r, &q, false);
-                let rest = self.joined_type(cx, facts, n, &q);
-                let one = self.ty_val(self.g.well_known.list, vec![elem]);
-                let ty = self.join_types(cx, &one, &rest);
-                let elem = match self.force(&ty) {
-                    Val::TyCon(_, xs) if xs.len() == 1 => xs[0].clone(),
-                    _ => args[0].clone(),
-                };
-                let et = quote(&self.g, cx.lvl(), &elem);
-                let t = match self.g.well_known.cons {
-                    Some(c) => Tm::ConApp(c, vec![et, lt, rt]),
-                    None => Tm::Error,
-                };
-                self.branch_of_parts(cx, expected, t, ty, e.span)
-            }
-            (ExprKind::Binary(Op::Cons, l, r), Val::TyCon(id, args)) if Some(*id) == self.g.well_known.list => {
-                // Checked, so that the element type is the expected one (#554).
-                let elem = args[0].clone();
-                let start = self.once_lifted.len();
-                let mut ts = self.check_parts(cx, &[&**l, &**r], &[elem.clone(), exp.clone()]).into_iter();
-                let (lt, rt) = (ts.next().unwrap_or(Tm::Error), ts.next().unwrap_or(Tm::Error));
-                let et = quote(&self.g, cx.lvl(), &elem);
-                let t = match self.g.well_known.cons {
-                    Some(c) => Tm::ConApp(c, vec![et, lt, rt]),
-                    None => Tm::Error,
-                };
-                let parts = self.once_lifted.split_off(start);
-                if !parts.is_empty() {
-                    let head = self.or_once_all(cx, &elem, parts.iter().filter(|p| p.span == l.span).map(|p| p.given.clone()));
-                    let rest = parts.iter().filter(|p| p.span == r.span).map(|p| p.given.clone());
-                    let given = self.or_once_all(cx, &Val::TyCon(*id, Rc::from(vec![head])), rest);
-                    self.once_holder(cx, expected, &given, &t, e.span, tail, parts);
+                    self.check_seq(cx, expected, &view, &items, rest, (e.span, tail))
                 }
-                t
-            }
-            (ExprKind::List(items), Val::TyCon(id, args)) if Some(*id) == self.g.well_known.list => {
-                let elem = args[0].clone();
-                let start = self.once_lifted.len();
-                let parts: Vec<&Expr> = items.iter().collect();
-                let ts = self.check_parts(cx, &parts, &vec![elem.clone(); items.len()]);
-                let t = self.list_tm(cx, &elem, ts);
-                let parts = self.once_lifted.split_off(start);
-                if !parts.is_empty() {
-                    let given = Val::TyCon(*id, Rc::from(vec![self.or_once_all(cx, &elem, parts.iter().map(|p| p.given.clone()))]));
-                    self.once_holder(cx, expected, &given, &t, e.span, tail, parts);
-                }
-                t
             }
             (ExprKind::Tuple(items), _) if tuple_tys.is_some() => {
                 let tys = tuple_tys.unwrap_or_default();
@@ -749,8 +697,9 @@ impl Elab {
                 if !self.literal_in_scope(LitKind::List, e.span) {
                     return (Tm::Error, Val::Error);
                 }
-                let t = self.list_tm(cx, &elem, ts);
-                (t, self.ty_val(self.g.well_known.list, vec![elem]))
+                let ty = self.undecided_seq(cx, elem);
+                let parts = SeqParts { items: ts.into_iter().zip(items.iter().map(|it| it.span)).collect(), rest: None };
+                self.infer_seq(cx, ty, parts, e.span)
             }
             ExprKind::App(..) => self.elab_app(cx, e),
             ExprKind::Binary(op, l, r) => self.elab_binary(cx, *op, l, r, e.span),
@@ -1257,16 +1206,6 @@ impl Elab {
             ast::Lit::Str(s) => (Tm::Lit(Lit::Str(Rc::from(s.as_str()))), self.lit_ty(LitKind::Str, span)),
             ast::Lit::Bytes(b) => (Tm::Lit(Lit::Bytes(Rc::from(b.as_slice()))), self.lit_ty(LitKind::Bytes, span)),
         }
-    }
-
-    pub fn list_tm(&mut self, cx: &Cx, elem: &Val, items: Vec<Tm>) -> Tm {
-        let (Some(nil), Some(cons)) = (self.g.well_known.nil, self.g.well_known.cons) else { return Tm::Error };
-        let et = quote(&self.g, cx.lvl(), elem);
-        let mut t = Tm::ConApp(nil, vec![et.clone()]);
-        for it in items.into_iter().rev() {
-            t = Tm::ConApp(cons, vec![et.clone(), it, t]);
-        }
-        t
     }
 
     pub fn if_tm(&self, c: Tm, t: Tm, f: Tm) -> Tm {
@@ -1847,7 +1786,7 @@ impl Elab {
     /// A branch built of parts each joined by itself (a tuple, a list), its
     /// term `t` and type `ty`: one of the values the join `expected` is
     /// of, as a branch whose type is inferred is.
-    fn branch_of_parts(&mut self, cx: &Cx, expected: &Val, t: Tm, ty: Val, span: Span) -> Tm {
+    pub(super) fn branch_of_parts(&mut self, cx: &Cx, expected: &Val, t: Tm, ty: Val, span: Span) -> Tm {
         let shared = self.join_skeleton(&ty);
         if !self.unify_at(cx, expected, &shared, span, "this expression") {
             return Tm::Error;
@@ -2022,7 +1961,7 @@ impl Elab {
     /// the parts together, as their join (§7.5), not by the first: each
     /// part is checked against an unknown of its own for it, as an argument
     /// deciding a call's type parameter with others is.
-    fn check_parts(&mut self, cx: &mut Cx, items: &[&Expr], tys: &[Val]) -> Vec<Tm> {
+    pub(super) fn check_parts(&mut self, cx: &mut Cx, items: &[&Expr], tys: &[Val]) -> Vec<Tm> {
         let doms: Vec<(Tm, bool)> = tys.iter().map(|t| (quote(&self.g, cx.lvl(), t), true)).collect();
         let joined = self.shared_unknowns(&doms, 0, &[]);
         let mut ts = Vec::new();
@@ -3563,13 +3502,10 @@ impl Elab {
             }
             Op::Cons => {
                 let (lt, lty) = self.infer(cx, l);
-                let list = self.ty_val(self.g.well_known.list, vec![lty.clone()]);
-                let rt = self.check(cx, r, &list, false);
-                let et = quote(&self.g, cx.lvl(), &lty);
-                match self.g.well_known.cons {
-                    Some(c) => (Tm::ConApp(c, vec![et, lt, rt]), list),
-                    None => (Tm::Error, Val::Error),
-                }
+                // The rest says which sequence it is, or what is expected.
+                let ty = self.undecided_seq(cx, lty);
+                let rt = self.check(cx, r, &ty, false);
+                self.infer_seq(cx, ty, SeqParts { items: vec![(lt, l.span)], rest: Some(rt) }, span)
             }
             Op::EqEq | Op::Ne => {
                 // `==` compares at the join of its sides' types (§7.5), as
@@ -3633,8 +3569,10 @@ impl Elab {
                 // An operator on a type with an instance of its class (#615,
                 // M24): `+` is `Add.add`, `<=` is `Ord.le`. Numbers keep
                 // their built-in operators.
+                let mut seq = false;
                 let early = if !left_literal && Self::class_op(op).is_some() {
                     let (lt, lty) = self.infer(cx, l);
+                    seq = crate::core::undecided(&self.g, &self.force(&lty)).is_some();
                     // `lt` comes back if there is no class function: cloning
                     // it would copy every operator chained below it.
                     let lt = match self.class_operator(cx, op, lt, &lty, r, span) {
@@ -3677,6 +3615,16 @@ impl Elab {
                     let rown = rown.unwrap_or_else(|| shared.clone());
                     (lt, rt, shared, (lty, rown))
                 };
+                // A sequence the right side decided (`[x] < ys`, §9.8);
+                // nothing decides one's arithmetic later.
+                if seq && matches!(op, Op::Add | Op::Sub | Op::Mul) {
+                    self.settled(cx.lvl(), &lty);
+                }
+                if seq && self.has_class_operator(cx, op, &lty) {
+                    if let Some(res) = self.class_operator_tms(cx, op, lt.clone(), rt.clone(), &lty, span) {
+                        return res;
+                    }
+                }
                 self.operand_types = Some(own);
                 self.finish_arith(cx, op, lt, rt, lty, (l, r), span)
             }
@@ -3727,15 +3675,17 @@ impl Elab {
             Val::Neutral(Head::Meta(_), _) | Val::Error => false,
             // A class's type with the clause declared on it (#176).
             Val::Neutral(_, sp)
-                if matches!(sp.last(), Some(Elim::Field(c, i)) if self.class_defs.get(&self.g.cons[c.0 as usize].ty).is_some_and(|cd| cd.clauses.iter().any(|(t, k, _)| t == i && *k == ctid))) =>
+                if matches!(sp.last(), Some(Elim::Field(c, i)) if self.class_defs.get(&self.g.cons[c.0 as usize].ty).is_some_and(|cd| cd.clauses.iter().any(|(ty, k, _)| ty == i && self.held_for(*k, std::slice::from_ref(&t), ctid).next().is_some()))) =>
             {
                 true
             }
             _ => {
-                // A type parameter: a dictionary in scope.
+                // A type parameter: a dictionary in scope, or one it holds.
                 let tq = format!("{:?}", quote(&self.g, cx.lvl(), &t));
                 cx.locals.iter().any(|loc| match self.force(&loc.ty) {
-                    Val::TyCon(c, a) if c == ctid => a.last().is_some_and(|x| format!("{:?}", quote(&self.g, cx.lvl(), &self.force(x))) == tq),
+                    Val::TyCon(c, a) if self.class_defs.contains_key(&c) => {
+                        self.held_for(c, &a, ctid).any(|x| format!("{:?}", quote(&self.g, cx.lvl(), &self.force(&x))) == tq)
+                    }
                     _ => false,
                 })
             }
@@ -3766,6 +3716,7 @@ impl Elab {
         if on_meta && !self.inst_reqs.is_empty() {
             self.solve_instances(false);
             self.retry_waiting(false);
+            self.settle_dict(ty);
         }
     }
 
@@ -3860,7 +3811,8 @@ impl Elab {
                 // The operands' type not known yet, and not only a number's
                 // (a literal's): a number's or a class's function, decided
                 // once it is (§9.8).
-                let site = (Self::class_op(op).is_some() && self.maybe_class_type(&lty)).then(|| {
+                let waits = class == Some(OpClass::Ordered) && crate::core::undecided(&self.g, &self.force(&lty)).is_some();
+                let site = (waits || Self::class_op(op).is_some() && self.maybe_class_type(&lty)).then(|| {
                     let head = self.fresh_meta(cx);
                     let Tm::Meta(meta) = head.head() else { unreachable!() };
                     self.g.op_metas.borrow_mut().insert(*meta);
@@ -4089,6 +4041,7 @@ impl Elab {
         let head = std::mem::take(&mut self.in_app_head);
         let (xt, xty) = self.infer(cx, x);
         self.in_app_head = head;
+        self.settled(cx.lvl(), &xty);
         // A class's type at an instance not found yet (`q"…".sql`, its
         // type `Template.Result Building`, #132): find the instances the
         // types known so far choose, and look again.

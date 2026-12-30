@@ -879,7 +879,13 @@ impl Elab {
         }
         let Some((s, base)) = self.widenable(cx, &j) else { return j };
         let mark = self.mark();
-        let r = self.teqs_at(cx, m, app, &s, &mine);
+        // Of a sequence not decided yet, as a `List`: its elements' type is
+        // the same (§9.8).
+        let at = match (crate::core::undecided(&self.g, &self.force(&s)), self.g.well_known.list) {
+            (Some((_, elem)), Some(list)) => self.ty_val(Some(list), vec![elem]),
+            _ => s.clone(),
+        };
+        let r = self.teqs_at(cx, m, app, &at, &mine);
         self.rollback(&mark);
         self.ctx_missing = None;
         self.eq_missing = None;

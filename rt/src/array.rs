@@ -257,6 +257,28 @@ pub fn from_items(l: Layout, items: Vec<W>) -> W {
     a
 }
 
+/// A new array laid out as `l` (or as `from_items` lays one out) of `items`
+/// (borrowed): one allocation.
+pub fn of(l: Layout, items: &[W]) -> W {
+    let l = if items.iter().all(|w| l.holds(*w)) { l } else { Words };
+    let a = alloc_array(l, items.len());
+    for (i, w) in items.iter().enumerate() {
+        put(a, l, i, dup(*w));
+    }
+    a
+}
+
+/// `[x, y, z]`, an array: `p` its elements' layout (a type argument's word)
+/// and its `n - 1` elements (all borrowed).
+///
+/// # Safety
+/// `p` points to `n` words, the first a layout's.
+#[no_mangle]
+pub unsafe extern "C" fn ck_array_of(p: *const W, n: u64) -> W {
+    let a = unsafe { std::slice::from_raw_parts(p, n as usize) };
+    of(Layout::of_word(a[0]), &a[1..])
+}
+
 /// A new array of `n` copies of `x` (borrowed), laid out as `l` (or with
 /// one word per element, if `l` can't hold `x`): one allocation, `x`
 /// decoded once and the elements filled as a block (#729). For `Words`,

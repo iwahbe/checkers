@@ -26,6 +26,15 @@ builtin!(ckb_from_chars, |a| {
     new_str(&st)
 });
 
+/// `[c1, …, cn]`, a string: its characters (borrowed).
+///
+/// # Safety
+/// `p` points to `n` words, each a character.
+#[no_mangle]
+pub unsafe extern "C" fn ck_string_of(p: *const W, n: u64) -> W {
+    new_text(args(p, n).iter().map(|c| ch(*c)))
+}
+
 builtin!(ckb_from_char, |a| {
     if is_int(a[0]) {
         if let Some(s) = u32::try_from(int_of(a[0])).ok().and_then(ascii_str) {

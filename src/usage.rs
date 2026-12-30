@@ -477,6 +477,39 @@ impl U<'_> {
         out
     }
 
+    /// May the value of `t` hold every variable `t` uses? So `carried` has
+    /// them all, without walking `t`: a call whose arguments are calls in
+    /// turn (`x :: y :: …`, §9.8) would be walked once for each.
+    fn carries_all(&self, t: &Tm) -> bool {
+        match t {
+            Tm::App(..) => {
+                let mut head = t;
+                let mut n = 0;
+                while let Tm::App(f, ..) = head {
+                    n += 1;
+                    head = f;
+                }
+                match head {
+                    Tm::Con(_) => false,
+                    Tm::Def(d) => self.holds_arguments(*d, n),
+                    _ => true,
+                }
+            }
+            Tm::Lam(..) | Tm::Case(..) => true,
+            _ => false,
+        }
+    }
+
+    /// May a call of `d` with `n` arguments hold them? A partial
+    /// application does; a saturated call only if its result may.
+    fn holds_arguments(&self, d: DefId, n: usize) -> bool {
+        let ty = &self.e.g.defs[d.0 as usize].ty;
+        // A result that is a function adds to the Π-type's binders: a
+        // definition's own are its parameters.
+        let arity = self.e.fn_meta.get(&d).map_or_else(|| pi_arity(ty).0, |m| m.n_binders());
+        n < arity || *self.result_holds.borrow_mut().entry(d).or_insert_with(|| self.e.may_hold_linear(&self.e.eval_open(pi_peel(ty, arity))))
+    }
+
     /// `depth`: binders `t` is under that aren't in `self.binders`.
     fn carried_into(&self, t: &Tm, depth: usize, out: &mut std::collections::BTreeSet<usize>) {
         let all = |t: &Tm, depth: usize, out: &mut std::collections::BTreeSet<usize>| {
@@ -516,16 +549,8 @@ impl U<'_> {
                 match head {
                     // A constructor stores its arguments.
                     Tm::Con(_) => args.into_iter().for_each(|x| self.carried_into(x, depth, out)),
-                    // A partial application holds its arguments; a saturated
-                    // call carries them only if its result may hold one.
                     Tm::Def(d) => {
-                        let ty = &self.e.g.defs[d.0 as usize].ty;
-                        // A result that is a function adds to the Π-type's
-                        // binders: a definition's own are its parameters.
-                        let arity = self.e.fn_meta.get(d).map_or_else(|| pi_arity(ty).0, |m| m.n_binders());
-                        let result = pi_peel(ty, arity);
-                        let holds = || *self.result_holds.borrow_mut().entry(*d).or_insert_with(|| self.e.may_hold_linear(&self.e.eval_open(result)));
-                        if n < arity || holds() {
+                        if self.holds_arguments(*d, n) {
                             args.into_iter().for_each(|x| all(x, depth, out));
                         }
                     }
@@ -577,7 +602,7 @@ impl U<'_> {
         // Arguments are evaluated once, before the call: only what can be
         // part of the argument's value is used as often as the parameter
         // allows; a use inside it (`f` in `g (close f)`) happens once.
-        let carried = self.carried(a);
+        let carried = if self.carries_all(a) { used.uses.keys().copied().collect() } else { self.carried(a) };
         if m == Mult::Many {
             if let Some(callee) = head_def(f).map(|d| (self.e.named_def(d), self.e.g.defs[d.0 as usize].module.to_string(), call)) {
                 for (lvl, c) in &used.uses {
@@ -766,8 +791,21 @@ pub fn check_fn(e: &mut Elab, did: DefId, body: &Tm) {
     let limit = u.e.fn_meta.get(&did).map_or(usize::MAX, |m| m.n_binders());
     let mut t = body;
     let mut n = 0;
+    // An instance's function takes a parameter its class says is `own` at
+    // the instance's type: where that never holds a resource (`Char`), it is
+    // used as any value is (§9.8).
+    let member = u.e.fn_meta.get(&did).is_some_and(|m| m.member);
+    let sig = u.e.g.defs[did.0 as usize].ty.clone();
+    let mut sig = &sig;
     while let (Tm::Lam(x, m, _, b), true) = (t, n < limit) {
-        u.binders.push(Binder { name: x.to_string(), mult: *m, span: u.e.binder_span(x), lambda: false, resource: None, field: None, part_of: None });
+        let mut m = *m;
+        if let Tm::Pi(_, _, _, a, r, _) = sig {
+            if member && m == Mult::One && !u.e.may_hold_linear(&u.e.eval_open(a)) {
+                m = Mult::Many;
+            }
+            sig = r;
+        }
+        u.binders.push(Binder { name: x.to_string(), mult: m, span: u.e.binder_span(x), lambda: false, resource: None, field: None, part_of: None });
         t = b;
         n += 1;
     }

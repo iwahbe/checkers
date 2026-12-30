@@ -4,7 +4,7 @@
 module std.collection.array
 
 import std.core (Bool, True, False, Eq, Functor, Nat, Option, Some, None, Ord, U8, antisym, not, refl, size, total, trans)
-import std.seq (Seq, all, contains, count, len)
+import std.seq (Build, Seq, all, contains, count, len)
 import std.collection.list (List)
 import std.collection.list
 
@@ -175,6 +175,20 @@ instance Seq (Array a)
     lemma count_uncons xs x
         proof
             if builtin_len xs == 0 then auto else have array_count_rest xs x 0
+
+instance Build (Array a)
+    transparent fn nil
+        array_empty
+    transparent fn cons x xs
+        array_one x ++ xs
+
+# The array of no elements.
+fn array_empty -> r : r~Array a, len r == 0
+    __builtin
+
+# The array of `x` alone.
+fn array_one x -> r : x~own a, r~Array a, len r == 1
+    __builtin
 
 # All but the first element: a slice sharing the array's storage.
 fn array_rest xs -> r : xs~Array a, len xs > 0, r~Array a, len r + 1 == len xs, r == array_slice xs 1 (len xs)
@@ -575,21 +589,21 @@ export fn sort_by le xs -> r : le~(a -> a -> Bool), xs~Array a,
 lemma from_round_trips
     ensures list.from (from [3, 1, 2]) == [3, 1, 2]
 lemma sort_orders
-    ensures list.from (sort (from [3, 1, 2])) == [1, 2, 3]
+    ensures list.from (sort [3, 1, 2]) == [1, 2, 3]
 lemma sort_by_descending
-    ensures list.from (sort_by (\x y -> x >= y) (from [1, 3, 2])) == [3, 2, 1]
+    ensures list.from (sort_by (\x y -> x >= y) [1, 3, 2]) == [3, 2, 1]
 lemma repeat_length
     ensures len (repeat 4 7) == 4
 lemma set_replaces_element
-    ensures list.from (set (from [1, 2, 3]) 1 9) == [1, 9, 3]
+    ensures list.from (set [1, 2, 3] 1 9) == [1, 9, 3]
 lemma slice_middle
-    ensures list.from (slice (from [1, 2, 3, 4]) 1 3) == [2, 3]
+    ensures list.from (slice [1, 2, 3, 4] 1 3) == [2, 3]
 lemma concat_joins_arrays
-    ensures list.from (concat [from [1, 2], from [], from [3]]) == [1, 2, 3]
+    ensures list.from (concat [[1, 2], [], [3]]) == [1, 2, 3]
 lemma reverse_backwards
-    ensures list.from (reverse (from [1, 2, 3])) == [3, 2, 1]
+    ensures list.from (reverse [1, 2, 3]) == [3, 2, 1]
 lemma map_applies_function
-    ensures list.from (map (\x -> x * 2) (from [1, 2, 3])) == [2, 4, 6]
+    ensures list.from (map (\x -> x * 2) [1, 2, 3]) == [2, 4, 6]
 lemma init_by_index
     ensures list.from (init 4 (\i -> i * i)) == [0, 1, 4, 9]
 lemma init_empty
@@ -615,7 +629,7 @@ lemma repeat_elements
 lemma init_elements
     ensures (init 4 (\i -> i * i))[0] == 0 and (init 4 (\i -> i * i))[3] == 9
 lemma reverse_elements
-    ensures (reverse (from [1, 2, 3]))[0] == 3 and (reverse (from [1, 2, 3]))[2] == 1
+    ensures (reverse [1, 2, 3])[0] == 3 and (reverse [1, 2, 3])[2] == 1
 lemma from_indexes
     ensures (from [7, 8, 9])[0] == 7 and (from [7, 8, 9])[2] == (from [8, 9])[1]
 lemma from_element_widths

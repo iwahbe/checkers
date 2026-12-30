@@ -78,6 +78,8 @@ pub fn symbols() -> Vec<(&'static str, *const u8)> {
         ("ck_par", behav::ck_par as *const u8),
         ("ck_tuple_flat", ops::ck_tuple_flat as *const u8),
         ("ck_tuple_rest", ops::ck_tuple_rest as *const u8),
+        ("ck_array_of", array::ck_array_of as *const u8),
+        ("ck_string_of", builtins::string::ck_string_of as *const u8),
         ("ck_type_apply", desc::ck_type_apply as *const u8),
         ("ck_aot_main", entry::ck_aot_main as *const u8),
     ];

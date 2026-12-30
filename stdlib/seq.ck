@@ -83,6 +83,17 @@ export class Seq s
             []        -> 0
             y :: rest -> (if y == x then 1 else 0) + count rest x
 
+# A sequence that can be built: `[]` is `nil` and `x :: xs` is `cons x xs`,
+# and `[x, y]` is `x :: y :: []`, at any type with an instance. Building is
+# matching's inverse: a `match` on `x :: xs` gives back `x` and `xs`.
+export class Build s : Seq s
+    # `[]`, the sequence of no elements.
+    fn nil -> r : r~s, Seq.uncons r == None
+    # `x :: xs`: `x`, then the elements of `xs`. A list shares `xs`; an
+    # array or a string copies it, in time linear in its length, as
+    # `[x] ++ xs` does. A literal `[x, y, z]` is built at once.
+    fn cons x xs -> r : x~own Seq.Elem s, xs~own s, r~s, Seq.uncons r == Some (x, xs)
+
 # The first `count` elements of `from`, sharing its storage: the pieces
 # `split` cuts from a sequence whose instance cuts none of its own type.
 export record View s

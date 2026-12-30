@@ -385,6 +385,20 @@ pub fn new_str(s: &str) -> W {
     new_blob(K_BYTES, s.as_bytes())
 }
 
+/// The string of these characters: one allocation.
+pub fn new_text(cs: impl Iterator<Item = char> + Clone) -> W {
+    let n = cs.clone().map(char::len_utf8).sum::<usize>();
+    let w = alloc_obj(info(K_BYTES, 0, 0), HDR + 16 + n.div_ceil(8) * 8);
+    set_slot(w, 0, n as u64);
+    set_slot(w, 1, 0);
+    let mut b = unsafe { std::slice::from_raw_parts_mut((w as usize + HDR + 16) as *mut u8, n) };
+    for c in cs {
+        let at = c.encode_utf8(b).len();
+        b = &mut b[at..];
+    }
+    w
+}
+
 pub fn new_bytes(b: &[u8]) -> W {
     new_blob(K_BYTES, b)
 }

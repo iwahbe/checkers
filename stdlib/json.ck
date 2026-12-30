@@ -563,7 +563,7 @@ fn escape_char c -> s : c~Char, s~String
         _     -> string.from_char c
 
 fn hex4_string n -> s : n~Nat, n < 0x10000, s~String
-    string.from_chars [hex_char (n / 4096), hex_char (n / 256 % 16), hex_char (n / 16 % 16), hex_char (n % 16)]
+    [hex_char (n / 4096), hex_char (n / 256 % 16), hex_char (n / 16 % 16), hex_char (n % 16)]
 
 fn hex_char d -> c : d~Nat, d < 16, c~Char
     if d < 10 then char.from_ascii ('0' + d) else char.from_ascii ('a' + (d - 10))
@@ -919,11 +919,6 @@ lemma hex4_bytes n : n~Nat, n < 0x10000
         have hex_char_round (n / 256 % 16)
         have hex_char_round (n / 16 % 16)
         have hex_char_round (n % 16)
-        have string.from_chars_cons d0 [d1, d2, d3]
-        have string.from_chars_cons d1 [d2, d3]
-        have string.from_chars_cons d2 [d3]
-        have string.from_chars_cons d3 []
-        have string.from_chars_nil
 
 # `hex4` reads back what `hex4_string` writes.
 lemma hex4_round n post : n~Nat, n < 0x10000, post~Bytes
@@ -1012,6 +1007,9 @@ lemma chars_escape ys c after acc : ys~Bytes, c~Char, after~Bytes, acc~List Char
             Ok _  -> auto
             Err _ -> auto
 
+lemma join_first s parts : s~String, parts~List String
+    ensures string.join "" (s :: parts) == s ++ string.join "" parts
+
 # Induction over the characters; the recursive `have` is the induction hypothesis.
 lemma chars_render cs acc post : cs~List Char, acc~List Char, post~Bytes
     ensures chars (utf8.encode (escaped cs ++ "\"") ++ post) acc == Ok (string.from_chars (reverse acc ++ cs), post)
@@ -1019,6 +1017,7 @@ lemma chars_render cs acc post : cs~List Char, acc~List Char, post~Bytes
         match cs
             []        -> have list.append_nil (reverse acc)
             c :: rest ->
+                have join_first (escape_char c) (map escape_char rest)
                 have escaped cs == escape_char c ++ escaped rest
                 have char_step c (utf8.encode (escaped rest ++ "\"") ++ post) acc
                 have chars_render rest (c :: acc) post

@@ -10,9 +10,9 @@ use std::process::Command;
 
 const N: u64 = 100_000;
 
-/// The bytes of memory given to a program that makes `xs`, an array of `n`
-/// elements (`N`, known only when it runs).
-fn allocated(name: &str, xs: &str) -> u64 {
+/// The bytes of memory given to a program that makes `xs`, an array of `len`
+/// elements, with `n` equal to `N` and known only when it runs.
+fn allocated(name: &str, xs: &str, len: u64) -> u64 {
     let dir = std::env::temp_dir().join(format!("checkers-array-layout-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let program = format!(
@@ -54,7 +54,7 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
     assert!(out.status.success(), "{name}: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     let out = Command::new(dir.join(name)).env("CHECKERS_THREADS", "1").env("CHECKERS_ALLOCATED", "1").output().expect("run the program");
     let (shown, err) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert_eq!(shown.trim(), N.to_string(), "{name}: {err}");
+    assert_eq!(shown.trim(), len.to_string(), "{name}: {err}");
     let _ = std::fs::remove_dir_all(&dir);
     err.lines()
         .find_map(|l| l.strip_prefix("checkers runtime: ")?.strip_suffix(" bytes allocated"))
@@ -65,8 +65,23 @@ export fn main args sys -> code : args~List Bytes, sys~System, code~Io ExitCode
 
 /// `xs` is stored in `each` bytes an element.
 fn stored(name: &str, xs: &str, each: u64) {
-    let a = allocated(name, xs);
-    assert!((each * N..each * N + N / 2).contains(&a), "{name}: {a} bytes for {N} elements, not {each} each");
+    stored_len(name, xs, N, each);
+}
+
+/// `xs`, of `len` elements, is stored in `each` bytes an element, and
+/// nothing else of its size is made on the way.
+fn stored_len(name: &str, xs: &str, len: u64, each: u64) {
+    let a = allocated(name, xs, len);
+    assert!((each * len..each * len + len / 2).contains(&a), "{name}: {a} bytes for {len} elements, not {each} each");
+}
+
+/// A literal at an array is one object, with no list made on the way (§9.8).
+#[test]
+fn a_literal_is_made_at_once() {
+    let len = 5000;
+    let elements = vec!["n % 256"; len as usize].join(", ");
+    stored_len("bytes_literal", &format!("the Bytes [{elements}]"), len, 1);
+    stored_len("numbers_literal", &format!("the (Array Nat) (0 :: [{}])", vec!["n"; len as usize - 1].join(", ")), len, 8);
 }
 
 #[test]

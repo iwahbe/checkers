@@ -81,6 +81,8 @@ enum SeqPart {
     Concat(String, String),
     /// `(seq.extract src from n)`.
     Extract(String, String, String),
+    /// `(seq.unit x)`.
+    Unit(String),
 }
 
 /// A builtin with a meaning of its own in the solver, translated exactly.
@@ -105,6 +107,10 @@ enum Exact {
     ArrayRest,
     /// `std.core.array_slice`: the elements from `i` to `j`, a slice.
     ArraySlice,
+    /// `std.collection.array.array_empty`: no elements.
+    ArrayEmpty,
+    /// `std.collection.array.array_one`: one element.
+    ArrayOne,
     /// `std.bytes.matches_at`: the Rust primitive, exactly.
     MatchesAt,
     /// `std.core.size`: its definition, by its argument's sort (§5.3).
@@ -128,6 +134,8 @@ fn exact(e: &Elab, d: DefId) -> Option<Exact> {
         ("std.utf8", "encode") | ("std.string", "bytes") => Exact::Bytes,
         ("std.collection.array", "array_rest") => Exact::ArrayRest,
         ("std.collection.array", "array_slice") => Exact::ArraySlice,
+        ("std.collection.array", "array_empty") => Exact::ArrayEmpty,
+        ("std.collection.array", "array_one") => Exact::ArrayOne,
         ("std.bytes", "matches_at") => Exact::MatchesAt,
         ("std.core", "size") => Exact::Size,
         _ => return None,
@@ -6370,11 +6378,11 @@ impl<'a> Builder<'a> {
 
     /// An element of a sequence built of others is an element of one of
     /// them, by where the index falls: of `a ++ b`, one of `a`'s or one of
-    /// `b`'s; of a slice, the source's at the slice's offset. Valid facts
-    /// about `(seq.nth s i)`, so Z3 needn't solve the word equation its
-    /// sequence theory makes of that element, whose cost depends on the order
-    /// of its case splits (and so on how symbols are spelled). Through nested
-    /// parts too.
+    /// `b`'s; of a slice, the source's at the slice's offset; of a sequence
+    /// of one element, that element. Valid facts about `(seq.nth s i)`, so
+    /// Z3 needn't solve the word equation its sequence theory makes of that
+    /// element, whose cost depends on the order of its case splits (and so on
+    /// how symbols are spelled). Through nested parts too.
     fn index_parts(&mut self, s: &str, i: &str) {
         let Some(part) = self.parts.get(s).cloned() else { return };
         if !self.fact_seen.insert(format!("part-index {s} {i}")) {
@@ -6398,6 +6406,7 @@ impl<'a> Builder<'a> {
                 ));
                 self.index_parts(&src, &j);
             }
+            SeqPart::Unit(x) => self.part_fact(format!("(=> (= {i} 0) (= {at} {x}))")),
         }
     }
 
@@ -6419,6 +6428,15 @@ impl<'a> Builder<'a> {
         let t = format!("(seq.extract {src} {from} {n})");
         if !self.in_def || self.bound_parts.is_some() {
             self.parts.insert(t.clone(), SeqPart::Extract(src.into(), from.into(), n.into()));
+        }
+        t
+    }
+
+    /// The sequence of the one element `x`, known by `index_parts`.
+    fn seq_unit(&mut self, x: &str) -> String {
+        let t = format!("(seq.unit {x})");
+        if !self.in_def || self.bound_parts.is_some() {
+            self.parts.insert(t.clone(), SeqPart::Unit(x.into()));
         }
         t
     }
@@ -7665,7 +7683,10 @@ impl<'a> Builder<'a> {
     /// built-in length): that primitive applied to `args`. The function
     /// names the primitive and adds nothing a proof needs, while a
     /// definition of its own, which Z3 unfolds, cost it far more work than
-    /// the primitive.
+    /// the primitive. So is how an array and a string are built, `Build`'s
+    /// functions there: Z3's sequence of one element, and `++` (§9.8). That
+    /// building is matching's inverse, the class's postcondition, Z3 knows
+    /// of them.
     fn prim_alias(&self, d: DefId, args: &[(Tm, Mult)]) -> Option<Tm> {
         if !self.reflected(d) {
             return None;
@@ -7677,7 +7698,6 @@ impl<'a> Builder<'a> {
                 _ => return None,
             }
         }
-        let Tm::PrimApp(_, operands, _) = body else { return None };
         // Its operands are its parameters, and types made of them.
         fn of_params(t: &Tm) -> bool {
             match t {
@@ -7686,7 +7706,23 @@ impl<'a> Builder<'a> {
                 _ => false,
             }
         }
-        if !operands.iter().all(of_params) {
+        // A builtin of them, besides.
+        fn built(e: &Elab, t: &Tm) -> bool {
+            match t {
+                Tm::Lit(_) => true,
+                Tm::PrimApp(_, v, _) => v.iter().all(|x| of_params(x) || built(e, x)),
+                Tm::App(..) => match t.spine() {
+                    (Tm::Def(d), args) => e.g.defs[d.0 as usize].body.is_none() && args.iter().all(|a| of_params(a)),
+                    _ => false,
+                },
+                _ => false,
+            }
+        }
+        let alias = match body {
+            Tm::PrimApp(_, operands, _) if operands.iter().all(of_params) => true,
+            _ => self.e.builds_member(d) && built(self.e, body),
+        };
+        if !alias {
             return None;
         }
         let n = args.len();
@@ -8267,6 +8303,8 @@ impl<'a> Builder<'a> {
                 let (xs, i, j) = (&vals[0], &vals[1], &vals[2]);
                 return Ok((self.seq_extract(xs, i, &format!("(- {j} {i})")), rs));
             }
+            Some(Exact::ArrayEmpty) => return Ok((format!("(as seq.empty {})", rs.render(self.e)), rs)),
+            Some(Exact::ArrayOne) => return Ok((self.seq_unit(&vals[0]), rs)),
             // `word` occurs in `src` at `i` (the Rust primitive, exactly).
             Some(Exact::MatchesAt) => {
                 let (src, i, w) = (&vals[0], &vals[1], &vals[2]);

@@ -2,7 +2,7 @@
 module std.string
 
 import std.core (Bool, True, False, Char, Int, Nat, Option, Some, None, Ord, Result, Ok, Err, not, size, the)
-import std.seq (Seq, at_least, len, take, uncons)
+import std.seq (Build, Seq, at_least, len, take, uncons)
 import std.collection.array (Bytes, array_slice)
 import std.collection.array
 import std.char
@@ -67,6 +67,12 @@ instance Seq String
         # Its bytes and the rest's are the string's, so their characters are.
         have (string_prefix s k).bytes ++ rest.bytes == s.bytes
         (string_prefix s k, rest)
+
+instance Build String
+    transparent fn nil
+        ""
+    transparent fn cons c s
+        from_char c ++ s
 
 # What is left of `s` after its first `n` characters.
 fn string_drop n s -> r : n~Nat, s~String, n <= len s, r~String, len r.bytes <= len s.bytes, len r + n == len s,

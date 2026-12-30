@@ -1,0 +1,9 @@
+error[E0401]: `xs` holds a resource (`Array File`), so it must be used exactly once, but `used_after` may use it more than once
+  --> build_resources.ck:14:17
+   |
+14 | fn used_after x xs -> r : x~File, xs~Array File, r~(Array File, Nat)
+   |                 ^^
+   = note: `xs` is passed to `len`, whose parameter is not `own`, so `len` may copy or drop it
+   = help: mark that parameter of `len` with `own` (as in `x~own a`) so it can take a resource
+
+build_resources.ck: 1 error, 0 warnings
